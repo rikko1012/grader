@@ -158,7 +158,7 @@ def _verified(body, season, period, prior, observed):
     for table in tables:
         for group in table["statistics"]:
             for row in group["athletes"]:
-                if not row.get("stats"):
+                if not row.get("stats") or history.cfb_team_rush(group, row):
                     continue
                 pid = _id(row["athlete"]["id"])
                 person = table["team"]["id"], row["athlete"]["displayName"]

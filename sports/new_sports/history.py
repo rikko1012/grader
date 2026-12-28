@@ -132,6 +132,20 @@ def nhl_goalie_starts(rows, summary, observed_at):
     return enriched
 
 
+def cfb_team_rush(group, row):
+    """ESPN can publish team yardage alongside real college rushers (401935634)."""
+    if group.get("name") != "rushing":
+        return False
+    player = row.get("athlete") or {}
+    pid = player.get("id")
+    return (isinstance(pid, str) and bool(re.fullmatch(r"-[1-9][0-9]{0,19}", pid))
+            and player.get("uid") == "s:20~l:23~a:" + pid
+            and player.get("firstName") == "" and player.get("lastName") == "Team"
+            and player.get("displayName") in (" Team", "Team")
+            and not any(player.get(k) for k in ("jersey", "position", "headshot", "guid", "links"))
+            and not any(row.get(k) for k in ("starter", "didNotPlay", "ejected")))
+
+
 def espn_box(body, sport, observed_at):
     from .. import espn, markets
     if sport not in ('wnba','cbb','cfb'):
@@ -151,6 +165,8 @@ def espn_box(body, sport, observed_at):
         for group in team.get('statistics',[]):
             cols = group.get('keys') or group.get('names') or group.get('labels') or []
             for athlete in group.get('athletes',[]):
+                if sport == 'cfb' and cfb_team_rush(group, athlete):
+                    continue
                 person=athlete.get('athlete',{});pid=person.get('id')
                 details[pid]={'position':(person.get('position') or {}).get('abbreviation'),
                               'starter':athlete.get('starter'),'ejected':athlete.get('ejected'),

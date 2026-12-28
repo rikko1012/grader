@@ -299,3 +299,47 @@ def test_normal_cadence_and_source_hold_are_unchanged(runner,monkeypatch,blocked
         if blocked:
             assert db.execute("SELECT until FROM source_holds WHERE source='espn'").fetchone()[0]==due
     assert client.retry_slot
+
+
+def team_rushing():
+    return dict(athlete=dict(id="-7361", uid="s:20~l:23~a:-7361", firstName="",
+                             lastName="Team", displayName=" Team", links=[]),
+                stats=["2","-2","-1.0","0","0"])
+
+
+def test_espn_team_rush_is_not_a_player_or_a_reason_to_drop_an_fcs_final(runner):
+    # 401935634 has a team aggregate beside the individual rushers.
+    def add(tag, raw):
+        if tag == "9001":
+            raw["boxscore"]["players"][0]["statistics"][0]["athletes"].append(team_rushing())
+    result = run(runner, Client(add, count=1))
+    assert result["new_rows"] == 2 and result["pending_finals"] == 0
+    path = runner/"cfb"/"history.db"
+    assert not store.history(path,"cfb","cfb:espn:-7361")
+    for pid in ("107", "127"):
+        assert store.history(path, "cfb", "cfb:espn:"+pid)[0]["stats"]["rush_yds"] == 17
+
+
+@pytest.mark.parametrize("case", ["uid","name","first","last","person","zero","dnp","starter",
+                                  "not_rushing","no_individuals"])
+def test_aggregate_exception_never_admits_ambiguous_fcs_players(runner,case):
+    def bad(tag,raw):
+        if tag != "9001":
+            return
+        group = raw["boxscore"]["players"][0]["statistics"][0]
+        row = team_rushing()
+        a = row["athlete"]
+        if case == "uid": a["uid"] += "9"
+        if case == "name": a["displayName"] = "R Team"
+        if case == "first": a["firstName"] = "Real"
+        if case == "last": a["lastName"] = "Jones"
+        if case == "person": a["jersey"] = "34"
+        if case == "zero": a.update(id="-0", uid="s:20~l:23~a:-0")
+        if case == "dnp": row["didNotPlay"] = True
+        if case == "starter": row["starter"] = True
+        if case == "not_rushing": group["name"] = "passing"
+        if case == "no_individuals": group["athletes"].clear()
+        group["athletes"].append(row)
+    with pytest.raises(ValueError):
+        run(runner,Client(bad,count=1))
+    assert not (runner/"cfb"/"history.db").exists()
