@@ -189,7 +189,7 @@ def _pp_tail(rows):
     return full + periods, {first_id[k] for k in keep}
 
 
-def _pp_warm_turns(ordered, pairs, staged, deadline):
+def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=()):
     """Try period details while the same skater's split is already open.
 
     Never ask for a page, move a regular request, or rely on a name to
@@ -210,6 +210,23 @@ def _pp_warm_turns(ordered, pairs, staged, deadline):
     for offset, row in enumerate(ordered):
         if id(row) in staged:
             continue
+        if turn and id(row) in turn:
+            # After the ready full games, a single cold lookup can exhaust
+            # a shortened pass. Try only saved periods within the existing
+            # companion allowance. Misses retain their original queue slot.
+            turn = ()
+            if deadline - time.monotonic() < 2:
+                for other in ordered:
+                    if (not other.get("price_ladder_only") or other.get("_ladder_key") not in ready
+                            or other["offer"]["scope"] != "first_period" or id(other) in staged):
+                        continue
+                    before = time.monotonic()
+                    if before + .015 >= deadline or left <= 0 or cpu <= 0 or len(staged) >= 64:
+                        break
+                    began = process_time()
+                    yield offset, other, "saved"
+                    left -= time.monotonic() - before
+                    cpu -= process_time() - began
         yield offset, row, False
         o = row["offer"]
         if (not wanted or not pairs or not pairs[4] or left <= 0 or cpu <= 0 or len(staged) >= 64
@@ -220,7 +237,7 @@ def _pp_warm_turns(ordered, pairs, staged, deadline):
             continue
         scores = any(isinstance(x["context"].get("first_period_score"), list) for _, x in pairs[4])
         for other in siblings:
-            if not scores and other["offer"]["stat"] != "shots_on_goal":
+            if id(other) in staged or not scores and other["offer"]["stat"] != "shots_on_goal":
                 continue
             before = time.monotonic()
             if before + .015 >= deadline or left <= 0 or cpu <= 0 or len(staged) >= 64:
@@ -563,12 +580,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
+    turn = set()
     if sport == "nhl" and archived_games and archived_games.ready:
         # Current full-game quotes always go first. Within each market,
         # finish verified in-memory games before the cold optional tail.
         # With the kept games, a cold full-game line no longer delays a first-period line that needs no read at all.
         waits = archived_games.first_reads
-        turn = set()
         if waits and len(archived_games.ready) >= 400:
             # Some unread full-game lines, others in each pass, still go before the first-period lines.
             unread = [r for r in ordered if r["offer"]["scope"] != "first_period" and r.get("_ladder_key") not in archived_games.ready]
@@ -696,7 +713,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     staged = {}
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
-        turns = _pp_warm_turns(ordered, split_pairs, staged, end)
+        if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
+            turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready)
+        else:
+            turns = _pp_warm_turns(ordered, split_pairs, staged, end)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
     for offset, row, warm in turns:
@@ -854,9 +874,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
                             continue
-            current = archived_games.lookup(row, proof, detail, warm) if archived_games else None
+            current = archived_games.lookup(row, proof, detail, warm is True) if archived_games else None
             if current is not None:
                 card = {"games": current}
+            elif warm == "saved":
+                continue  # Never spend an early disk read on an optional period.
             elif detail:
                 if warm:
                     # Both IDs must have independently resolved against this
