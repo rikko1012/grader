@@ -50,6 +50,7 @@ import time
 import unicodedata
 from datetime import date, datetime, timezone
 
+import dota_funding
 import standard_line
 import offer_sizing
 from history_point import offer_stats, period_forecast
@@ -1853,6 +1854,8 @@ def _binding_offer(rec):
         return "native_research"
     if s.get("no_stake") == "model_zero":
         return "allocation"
+    if dota_funding.missing(rec):
+        return "dota_history"
     if rec.get("sport") == "cs2" and not s.get("ap"):
         # Native sel-1 is a display permission. A pregame Lean has no
         # independent letter to size. Check both raw and already sized rows.
@@ -1871,6 +1874,11 @@ def _bound_result(rec, original, lock=None):
         return rec
     if lock == "unavailable":
         return _restricted_view(original, "unavailable")
+    if lock == "dota_history":
+        return dota_funding.held(rec)
+    if dota_funding.missing(original):
+        # A stronger veto (e.g. payout) keeps its own explanation.
+        rec = dict(rec, research_only=True, slip_ok=False)
     sc, raw = rec.get("scout") or {}, original.get("scout") or {}
     # A comparison without any units already has its own explanation.
     if (sc.get("std") or (lock == "withheld" and sc.get("sizing") and sc.get("no_stake"))) and not sc.get("units") and not sc.get("featured"):

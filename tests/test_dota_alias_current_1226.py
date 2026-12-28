@@ -1,7 +1,7 @@
 """Current verified account evidence must agree with the exact Dota forecast."""
 import copy
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -9,7 +9,7 @@ import dota_estimates as estimates
 import dota_history as history
 import dota_underdog as ud
 import workspace_dota as app
-from tests.test_workspace_dota_ud import one_line
+from tests.test_workspace_dota_ud import history_rows, one_line
 
 
 @pytest.fixture
@@ -25,10 +25,10 @@ def offer(monkeypatch, tmp_path):
     player = "b6ce54f4-4ae2-417d-a1fb-813e1a92bf03"
     data["players"][0]["id"] = data["appearances"][0]["player_id"] = player
     row, = app.ud_normalize(ud.parse(data, now), ud.stamp(now))
-    row["player"]["source_id"] = "40098"
     o, m = row["offer"], row["market"]
     alias = history.alias_key(history.platform_key(row))
-    proof = {alias: {"id": 40098, "role": 1, "rows": []}}
+    proof = {alias: {"id": 40098, "role": 1, "rows": history_rows(datetime.now(timezone.utc) - timedelta(days=2))}}
+    assert history.attach(row, proof) and row["history"]["l10"]["n"] == 1
     view = dict(identity=dict(event_id=row["event"]["id"], player_id=row["player"]["id"],
                               platform=o["platform"], offer_key=o["offer_id"], revision=o["revision"],
                               dltv_player_id="40098", stat=m["stat"], scope=m["period"], line=o["line"]),
@@ -140,3 +140,22 @@ def test_old_snapshot_cannot_reoffer_a_withdrawn_pick_or_its_grade(offer, monkey
     assert not check()["ok"]
     estimates._S["index"] = index
     assert check()["ok"]
+
+
+@pytest.mark.parametrize("change", ["l10", "projection"])
+def test_old_approval_cannot_bypass_a_missing_log_or_projection(offer, monkeypatch, change):
+    row, proof, _, _, _ = offer
+    key, snap = snapshot(row, proof)
+    snap["feeds"] = {"underdog": {"state": "ok"}}
+    monkeypatch.setattr(app, "snapshot", lambda *_: snap)
+    leg = dict(book=key[0], row_id=key[1], side="over", shown_p=.60,
+               read_rev="example", line=row["offer"]["line"], rev=row["offer"]["revision"])
+    assert app.check_leg(None, leg, "dota", datetime.now(timezone.utc))["ok"]
+    row["history" if change == "l10" else "scout"][change] = None
+    before = copy.deepcopy(row)
+    result = app.check_leg(None, leg, "dota", datetime.now(timezone.utc))
+    assert not result["ok"] and [p["code"] for p in result["problems"]] == ["not_gradable"]
+    _, doc = app.line_doc(None, "dota", *key, snap=snap)
+    assert not doc["record"]["slip_ok"] and doc["record"]["scout"]["units"] == 0
+    assert not doc["dota"]["estimate"]["slip_ok"] and doc["dota"]["estimate"]["stake_units"] == 0
+    assert row == before and row["slip_ok"] and row["scout"]["units"] > 0

@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+import dota_funding
 import prizepicks
 from history_point import ud_esports, ud_prices
 from workspace_expansion import _record
@@ -340,6 +341,8 @@ def _graded(r, est):
     if (sc.get('offer_fact') or {}).get('actionable') is False:
         r['slip_ok'] = False
     board_parity.attach(r)          # the Edge column's break-even numbers, only while a SCOUT_PARITY_* row flag is on
+    if dota_funding.missing(r):
+        r.update(dota_funding.held(r))
 
 
 class NoPPBoard(ValueError):
@@ -1150,6 +1153,9 @@ def line_doc(srv, sport, book, rid, snap=None):
         doc['books'][0] = _book_row(clean, rid)
         return 200, doc
     doc['dota'] = {'estimate': {k: v for k, v in est.items() if k not in ('identity', 'model_version', 'policy') + dota_estimates._LETTER_KEYS}}
+    if dota_funding.missing(rec):
+        doc['record'] = dota_funding.held(rec)
+        doc['dota']['estimate'].update(stake_units=0., slip_ok=False)
     return 200, doc
 
 
@@ -1207,7 +1213,7 @@ def check_leg(srv, leg, sport, now):
     now_p = sc.get('p_over') if side == 'over' else sc.get('p_under')
     if not est.get('letter') or sc.get('read_rev') in (None, 'history-only') or now_p is None:
         problems.append(_pr(2, 'no_forecast', 'No graded forecast for this line, so it cannot be tracked.'))
-    elif not r.get('slip_ok'):
+    elif not r.get('slip_ok') or dota_funding.missing(r):
         problems.append(_pr(1, 'not_gradable', 'Grader cannot settle this line on slips.'))
     elif side != sc.get('side'):            # a Dota leg is Grader's side only: the other side is under 50% by the model
         problems.append(_pr(1, 'side', f"Grader's side on this line is {SIDE_WORD.get(sc.get('side'), sc.get('side'))}."))

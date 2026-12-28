@@ -39,6 +39,7 @@ Search: exact branch-and-bound per slip over the best POOL_CAP legs (NODE_LIMIT 
 published table when every pick is a 1.0x pick; PrizePicks' verified help-center table (owner 2026-11-05) on standard lines.
 EV is never computed here (workspace_rules.
 ev_status decides it, only with a verified payout and validated chances)."""
+import dota_funding
 import units_all
 import math
 from datetime import datetime, timezone
@@ -418,6 +419,7 @@ def stake_denied(rec):
     return (reason in ("cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero",
                        "no_edge", "push_basis")
             or sc.get("pe") is False or bool(sc.get("pb"))
+            or dota_funding.missing(rec)
             or (reason == "grade_only" and rec.get("gen_board") is True)
             or bool(reason and sc.get("sizing"))
             or (rec.get("gen_board") is True and not units_all.positive(sc.get("units"))))

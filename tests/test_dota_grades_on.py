@@ -25,7 +25,7 @@ import workspace_api
 import workspace_dota as d
 from gradecore import dota_policy, policy
 from tests.test_dota_forecast_show import EXPLANATION, build_with, journal, loaded_index, show  # noqa: F401 (fixtures)
-from tests.test_workspace_dota_ud import isolated, join_ud_threads, ud_loaded  # noqa: F401 (autouse fixture)
+from tests.test_workspace_dota_ud import history_rows, isolated, join_ud_threads, ud_loaded  # noqa: F401 (autouse fixture)
 
 OWNER = dota_policy.OWNER_ENV
 MAIN = Path(__file__).parent / 'fixtures' / 'dota_main_7acd77d9'
@@ -127,15 +127,40 @@ def test_rollback_unset_or_zero_is_byte_identical_to_main(show, monkeypatch, fla
 
 # ------------------------------------------------------------------------------------------------------- board and card
 
-def lettered(monkeypatch, show, graded_by='high_score'):
+def lettered(monkeypatch, show, graded_by='high_score', *, with_history=True):
     """The member board with the owner override on for the live cohort. graded_by: Underdog's appearance_stat.graded_by."""
     monkeypatch.setenv(OWNER, mv())
     body = copy.deepcopy(show['body'])
     for ln in body['over_under_lines']:
         if graded_by is not None:
             ln['over_under']['appearance_stat']['graded_by'] = graded_by
+    at = datetime.now(timezone.utc) - timedelta(days=2)
+    saved = {str(pid): dict(id=pid, role=1, rows=history_rows(at)) for pid in (11, 12)} if with_history else {}
+    monkeypatch.setattr(d, '_ud_saved', lambda *args: (saved, False))
     b = build_with(monkeypatch, body, loaded_index(show))
     return {r['player']['name']: r for r in b['records']}, b
+
+
+@pytest.mark.parametrize("flag", ["0", "1"])
+def test_dated_letter_waits_for_the_actual_log_before_funding(show, monkeypatch, flag):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", flag)
+    cold, _ = lettered(monkeypatch, show, with_history=False)
+    row = cold['11']
+    k = ('underdog', row['offer']['offer_id'])
+    saved = d._SNAP['estimates'][k]
+    assert row['history']['l10'] is None and saved['slip_ok'] and saved['stake_units'] > 0
+    status, doc = d.line_doc(None, 'dota', *k)
+    assert status == 200
+    for rec in (row, doc['record']):
+        s = rec['scout']
+        assert s['units'] == s['units_model'] == 0 and s['no_stake'] == 'missing_history'
+        assert rec['research_only'] and not rec['slip_ok'] and 'sizes_pct' not in rec.get('parity', {})
+        assert (s['grade'], s['projection'], s['p_side']) == (saved['letter'], saved['projection'], saved['chosen_p'])
+    assert doc['dota']['estimate']['stake_units'] == 0 and not doc['dota']['estimate']['slip_ok']
+    assert saved['slip_ok'] and saved['stake_units'] > 0
+    warm, _ = lettered(monkeypatch, show)
+    assert warm['11']['history']['l10']['n'] == 1 and warm['11']['slip_ok']
+    assert warm['11']['scout']['units'] > 0 and warm['11']['scout']['read_rev'] == row['scout']['read_rev']
 
 
 def test_a_lettered_row_carries_the_scout_grade_like_the_other_esports(show, monkeypatch):
