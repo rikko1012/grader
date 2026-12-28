@@ -1043,7 +1043,7 @@ def _quote_deadline(offers, clocks):
     return min(ends)
 
 
-def _board_samples(records, index, sources, now):
+def _board_samples(records, index, sources, now, cards=None):
     """Show the verified card log at this exact line, without a forecast join.
 
     Only the response copy gets the three finite windows. Neither the graded
@@ -1055,12 +1055,14 @@ def _board_samples(records, index, sources, now):
     shown = None
     for i, r in enumerate(records):
         try:
-            if r.get("price_ladder_only") or (r.get("history") or {}).get("l10"):
+            if (r.get("history") or {}).get("l10"):
                 continue
             price = r["offer"]
             key = price["platform"], price["offer_id"]
-            item = index.get(key)
-            if not item or item.get("forecast") or not (item.get("athlete_log") or item.get("first_half_log")):
+            extra = bool(r.get("price_ladder_only"))
+            item = (cards or {}).get(key) if extra else index.get(key)
+            if not item or item.get("forecast") or not (item.get("score_log") if extra else
+                                                       item.get("athlete_log") or item.get("first_half_log")):
                 continue
             o, log = item["offer"], item["research"]
             f = sources[key[0]]
@@ -1075,7 +1077,11 @@ def _board_samples(records, index, sources, now):
                     raise ValueError
                 return t.timestamp()
             until = min(stamp(o["start"]), stamp(o["observed_at"]) + 300)
-            if r["sport"] == "tennis" and r.get("view_only") and item.get("athlete_log"):
+            if extra and r["sport"] == "tennis" and r.get("view_only"):
+                from offer_contracts import tennis_score_log
+                games, until = tennis_score_log.read(item, now)
+                kind = "player"
+            elif r["sport"] == "tennis" and r.get("view_only") and item.get("athlete_log"):
                 from offer_contracts import tennis_player_log
                 proof = item["athlete_log"]
                 games = tennis_player_log.games(o, proof, now)
@@ -1371,7 +1377,10 @@ def _build(srv, sport):
         records = _soccer_board_games(records, index, cards, sources, now)
     sample_due = float("inf")
     if not quote_only:
-        records, sample_due = _board_samples(records, index, sources, now)
+        if sport == "tennis" and extras:
+            from offer_contracts import tennis_score_log
+            tennis_score_log.attach(doc, index, cards, _key, now)
+        records, sample_due = _board_samples(records, index, sources, now, cards)
     eligible += len(extras)
     shown_view += len(extras)
     # remembered only while the offer is current (bounded by the board itself)
@@ -1651,6 +1660,9 @@ def line_doc(srv, sport, book, rid, snap=None):
     if sport == 'tennis' and x.get('athlete_log') and not x.get('forecast') and not research.get('games'):
         from offer_contracts import tennis_player_log
         recovered = tennis_player_log.games(x['offer'], x['athlete_log'], now)
+    elif sport == 'tennis' and x.get('score_log') and not x.get('forecast') and not research.get('games'):
+        from offer_contracts import tennis_score_log
+        recovered, _ = tennis_score_log.read(x, now)
     half = []
     if sport == 'soccer' and x.get('first_half_log') and not research.get('games'):
         from offer_contracts import soccer_first_half

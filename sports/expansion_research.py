@@ -122,6 +122,11 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     total = sum(sizes.values())
     if total <= limit:
         return players
+    # Drop optional set scores before any existing athlete sample or research key.
+    if any(isinstance(p.get('athlete_log'), dict) and 'final_sets' in p['athlete_log'] for p in players.values()):
+        trimmed = {k: (dict(p, athlete_log={a:b for a,b in p['athlete_log'].items() if a != 'final_sets'})
+                       if isinstance(p.get('athlete_log'), dict) else p) for k,p in players.items()}
+        return fit(trimmed, starts, limit=limit, priority=priority)
     # Enrichment cannot evict a saved research key, grade input or sibling market.
     if any('athlete_log' in p for p in players.values()):
         base = {k: {a:b for a,b in p.items() if a != 'athlete_log'} for k,p in players.items()}
@@ -608,6 +613,9 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
     if proof:
         block["proof"] = proof
     if tennis_player_log.games(offer, block, when.timestamp()):
+        if offer.get("stat") == "games_played":
+            from offer_contracts import tennis_score_log
+            tennis_score_log.retain(offer, block, fixtures)
         return block
 
 

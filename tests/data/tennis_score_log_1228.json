@@ -1,0 +1,421 @@
+{
+ "doc": {
+  "sport": "tennis",
+  "built_at": "2026-12-28T01:30:50Z",
+  "sources": {
+   "prizepicks": {
+    "ok": true,
+    "checked_at": "2026-12-28T01:30:24.868333+00:00",
+    "offers": 16,
+    "received": 16,
+    "combined": true
+   }
+  },
+  "offers": [
+   {
+    "opponent": "Novak Djokovic",
+    "tour": null,
+    "sport": "tennis",
+    "platform": "prizepicks",
+    "offer_id": "18556739",
+    "event_id": "tennis:prizepicks:213501",
+    "player_id": "tennis:prizepicks:201395",
+    "player": "Alexander Zverev",
+    "role": "Player",
+    "team": "Alexander Zverev",
+    "match": "Novak Djokovic",
+    "teams": [],
+    "stat": "games_played",
+    "label": "Total Games",
+    "scope": "full_game",
+    "line": 22.5,
+    "variant": "standard",
+    "start": "2026-12-28T18:00:00Z",
+    "sides": {
+     "over": {
+      "multiplier": null
+     },
+     "under": {
+      "multiplier": null
+     }
+    },
+    "observed_at": "2026-12-28T01:30:24.868333Z",
+    "source_updated_at": "2026-12-28T00:57:05.117000Z",
+    "identity_status": "provider_only",
+    "forecast": null,
+    "revision": "7a3ae4e24a409555de506f68b97c6620605385952583f874f223f1c25bfc8443"
+   },
+   {
+    "opponent": "Novak Djokovic",
+    "tour": null,
+    "sport": "tennis",
+    "platform": "prizepicks",
+    "offer_id": "18556983",
+    "event_id": "tennis:prizepicks:213501",
+    "player_id": "tennis:prizepicks:201395",
+    "player": "Alexander Zverev",
+    "role": "Player",
+    "team": "Alexander Zverev",
+    "match": "Novak Djokovic",
+    "teams": [],
+    "stat": "games_won",
+    "label": "Total Games Won",
+    "scope": "full_game",
+    "line": 12.5,
+    "variant": "demon",
+    "start": "2026-12-28T18:00:00Z",
+    "sides": {
+     "over": {
+      "multiplier": null
+     }
+    },
+    "observed_at": "2026-12-28T01:30:24.868333Z",
+    "source_updated_at": "2026-12-28T00:57:05.117000Z",
+    "identity_status": "provider_only",
+    "forecast": null,
+    "revision": "3b6f64aec1e38f578ba77d51bac46fa7482e480e96e44b977ba57e6e768c8ec5"
+   },
+   {
+    "opponent": "Novak Djokovic",
+    "tour": null,
+    "sport": "tennis",
+    "platform": "prizepicks",
+    "offer_id": "18557168",
+    "event_id": "tennis:prizepicks:213501",
+    "player_id": "tennis:prizepicks:201395",
+    "player": "Alexander Zverev",
+    "role": "Player",
+    "team": "Alexander Zverev",
+    "match": "Novak Djokovic",
+    "teams": [],
+    "stat": "sets_played",
+    "label": "Total Sets",
+    "scope": "full_game",
+    "line": 2.5,
+    "variant": "demon",
+    "start": "2026-12-28T18:00:00Z",
+    "sides": {
+     "over": {
+      "multiplier": null
+     }
+    },
+    "observed_at": "2026-12-28T01:30:24.868333Z",
+    "source_updated_at": "2026-12-28T00:57:05.117000Z",
+    "identity_status": "provider_only",
+    "forecast": null,
+    "revision": "1727c7ed89ba930c9348c2a6a14534eb594e8a3dfc89f382a70d8b1854a12a79"
+   },
+   {
+    "opponent": "Novak Djokovic",
+    "tour": null,
+    "sport": "tennis",
+    "platform": "prizepicks",
+    "offer_id": "18556984",
+    "event_id": "tennis:prizepicks:213501",
+    "player_id": "tennis:prizepicks:201395",
+    "player": "Alexander Zverev",
+    "role": "Player",
+    "team": "Alexander Zverev",
+    "match": "Novak Djokovic",
+    "teams": [],
+    "stat": "tie_breakers_played",
+    "label": "Total Tie Breaks",
+    "scope": "full_game",
+    "line": 0.5,
+    "variant": "demon",
+    "start": "2026-12-28T18:00:00Z",
+    "sides": {
+     "over": {
+      "multiplier": null
+     }
+    },
+    "observed_at": "2026-12-28T01:30:24.868333Z",
+    "source_updated_at": "2026-12-28T00:57:05.117000Z",
+    "identity_status": "provider_only",
+    "forecast": null,
+    "revision": "ad8818759f3dcdeb757a40154ac37dc8dff5c8ea5b27f988cf9d34691184a286"
+   }
+  ],
+  "research": {
+   "a2e134a40aa07ade6619d66d4bc0d0d2": {
+    "identity": null,
+    "scope": "full_game",
+    "games": [],
+    "checked_at": "2026-12-28T01:31:45Z",
+    "athlete_log": {
+     "athlete": "atp:player:espn:2375",
+     "as_of": "2026-12-28T01:31:45Z",
+     "binding": "85bb1f62b0fa40c3d005b81d",
+     "games": [
+      {
+       "event_id": "atp:espn:atp:339-2026:187503",
+       "date": "2026-11-17T19:40:00Z",
+       "value": 21.0,
+       "source": "espn",
+       "known_at": "2026-11-17T22:07:58Z",
+       "opponent": "Ben Shelton"
+      },
+      {
+       "event_id": "atp:espn:atp:339-2026:187505",
+       "date": "2026-11-15T13:25:00Z",
+       "value": 20.0,
+       "source": "espn",
+       "known_at": "2026-11-17T22:07:58Z",
+       "opponent": "Rafael Jodar"
+      },
+      {
+       "event_id": "atp:espn:atp:10-2026:185203",
+       "date": "2026-10-31T16:10:00Z",
+       "value": 30.0,
+       "source": "espn",
+       "known_at": "2026-11-17T23:32:06Z",
+       "opponent": "Alex de Minaur"
+      }
+     ]
+    },
+    "fixture_binding": "85bb1f62b0fa40c3d005b81d",
+    "_member_start": "2026-12-28T18:00:00Z"
+   },
+   "825d1f5a8708b64e90643168655b26cb": {
+    "identity": null,
+    "scope": "full_game",
+    "games": [],
+    "checked_at": "2026-12-28T01:31:45Z",
+    "fixture_binding": "14ee2c47c4370a04c4842721"
+   },
+   "c9a025c4591107414321831d32edc14b": {
+    "identity": null,
+    "scope": "full_game",
+    "games": [],
+    "checked_at": "2026-12-28T01:31:45Z",
+    "fixture_binding": "4ef2966d0ac0d33dea8e55bd"
+   },
+   "a95b537a51e35a2c49bf3b3993c3d535": {
+    "identity": null,
+    "scope": "full_game",
+    "games": [],
+    "checked_at": "2026-12-28T01:31:45Z",
+    "fixture_binding": "66a2bfea4e57bf96ba3b2db6"
+   }
+  },
+  "research_at": "2026-12-28T01:31:45Z",
+  "forecasts": {},
+  "pp_ladder": {
+   "at": "2026-12-28T01:30:24.868333Z",
+   "linked": [],
+   "extra": [
+    [
+     {
+      "opponent": "Novak Djokovic",
+      "tour": null,
+      "sport": "tennis",
+      "platform": "prizepicks",
+      "event_id": "tennis:prizepicks:213501",
+      "player_id": "tennis:prizepicks:201395",
+      "player": "Alexander Zverev",
+      "role": "Player",
+      "team": "Alexander Zverev",
+      "match": "Novak Djokovic",
+      "teams": [],
+      "stat": "games_won",
+      "label": "Total Games Won",
+      "scope": "full_game",
+      "start": "2026-12-28T18:00:00Z"
+     },
+     [
+      [
+       "demon",
+       12.5,
+       1,
+       "18556983",
+       "3b6f64aec1e38f578ba77d51bac46fa7482e480e96e44b977ba57e6e768c8ec5"
+      ]
+     ]
+    ],
+    [
+     {
+      "opponent": "Novak Djokovic",
+      "tour": null,
+      "sport": "tennis",
+      "platform": "prizepicks",
+      "event_id": "tennis:prizepicks:213501",
+      "player_id": "tennis:prizepicks:201395",
+      "player": "Alexander Zverev",
+      "role": "Player",
+      "team": "Alexander Zverev",
+      "match": "Novak Djokovic",
+      "teams": [],
+      "stat": "sets_played",
+      "label": "Total Sets",
+      "scope": "full_game",
+      "start": "2026-12-28T18:00:00Z"
+     },
+     [
+      [
+       "demon",
+       2.5,
+       1,
+       "18557168",
+       "1727c7ed89ba930c9348c2a6a14534eb594e8a3dfc89f382a70d8b1854a12a79"
+      ]
+     ]
+    ],
+    [
+     {
+      "opponent": "Novak Djokovic",
+      "tour": null,
+      "sport": "tennis",
+      "platform": "prizepicks",
+      "event_id": "tennis:prizepicks:213501",
+      "player_id": "tennis:prizepicks:201395",
+      "player": "Alexander Zverev",
+      "role": "Player",
+      "team": "Alexander Zverev",
+      "match": "Novak Djokovic",
+      "teams": [],
+      "stat": "tie_breakers_played",
+      "label": "Total Tie Breaks",
+      "scope": "full_game",
+      "start": "2026-12-28T18:00:00Z"
+     },
+     [
+      [
+       "demon",
+       0.5,
+       1,
+       "18556984",
+       "ad8818759f3dcdeb757a40154ac37dc8dff5c8ea5b27f988cf9d34691184a286"
+      ]
+     ]
+    ]
+   ]
+  }
+ },
+ "finals": {
+  "atp:espn:atp:339-2026:187503": {
+   "event_id": "atp:espn:atp:339-2026:187503",
+   "competition": "atp",
+   "name": "Nitto ATP Finals",
+   "start": "2026-11-17T19:40:00Z",
+   "status": "final",
+   "participants": [
+    {
+     "id": "atp:player:espn:9250",
+     "name": "Ben Shelton",
+     "abbreviation": null,
+     "short_name": null
+    },
+    {
+     "id": "atp:player:espn:2375",
+     "name": "Alexander Zverev",
+     "abbreviation": null,
+     "short_name": null
+    }
+   ],
+   "best_of": null,
+   "surface": "Hardcourt Indoor",
+   "source_status": "STATUS_FINAL",
+   "set_scores": {
+    "atp:player:espn:9250": [
+     2.0,
+     6.0
+    ],
+    "atp:player:espn:2375": [
+     6.0,
+     7.0
+    ]
+   },
+   "surface_source": "thescore",
+   "surface_known_at": "2026-11-18T18:14:41Z"
+  },
+  "atp:espn:atp:339-2026:187505": {
+   "event_id": "atp:espn:atp:339-2026:187505",
+   "competition": "atp",
+   "name": "Nitto ATP Finals",
+   "start": "2026-11-15T13:25:00Z",
+   "status": "final",
+   "participants": [
+    {
+     "id": "atp:player:espn:12657",
+     "name": "Rafael Jodar",
+     "abbreviation": null,
+     "short_name": null
+    },
+    {
+     "id": "atp:player:espn:2375",
+     "name": "Alexander Zverev",
+     "abbreviation": null,
+     "short_name": null
+    }
+   ],
+   "best_of": null,
+   "surface": "Hardcourt Indoor",
+   "source_status": "STATUS_FINAL",
+   "set_scores": {
+    "atp:player:espn:12657": [
+     4.0,
+     4.0
+    ],
+    "atp:player:espn:2375": [
+     6.0,
+     6.0
+    ]
+   },
+   "surface_source": "thescore",
+   "surface_known_at": "2026-11-18T18:17:16Z"
+  },
+  "atp:espn:atp:10-2026:185203": {
+   "event_id": "atp:espn:atp:10-2026:185203",
+   "competition": "atp",
+   "name": "Erste Bank Open",
+   "start": "2026-10-31T16:10:00Z",
+   "status": "final",
+   "participants": [
+    {
+     "id": "atp:player:espn:2651",
+     "name": "Alex de Minaur",
+     "abbreviation": null,
+     "short_name": null
+    },
+    {
+     "id": "atp:player:espn:2375",
+     "name": "Alexander Zverev",
+     "abbreviation": null,
+     "short_name": null
+    }
+   ],
+   "best_of": null,
+   "surface": null,
+   "source_status": "STATUS_FINAL",
+   "set_scores": {
+    "atp:player:espn:2651": [
+     6.0,
+     1.0,
+     7.0
+    ],
+    "atp:player:espn:2375": [
+     4.0,
+     6.0,
+     6.0
+    ]
+   }
+  }
+ },
+ "expected": {
+  "atp:espn:atp:339-2026:187503": {
+   "games_won": 13.0,
+   "sets_played": 2,
+   "tie_breakers_played": 1
+  },
+  "atp:espn:atp:339-2026:187505": {
+   "games_won": 12.0,
+   "sets_played": 2,
+   "tie_breakers_played": 0
+  },
+  "atp:espn:atp:10-2026:185203": {
+   "games_won": 16.0,
+   "sets_played": 3,
+   "tie_breakers_played": 1
+  }
+ }
+}
