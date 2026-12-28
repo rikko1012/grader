@@ -2347,29 +2347,34 @@ def _history(path, signature, player, stat, scope, before, limit=20):
         batch = _PLAYER_ROWS.get((path, signature, player, before)) if _EVENTS_ON[0] else None
         rows = (batch.get(stat, ()) if batch is not None else
                 store._latest_rows(con, 'stat', 'player_id=? AND stat=?', [player, stat], before, 2000))
-        by_event = {}
-        for row in rows:
-            obs = store._rec(row)
-            if obs.scope != scope:
-                continue
-            event = _event(con, path, signature, obs.event_id, before)
-            if event and event.start_utc and parse_utc(event.start_utc) < parse_utc(before):
-                by_event.setdefault(obs.event_id, []).append((obs, event))
-        result = []
-        for observations in by_event.values():
-            # Multiple providers reporting one game are one observation. A
-            # disagreement (including participation) must not inflate L5/L10/L20.
-            if not all(o.final and o.participation == 'played' and o.value is not None
-                       for o, _ in observations) or len({o.value for o, _ in observations}) != 1:
-                continue
-            obs, event = sorted(observations, key=lambda item: item[0].source)[0]
-            result.append({'event_id': obs.event_id, 'date': event.start_utc, 'value': obs.value,
-                           'source': obs.source,
-                           'known_at': max((o.known_at for o, _ in observations), key=parse_utc)})
-        return sorted(result, key=lambda r:parse_utc(r['date']), reverse=True)[:limit]
+        return _games_from_rows(con, path, signature, rows, scope, before, limit)
     finally:
         if owned:
             con.close()
+
+
+def _games_from_rows(con, path, signature, rows, scope, before, limit=20):
+    """Reduce the latest exact stat revisions, regardless of archive read order."""
+    by_event = {}
+    for row in rows:
+        obs = store._rec(row)
+        if obs.scope != scope:
+            continue
+        event = _event(con, path, signature, obs.event_id, before)
+        if event and event.start_utc and parse_utc(event.start_utc) < parse_utc(before):
+            by_event.setdefault(obs.event_id, []).append((obs, event))
+    result = []
+    for observations in by_event.values():
+        # Multiple providers reporting one game are one observation. A
+        # disagreement (including participation) must not inflate L5/L10/L20.
+        if not all(o.final and o.participation == 'played' and o.value is not None
+                   for o, _ in observations) or len({o.value for o, _ in observations}) != 1:
+            continue
+        obs, event = sorted(observations, key=lambda item: item[0].source)[0]
+        result.append({'event_id': obs.event_id, 'date': event.start_utc, 'value': obs.value,
+                       'source': obs.source,
+                       'known_at': max((o.known_at for o, _ in observations), key=parse_utc)})
+    return sorted(result, key=lambda r:parse_utc(r['date']), reverse=True)[:limit]
 
 
 def history(req):

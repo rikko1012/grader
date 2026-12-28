@@ -967,6 +967,7 @@ def _publish(sport, budget_s=20, results_at=None):
     due_front = [k for k in sorted(front, key=next_market, reverse=True)
                  if k in previous and k not in players]
     front_spent = 0.
+    front_group, front_hits = None, 0
     while queues[False] or queues[True]:
         member_window = time.monotonic() < member_deadline
         waiting = new_members if member_window else unseen
@@ -988,6 +989,17 @@ def _publish(sport, budget_s=20, results_at=None):
                     break
         if (due_front and not recovering and not member_window
                 and front_spent < budget_s * .2 and not (unseen[False] or unseen[True])):
+            if front_group is None:
+                # Charge the grouped archive read to the same count queue
+                # and alternate share. Reserve half for individual checks.
+                started = time.monotonic()
+                until = min(deadline, started + (budget_s * .2 - front_spent) / 2)
+                front_group = soccer_ladder_history.refresh_group(
+                    (p for p in reversed(due_front) if p not in players), front, previous,
+                    resolve, checked, matches, now_utc(), until, time.monotonic)
+                elapsed = time.monotonic() - started
+                front_spent += elapsed
+                spent[False] += elapsed
             while due_front:
                 peer = due_front.pop()
                 g = model_of(unique[peer]) is not None
@@ -1102,9 +1114,15 @@ def _publish(sport, budget_s=20, results_at=None):
                                                          identity['player_id'], before, catalogs[comp])
                     entry['component_model'] = component
                 else:
-                    entry['games'] = history.history_games(str(path), history._file_signature(path),
-                        identity['player_id'], offer['stat'], scope, before,
-                        *((history.HISTORY_DEPTH,) if deep else ()))
+                    signature = history._file_signature(path)
+                    grouped = front_group.pop(k, None) if front_group else None
+                    if grouped and grouped[:3] == (identity, signature, before):
+                        entry['checked_at'], entry['games'] = grouped[3:]
+                        front_hits += 1
+                    else:
+                        entry['games'] = history.history_games(str(path), signature,
+                            identity['player_id'], offer['stat'], scope, before,
+                            *((history.HISTORY_DEPTH,) if deep else ()))
                 if comp not in catalogs:
                     catalog = path.parent / 'matches.json'
                     catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
@@ -1394,9 +1412,13 @@ def _publish(sport, budget_s=20, results_at=None):
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if sport == 'soccer':
         if front:
+            instant = parse_utc(now_utc()).timestamp()
             out.update(ladder_candidates=len(front), ladder_published=len(published_front),
                        ladder_linked=sum(bool(q.get("identity")) for q in published_front.values()),
                        ladder_with_history=sum(bool(q.get("games")) for q in published_front.values()),
+                       ladder_ready=sum(soccer_ladder_history.ready(q, bindings[k], instant)
+                                        for k, q in published_front.items()),
+                       ladder_grouped=front_hits,
                        ladder_missing=len(front) - len(published_front),
                        ladder_read_ms=round(front_spent * 1000))
         out.update(relinked_candidates=len(recovered),

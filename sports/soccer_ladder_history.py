@@ -76,6 +76,96 @@ def candidates(directory, board, previous, bindings, instant):
         return {}
 
 
+def _archive_games(con, path, signature, pairs, before, until, clock):
+    """Select the same complete current revisions as a per-stat query, then
+    visit each compressed file together. Never treat a cut page as a series.
+    """
+    from . import archive, expansion_history as history, store
+    if "stat" not in store.archived_kinds(con):
+        return {}
+    # Stay inside the worker's 2,000-row player page allowance, including
+    # pages already resident for a main market. No new shared cache.
+    retained = sum(len(rows) for page in history._PLAYER_ROWS.values() for rows in page.values())
+    left = min(1024, 2000 - retained)
+    where = f"kind = ? AND {store.CURRENT_SQL} AND player_id=? AND stat=? AND known_at <= ?"
+    ids = {}
+    for player, stat in pairs:
+        if clock() >= until or left <= 0:
+            break
+        heads = store._archive_heads(con, where, ["stat", player, stat, before], left + 1)
+        if not heads or len(heads) > left:
+            continue
+        ids[player, stat] = [r[0] for r in heads]
+        left -= len(heads)
+    if len(ids) < 2:
+        return {}
+    rows, room = {}, MAX_BYTES
+    for part in archive.fetch_order(con, [rid for group in ids.values() for rid in group]):
+        if clock() >= until:
+            return {}
+        query = f"SELECT rid, payload FROM records_all WHERE rid IN ({','.join('?' * len(part))})"
+        for row in con.execute(query, part):
+            room -= len(row["payload"])
+            if room < 0:
+                return {}
+            rows[row["rid"]] = row
+    results = {}
+    for pair, rids in ids.items():
+        if clock() >= until:
+            break
+        results[pair] = history._games_from_rows(con, str(path), signature, (rows[r] for r in rids),
+                                                  "regulation", before)
+    return results
+
+
+def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until, clock):
+    """One local read for due, previously proved count rows in one league.
+
+    The queue still rechecks each key, exact identity, store signature and
+    minute before use. A miss falls through to its normal reader.
+    """
+    from . import expansion_history as history, expansion_research as research
+    from .expansion_stats import model_of
+    if not history._EVENTS_ON[0] or os.getenv("SPORTS_SOCCER_LADDER_BATCH_1228", "1") != "1":
+        return {}
+    try:
+        now = parse_utc(stamp)
+        before = now.replace(second=0, microsecond=0).isoformat().replace("+00:00", "Z")
+        comp, targets = None, {}
+        for k in keys:
+            if len(targets) >= 64 or clock() >= until:
+                break
+            offer, old = front[k], previous[k]
+            if (not old.get("games") or old.get("error") or old.get("scope") != "regulation"
+                    or offer.get("scope") != "full_game" or offer["stat"] in history.FM_ZERO_STATS
+                    or not old.get("fixture_binding") or old["fixture_binding"] != expansion_context.binding(offer)
+                    or model_of(offer) or parse_utc(offer["start"]) <= now):
+                continue
+            identity = resolve(offer)
+            if (not identity or identity != old.get("identity")
+                    or comp and identity["competition"] != comp):
+                continue
+            match = next((m for m in matches if m["event_id"] == identity["event_id"]), None)
+            if (not match or match.get("competition") != identity["competition"]
+                    or match.get("status") != "scheduled" or parse_utc(match["start"]) <= now):
+                continue
+            comp = identity["competition"]
+            targets[k] = (identity, (identity["player_id"], offer["stat"]))
+        pairs = dict.fromkeys(pair for _, pair in targets.values())
+        if len(pairs) < 2 or clock() >= until:
+            return {}
+        path = checked(comp)
+        signature = history._file_signature(path)
+        with research._research_reader(history, path, signature) as con:
+            games = _archive_games(con, path, signature, pairs, before, until, clock)
+        if history._file_signature(path) != signature:
+            return {}
+        return {k: (identity, signature, before, stamp, games[pair])
+                for k, (identity, pair) in targets.items() if pair in games}
+    except _BAD + (history.sqlite3.Error,):
+        return {}
+
+
 def keeper_teams(directory, board, catalogs, now):
     """Roster hints for a scheduled keeper market absent from the ordinary slate."""
     from . import expansion_history as history
@@ -131,6 +221,16 @@ def store(doc, records, limit):
         return {}
 
 
+def ready(q, binding, instant):
+    """Eligible at this instant. Worker retention alone does not imply delivery."""
+    try:
+        return bool(q and not q.get("error") and q.get("identity") and q.get("scope") == "regulation"
+                    and 0 <= instant - parse_utc(q["checked_at"]).timestamp() < MAX_AGE
+                    and binding and q.get("fixture_binding") == binding and 0 < len(q["games"]) <= 20)
+    except _BAD:
+        return False
+
+
 def append(extra, room, page, data, instant):
     """Attach only bounded, same-publication logs. Never evict a price to fit a log."""
     from . import expansion_research as research
@@ -150,10 +250,7 @@ def append(extra, room, page, data, instant):
         for k, fields in missing[:ladder.MAX_EXTRAS["soccer"]]:
             try:
                 q = doc.get("ladder_players", {}).get(k) or doc["players"].get(k)
-                if (not q or q.get("error") or not q.get("identity") or q.get("scope") != "regulation"
-                        or not 0 <= instant - parse_utc(q["checked_at"]).timestamp() < MAX_AGE
-                        or not q.get("fixture_binding") or q["fixture_binding"] != expansion_context.binding(fields)
-                        or not 0 < len(q["games"]) <= 20):
+                if not ready(q, expansion_context.binding(fields), instant):
                     continue
                 # Omit worker-only data. Preserve evidence and confirmed substitute holds.
                 facts = {name: q[name] for name in ("identity", "event", "fixture_binding", "scope", "scope_rule",
