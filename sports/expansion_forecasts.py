@@ -14,6 +14,7 @@ import time
 from functools import lru_cache
 
 from gradecore import policy
+from offer_contracts.expansion_context import REGULATION_LEAGUES
 from . import expansion_board as boards, expansion_research as research, expansion_scope, expansion_stats as stats, store
 from . import expansion_thin_tennis as thin_tennis
 from .contracts import now_utc, parse_utc
@@ -24,9 +25,6 @@ from .expansion_soccer_detail import GATED_PLAYERS, drop_gated_fotmob
 VERSION = 'expansion-count-predictive-v1.1'
 MIN_GAMES = 5
 MAX_BYTES = 128 * 1024 * 1024
-# These competitions do not use extra time in league fixtures. Knockout,
-# playoff and international schedules are deliberately not inferred from names.
-REGULATION_LEAGUES = {'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1'}
 SOCCER_COUNTS = {'shots', 'shots_on_target', 'passes_attempted', 'tackles', 'saves',
                  'goals', 'assists', 'crosses', 'clearances', 'fouls', 'fouls_suffered',
                  'attempted_dribbles', 'shots_assisted'}

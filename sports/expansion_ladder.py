@@ -135,7 +135,7 @@ class Capture:
             return _receipt(doc)
 
 
-def selection(directory, sport, data, instant, *, current=None):
+def selection(directory, sport, data, instant, *, current=None, front_only=False):
     """Exact standard siblings first. Round-robin the remaining stats by history and start."""
     src = (data.get("sources") or {}).get("prizepicks") or {}
     if (not enabled() or not src.get("combined") or src.get("ok") is not True
@@ -161,7 +161,7 @@ def selection(directory, sport, data, instant, *, current=None):
             return mismatch
         if receipt is not None and receipt != _receipt(raw):
             return mismatch
-        block = _join(sport, data, instant, stamp, raw)
+        block = _join(sport, data, instant, stamp, raw, front_only=front_only)
     except (AttributeError, TypeError, KeyError, ValueError, OSError, OverflowError, IndexError):
         return mismatch
     if not block and receipt is not None:
@@ -169,7 +169,7 @@ def selection(directory, sport, data, instant, *, current=None):
     return block
 
 
-def _join(sport, data, instant, stamp, raw):
+def _join(sport, data, instant, stamp, raw, *, front_only=False):
     from .expansion_research import key
     standards, ids = defaultdict(list), set()
     for o in data.get("offers") or []:
@@ -228,7 +228,7 @@ def _join(sport, data, instant, stamp, raw):
                           more_groups=sum(len(rows) for rows in by_stat.values()),
                           more_prices=sum(len(r[-1]) for rows in by_stat.values() for r in rows))
             block.update(state="read", counts=counts)
-        if by_stat:
+        if by_stat and not front_only:
             # One bounded stream of compact rows. The member process indexes
             # these once per changed slate and opens only the requested page.
             enc = zlib.compressobj(2)
@@ -263,6 +263,11 @@ def append(body, directory, sport, data, instant, *, current=None):
             for field in ("groups", "prices"):
                 totals["omitted_" + field] = sum(c[k+"_"+field] for k in ("linked", "extra", "more", "omitted"))
             extra = json.dumps(dict(at=doc["at"], state="limited", counts=totals), separators=(",", ":")).encode("ascii")
+        if (sport == "soccer" and doc.get("extra") and doc.get("state") == "read"
+                and len(extra) + 256 < room):
+            # Optional history always yields to every price and page.
+            from . import soccer_ladder_history
+            extra = soccer_ladder_history.append(extra, room, doc, data, instant)
         if len(extra) <= room:
             sep = b'' if body == b'{}' else b','
             return b"".join((memoryview(body)[:-1], sep, b'"pp_ladder":', extra, b'}'))

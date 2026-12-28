@@ -5,6 +5,11 @@ import hashlib
 import json
 
 
+# Shared by the sports worker and the member view. This explicit league
+# whitelist never applies to a cup by a team or league name match.
+REGULATION_LEAGUES = frozenset({'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1'})
+
+
 def binding(offer):
     """Line changes share histories. A changed opponent, role or kickoff cannot."""
     sport, app = offer.get("sport"), offer.get("platform")

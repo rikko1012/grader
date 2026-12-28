@@ -118,6 +118,20 @@ def _anchors(sport, seen, rows, index, now, native_ids):
             continue
 
 
+def _regulation_scope(o, facts, ident):
+    # For verified league fixtures the worker omits scope_rule. Cups and
+    # knockout fixtures still need the worker's actual stage evidence.
+    if "scope_rule" not in facts:
+        comp = ident["competition"]
+        return (comp in expansion_context.REGULATION_LEAGUES and o.get("competition_code") == comp
+                and ident["event_id"].startswith("soccer:espn:" + comp + ":"))
+    rule = facts["scope_rule"]
+    return (rule["version"] == "sg-scope-1" and rule["extra_time"] == "none"
+            and rule["basis"] in ("stage_draws", "same_stage_earlier_seasons", "first_leg")
+            and (rule["basis"] == "first_leg" or (type(rule["draws"]) is int
+                 and type(rule["finals"]) is int and 2 <= rule["draws"] <= rule["finals"])))
+
+
 def _regulation_point(o, facts, games, now, *, standard=False):
     """Bind a worker result to a regulation-only fixture and this exact quote.
 
@@ -126,18 +140,15 @@ def _regulation_point(o, facts, games, now, *, standard=False):
     """
     try:
         import history_point
-        ident, event, rule = facts["identity"], facts["event"], facts["scope_rule"]
+        ident, event = facts["identity"], facts["event"]
         checked = _ts(facts["checked_at"])
         if (o["sport"] != "soccer" or o["platform"] != APP or o["variant"] != ("standard" if standard else "demon")
                 or o["scope"] != "full_game" or facts["scope"] != "regulation"
                 or facts["fixture_binding"] != expansion_context.binding(o)
                 or event["event_id"] != ident["event_id"] or event["status"] != "scheduled"
                 or _ts(event["start"]) != _ts(o["start"]) or not checked <= now < _ts(event["start"])
-                or rule["version"] != "sg-scope-1" or rule["extra_time"] != "none"
-                or rule["basis"] not in ("stage_draws", "same_stage_earlier_seasons", "first_leg")
-                or (rule["basis"] != "first_leg" and (type(rule["draws"]) is not int
-                    or type(rule["finals"]) is not int or not 2 <= rule["draws"] <= rule["finals"]))
-                or not 5 <= len(games) == len(facts["games"]) <= 20):
+                or not _regulation_scope(o, facts, ident)
+                or not (5 if standard else 3) <= len(games) == len(facts["games"]) <= 20):
             return
         # A contradictory or late bench report is not evidence of a start.
         if any(row.get("starter") == "no" and row.get("event_id") == ident["event_id"]
@@ -173,11 +184,29 @@ def _soccer_point(rec, o, facts, games, now):
             return
         workspace_points.attach(rec, point)
         if rec.get("point_estimate"):
-            rec["history"]["verified_regulation"] = True
+            # Under five games is display-only recent form, never a side read.
+            rec["history"]["verified_regulation"] = len(games) >= 5
             rec["history_until"] = min(rec["inventory_until"], _ts(rec["event"]["lock_utc"]),
                                        _ts(facts["event"]["start"]), _ts(o["observed_at"]) + 300)
     except _BAD:
         return
+
+
+def _front_history(view, fields, doc, now):
+    try:
+        q = doc["pp_ladder"]["alternate_history"][view._key(fields)]
+        checked = _ts(q["checked_at"])
+        ident = q["identity"]
+        if (q.get("error") or not q.get("fixture_binding")
+                or q["fixture_binding"] != expansion_context.binding(fields)
+                or not checked <= now < checked + 600 or q["scope"] != "regulation"
+                or not ident["player_id"] or ident["event_id"] != q["event"]["event_id"]
+                or (fields.get("competition_code") and ident["competition"] != fields["competition_code"])
+                or not 0 < len(q["games"]) <= 20 or not view._history_ok(q)):
+            return {}
+        return q
+    except _BAD:
+        return {}
 
 
 def _extra(view, fields, rungs, seen, doc, now, native_ids, selected=None):
@@ -185,6 +214,9 @@ def _extra(view, fields, rungs, seen, doc, now, native_ids, selected=None):
     if fields.get("sport") != sport:
         return
     facts = (doc.get("research") or {}).get(view._key(fields)) or {}
+    front = sport == "soccer" and not facts
+    if front:
+        facts = _front_history(view, fields, doc, now)
     if (facts.get("error") or facts.get("draw_withdrawn") or not view._history_ok(facts)
             or (facts and facts.get("fixture_binding") != expansion_context.binding(fields))):
         return
@@ -215,6 +247,9 @@ def _extra(view, fields, rungs, seen, doc, now, native_ids, selected=None):
         rec["history"].update(l5=None, l10=None, l20=None, avg=None)
     elif sport == "soccer":
         _soccer_point(rec, o, research, games, now)
+        if front and facts:
+            rec["history_until"] = min(rec["inventory_until"], _ts(facts["checked_at"]) + 600,
+                                       _ts(rec["event"]["lock_utc"]))
     item = dict(offer=o, research=research, rec=rec, forecast=None, events=[], ladder=ladder, rungs=rungs)
     return item
 

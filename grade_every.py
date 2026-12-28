@@ -1607,10 +1607,11 @@ def _special_view(rec, read, now):
            if at else "Price depends on the full entry. No standard line is available for this prop.")
     new.update(std=ref, hold={"short":label,"label":label,"code":"std_line","reason":why},
                validation={"kind":"research","label":label,"detail":why})
-    # A checked kicker log supplies a short recent-form point only.
-    if (rec.get("sport") == "nfl" and rec["market"]["stat"] == "field_goals"
-            and rec["market"]["period"] == "first_half" and rec.get("point_estimate")
-            and _num(rec.get("history_until"))):
+    # Short verified logs supply a recent-form point only. The sample
+    # requirement for a separate side read remains unchanged.
+    if (rec.get("point_estimate") and _num(rec.get("history_until"))
+            and (rec.get("sport") == "soccer" or (rec.get("sport") == "nfl"
+                 and rec["market"]["stat"] == "field_goals" and rec["market"]["period"] == "first_half"))):
         new["alternate_until"] = min(rec["history_until"], rec["inventory_until"])
     if rec.get("sport") == "nba" and rec["market"]["stat"] == "pp_a8a21b1a15eddda6":
         return dict(rec, scout=new)

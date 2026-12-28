@@ -730,6 +730,17 @@ def _publish(sport, budget_s=20, results_at=None):
         if bindings.setdefault(k, fingerprint) != fingerprint:
             conflicts.add(k)
         unique.setdefault(k, offer)
+    # The retained provider slate is wider than board['offers']. Resolve only
+    # the additional visible groups through this same budgeted reader. They
+    # never join active_keys, quote publication, forecasts or settlement.
+    front = {}
+    if sport == "soccer" and time.monotonic() < deadline:
+        from . import soccer_ladder_history
+        front = soccer_ladder_history.candidates(boards.root(sport), board, previous, bindings,
+                                                 parse_utc(now_utc()).timestamp())
+        for k, offer in front.items():
+            bindings[k] = expansion_context.binding(offer)
+            unique[k] = offer
     # The source can change an opponent while retaining the event/player
     # IDs. Discard the previous binding even if the read budget runs out.
     previous = {k: v for k, v in previous.items()
@@ -889,7 +900,7 @@ def _publish(sport, budget_s=20, results_at=None):
             start, book, event, player = actor = sibling(o)
             group = (k not in previous and k in active_keys, start,
                      -sizes[actor] if k not in previous else 0, book, event, player)
-        return previous.get(k, {}).get('checked_at', ''), group, k
+        return previous.get(k, {}).get('checked_at', ''), k in front, group, k
 
     for k in sorted(unique, key=next_market):
         old = previous.get(k)
@@ -1346,6 +1357,12 @@ def _publish(sport, budget_s=20, results_at=None):
         out.update(draw_retry_candidates=len(recovered),
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if sport == 'soccer':
+        if front:
+            retained = players.keys() & front.keys()
+            out.update(ladder_candidates=len(front), ladder_published=len(retained),
+                       ladder_linked=sum(bool(players[k].get("identity")) for k in retained),
+                       ladder_with_history=sum(bool(players[k].get("games")) for k in retained),
+                       ladder_missing=len(front) - len(retained))
         out.update(relinked_candidates=len(recovered),
                    relinked=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if 'players_z1' in doc:
