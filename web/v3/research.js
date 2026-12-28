@@ -1006,13 +1006,13 @@
          const ids=new Set(fantasy.flatMap(x=>Array.from(x.ids)));
          promo=fantasy.length===1&&single?chip(fantasy[0]):button('markets',marketLogos(ids)+'Fantasy','fantasy','aria-haspopup="dialog" aria-label="Browse fantasy markets"');
        }
-       let rail=(current?chip(current):'')+promo+moreLink(H.sport)+options.map(chip).join('');
+       let rail=moreLink(H.sport)+options.map(chip).join('');
        if(!single&&directory.some(x=>x.pair))rail+=button('markets','Duos','pairs','aria-haspopup="dialog" aria-label="Browse duo markets"');
        const reset=button('market','All','all','aria-label="All markets" aria-pressed="'+(H.stat==='all')+'"');
        const alt=canToggle?button('include-alts','Alt lines','',
          'aria-pressed="'+(f.alts==='include')+'" aria-label="Include alternate lines, Goblins and Demons" title="Include alternate lines, Goblins and Demons"'):'';
        // Don't push Headshots, the chosen stat or a fantasy shortcut off the phone.
-       if(alt)rail=(current||promo||H.sport==='cs2')?rail+alt:alt+rail;
+       rail=(current?chip(current):'')+promo+(H.sport==='cs2'?rail+alt:alt+rail);
        setMarkup(marketNav,all+'<div class="rx-market-rail">'+reset+rail+'</div>');
        if(lastMarket!==H.sport+'|'+H.stat){
          lastMarket=H.sport+'|'+H.stat;

@@ -141,6 +141,8 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     r["history"]["l20"]=dict(n=20,over=hits,under=20-hits,push=0)
     detail.update(record=r,books=[],history=dict(series=[],scope="full_game"))
     p=render(phone,monkeypatch,r,detail,int(now*1000),width)
+    if binary:
+        p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7000)
     row=p.locator("#hub-rows tr[data-record]").filter(has_text="Example Player").first
     row.wait_for(timeout=7000)
     assert row.locator(".h-offered-band b").inner_text()=="D"

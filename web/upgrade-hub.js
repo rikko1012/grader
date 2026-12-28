@@ -3289,8 +3289,13 @@ export function mount(C) {
       putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
-    const classicAlt=!H.research&&(H.alternateCount||includeAlternates())?
-      '<button type="button" data-hub="include-alts" aria-pressed="'+includeAlternates()+'">'+(includeAlternates()?'Main lines only':'Include alt lines')+'</button>':'';
+    const opt=$('hub-alts');
+    if(opt){
+      opt.hidden=!!H.research||!H.alternateCount&&!includeAlternates();
+      opt.setAttribute('aria-pressed',String(includeAlternates()));
+    }
+    const classicAlt=!H.research&&includeAlternates()?
+      '<button class="h-chip" type="button" data-hub="include-alts" aria-label="Remove alternate lines"><span>Alt lines</span><b aria-hidden="true">×</b></button>':'';
     setHtml($('hub-chips'),filterChips()+classicAlt);paintAsk();
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
@@ -7553,7 +7558,7 @@ export function mount(C) {
             <div id="hub-filter-pop" class="h-pop" role="group" aria-label="Filters and sort" hidden>
               <div class="h-pop-grid"><label hidden>League<select id="hub-league"><option value="all">All leagues</option></select></label><label>Market<select id="hub-stat"><option value="all">All markets</option></select></label><label>Side<select id="hub-side"><option value="all">Both sides</option><option value="over">Over</option><option value="under">Under</option></select></label>
                 <label>Minimum grade<select id="hub-minGrade"><option value="all">Any grade</option>${gradeOrder.slice().reverse().map(g=>`<option value="${g}">${g} or higher</option>`).join('')}</select></label></div>
-              <div class="h-quick"><button id="hub-diff" data-hub="diff" aria-pressed="false">Lines differ</button><button id="hub-watch" data-hub="watched" aria-pressed="false">★ Watchlist</button></div>
+              <div class="h-quick"><button id="hub-diff" data-hub="diff" aria-pressed="false">Lines differ</button><button id="hub-watch" data-hub="watched" aria-pressed="false">★ Watchlist</button><button id="hub-alts" type="button" data-hub="include-alts" aria-pressed="false" hidden>Alt lines</button></div>
               <div class="h-pop-foot"><button data-hub="clear-filters">Clear filters</button><button data-hub="filters">Done</button></div></div></div>
           <div class="h-pop-wrap"><button id="hub-views-toggle" data-hub="views-menu" aria-expanded="false" aria-controls="hub-views-pop">Views <span aria-hidden="true">▾</span></button>
             <div id="hub-views-pop" class="h-pop h-pop-end" role="group" aria-label="Saved views and alerts" hidden><label>Saved views<select id="hub-views"><option value="">Choose a saved view</option></select></label><button data-hub="save-view">Save this view</button><button data-hub="save-alert">${BG?'Alert me on these filters':'Live highlight these filters'}</button><button data-hub="manage-alerts">Manage alerts →</button></div></div>

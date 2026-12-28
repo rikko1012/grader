@@ -45,7 +45,9 @@ def test_official_hold_keeps_independent_form_on_board(phone, monkeypatch, width
         p.route(re.compile(r"/api/upgrade/board[?]"), board)
 
     p = phone(w=width, h=790, theme="light" if width == 320 else "dark",
-              path="/#/board?sport=nba", setup=setup)
+              path="/#/board?sport=nba", setup=setup, wait='#hub-empty [data-hub="include-alts"]')
+    assert not p.locator(ROW).count()
+    p.locator('#hub-empty [data-hub="include-alts"]').tap()
     row = p.locator(ROW).first
     form = row.locator(".pc-n,.h-history-projection").filter(has_text="Form")
     form.wait_for(state="visible")
