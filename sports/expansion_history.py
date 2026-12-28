@@ -848,15 +848,16 @@ def soccer_teams(offer, match):
     return [p for p,names in zip(participants, aliases) if own & names]
 
 
-def offered_team_slate(catalogs, directory, with_tabs=False):
+def offered_team_slate(catalogs, directory, with_tabs=False, *, keeper_now=None):
     """{competition:team -> {'competition', 'team', 'matches'}} for scheduled / live matches with a board offer.
     with_tabs (soccer-grades-1120, first rosters only): also the last good standard rows of every PrizePicks league tab
     (pp-soccer-state.json), so a fixture whose tab has not reached the board in this refresh still gets its roster."""
     try:
         snapshot = directory / 'board.json'
-        offers = boards.read_board(snapshot).get('offers', []) if snapshot.stat().st_size <= boards.board_limit('soccer') else []
+        board = boards.read_board(snapshot) if snapshot.stat().st_size <= boards.board_limit('soccer') else {}
+        offers = board.get('offers', [])
     except (OSError, ValueError):
-        offers = []
+        board, offers = {}, []
     if with_tabs:
         offers = list(offers) + tab_rows(directory)
     teams = {}
@@ -873,6 +874,10 @@ def offered_team_slate(catalogs, directory, with_tabs=False):
                         continue
                     seen_teams.add(key)
                     teams.setdefault(key, {'competition':match['competition'], 'team':team['id'], 'matches':[]})['matches'].append(match)
+    if with_tabs and keeper_now and (board.get('sources') or {}).get('prizepicks'):
+        from .soccer_ladder_history import keeper_teams
+        for key, item in keeper_teams(directory, board, catalogs, keeper_now).items():
+            teams.setdefault(key, item)
     return teams
 
 
@@ -944,11 +949,12 @@ def first_rosters(catalogs, get, directory, slate=None, slots=FIRST_ROSTER_SLOTS
         state = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         state = {}
+    fixed = now
     now = now or datetime.now(timezone.utc)
     if slate is not None and 'tabs' in slate:
         teams = slate['tabs']
     else:
-        teams = offered_team_slate(catalogs, directory, with_tabs=True)
+        teams = offered_team_slate(catalogs, directory, with_tabs=True, keeper_now=now)
         if slate is not None:
             slate['tabs'] = teams
 
@@ -963,13 +969,43 @@ def first_rosters(catalogs, get, directory, slate=None, slots=FIRST_ROSTER_SLOTS
                 starts.append(t.timestamp())
         return min(starts) if starts else None
 
+    def attach(item, players):
+        for match in item['matches']:
+            known = {p['id']: p for p in players}
+            known.update({p['id']: p for p in match.get('players', [])})
+            match['players'] = list(known.values())
+
     todo = [(kickoff(item), key, item) for key, item in teams.items()
-            if not state.get(key, {}).get('checked_at') and not state.get(key, {}).get('first_attempt_at')
-            and not retries.waiting(state.get(key, {}), now)]
+            if not item.get('keeper_at') and not state.get(key, {}).get('checked_at')
+            and not state.get(key, {}).get('first_attempt_at') and not retries.waiting(state.get(key, {}), now)]
     todo = sorted((row for row in todo if row[0] is not None), key=lambda row: (row[0], row[1]))
+    # Keep every ordinary and tab team's turn. Only an unused first-roster
+    # slot may serve an alternate. Reuse the same six-hour roster window.
+    extra = []
+    for key, item in teams.items():
+        if not item.get('keeper_at'):
+            continue
+        start = kickoff(item)
+        if start is None or not 0 <= (now - parse_utc(item['keeper_at'])).total_seconds() < 300:
+            continue
+        saved = state.get(key, {})
+        age = retries._age(saved, 'checked_at', now)
+        if age is not None and 0 <= age < 21600:
+            players = saved.get('players') or []
+            if players and all(isinstance(p, dict) and p.get('team_id') == item['team']
+                               and p.get('identity_source') == 'espn_team_roster'
+                               and re.fullmatch(r'soccer:player:espn:[0-9]+', str(p.get('id'))) for p in players):
+                attach(item, players)
+        elif not saved.get('first_attempt_at') and not retries.waiting(saved, now):
+            extra.append((start, key, item))
+    todo.extend(sorted(extra))
     errors = []
     try:
-        for _, key, item in todo[:slots]:
+        for start, key, item in todo[:slots]:
+            if item.get("keeper_at"):
+                tick = fixed or datetime.now(timezone.utc)
+                if not 0 <= (tick - parse_utc(item["keeper_at"])).total_seconds() < 300 or tick.timestamp() >= start:
+                    continue
             comp, tid = item['competition'], item['team'].split(':')[-1]
             saved = state.setdefault(key, {})
             try:
@@ -981,10 +1017,7 @@ def first_rosters(catalogs, get, directory, slate=None, slots=FIRST_ROSTER_SLOTS
                            for p in roster.get('athletes') or [] if p.get('id') and p.get('displayName')]
                 retries.success(saved)
                 saved.update(players=players, checked_at=now_utc())
-                for match in item['matches']:
-                    known = {p['id']: p for p in players}
-                    known.update({p['id']: p for p in match.get('players', [])})
-                    match['players'] = list(known.values())
+                attach(item, players)
             except (net.HttpError, ValueError, OSError, TypeError, AttributeError, KeyError) as e:
                 retries.note(slate, 'first_roster', comp, tid, e)
                 retries.failed(saved, now, e)

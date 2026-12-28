@@ -8,6 +8,8 @@ placed in the primary board, forecast log, pricing, or settlement.
 import hashlib
 import json
 import math
+import os
+import re
 
 from offer_contracts import expansion_context
 from . import expansion_ladder as ladder, expansion_offers as adapters
@@ -70,6 +72,41 @@ def candidates(directory, board, previous, bindings, instant):
             except _BAD:
                 continue
         return pending
+    except _BAD:
+        return {}
+
+
+def keeper_teams(directory, board, catalogs, now):
+    """Roster hints for a scheduled keeper market absent from the ordinary slate."""
+    from . import expansion_history as history
+    from .expansion_research import key
+    if os.getenv("SOCCER_KEEPER_ROSTERS_1228", "1") != "1" or board.get("sport") != "soccer":
+        return {}
+    try:
+        primary = {key(o): None for o in board["offers"]}
+        front = candidates(directory, board, {}, primary, now.timestamp())
+        teams = {}
+        for offer in front.values():
+            comp = offer.get("competition_code")
+            if (offer.get("stat") != "saves" or offer.get("role") != "Goalkeeper"
+                    or comp not in expansion_context.REGULATION_LEAGUES):
+                continue
+            hits = []
+            for match in (catalogs.get(comp) or {}).values():
+                if (match.get("competition") != comp or not history._schedule_id(match)
+                        or parse_utc(match["start"]) != parse_utc(offer["start"])):
+                    continue
+                owners = history.soccer_teams(offer, match)
+                if (len(owners) == 1 and re.fullmatch(r"soccer:espn:" + re.escape(comp) + r":[0-9]+:[0-9]+", match["event_id"])
+                        and all(re.fullmatch(r"soccer:team:espn:[0-9]+", p["id"]) for p in match["participants"])):
+                    hits.append((match, owners[0]["id"]))
+            if len(hits) != 1:
+                continue
+            match, team = hits[0]
+            k = f"{comp}:{team}"
+            teams.setdefault(k, dict(competition=comp, team=team, matches=[],
+                                     keeper_at=offer["observed_at"]))["matches"].append(match)
+        return teams
     except _BAD:
         return {}
 
