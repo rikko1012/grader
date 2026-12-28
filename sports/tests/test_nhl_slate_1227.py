@@ -20,16 +20,35 @@ from sports.tests.test_nhl_window_1213 import NOW, game
     (101,17.1,2.1,None,60,False),
 ])
 def test_slow_middle_slate_keeps_sibling_and_cpu_reserves(tmp_path,monkeypatch,finished,wall,cpu,deadline,seconds,yes):
+    _slow_slate(tmp_path, monkeypatch, 632, 282, finished, wall, cpu, deadline, seconds, yes)
+
+
+@pytest.mark.parametrize("total,finished,wall,cpu,deadline,seconds,yes", [
+    (1073,231,17.1,3.0,42,60,True),  # Dec 28. The original worker stopped before the 232nd history.
+    (1070,282,19.1,3.0,42,60,True),
+    (1000,197,17.1,3.0,42,60,True),  # At least half complete on large slates.
+    (1070,196,17.1,3.0,42,60,False),
+    (1070,231,17.1,11,42,60,False),
+    (1070,231,17.1,3.0,17,60,False),  # Reserve the next sport.
+    (1070,231,17.1,3.0,42,17,False),
+    (1070,231,23.0,3.0,42,60,False),
+    (1070,231,17.1,3.0,None,60,False),
+])
+def test_large_slate_with_394_history_rows(tmp_path, monkeypatch, total, finished, wall, cpu, deadline, seconds, yes):
+    _slow_slate(tmp_path, monkeypatch, total, 394, finished, wall, cpu, deadline, seconds, yes)
+
+
+def _slow_slate(tmp_path, monkeypatch, total, missing, finished, wall, cpu, deadline, seconds, yes):
     player = dict(sport="nhl", id="nhl:nhl:300", team_id=14, name="Test Skater", observed_at=NOW)
     folder = tmp_path/"nhl"
     store.append(folder/"history.db", [game(player["id"], i) for i in range(4)])
     monkeypatch.setattr(mr.discover,"load",lambda *a:([dict(EVENT,observed_at=NOW)],[player]))
     monkeypatch.setenv("SPORTS_NHL_SHARED_PAGES_1226","1")
     rows = [dict(offer=dict(OFFER,player=player["name"],player_id="nhl:underdog:300",offer_id=str(n),
-                            stat="shots_on_goal",scope="full_game",line=1.5)) for n in range(632)]
-    for row in rows[282:]:
+                            stat="shots_on_goal",scope="full_game",line=1.5)) for n in range(total)]
+    for row in rows[missing:]:
         row["forecast"] = {"original":True}
-    saved = deepcopy(rows[282:])
+    saved = deepcopy(rows[missing:])
     original = mr.identity.resolve
     clock = SimpleNamespace(ticks=0,t=0.,cpu=0.)
     def measure(*a,**kw):
@@ -43,10 +62,10 @@ def test_slow_middle_slate_keeps_sibling_and_cpu_reserves(tmp_path,monkeypatch,f
     monkeypatch.setattr(mr,"process_time",lambda:clock.cpu)
     metrics = {}
     count = mr.attach(folder,"nhl",rows,NOW,5000000,seconds,metrics=metrics,form_deadline=deadline)
-    assert count == (282 if yes else finished)
-    assert metrics.get("nhl_finish_checked",0) == (282-finished if yes else 0)
-    assert metrics.get("history_time_deferred",0) == 282-count
-    assert metrics["meetings_deferred"] == 350 and rows[282:] == saved
+    assert count == (missing if yes else finished)
+    assert metrics.get("nhl_finish_checked",0) == (missing-finished if yes else 0)
+    assert metrics.get("history_time_deferred",0) == missing-count
+    assert metrics["meetings_deferred"] == total-missing and rows[missing:] == saved
 
 
 def test_only_verified_period_skaters_extend_the_primary_read_hint(tmp_path,monkeypatch):

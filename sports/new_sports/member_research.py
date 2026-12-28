@@ -581,9 +581,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # A mixed slate can still require hundreds of independent cold
         # reads. Only let it finish while making measurable progress. Keep
         # the half-complete rule for large slates and no extension for H2H.
-        middle = (len(ordered) < 1000 and 200 <= hockey_rows < 400
+        # Forecasts count toward slate size but never need these reads.
+        # A 394-row history queue can finish on either side of 1,000 offers.
+        middle = (200 <= hockey_rows < 400
                   and os.getenv("SPORTS_NHL_MIDDLE_1227", "1") == "1")
-        if middle:
+        if middle and len(ordered) < 1000:
             progress_scale = 3
         if middle or (len(ordered) >= 1000 and hockey_rows >= 400):
             # Finish only a productive pass waiting on I/O. Keep the same
