@@ -658,7 +658,7 @@ def add_weather(doc, data, max_bytes):
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
-          form_deadline=None):
+          form_deadline=None, nhl_proofs=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown new sport")
@@ -732,12 +732,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     src = source_success(root, sport)                   # raises on a sqlite error: no snapshot this pass, the last one stays
     src_age = (now.timestamp() - src) if src is not None else None
     src_ok = src_age is not None and 0 <= src_age <= SOURCE_MAX_AGE_S
+    pending_cbb = None
+    if (sport == "cbb" and src_ok and src_age + SNAPSHOT_MAX_AGE_S < SOURCE_MAX_AGE_S
+            and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
+            and env.get("SCOUT_QUOTE_HISTORY", "1") != "0" and env.get("SPORTS_CBB_PENDING_LOGS", "1") == "1"):
+        from .cbb_pending import Pending as PendingCBB
+        pending_cbb = PendingCBB(now)
     pending_hockey = None
     if (sport == "nhl" and src_ok and src_age + SNAPSHOT_MAX_AGE_S < SOURCE_MAX_AGE_S
             and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
             and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"):
         from .nhl_pending import Pending
         pending_hockey = Pending(now)
+        pending_hockey.game_proofs = nhl_proofs
         if env.get("SPORTS_NHL_POSITION_FORM_1227", "1") == "1":
             pending_hockey.position_links = {}
     src_why = None if src_ok else "source_unknown" if src is None else "source_stale"
@@ -779,6 +786,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                         vlr_shift.stage(rescheduled, rid, o, latest, now)
                     if pending_hockey is not None and why == "quote_differs" and latest and platform == "underdog":
                         pending_hockey.stage(rid, o, latest)
+                    if pending_cbb is not None and latest and why in ("forecast_stale", "quote_differs"):
+                        pending_cbb.stage(rid, o, latest)
                     return
                 # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
                 if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
@@ -813,7 +822,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
                     why = "other_model"
                     continue
-                if latest is None and (check_val or pending_hockey is not None):
+                if latest is None and (check_val or pending_hockey is not None or pending_cbb is not None):
                     latest = r
                 if not quote_matches(o, r):
                     why = "quote_differs"
@@ -883,6 +892,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
             })
+            if pending_hockey is not None and nhl_proofs is not None:
+                nhl_proofs.observe(rows[-1], ident, _iso(now), receipt=r)
             if (pending_hockey is not None and pending_hockey.position_links is not None
                     and platform == "underdog" and o["stat"] == "shots_on_goal" and o["scope"] == "full_game"):
                 if len(pending_hockey.position_links) < 256:
@@ -970,15 +981,16 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
     if cfb_pages:
         research_scope["cfb_pages"] = cfb_pages
-    if src_ok and rows and (root / sport / "history.db").exists():
+    if src_ok and (rows or pending_cbb and pending_cbb.wait) and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        metrics=counts, **research_scope,
+                                       **({"pending_cbb": pending_cbb} if pending_cbb and pending_cbb.wait else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
-                                          (pending_hockey.n or pending_hockey.position_links is not None) else {}),
+                                          (pending_hockey.n or pending_hockey.position_links is not None or nhl_proofs is not None) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
@@ -1058,6 +1070,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
+    if (pending_cbb and pending_cbb.done and not counts.get("research_unavailable")
+            and budget_s - (clock()-t0) > .25):
+        try:
+            pending_cbb.publish(doc, max_rows, max_bytes)
+        except (TypeError, ValueError, OverflowError):
+            pass  # Never let optional logs block the current board.
     if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
             and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
         try:
@@ -1117,13 +1135,25 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 # NHL before CFB must never take the added finish allowance.
                 # Reserve CFB's ordinary 11 s even in a late custom order.
                 deadline = min(deadline - 11.0, time.monotonic() + 17.0)
-            doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw)
+            proofs = None
+            if sport == "nhl" and env.get("SCOUT_QUOTE_HISTORY", "1") != "0":
+                from . import nhl_refresh
+                if env.get(nhl_refresh.SWITCH, "1") == "1":
+                    proofs = nhl_refresh.Proofs()
+            doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
+                        **({"nhl_proofs": proofs} if proofs is not None else {}))
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
             verified=read_snapshot(root, sport, now, cache=False)
             if verified is None:
                 raise ValueError("written snapshot does not read back")
+            if proofs is not None and verified["built_at"] == built:
+                try:
+                    counts["nhl_verified_game_logs"] = proofs.publish(root / sport, verified)
+                except nhl_refresh.BAD:
+                    counts["nhl_game_log_error"] = 1  # Never block a valid member snapshot.
+                del proofs
             if sport=="cod":
                 try:
                     from . import cod_pregame

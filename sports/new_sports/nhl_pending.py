@@ -45,6 +45,7 @@ class Pending:
         self.wait = defaultdict(list)
         self.done = []
         self.position_links = None
+        self.game_proofs = None
         self.position_forms = []
         self.peers = []
         self.n = 0
@@ -109,6 +110,8 @@ class Pending:
                 pending = member._bare_row("nhl", rid, offer, self.now, pending=True)
                 pending["research_log"] = {"player_id": pid, "event_id": proof["event_id"], "stat": offer["stat"],
                                            "scope": offer["scope"], "games": games, "history_at": at}
+                if self.game_proofs is not None:
+                    self.game_proofs.observe(pending, proof, at)
                 self.done.append(pending)
             except _ERRORS:
                 continue

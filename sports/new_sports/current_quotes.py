@@ -434,6 +434,12 @@ def current(root, sport, env, now=None):
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
         research_on = env.get("SCOUT_RESEARCH_1220") != "0"
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
+        game_file = None
+        if sport == "nhl" and histories and prior:
+            from . import nhl_refresh
+            if env.get(nhl_refresh.SWITCH, "1") == "1":
+                game_file = _stamp(directory / nhl_refresh.NAME)
+                key += (game_file,)
         cached = _CACHE.get(sport)
         if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
             return cached[2]
@@ -466,6 +472,11 @@ def current(root, sport, env, now=None):
         if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
             from . import price_options
             price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)
+        if (game_file and captures and result and result["counts"].get("awaiting_analysis")
+                and (not base or result["counts"].get("pending_history"))):
+            # Reserve every current price first. The old analysis is only a
+            # generation fence, never a source of rows or clock extensions.
+            nhl_refresh.restore(directory, result, prior.get("built_at"), now)
         if result:
             _CACHE[sport] = (key, prior, result)
         else:
