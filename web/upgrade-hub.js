@@ -4239,15 +4239,25 @@ export function mount(C) {
     const pick=$('hub-card-line');if(!id&&pick&&H.detail&&pick.value!==H.detail)pick.value=H.detail;
   }
   function stopSwitch(){clearTimeout(H.going?.slow);H.going=null;H.cardWait=false;clearTimeout(ahead.t);ahead={who:null};}
+  const ppCardOption=r=>V3UI()&&(r?.price_ladder_only||r?.offer?.platform==='prizepicks'&&['goblin','demon'].includes(r.market?.line_type));
+  function currentCardOption(r,parent){
+    if(!ppCardOption(r))return true;
+    const proof=window.ScoutV3?.player?.lines, end=proof?.end(r,C.serverNow());
+    if(!end||!parent||r.offer.platform!=='prizepicks'||!['goblin','demon'].includes(r.market.line_type)||
+       !proof.samePlayer(r,parent)||unavailableReason(r))return false;
+    noteDeadline(end);
+    return true;
+  }
   function switchProp(id){
     const r=rec(id), was=rec(H.detail), box=$('hub-detail');
+    if(!currentCardOption(r,was)){C.say(researchMessage('changed'));return Promise.resolve();}
     if(!SWITCH()||!r||!was||!cardOpen()||cardWho(r)!==cardWho(was)||box.__card!==cardWho(r)||!(H.detailDoc||H.cardWait))return null;
     clearTimeout(H.going?.slow);H.going=null;clearPendingLine();
     if(id===H.detail&&!H.cardWait){markSwitch();return Promise.resolve();}
     return goProp(id,r,0);
   }
   async function goProp(id,r,again){
-    const want=detailRev(r), go=H.going={id,want}, seq=++H.detailSeq, kept=C.keptResearch?.(r);
+    const want=detailRev(r), go=H.going={id,want}, seq=++H.detailSeq, option=ppCardOption(r), kept=!option&&C.keptResearch?.(r);
     H.detailReload=null;
     const mine=()=>H.going===go&&cardOpen();
     /* the card is this prop's from here on */
@@ -4274,11 +4284,18 @@ export function mount(C) {
       return;
     }
     markSwitch();
-    go.slow=setTimeout(()=>{if(mine()&&box3())take(null,'loading');},WAIT_MS);
+    // A late alternate cannot replace an open card before checking its own receipt.
+    if(!option)go.slow=setTimeout(()=>{if(mine()&&box3())take(null,'loading');},WAIT_MS);
     let doc=null,issue=null;
     try{doc=await cardRead(C.researchDoc(r),r,seq,mine);}catch(e){issue=researchIssue(e);}
     if(!mine())return;
     const fresh=rec(id);
+    if(option){
+      const valid=q=>ppCardOption(q)&&currentCardOption(q,r)&&window.ScoutV3.player.lines.sameQuote(r,q);
+      if(!currentCardOption(r,rec(H.detail))||!valid(fresh)||!valid(doc?.record)){
+        H.going=null;markSwitch();C.say(researchMessage(issue||'changed'));return;
+      }
+    }
     if(fresh&&detailRev(fresh)!==want&&again<2){clearTimeout(go.slow);return goProp(id,fresh,again+1);}
     if(doc&&(!fresh||!doc.record||key(doc.record)!==id||detailRev(doc.record)!==want)){doc=null;issue=fresh?'changed':'removed';}
     if(doc)return take(doc,'ready');
@@ -5224,7 +5241,7 @@ export function mount(C) {
      it lists that line. Pressed = same stat, period and line. */
   function marketStrip(r) {
     const pk=x=>['prizepicks','underdog'].includes(x.offer.platform)&&x.market.line_type==='standard', groups=new Map();
-    H.records.forEach(x=>{if(x.sport!==r.sport||x.player.key!==r.player.key||x.event.id!==r.event.id||C.started(x))return;
+    H.records.forEach(x=>{if(x.sport!==r.sport||x.player.key!==r.player.key||x.event.id!==r.event.id||C.started(x)||!currentCardOption(x,r))return;
       const g=x.market.stat+'|'+x.market.period;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);});
     return [...groups.entries()].map(([g,list])=>{
       if(g===r.market.stat+'|'+r.market.period)return r;
@@ -5333,7 +5350,7 @@ export function mount(C) {
           (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
         const current=new Map();
         for(const list of [H.records,H.extraRecs||[]])for(const x of list){
-          if(same(x)&&!C.started(x)&&!unavailableReason(x))current.set(key(x),x);
+          if(same(x)&&!C.started(x)&&!unavailableReason(x)&&currentCardOption(x,r))current.set(key(x),x);
         }
         model.member=R.me?.member;
         model.features=R.me?.features||{};

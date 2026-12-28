@@ -2001,6 +2001,12 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-ladder,.v3p-more-lines){
   @media (hover:hover){& :is(button,summary):hover{background:var(--ld-rail)}}
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-more-lines{
+  /* The native press animation dims wide controls to 60%. Keep the text
+     readable while pressing and acknowledge the tap with a fill instead. */
+  & summary,& button{opacity:1!important}
+  & summary:active{background:var(--ld-rail)}
+  & summary,& summary b{color:var(--c-text)}
+  & summary small{color:var(--c-muted)}
   & .v3p-more-lines__rows{padding:5px 8px 8px;background:transparent;border-radius:0;border-top:1px solid var(--c-line)}
   & .v3p-more-lines__rows button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;min-height:54px;gap:8px;padding:7px;text-align:left}
   & .v3p-more-lines__rows span{display:grid;gap:2px;overflow-wrap:anywhere}

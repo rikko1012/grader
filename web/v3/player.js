@@ -2129,7 +2129,8 @@
     var end = Math.min(Date.parse(e.start_utc), Date.parse(e.lock_utc || e.start_utc));
     if (o.expires_at != null) end = Math.min(end, Date.parse(o.expires_at));
     if (r.inventory_only || r.inventory_until != null) end = Math.min(end, num(r.inventory_until) ? r.inventory_until * 1000 : 0);
-    if (r.price_ladder_only && (r.slip_ok !== false || !r.view_only || !r.research_only)) return 0;
+    if (r.price_ladder_only && (r.slip_ok !== false || !r.view_only || !r.research_only ||
+        (!o.expires_at && !num(r.inventory_until)))) return 0;
     return now < end ? end : 0;
   }
   function samePlayer(a,b) {
@@ -2162,7 +2163,6 @@
     header.markets.forEach(function (q) {
       var until = lineEnd(q, now);
       if (!until || q.offer.platform !== 'prizepicks' || !samePlayer(q,r) || seen.has(keyOf(q)) ||
-          (q.price_ladder_only && !q.offer.expires_at && !num(q.inventory_until)) ||
           !/^(goblin|demon|standard)$/.test(q.market.line_type) || !/^[A-Za-z0-9._:\-]{1,128}$/.test(q.offer.offer_id)) return;
       seen.add(keyOf(q));
       rows.push(q);
