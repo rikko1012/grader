@@ -188,7 +188,43 @@ def _same_price(previous, over, under, variant):
                for a, b in ((previous.get("over"), over), (previous.get("under"), under)))
 
 
-def board_quotes(league, snapshot, records, now=None):
+def _market_attachments(snapshot, now):
+    """One whole quote for a book and its relays, before testing either side.
+
+    Leave different operators in a shared family separate. Settlement and
+    family weighting are applied later. A tied disagreement stays withdrawn
+    until a strictly newer observation replaces it.
+    """
+    from gradecore.book_rules import base_book
+    best = {}
+    for key, b, x in wb.quote_attachments(snapshot):
+        book = base_book(key[0])
+        key = (book, *key[1:])
+        seen = wb.quote_time(b.get("seen_at"))
+        if not seen:
+            continue
+        old, other = best.get(key, ({}, None))
+        prior = old.get("seen_at")
+        if prior is not None and seen < prior:
+            continue
+        end = wb.quote_time(b["expires_at"]) if b.get("expires_at") is not None else None
+        if seen == prior:
+            if (old.get("withdrawn") or any(old.get(k) != b.get(k) for k in ("over", "under", "variant"))
+                    or (other.get("pid") and x.get("pid") and other["pid"] != x["pid"])):
+                best[key] = (dict(seen_at=seen, withdrawn=True), x)
+                continue
+            if old.get("until") is not None:
+                end = old["until"] if end is None else min(end, old["until"])
+            if (old["platform"] != book, old["platform"]) < (b["platform"] != book, b["platform"]):
+                b, x = old, other
+        if end is not None and end <= now:
+            best[key] = (dict(seen_at=seen, withdrawn=True), x)
+        else:
+            best[key] = (dict(b, seen_at=seen, until=end), x)
+    return best
+
+
+def board_quotes(league, snapshot, records, now=None, *, market=False):
     """Complete the pick'em comparisons with the books' own indexed prices.
 
     A comparison may contain only the alternate nearest the app line, or no row
@@ -198,9 +234,12 @@ def board_quotes(league, snapshot, records, now=None):
     quote can be trusted. The live handoff still has the final say afterwards.
     """
     from gradecore import book_rules
-    joined, props = wb.book_quotes(snapshot)
+    if market:
+        best, props = _market_attachments(snapshot, now), snapshot.get("props") or {}
+    else:
+        joined, props = wb.book_quotes(snapshot)
+        best = {key: (b, x) for key, b, x in joined}
     index = snapshot.get("index") or {}
-    best = {key: (b, x) for key, b, x in joined}
     for r in records:
         o = r.get("offer") or {}
         book = o.get("platform")
@@ -211,26 +250,29 @@ def board_quotes(league, snapshot, records, now=None):
         x = index.get((book, o.get("offer_id")))
         if not x or x.get("started") or not x.get("pid") or x.get("scope") not in _SCOPES:
             continue
-        event, player, market = (r.get(k) or {} for k in ("event", "player", "market"))
-        key = book, event.get("id"), player.get("key"), market.get("stat"), market.get("period"), o.get("line")
+        event, player, prop = (r.get(k) or {} for k in ("event", "player", "market"))
+        key = book, event.get("id"), player.get("key"), prop.get("stat"), prop.get("period"), o.get("line")
         if (not all(key[1:5]) or not _number(key[5], -1e6) or key[1:5] not in props
                 or key != tuple(x.get(k) for k in ("p", "e", "pkey", "st", "scope", "l"))
                 or player.get("id") != x["pid"]
                 or x.get("rev") != o.get("revision") or x.get("variant") not in ("main", "alternate", "ladder_rung")):
             continue
-        seen = wb._ts(o.get("seen_at"))
-        if seen is None or not math.isfinite(seen):
+        seen = wb.quote_time(o.get("seen_at"))
+        if not seen:
             continue
-        old, _ = best.get(key, ({}, None))
+        if market:
+            key = (book_rules.base_book(book), *key[1:])
+        old, other = best.get(key, ({}, None))
         prior = wb._ts(old.get("seen_at"))
         if prior is not None and seen < prior:
             continue
         # A later source can close a listing without erasing its last two
         # prices. Suppress the compact copy as well as the standalone row.
-        end = min(wb._ts(event.get("start_utc")) or 0,
-                  wb._ts(event.get("lock_utc") or event.get("start_utc")) or 0)
+        end = wb.quote_time(event.get("start_utc"))
+        if event.get("lock_utc") is not None:
+            end = min(end, wb.quote_time(event["lock_utc"]))
         if o.get("expires_at") is not None:
-            end = min(end, wb._ts(o["expires_at"]) or 0)
+            end = min(end, wb.quote_time(o["expires_at"]))
         if (event.get("status", "scheduled") != "scheduled" or event.get("locked") or event.get("started")
                 or any(o.get(field) for field in ("closed", "suspended", "locked", "promotional"))
                 or o.get("price_side_known") is False or r.get("view_only") or r.get("comparison_only")
@@ -246,10 +288,21 @@ def board_quotes(league, snapshot, records, now=None):
         for side in ("over", "under"):
             leg = o.get(side) or {}
             sides[side] = leg["price"] if leg.get("offered") is True and _number(leg.get("price"), 1) else None
-        if seen == prior and not _same_price(old, **sides, variant=x["variant"]):
-            sides = {"over": None, "under": None}
-        best[key] = (dict(platform=book, line=key[5], variant=x["variant"], seen_at=seen, kind="decimal", **sides), x)
-    return [(k, b, x) for k, (b, x) in best.items() if not b.get("withdrawn")], props
+        if seen == prior:
+            if not _same_price(old, **sides, variant=x["variant"]) or (market and other.get("pid") not in (None, x["pid"])):
+                if market:
+                    best[key] = (dict(seen_at=seen, withdrawn=True), x)
+                    continue
+                sides = {"over": None, "under": None}
+            if market and old.get("until") is not None:
+                end = min(end, old["until"])
+            if market and old.get("kind") == "decimal" and (old["platform"] != key[0], old["platform"]) < (book != key[0], book):
+                book = old["platform"]
+        b = dict(platform=book, line=key[5], variant=x["variant"], seen_at=seen, kind="decimal", **sides)
+        if market:
+            b["until"] = end
+        best[key] = (b, x)
+    return [(k, b, x) for k, (b, x) in best.items() if market or not b.get("withdrawn")], props
 
 
 def freshen(srv, league, snapshot, quotes, now, groups=None, *, all_markets=False):
@@ -327,6 +380,8 @@ def freshen(srv, league, snapshot, quotes, now, groups=None, *, all_markets=Fals
                 "recent_read": True,
                 "new_price": not same,
             }
+            if prior == stamp and prev.get("until") is not None:
+                b["until"] = prev["until"]
             final.append((key, b, x))
     return final
 

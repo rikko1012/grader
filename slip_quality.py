@@ -44,6 +44,7 @@ import math
 from datetime import datetime, timezone
 
 import workspace_rules as rules
+import autobuild_entry
 
 VERSION = "sq-1"
 PLATFORMS = ("prizepicks", "underdog")
@@ -775,6 +776,7 @@ def make_leg(rec, table):
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
             "prop": prop_key(rec), "role": rec["player"].get("role") or "", "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
             **selection,
+            **({"unpriced": True} if offer.get("promotional") or m.get("promo") else {}),
             **({"board": True, "last": BOARD_LAST} if board else {}),
             **({"price_basis": "sports-decided-rank-1"} if typed else {}),
             **({"price_basis": "cs2-decided-rank-1"} if decided_cs2 else {}),
@@ -1081,7 +1083,7 @@ def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gobli
     return True
 
 
-def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None, must=None):
+def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None, must=None, screen=None):
     """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact). must (bm-1, slip_modes "Build around a pick"): a leg that is
     on the slip from the start; cands never hold it or its player."""
     if must is None:
@@ -1094,6 +1096,7 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
     st = {"nodes": 0, "cut": False}
     allow_same = same_match and same_match_allowed(platform)
     chosen, players, matches, sports = [], set(), {}, {}
+    possible = screen.bound(legs, size) if screen and not allow_same else None
     gob = [0]
 
     def leaf(score):
@@ -1103,6 +1106,8 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
         if mix == "mixed" and len({l["sport"] for l in chosen}) < 2:
             return
         if len({_rule_leg(l)["team"] for l in chosen}) < 2:
+            return
+        if screen and not screen.accepts(chosen):
             return
         if problems(chosen, platform, entry_type, same_match):
             return
@@ -1119,6 +1124,8 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
                 leaf(score)
             return
         if n - i < need or score + sum(scores[i:i + need]) <= best["score"]:
+            return
+        if possible and not possible(chosen, i, need):
             return
         for j in range(i, n):
             if n - j < need or score + sum(scores[j:j + need]) <= best["score"]:
@@ -1154,6 +1161,9 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
     if n < len(cands):
         outside = sum(scores[:size - 1 - (must is not None)]) + scores[POOL_CAP - 1]
         exact = exact and best["legs"] is not None and best["score"] >= outside - 1e-12
+        if possible and not best["legs"] and not st["cut"]:
+            # A capped search can still prove a price failure across the full pool.
+            exact = not screen.bound(cands, size)(chosen, 0, size - len(chosen))
     return best["legs"], st["nodes"], exact
 
 
@@ -1171,7 +1181,7 @@ def no_repeat_pack_on():
     return os.environ.get("SLIP_NO_REPEAT_PACK", "1") != "0"
 
 
-def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
+def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap, screen=None):
     """-> ([(score, legs)] every valid slip of the search pool, complete). complete False = stopped at ENUM_MAX or NODE_LIMIT."""
     cands = _fillable(cands, size, platform == "underdog" or mix == "single", same_match and same_match_allowed(platform))
     scored = _search_pool(cands, mix, lambda l: 0, None if same_match and same_match_allowed(platform) else size)
@@ -1180,6 +1190,7 @@ def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
     n, out, st = len(legs), [], {"nodes": 0, "cut": False}
     allow_same = same_match and same_match_allowed(platform)
     chosen, players, matches, gob = [], set(), {}, [0]
+    possible = screen.bound(legs, size) if screen and not allow_same else None
 
     def dfs(i, score):
         st["nodes"] += 1
@@ -1188,8 +1199,10 @@ def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
             return
         need = size - len(chosen)
         if need == 0:
-            if _slip_ok(chosen, platform, entry_type, same_match, mix):
+            if (not screen or screen.accepts(chosen)) and _slip_ok(chosen, platform, entry_type, same_match, mix):
                 out.append((score, list(chosen)))
+            return
+        if n - i < need or (possible and not possible(chosen, i, need)):
             return
         for j in range(i, n - need + 1):
             l = legs[j]
@@ -1245,8 +1258,8 @@ def _pack(slips, count):
 
 
 def all_hit(legs):
-    """Product of the ranked chances (pushes already taken off), or None when two legs share a match."""
-    if len({(l["sport"], l["event"]) for l in legs}) < len(legs):
+    """Use absolute model ranks only. A decided-only book price cannot supply this number."""
+    if len({(l["sport"], l["event"]) for l in legs}) < len(legs) or any(l.get("market_decided") for l in legs):
         return None
     out = 1.0
     for l in legs:
@@ -1260,6 +1273,10 @@ def payout(platform, entry_type, legs):
     if len({(l.get("sport"), l.get("event")) for l in legs}) < len(legs):
         return None        # deep dive 2026-11-16: Underdog shifts the payout of same-match picks by an amount it does not publish -
                            # the plain table multiple (e.g. 12x) was printed on stacked slips; no number is shown instead
+    import offer_sizing
+    if offer_sizing.selection_enabled() and any(
+            l.get("unpriced") or l.get("p_push") or type(l.get("multiplier")) is bool for l in legs):
+        return None
     if platform == "prizepicks":
         if any((l.get("line_type") or "standard") != "standard" or l.get("multiplier") not in (None, 1, 1.0) for l in legs):
             return None
@@ -1325,6 +1342,8 @@ def build(legs, opts):
         return out
     cap = max_goblins(lines)
     cands = [l for l in legs if l["book"] == platform and line_ok(l, lines)]
+    screen = autobuild_entry.screen(platform, et, size, cands)
+    eligible = screen.candidates(cands) if screen else cands
     matched = any("selection_score" in l for l in cands)
     # the "of N" in why_line counts the pool the ranks come from: pool() ranks every leg of the platform, before the member's line
     # rule drops goblins / demons here (counting cands gave "legs rank 4, 5, 6 of 5" when goblins were left out)
@@ -1342,8 +1361,8 @@ def build(legs, opts):
             if budget is not None and nn_all >= budget:
                 ex_all = False
                 break
-            free = scope_choice([l for l in cands if not (no_repeat and l["prop"] in used_prop)])[0]
-            got, nn, ex = _best_slip(free, size, platform, et, same_match, mix, uses, taken, cap)
+            free = scope_choice([l for l in eligible if not (no_repeat and l["prop"] in used_prop)])[0]
+            got, nn, ex = _best_slip(free, size, platform, et, same_match, mix, uses, taken, cap, screen=screen)
             nn_all += nn
             ex_all = ex_all and ex
             if not got:
@@ -1373,9 +1392,9 @@ def build(legs, opts):
                 chosen, spread = alt, True
     packed = None                                   # None: no packing search ran; True / False: it ran and finished / was cut
     # no batch holds more prop-disjoint slips than distinct props // size: a batch at that bound is already the most there is
-    bound = len({l["prop"] for l in scope_choice(cands)[0]}) // size if no_repeat else None
+    bound = len({l["prop"] for l in scope_choice(eligible)[0]}) // size if no_repeat else None
     if no_repeat and 0 < len(chosen) < count and no_repeat_pack_on() and len(chosen) < bound:
-        listed, complete = _enum_slips(scope_choice(cands)[0], size, platform, et, same_match, mix, cap)
+        listed, complete = _enum_slips(scope_choice(eligible)[0], size, platform, et, same_match, mix, cap, screen=screen)
         best_pack, pack_done = _pack(listed, count)
         packed = complete and pack_done
         if len(best_pack) > len(chosen):
@@ -1385,10 +1404,11 @@ def build(legs, opts):
         got = sorted(got, key=lambda l: l["rank"])
         slips.append({"platform": platform, "entry_type": et, "legs": got, "all_hit": all_hit(got), "payout": payout(platform, et, got),
                       "same_match": len({(l["sport"], l["event"]) for l in got}) < len(got),
-                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False, matched=matched)})
+                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False, matched=matched)
+                             + (screen.note(got) if screen else "")})
     shortage = None
     if len(slips) < count:
-        shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed)
+        shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed, screen)
     return {"slips": slips, "shortage": shortage, "search": {"nodes": nodes, "exact": exact, "node_limit": NODE_LIMIT, "pool_cap": POOL_CAP}}
 
 
@@ -1405,7 +1425,7 @@ def shortage_text_on():
     return os.environ.get("SLIP_SHORTAGE_TEXT", "1") != "0"
 
 
-def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed):
+def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed, screen=None):
     new = shortage_text_on()
     label = rules.LABEL.get(platform, platform)
     by_sport = {}
@@ -1441,6 +1461,9 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
         shortage = "No props were repeated: Grader's search found no more valid slips among the unused eligible legs."
     else:
         shortage = "Every other valid combination of the eligible legs is already in this batch."
+    if (screen and (exact or packed is True) and len(cands) >= size and (matches >= size or same_match)
+            and (mix != "mixed" or len(by_sport) >= 2)):
+        return screen.shortage(shortage, bool(slips))
     return shortage
 
 

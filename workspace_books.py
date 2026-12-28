@@ -70,6 +70,15 @@ def _ts(s):
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def quote_time(value):
+    """A finite quote clock in Unix seconds. Missing or malformed boundaries fail closed."""
+    try:
+        t = None if isinstance(value, bool) else _ts(value)
+        return t if t is not None and 0 < t < 253402300800 else 0
+    except (OverflowError, OSError, ValueError):
+        return 0
+
+
 def _sha(*parts):
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
@@ -480,12 +489,9 @@ def _num(v):
     return x if x > 1 else None
 
 
-def book_quotes(s, pid=None):
-    """Every sportsbook / exchange quote attached to an NBA / NFL snapshot: (records of that market, book row, x).
-    One per (platform, event, player, stat, period, line)."""
-    chosen = {}
-    index, props = s.get("index") or {}, s.get("props") or {}
-    for (p, rid), x in index.items():
+def quote_attachments(s, pid=None):
+    """Yield all attached revisions, including ties, without modifying the snapshot."""
+    for (p, rid), x in (s.get("index") or {}).items():
         if p not in PICKEM:
             continue
         same, other = x.get("books") or ([], [])
@@ -496,15 +502,19 @@ def book_quotes(s, pid=None):
             k = (plat, x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"), b.get("line"))
             if b.get("line") is None:
                 continue
-            # A quote can be attached to several pick'em offers. Keep its newest
-            # complete revision, not whichever offer happens to be iterated first.
-            # Never combine sides from different revisions.
-            previous = chosen.get(k)
-            stamp = _ts(b.get("seen_at"))
-            prior_stamp = _ts(previous[1].get("seen_at")) if previous else None
-            if previous is None or (stamp is not None and (prior_stamp is None or stamp > prior_stamp)):
-                chosen[k] = (k, b, x)
-    return list(chosen.values()), props
+            yield k, b, x
+
+
+def book_quotes(s, pid=None):
+    """Newest complete revision per (platform, event, player, stat, period, line)."""
+    chosen = {}
+    for k, b, x in quote_attachments(s, pid):
+        previous = chosen.get(k)
+        stamp = _ts(b.get("seen_at"))
+        prior_stamp = _ts(previous[1].get("seen_at")) if previous else None
+        if previous is None or (stamp is not None and (prior_stamp is None or stamp > prior_stamp)):
+            chosen[k] = (k, b, x)
+    return list(chosen.values()), s.get("props") or {}
 
 
 def _recs_of(s, props, x):

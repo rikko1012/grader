@@ -706,9 +706,11 @@ def build_around(legs, opts, anchor):
     cands = [l for l in mine if sq.line_ok(l, opts.get("lines") or "all") and (l["sport"], l["pkey"]) != (anchor["sport"], anchor["pkey"])
              and (not one or l["sport"] == anchor["sport"])]
     used, slips, nodes, exact = _Uses(opts), [], 0, True
+    screen = sq.autobuild_entry.screen(platform, et, size, [anchor, *cands])
+    eligible = screen.candidates(cands) if screen else cands
     while len(slips) < count:
-        free = sq.scope_choice([l for l in cands if not used.blocked(l)])[0]
-        got, n, ex = sq._best_slip(free, size, platform, et, same, mix, used.count, used.taken, cap, must=anchor)
+        free = sq.scope_choice([l for l in eligible if not used.blocked(l)])[0]
+        got, n, ex = sq._best_slip(free, size, platform, et, same, mix, used.count, used.taken, cap, must=anchor, screen=screen)
         nodes, exact = nodes + n, exact and ex
         if not got:
             break
@@ -716,6 +718,8 @@ def build_around(legs, opts, anchor):
         used.add(got, skip=anchor)
         got = sorted(got, key=lambda l: l["rank"])
         tail = sq.why_line(got, len(mine), False, reused, exact=False).split(". ", 1)[1]
+        if screen:
+            tail += screen.note(got)
         slips.append({"platform": platform, "entry_type": et, "legs": got, "all_hit": sq.all_hit(got), "payout": sq.payout(platform, et, got),
                       "same_match": len({_game(l) for l in got}) < len(got), "why": f"Built around {leg_words(anchor)}. {tail}", "mode": "around"})
     short = None
@@ -732,6 +736,8 @@ def build_around(legs, opts, anchor):
             k = len(slips)
             head = f"Grader found {k or 'no'} {size}-pick {'slip' if k == 1 else 'slips'} with {leg_words(anchor)} on {label} for these settings."
         short = f"{head} {_more(fix)}"
+        if screen and len(cands) >= size - 1 and exact and (same or len(others) >= size - 1):
+            short = screen.shortage(short, bool(slips))
     return {"slips": slips, "shortage": short, "search": {"nodes": nodes, "exact": exact, "node_limit": sq.NODE_LIMIT, "pool_cap": sq.POOL_CAP}}
 
 

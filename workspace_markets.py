@@ -194,10 +194,15 @@ def groups(srv, sport, now):
         return None
     if sport in ("nba", "nfl"):
         from workspace_live_prices import board_quotes, freshen
-        quotes, props = board_quotes(sport, s, recs, now)
+        quotes, props = board_quotes(sport, s, recs, now, market=True)
         quotes = freshen(srv, sport, s, quotes, now, all_markets=True)
         recs_memo = {}
         for (plat, e, pkey, st, scope, line), b, x in quotes:
+            # The handoff is keyed by the underlying book, even when the
+            # winning revision arrived through a relay. Keep its actual source.
+            if b.get("withdrawn"):
+                continue
+            plat = b.get("platform") or plat
             g = out.get((e, pkey, st, wb._per(scope), line))
             if g is None:
                 pk = (x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"))
@@ -219,6 +224,8 @@ def groups(srv, sport, now):
                        "sports service · " + _label(plat), variant=b.get("variant"))
             if b.get("recent_read"):
                 q.update(recent_read=True, new_price=b["new_price"])
+            if b.get("until") is not None:
+                q["until"] = b["until"]
             g["quotes"].append(q)
     subj = None
     for pid in direct_pickem():
@@ -258,9 +265,10 @@ def _consensus(quotes, exclude, side, now, mt, worst_case, sport=None):
     """Mean over pricing FAMILIES of each other fresh, non-wide, two-sided sportsbook's worst-case fair chance for `side`
     (books of one family are averaged first and count once) -> (p, books, width, families, valid_until) or None."""
     from gradecore import book_rules
-    by, books, widths, oldest = {}, [], [], now
+    by, books, widths, until = {}, [], [], now + CONSENSUS_MAX_AGE_S
     for q in _others(quotes, exclude, sport, book_rules):
-        if q["seen"] is None or not 0 <= now - q["seen"] < CONSENSUS_MAX_AGE_S:
+        if (q["seen"] is None or not 0 <= now - q["seen"] < CONSENSUS_MAX_AGE_S
+                or not now < q.get("until", math.inf)):
             continue
         w = mt.market_width(q["over"], q["under"])
         if w["wide"]:
@@ -268,12 +276,18 @@ def _consensus(quotes, exclude, side, now, mt, worst_case, sport=None):
         wc = worst_case(q["over"], q["under"], 0 if side == "over" else 1)
         if wc is None:
             continue
-        oldest = min(oldest, q["seen"])
+        until = min(until, q["seen"] + CONSENSUS_MAX_AGE_S, q.get("until", math.inf))
         by.setdefault(book_rules.family_of(q["book"]), []).append(wc[0]); books.append(q["book_label"]); widths.append(w["overround"])
     if len(by) < MIN_BOOKS:
         return None
     ps = [sum(v) / len(v) for v in by.values()]
-    return sum(ps) / len(ps), books, sum(widths) / len(widths), sorted(by), oldest + CONSENSUS_MAX_AGE_S
+    return sum(ps) / len(ps), books, sum(widths) / len(widths), sorted(by), until
+
+
+def _expiry(*quotes):
+    """A provider's own earlier deadline follows every use of this exact price."""
+    end = min((q["until"] for q in quotes if "until" in q), default=None)
+    return {"expires_at": wb._iso(end)} if end is not None else {}
 
 
 def _row_base(g, sport):
@@ -366,7 +380,7 @@ def _comparisons(gs, sport, now):
                        kind="sportsbook", reference_only=True, seen_at=wb._iso(q["seen"]),
                        source=q["source"], prices={side: {"odds": price, "american": american(price)}
                                                 for side, price in prices.items()},
-                       rules_confirmed=book_rules.confirmed(q["book"], sport), line_type=q.get("line_type"))
+                       rules_confirmed=book_rules.confirmed(q["book"], sport), line_type=q.get("line_type"), **_expiry(q))
             bucket = by_book.setdefault(q["book"], [])
             # Sample across stats first, favoring the same multi-book lines at
             # each book. A fresh block of assists must not erase every rebound.
@@ -394,11 +408,11 @@ def _comparisons(gs, sport, now):
             pairs.append(dict(_row_base(g, sport), reference_only=True, margin_pct=round(margin, 3),
                               reason="too_old" if margin > 0 else "below_cost", limit_s=mt.ARB_MAX_AGE_S,
                               oldest_leg_s=round(now - min(x["seen"], y["seen"]), 1),
-                              line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]),
+                              line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]), **_expiry(x, y),
                               legs=[dict(book=q["book"], book_label=q["book_label"], side=side,
                                          odds=q[side], american=american(q[side]), seen_at=wb._iso(q["seen"]),
                                          age_s=round(now - q["seen"], 1), line_type=q.get("line_type"),
-                                         kind="sportsbook") for q, side in ((x, "over"), (y, "under"))]))
+                                         kind="sportsbook", **_expiry(q)) for q, side in ((x, "over"), (y, "under"))]))
             if len(pairs) >= 2 * CLOSEST_ROWS:
                 pairs = varied(pairs, CLOSEST_ROWS, pair_rank)
     comparisons = [r for bucket in by_book.values() for r in varied(bucket, 10, priority)]
@@ -654,7 +668,7 @@ def _pricing_view(gs, sport, now, eligible):
             book, line = q["book"], g["line"]
             used.add(book)
             entry = {"book": book, "line": line, "over": q["over"], "under": q["under"],
-                     "seen_at": wb._iso(q["seen"]), "line_type": q.get("line_type"), **_price_origin(q)}
+                     "seen_at": wb._iso(q["seen"]), "line_type": q.get("line_type"), **_price_origin(q), **_expiry(q)}
             held = any(r["offer"].get("line") == line and (r.get("scout") or {}).get("chance_withheld")
                        and book_rules.base_book(r["offer"].get("platform") or "") == catalog[book]["base"]
                        for r in g["recs"])
@@ -818,7 +832,7 @@ def sheet(srv, sport, now):
                     continue
                 dest.append(dict(_row_base(g, sport), side=side, book=q["book"], book_label=q["book_label"], kind=q["kind"],
                                odds=price, p_cal=round(p, 4), p_push=round(pp, 4), p_source=p_source, ev=round(value, 4),
-                               **({} if rel else {"consensus_until": wb._iso(valid_until)}),
+                               **_expiry(q), **({} if rel else {"consensus_until": wb._iso(valid_until)}),
                                width=own, consensus_width=round(cwidth, 4) if cwidth is not None else None,
                                age_s=round(age, 1), seen_at=wb._iso(q["seen"]), source=q["source"], flags=flags,
                                needs=round(mt.implied(price) * (1 - pp), 4), american=american(price), per_100=round(value * 100, 2),
@@ -877,17 +891,17 @@ def sheet(srv, sport, now):
             row = dict(_row_base(g, sport), margin_pct=round(r["margin_pct"], 3), total_implied=round(r["total_implied"], 5),
                        families=[book_rules.family_of(x["book"]), book_rules.family_of(y["book"])], independent_books=2, one_book=False,
                        return_per_100=round(r["margin_pct"], 2), oldest_leg_s=None if None in ages else max(ages),
-                       line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]),
+                       line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]), **_expiry(x, y),
                        legs=[{"side": "over", "book": x["book"], "book_label": x["book_label"], "kind": x["kind"], "odds": x["over"],
                               "implied": round(r["implied"][0], 5), "stake_share": round(r["stake_share"][0], 5),
                               "stake_per_100": round(r["stake_share"][0] * 100, 2), "american": american(x["over"]),
                               "age_s": None if x["seen"] is None else round(now - x["seen"], 1), "seen_at": wb._iso(x["seen"]), "source": x["source"],
-                              "flags": leg_flags(x, "over"), "line_type": x.get("line_type")},
+                              "flags": leg_flags(x, "over"), "line_type": x.get("line_type"), **_expiry(x)},
                              {"side": "under", "book": y["book"], "book_label": y["book_label"], "kind": y["kind"], "odds": y["under"],
                               "implied": round(r["implied"][1], 5), "stake_share": round(r["stake_share"][1], 5),
                               "stake_per_100": round(r["stake_share"][1] * 100, 2), "american": american(y["under"]),
                               "age_s": None if y["seen"] is None else round(now - y["seen"], 1), "seen_at": wb._iso(y["seen"]), "source": y["source"],
-                              "flags": leg_flags(y, "under"), "line_type": y.get("line_type")}])
+                              "flags": leg_flags(y, "under"), "line_type": y.get("line_type"), **_expiry(y)}])
             if clean and not fl:
                 if tools["arb"]:
                     # Preserve the pre-rounding price for worksheet clients that read quote_odds.
@@ -1036,11 +1050,11 @@ def _row_end(row, pair, max_age):
     legs = row.get("legs") if pair else (row,)
     if pair and (not isinstance(legs, (tuple, list)) or len(legs) != 2):
         return 0.
-    end = min((wb._ts(q.get("seen_at")) or 0) + max_age for q in legs)
+    end = min(wb.quote_time(q.get("seen_at")) + max_age for q in legs)
     for q in (row, *legs) if pair else legs:
         for field in ("start_utc", "lock_utc", "consensus_until", "expires_at"):
-            if q.get(field):
-                end = min(end, wb._ts(q[field]) or 0)
+            if q.get(field) is not None:
+                end = min(end, wb.quote_time(q[field]))
     return end
 
 
