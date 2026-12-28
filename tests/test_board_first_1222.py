@@ -4,6 +4,7 @@ as a small answer of its own (board_first.py, SCOUT_BOARD_FIRST), the page head 
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -222,6 +223,40 @@ def test_the_next_start_of_any_open_line_ends_the_pack(flags):
     recs[1]["event"].update(start_utc="soon", lock_utc=None)
     with pytest.raises(ValueError):                                                                # a time nobody can read: no pack
         cut(recs, now=now)
+
+
+def test_alternates_cannot_create_a_default_player_but_stay_in_the_exact_ladder(flags):
+    now = int(time.time())
+    normal = line(1, now, player="one", scout__grade="B")
+    normal["offer"]["under"]["offered"] = False  # one-sided alone is not a variant
+    sibling = line(2, now, player="one", market__line_type="alternate", p=.99, ln=6.5, offer__moved_from=7.5)
+    variants = [line(10+i, now, market__line_type=kind) for i, kind in enumerate(
+        ("Goblin", "gob", "Demon", "dem", "promo", "taco", "boost", "discount", "alt", "ladder rung"))]
+    variants += [line(21, now, market__promo=True), line(22, now, offer__promotional=True),
+                 line(23, now, scout__std={"line": 9.5}), line(24, now, price_ladder_only=True, inventory_until=now+7)]
+    recs = [normal, sibling, *variants]
+    body, doc, deadline = cut(recs, now=now)
+    assert doc["records"] == [normal, sibling]
+    assert json.dumps(sibling, separators=(",", ":")).encode() in body
+    assert doc["first"]["more"] == {"nba|g1|one": 0}
+    assert doc["first"]["counts"] == {"players": 1, "lines": 1, "books": {"underdog": len(recs)},
+                                      "grade_a": 0, "moved": 0, "starts": [[stamp(now+7200), 1]]}
+    assert deadline == now+7
+
+
+def test_inventory_opens_at_the_observation_and_closes_at_the_first_deadline(flags):
+    now = int(time.time())
+    fractional = stamp(now).replace("Z", ".480765Z")
+    rows = [line(1, now), line(2, now, inventory_only=True, inventory_until=now+30, offer__seen_at=fractional,
+                              offer__expires_at=stamp(now+5)), line(3, now, inventory_only=True),
+            line(4, now, price_ladder_only=True), line(5, now, event__locked=True),
+            line(6, now, start=-1, event__lock_utc=stamp(now+7200)), line(7, now, event__status="postponed")]
+    for offset, count in [(0, 1), (1, 2), (5, 1)]:
+        _, doc, deadline = cut(rows, now=now+offset)
+        assert doc["first"]["counts"]["books"] == {"underdog": count}
+        assert doc["records"] == rows[:count]
+        if offset < 5:
+            assert deadline == (bf._ts(fractional) if offset == 0 else now+5)
 
 
 @pytest.fixture
@@ -779,8 +814,23 @@ def test_the_saved_real_boards_give_the_pages_own_first_page(chromium, site, mon
     if not (SAVED / f"board_{sport}.json").is_file():
         pytest.skip("saved boards are not on this machine")
     body, me = (SAVED / f"board_{sport}.json").read_bytes(), json.loads((SAVED / "me.json").read_text("utf-8"))
-    now = max(bf._ts(r["offer"]["seen_at"]) for r in json.loads(body)["records"])
+    # The HTTP Date used by serverNow() has whole-second precision. Freeze both
+    # clocks at the first whole second after the newest observation, otherwise a
+    # subsecond inventory quote stays in the future for the entire replay.
+    now = math.ceil(max(bf._ts(r["offer"]["seen_at"]) for r in json.loads(body)["records"]))
     same_first_page(chromium, site, monkeypatch, me, sport, body, now)
+
+
+def test_default_board_and_quick_filters_agree_before_and_after_a_subsecond_quote(chromium, site, monkeypatch):
+    me = json.loads(get(site.port, API + "me")[2])
+    now = int(time.time())
+    rows = [line(1, now), line(2, now, player="p1", market__line_type="alternate", ln=4.5, offer__moved_from=6.5),
+            line(3, now, scout__std={"line": 8.5}), line(4, now, market__line_type="goblin", start=1800),
+            line(5, now, inventory_only=True, inventory_until=now+60, offer__seen_at=stamp(now).replace("Z", ".480765Z"))]
+    for offset in (0, 1):
+        _, first = same_first_page(chromium, site, monkeypatch, me, "nba", board_of(rows), now+offset)
+        assert first["counts"]["players"] == first["counts"]["lines"] == 1+offset
+        assert first["counts"]["books"]["underdog"] == 4+offset
 
 
 @pytest.mark.parametrize("sport,locale", [("cs2", "en-US"), ("cs2", "lt"), ("nba", "en-US")])

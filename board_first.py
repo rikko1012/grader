@@ -166,7 +166,20 @@ def _edge_tier(s, value):
 
 class _Line:
     __slots__ = ("a", "b", "ok", "platform", "event", "player", "stat", "period", "label", "start", "t", "lock", "going", "v", "ev", "tier",
-                 "view_only", "a_grade", "graded", "moved", "held", "side", "league", "expires", "inventory", "name", "rank_by", "team")
+                 "view_only", "a_grade", "graded", "moved", "held", "side", "league", "expires", "name", "rank_by", "team",
+                 "alternate", "seen")
+
+
+def _player_alternate(r, s, o, m):
+    """web/upgrade-lines.js playerAlternate. A one-sided price is not proof of an alternate."""
+    kind = str(m.get("line_type") or "").lower()
+    if (r.get("price_ladder_only") or m.get("promo") or o.get("promotional")
+            or kind in ("goblin", "gob", "demon", "dem", "promo", "taco", "boost", "discount")):
+        return True
+    if r.get("exchange_only") or r.get("comparison_only"):
+        return False
+    pickem = o["platform"] in ("prizepicks", "underdog") or _d(r.get("extra")).get("kind") == "pickem"
+    return kind in ("alt", "alternate", "ladder rung") or (pickem and bool(s.get("std")))
 
 
 def _read(r, a, b, use_ev, ud_be, hits):
@@ -177,16 +190,26 @@ def _read(r, a, b, use_ev, ud_be, hits):
     x.event, x.player, x.stat, x.period = e.get("id"), r["player"].get("key"), m.get("stat"), m.get("period")
     x.label, x.start, x.name = m.get("stat_label") or m.get("stat"), e.get("start_utc"), r["player"].get("name") or ""
     x.t = _ts(x.start)
-    x.lock = _ts(e["lock_utc"]) if e.get("lock_utc") else x.t
-    x.going = e.get("status") == "started"
+    x.lock = min(x.t, _ts(e["lock_utc"])) if e.get("lock_utc") else x.t
+    x.going = e.get("started") or e.get("locked") or e.get("status") not in (None, "scheduled", "pregame", "upcoming")
+    x.alternate = _player_alternate(r, s, o, m)
     off = _not_offered(r, s, o)
     kind = st.get("kind")
     good = kind in ("fresh", "ok", "ready", "live") or (kind == "held" and off and "side not offered" in str(st.get("reason") or "").lower())
-    x.expires = _ts(o["expires_at"]) if o.get("expires_at") else None
-    if x.platform == "dabble" and o.get("seen_at"):
-        x.expires = min(_ts(o["seen_at"]) + 900, x.expires or math.inf)
-    x.inventory = r.get("inventory_until") if r.get("inventory_only") else None
-    x.ok = bool(_num(x.inventory)) if r.get("inventory_only") else (None if good else False)
+    # Match expiredOffer on timed rows. A quote seen in the future cannot
+    # join a first page before the full board would accept it.
+    timed = r.get("price_ladder_only") or r.get("inventory_only")
+    x.seen = x.expires = None
+    if timed or o.get("expires_at") or x.platform == "dabble":
+        x.seen = _ts(o["seen_at"]) if o.get("seen_at") else math.inf
+        x.expires = _ts(o["expires_at"]) if o.get("expires_at") is not None else math.inf
+        if timed and _num(r.get("inventory_until")):
+            x.expires = min(r["inventory_until"], x.expires)
+        elif timed and (r.get("inventory_only") or r.get("inventory_until") is not None or not o.get("expires_at")):
+            x.expires = -math.inf
+        if x.platform == "dabble":
+            x.expires = min(x.seen + 900, x.expires)
+    x.ok = True if r.get("inventory_only") else (None if good else False)
     x.v, x.ev = _edge(r, s, o, off, use_ev, ud_be)
     x.tier = _edge_tier(s, x.v)
     x.view_only = 1 if r.get("view_only") else 0
@@ -248,12 +271,10 @@ def _places(lines, pick):
 
 def _open(x, feeds, now):
     """upgrade-hub.js openLines: not started, and unavailableReason() is null."""
-    if x.going or x.lock <= now or (x.expires is not None and not now < min(x.expires, x.t, x.lock)):
+    if x.going or x.lock <= now or (x.seen is not None and not x.seen <= now < x.expires):
         return False
-    if x.inventory is not None:
-        return x.ok and now < x.inventory
-    if x.ok is False:
-        return False
+    if x.ok is not None:
+        return x.ok
     f = feeds.get(x.platform)
     return not f or _d(f).get("state") == "ok"
 
@@ -365,7 +386,10 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     now = time.time() if now is None else now
     top, everything, end = _scan(sport, body, now)
     feeds = _d(top["feeds"][1]) if "feeds" in top else {}
-    lines = [x for x in everything.values() if _open(x, feeds, now)]
+    # The default rows and quick filters hide alternates. Book availability,
+    # the card's exact price ladder and match rank still use the full pool.
+    pool = [x for x in everything.values() if _open(x, feeds, now)]
+    lines = [x for x in pool if not x.alternate]
     order, players, first, groups, tied, researched = _choose(lines, rules()[0])
     want = set()
     for p in players:
@@ -376,8 +400,9 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     if sum(x.b - x.a for x in pick) > RAW_MAX:
         raise NoPack("over 1.5 MB")
     rows = [body[x.a:x.b] for x in pick]
-    dues = [t for x in lines for t in (x.t, x.lock, x.inventory) if t is not None and t > now]
+    dues = [t for x in pool for t in (x.lock, x.expires) if t is not None and t > now]
     dues += [x.expires for x in pick if x.expires is not None and x.expires > now]
+    dues += [x.seen for x in everything.values() if x.seen is not None and now < x.seen < min(x.expires, x.lock)]
     head = [b'"%s":%s' % (k.encode(), top[k][0]) for k in COPY if k in top]
     if "sport" not in top:
         head.insert(0, b'"sport":' + json.dumps(sport).encode())
@@ -385,12 +410,13 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     doc = b"{" + b",".join(head) + b',"first":'
     key = lambda e: f"{sport}|{e}"
     books, starts = {}, {}
-    for x in lines:
+    for x in pool:
         books[x.platform] = books.get(x.platform, 0) + 1
+    for x in lines:
         starts[x.start] = starts.get(x.start, 0) + 1
     counts = {"players": len(groups), "lines": len(lines), "books": books, "moved": sum(x.moved for x in lines),
               "starts": sorted(starts.items(), key=lambda kv: _ts(kv[0]))}
-    if any(x.graded for x in lines):                    # the page shows the A chip only on a board with a letter
+    if any(x.graded for x in pool):                     # the page shows the A chip only on a board with a letter
         counts["grade_a"] = sum(x.a_grade for x in lines)
     held = list(dict.fromkeys(x.label for x in lines if x.held))
     if held:
@@ -398,7 +424,7 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     if sport in ("soccer", "tennis"):                   # the league select's own rule: every line not started
         counts["leagues"] = len({x.league for x in everything.values() if x.league and not x.going and x.lock > now})
     block = {"v": 1, "sort": order, "players": len(players), "all": len(players) == len(groups),
-             "more": {f"{sport}|{e}|{p}": len(groups[e, p]) - 1 for e, p in players}, "counts": counts, "place": _places(lines, pick)}
+             "more": {f"{sport}|{e}|{p}": len(groups[e, p]) - 1 for e, p in players}, "counts": counts, "place": _places(pool, pick)}
     if researched:
         block["re"] = [e for e in dict.fromkeys(p[0] for p in players) if e in researched]
     if tied:

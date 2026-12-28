@@ -3521,7 +3521,9 @@ export function mount(C) {
     let box=$('hub-quick9');
     if(!U9B()){if(box)box.remove();return;}
     if(!box){const c=$('hub-chips');if(!c)return;box=document.createElement('div');box.id='hub-quick9';box.className='h-quick9';box.setAttribute('role','group');box.setAttribute('aria-label','Quick filters');c.before(box);}
-    const f=boardFilter(), base=liveOf(boardSource());
+    // Each chip counts what rows() will show after the tap, in the member's current view.
+    const f=boardFilter(),include=includeAlternates();
+    const base=liveOf(boardSource()).filter(r=>(include||!playerAlternate(r))&&(!H.research||H.research.matches(r)));
     const first=onFirst(), n=extra=>{const filter={...f,...extra};
       if(first)return firstSum((c,s)=>extra.minGrade?c.grade_a??(H.sport==='all'&&!H.graded.has(s)?0:null):extra.movedOnly?c.moved:extra.soonOnly&&Array.isArray(c.starts)?c.starts.reduce((a,[at,k])=>{const ms=Date.parse(at)-Date.now();return a+(ms>0&&ms<=3600000?k:0);},0):null,
         s=>base.filter(r=>r.sport===s&&matches(r,filter)).length);
