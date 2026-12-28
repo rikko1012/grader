@@ -1254,6 +1254,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl summary {
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl summary:hover {
   color:var(--c-blue);
 }
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dota-fp3>summary{min-height:44px;gap:10px;list-style:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dota-fp3>summary::after{content:"";flex:0 0 7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dota-fp3[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__tbl[open]:not(.v3s-log) .v3p-c2__scroll {
   margin:4px 0 12px;
   border-radius:12px;

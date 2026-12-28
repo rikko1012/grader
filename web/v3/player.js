@@ -2316,6 +2316,17 @@
       + (profile ? '<p><b>' + esc(raw(fs.projection)) + '</b> weighted average over ' + fs.n + ' games. Recent games count more.</p>' : '')
       + '<small>' + esc([fs.source, rule].filter(Boolean).join(' · ')) + '</small></section>';
   }
+  function dotaThreeMapScoring(r, doc) {
+    var m = r.market, pd = doc.player_data, sc = pd && pd.scope;
+    if (r.sport !== 'dota' || r.offer.platform !== 'underdog' || m.stat !== 'MAPS 1-3 Fantasy Points'
+        || m.period !== 'Maps 1-3' || !sc || !sc.stat_supported || sc.stat !== 'fantasy_points'
+        || !Array.isArray(sc.maps) || sc.maps.join(',') !== '1,2,3') return '';
+    return '<details class="v3p-c2__tbl v3p-dota-fp3"><summary>How Underdog scores Maps 1-3</summary>'
+      + '<p>Each result adds the first three maps of one series. All three need complete stats.</p>'
+      + '<table aria-label="Underdog fantasy points per action"><thead><tr><th>Action</th><th class="r">Points</th></tr></thead><tbody>'
+      + '<tr><td>Kill</td><td class="r sc-num">+3</td></tr><tr><td>Assist</td><td class="r sc-num">+2</td></tr>'
+      + '<tr><td>Death</td><td class="r sc-num">−1</td></tr><tr><td>Last hit</td><td class="r sc-num">+0.02</td></tr></tbody></table></details>';
+  }
   function chart2Html(r, doc, st, id, study, selection) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
@@ -2329,6 +2340,7 @@
       if (!study.comparable && study.scope) per = study.scope;
     }
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
+    var dotaFormula = dotaThreeMapScoring(r, doc);
     if (study && !all.length && study.rows.length) {
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header>'
         + V.splits.controls(study, []) + '<p class="v3p-c2__none">No results match these filters. Widen a range or clear the split.</p></section>';
@@ -2341,7 +2353,11 @@
       var related = componentGames(r, doc);
       if (related) return related;
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
-      return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
+      if (dotaFormula && !(doc.history && doc.history.unavailable)) {
+        var span = doc.player_data.window && doc.player_data.window.span;
+        why = 'No series with complete fantasy stats for Maps 1-3' + (span ? ' in the last ' + span : '') + '.';
+      }
+      return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p>' + dotaFormula + '</section>';
     }
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n);
@@ -2567,6 +2583,7 @@
       + parlayStrip
       + supportStrip
       + parts()
+      + dotaFormula
       + inspect()
       + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(niceDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')

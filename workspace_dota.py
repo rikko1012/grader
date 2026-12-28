@@ -670,6 +670,16 @@ def _ud_part(now, *, loading=False):
         return [], {}, {'state':'failed','at':None,'error':dota_underdog.FAILED}
 
 
+def _kills_scope(record):
+    market = record["market"]
+    book = record["offer"]["platform"]
+    for scope, (_, label) in ud_esports.DOTA_SCOPES.items():
+        period = label.upper() if book == "prizepicks" else label
+        if market.get("stat") == label.upper() + " Kills" and market.get("period") == period:
+            return scope
+    return None
+
+
 def _independent_fantasy_ids(rows, estimates, missing):
     """An Underdog fantasy player may have no Underdog kills line. Require
     independent event AND player aliases on both books, plus a native receipt
@@ -697,20 +707,20 @@ def _independent_fantasy_ids(rows, estimates, missing):
     for r in rows:
         market, offer = r["market"], r["offer"]
         if (r.get("sport") != "dota" or offer.get("platform") != "prizepicks" or r.get("stale")
-                or market.get("stat") != "MAPS 1-2 Kills" or market.get("period") != "MAPS 1-2"
+                or not (scope := _kills_scope(r))
                 or market.get("line_type") != "standard" or not (pp := ids(r))):
             continue
         est = estimates.get(("prizepicks", offer["offer_id"])) or {}
         st = est.get("settle") or {}
         pid = str(r["player"]["source_id"])
         start = r["event"]["start_utc"]
-        if (est.get("forecast_id") and st.get("stat") == "kills" and st.get("scope") == "maps_1_2"
+        if (est.get("forecast_id") and st.get("stat") == "kills" and st.get("scope") == scope
                 and st.get("series_id") and str(st.get("dltv_player_id")) == pid and st.get("start_utc") == start):
-            candidates.setdefault((pid, start), set()).add((pp, str(st["series_id"])))
+            candidates.setdefault((pid, scope, start), set()).add((pp, str(st["series_id"])))
 
     pairs = {}
     for identity, r in missing.items():
-        hits = candidates.get((identity[2], identity[-1]), set())
+        hits = candidates.get((identity[2], identity[-2], identity[-1]), set())
         if len(hits) == 1 and (ud := ids(r)):
             pp, series = next(iter(hits))
             pairs[identity] = ud, pp, series
@@ -723,31 +733,34 @@ def _fantasy_sources(rows, estimates, grading):
     """A verified same-game offer supplies only DLTV IDs, never a fantasy score."""
     import dota_history
 
-    def key(r):
+    def key(r, scope):
         player, event = r["player"], r["event"]
         if (r.get("sport") != "dota" or r["offer"]["platform"] != "underdog"
-                or r["market"]["period"] != "Maps 1-2" or r.get("stale")
+                or not scope or r.get("stale")
                 or not player.get("source_id") or not player.get("id") or not event.get("id")):
             return None
         return (event["id"], player["id"], str(player["source_id"]), player.get("team"),
-                player.get("opponent"), event.get("start_utc"))
+                player.get("opponent"), scope, event.get("start_utc"))
 
     links, listed = {}, set()
     for r in rows:
-        if r["offer"]["platform"] == "underdog" and r["market"]["stat"] == "MAPS 1-2 Kills":
+        if r["offer"]["platform"] == "underdog" and r["market"]["stat"] in ("MAPS 1-2 Kills", "MAPS 1-3 Kills"):
             listed.add((r["event"].get("id"), r["player"].get("id")))
-        if r["market"]["stat"] != "MAPS 1-2 Kills" or not (identity := key(r)):
+        if not (scope := _kills_scope(r)) or not (identity := key(r, scope)):
             continue
         est = estimates.get(("underdog", r["offer"]["offer_id"])) or {}
         st = est.get("settle") or {}
-        if (st.get("stat") == "kills" and st.get("scope") == "maps_1_2"
+        if (st.get("stat") == "kills" and st.get("scope") == scope
+                and (scope != "maps_1_2_3" or (est.get("forecast_id") and st.get("start_utc") == identity[-1]
+                                             and st.get("graded_by") == UD_GRADED_BY))
                 and str(st.get("dltv_player_id")) == identity[2] and st.get("series_id")):
             links.setdefault(identity, set()).add(str(st["series_id"]))
     eligible, missing = [], {}
     for r in rows:
         rid = r["offer"]["offer_id"]
         if (not dota_history.is_ud_fantasy(r) or grading.get(rid) != UD_GRADED_BY
-                or not (r.get("history") or {}).get("l10") or not (identity := key(r))):
+                or not (r.get("history") or {}).get("l10")
+                or not (identity := key(r, ud_esports.dota_scope(r["market"]["stat"], r["market"]["period"])))):
             continue
         eligible.append((r, rid, identity))
         if identity[:2] not in listed:
@@ -758,7 +771,7 @@ def _fantasy_sources(rows, estimates, grading):
     for r, rid, identity in eligible:
         series = links.get(identity, set())
         if len(series) == 1:
-            ref = ud_esports.source("dota", next(iter(series)), identity[2], identity[-1])
+            ref = ud_esports.source("dota", next(iter(series)), identity[2], identity[-1], scope=identity[-2])
             ref = ud_esports.bind_offer(r, ref)
             if ud_esports.binds(r, ref):
                 out["underdog", rid] = ref
@@ -884,14 +897,15 @@ def _same_dltv_market(a, b, snap):
         start = a["event"]["start_utc"]
         if not start or start != b["event"]["start_utc"] or not dota_estimates.show_enabled():
             return False
+        scope = _kills_scope(a)
+        if not scope or scope != _kills_scope(b):
+            return False
         series, checks = set(), []
         for r in (a, b):
             o, m, e = r["offer"], r["market"], r["event"]
             book, rid = key = (o["platform"], o["offer_id"])
             if (r.get("sport") != "dota" or r.get("stale") or e.get("id_kind") != book
                     or e.get("status") != "scheduled" or snap["feeds"][book]["state"] != "ok"
-                    or m.get("stat") != "MAPS 1-2 Kills" or m.get("period") != (
-                        "MAPS 1-2" if book == "prizepicks" else "Maps 1-2")
                     or m.get("line_type") != "standard" or key in (snap.get("conflicts") or ())):
                 return False
             est = snap["estimates"][key]
@@ -900,7 +914,7 @@ def _same_dltv_market(a, b, snap):
             if (not est.get("forecast_id") or est["forecast_id"] != r["scout"].get("read_rev")
                     or (ident["platform"], ident["offer_key"], ident["revision"]) != (book, rid, o["revision"])
                     or str(ident["dltv_player_id"]) != pid or str(st["dltv_player_id"]) != pid
-                    or st["start_utc"] != start or st["stat"] != "kills" or st["scope"] != "maps_1_2"
+                    or st["start_utc"] != start or st["stat"] != "kills" or st["scope"] != scope
                     or not settleable(r, est) or _alias_bound(r, est, source) is False
                     or _history_conflict(r, est, source)):
                 return False
@@ -962,7 +976,7 @@ def snapshot(srv, sport):
 # compute (ops logs codex_1203d/dota-small/FANTASY_SCORING.md); its card says so in these words instead of the saved-summary
 # sentence, and no number is guessed or zero-filled. dota-cards-1203: Underdog's table IS confirmed by the owner (2026-12-03,
 # dota_history.UD_FANTASY), so with SCOUT_DOTA_CARD_DATA on an Underdog fantasy line gets a real history (series totals of fantasy
-# points over Maps 1+2, like the kills rule). PrizePicks fantasy lines keep these words. Every other line's card is unchanged.
+# points over every game in the offered period). PrizePicks fantasy lines keep these words.
 HISTORY_UNAVAILABLE = 'History unavailable for this scoring format'
 
 
@@ -971,13 +985,14 @@ def history_supported(rec):
     SCOUT_DOTA_CARD_DATA=0 (exactly the card before this release)."""
     if 'fantasy' not in str(rec['market']['stat']).casefold():
         return True
-    return rec['offer'].get('platform') == 'underdog' and card_data_enabled()
+    return (rec['offer'].get('platform') == 'underdog' and card_data_enabled()
+            and ud_esports.dota_scope(rec["market"].get("stat"), rec["market"].get("period")) is not None)
 
 
 # dota-cards-1203: the card's DLTV player data (dota_history.card) on the member card, SCOUT_DOTA_CARD_DATA (default on; '0' = the
 # line doc exactly as before this release: no 'player_data' key, dota_history.card never called). Binding decisions (main session):
 #  1 an Underdog fantasy-point line gets its history from the owner-confirmed formula (dota_history.UD_FANTASY: per-game rows
-#    with K/D/A, last hits and fantasy points; L5/L10/L20 and averages of Maps 1+2 series totals); a PrizePicks fantasy-point line
+#    with K/D/A, last hits and fantasy points; L5/L10/L20 and averages for the exact period); a PrizePicks fantasy-point line
 #    (scoring not confirmed) keeps HISTORY_UNAVAILABLE as its only history: no per-game rows, no L5/L10/L20, no averages and no
 #    shares; its lane results and team early game (facts about the player / team, not fantasy points) may still show;
 #  2 team early game only when its newest game is within EARLY_FRESH_DAYS of now, otherwise the block is left out (no label);
@@ -1286,7 +1301,7 @@ def settle(rows, now=None, source=None):
             sid, pid = ud_esports.ids(ref)
             ref = dict(ref, series_id=sid, dltv_player_id=pid)
             w = dict(w, ref=ref)
-        elif ref.get("stat") == ud_esports.DOTA:
+        elif ref.get("stat") in (ud_esports.DOTA, ud_esports.DOTA3):
             continue
         try:
             t = datetime.fromisoformat(str(w.get('start_utc')).replace('Z', '+00:00'))

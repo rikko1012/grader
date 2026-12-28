@@ -165,7 +165,7 @@ def is_ud_fantasy(record):
     """An Underdog fantasy-point line (the only fantasy lines with a confirmed scoring table, UD_FANTASY)."""
     try:
         return (record['sport'] == 'dota' and record['offer']['platform'] == 'underdog'
-                and record['market']['stat'] == ud_esports.DOTA and record['market']['period'] == 'Maps 1-2')
+                and ud_esports.dota_scope(record['market']['stat'], record['market']['period']) is not None)
     except (KeyError, TypeError):
         return False
 

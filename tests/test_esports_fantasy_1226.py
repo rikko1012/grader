@@ -41,8 +41,15 @@ def receipt(rec, snap, monkeypatch):
     sport = rec["sport"]
     adapter = dota if sport == "dota" else league
     monkeypatch.setattr(adapter, "snapshot", lambda *a: snap)
-    shown = every_track.member_record(server, sport, rec, snap)
-    assert shown and shown["scout"]["ap"] and shown["scout"]["units"] > 0
+    # Match every_track.esport's personal research path. A fantasy score
+    # without a native Dota forecast can be tracked but cannot fund a slip.
+    shown = every_track.member_record(server, sport, rec, snap, personal=True)
+    assert shown and shown["scout"]["ap"]
+    if sport == "dota":
+        assert shown["scout"]["units"] == 0 and shown["scout"]["no_stake"] == "unmatched_forecast"
+        assert not shown["slip_ok"] and every_track.member_record(server, sport, rec, snap) is None
+    else:
+        assert shown["scout"]["units"] > 0
     sc, offer = shown["scout"], shown["offer"]
     leg = dict(sport=sport, book="underdog", row_id=offer["offer_id"], line=offer["line"],
                rev=offer["revision"], side=sc["side"], shown_p=sc["p_side"],

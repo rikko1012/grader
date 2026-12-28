@@ -4770,6 +4770,10 @@ export function mount(C) {
   function dotaNoSeries(doc) {
     const pd=doc?.player_data, sc=pd?.scope;
     if(!pd||!Array.isArray(pd.games)||!pd.games.length||(doc?.history?.series||[]).length||!sc?.stat_supported||!Array.isArray(sc.maps)||!sc.maps.length)return '';
+    const r=doc.record;
+    if(r?.sport==='dota'&&r.offer?.platform==='underdog'&&r.market?.stat==='MAPS 1-3 Fantasy Points'&&r.market.period==='Maps 1-3'
+      &&dotaFP(pd)&&sc.maps.join(',')==='1,2,3')
+      return `No series with complete fantasy stats for Maps 1-3${pd.window?.span?` in the last ${esc(pd.window.span)}`:''}.`;
     const span=pd.window?.span, what=sc.maps.length>1?`Maps ${sc.maps.join('-')} series with ${sc.maps.length===2?'both':'all'} maps and every stat recorded`:`Map ${sc.maps[0]} game with the stat recorded`;
     return `No ${esc(what)}${span?` in the last ${esc(span)}`:''}.`;
   }

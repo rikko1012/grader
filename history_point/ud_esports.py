@@ -9,6 +9,11 @@ from datetime import datetime
 from math import isfinite
 
 DOTA = "MAPS 1-2 Fantasy Points"
+DOTA3 = "MAPS 1-3 Fantasy Points"
+DOTA_SCOPES = {
+    "maps_1_2": (DOTA, "Maps 1-2"),
+    "maps_1_2_3": (DOTA3, "Maps 1-3"),
+}
 LOL = "fantasy_points"
 TERMS = {
     "dota": (DOTA, "Maps 1-2", "maps_1_2", "dltv"),
@@ -23,6 +28,11 @@ LOL_SCOPES = {
     "maps_1_2": _Period("maps12", "Maps 1-2", "Fantasy Points on Maps 1+2", 2),
     "maps_1_2_3": _Period("maps13", "Maps 1-3", "Fantasy Points on Maps 1+2+3", 3),
 }
+
+
+def dota_scope(stat, period):
+    """Require both exact Underdog labels. A three-game price can never bind two games."""
+    return next((scope for scope, pair in DOTA_SCOPES.items() if (stat, period) == pair), None)
 
 
 def lol_scope(label, stat_label):
@@ -45,6 +55,8 @@ def source(sport, event, player, start, *, scope=None):
     stat, _, default_scope, provider = TERMS[sport]
     if scope is None:
         scope = default_scope
+    if sport == "dota" and scope == "maps_1_2_3":
+        stat = DOTA3
     return dict(kind="box", sport=sport, platform="underdog", graded_by="high_score",
                 event=event if sport == "lol" else f"{provider}:series:{event}",
                 player=player if sport == "lol" else f"{provider}:player:{player}",
@@ -62,6 +74,8 @@ def valid(ref, sport):
     if sport not in TERMS or not isinstance(ref, dict):
         return False
     stat, _, scope, provider = TERMS[sport]
+    if sport == "dota" and ref.get("stat") == DOTA3:
+        stat, scope = DOTA3, "maps_1_2_3"
     if sport == "lol":
         scope = ref.get("scope")
         if not lol_format(scope, ref.get("best_of")):
@@ -99,7 +113,7 @@ def binds(record, ref):
     if not valid(ref, sport):
         return False
     market, offer = record["market"], record["offer"]
-    period = LOL_SCOPES[ref["scope"]].period if sport == "lol" else TERMS[sport][1]
+    period = LOL_SCOPES[ref["scope"]].period if sport == "lol" else DOTA_SCOPES[ref["scope"]][1]
     return (offer.get("platform") == ref["platform"] and market.get("stat") == ref["stat"]
             and market.get("period") == period and market.get("line_type") == "standard"
             and record["event"].get("start_utc") == ref["start_utc"]

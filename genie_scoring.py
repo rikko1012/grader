@@ -76,7 +76,7 @@ def weights(rec):
                 ("own fumble recovered for a touchdown", 6)) + (
                     (("kick, punt or missed field goal returned for a touchdown", 6),) if pp else ())
     if (book == "underdog" and label in ("Fantasy Points", "Fantasy points")
-            and ((sport == "dota" and (stat, period) == ud_esports.TERMS["dota"][:2])
+            and ((sport == "dota" and ud_esports.dota_scope(stat, period))
                  or (sport == "lol" and stat == ud_esports.LOL
                      and any(period == scope.period for scope in ud_esports.LOL_SCOPES.values())))):
         return (("kill", 3), ("assist", 2), ("death", -1),

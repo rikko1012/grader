@@ -432,8 +432,8 @@ def result_rows(source, legs):
                "best_of": _int(s.get("best_of")), "winner_team_id": g.get("winner_team_id") or None}
               for g in games if str(g["series_id"]) == sid]
         present = {g["number"] for g in sg}
-        fantasy = stat == ud_esports.DOTA
-        if fantasy and (scope != "maps_1_2" or len(present) != len(sg) or None in present
+        fantasy = stat in (ud_esports.DOTA, ud_esports.DOTA3)
+        if fantasy and (ud_esports.DOTA_SCOPES.get(scope, (None,))[0] != stat or len(present) != len(sg) or None in present
                         or any(not g["winner_team_id"] for g in sg if g["number"] in maps)
                         or any((sid, m) in duplicates for m in maps)
                         or not starts.get(sid)):
