@@ -3316,6 +3316,12 @@
       var pin = holdPeriod(box, b, cover);
       if (pin) { pin.view = h.view; pin.at = performance.now(); box.__periodPin = pin; }
     }
+    // A shorter loading view can bring the tabs into sight below the picker.
+    // Keep the current scroll until the user picks a tab or scrolls past the picker.
+    if (tap === 'line') {
+      var picker = box.querySelector('#hub-card-line'), rect = picker && picker.value === tapped.id && picker.getBoundingClientRect();
+      if (rect && rect.bottom > cover && rect.top < b.bottom) return h;
+    }
     if (h.top <= 1 && (!tap || tap === 'tabs')) return h;
     if (tap === rows[1]) rows.reverse();
     if (tap !== 'tabs') rows.some(function (q) {
@@ -3640,6 +3646,9 @@
     if (!box || box.__v3p) return;
     /* the hub's two calls: before it writes into the card, and after */
     if (SWITCH) { box.__hold = function () { if (!held) held = hold(box); }; box.__paint = schedule; }
+    if (SWITCH) box.addEventListener('change', function (e) {
+      if (e.target.id === 'hub-card-line') tapped = {q: 'line', id: e.target.value, t: Date.now()};
+    }, true);
     if (SWITCH) box.addEventListener('click', function (e) {
       var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links,[data-v3p-tab]');
       if (row) tapped = {q: row.hasAttribute('data-v3p-tab') ? 'tabs' : row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};

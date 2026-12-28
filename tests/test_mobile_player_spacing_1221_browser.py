@@ -341,8 +341,15 @@ def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkey
         open3(page, "cs2", "vargo")
         page.evaluate("document.fonts.ready")
         card = page.locator("#hub-detail")
+        original = card.get_attribute("data-id")
+        bar = card.locator(".v3p-c2__bar").nth(3)
+        bar.click()
         tab3(page, "maps")
         assert card.get_attribute("data-v3tab") == "maps"
+        card.locator(".v3p-clear").click()
+        tile = card.locator(".v3p-t3:not([disabled])").nth(1)
+        chosen = tile.get_attribute("data-v3p-map")
+        tile.click()
         card.evaluate("el => { el.scrollTop = Math.min(260, Math.max(80, el.scrollHeight - el.clientHeight)); }")
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
         before_top = card.evaluate("el => el.scrollTop")
@@ -350,8 +357,15 @@ def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkey
         sel = card.locator("#hub-card-line")
         target_val = sel.locator("option").filter(has_text="42.5").first.get_attribute("value")
         assert target_val and target_val != card.get_attribute("data-id")
-        with page.expect_response("**/api/upgrade/line?*"):
+        # The shorter loading view can bring a previously offscreen tab row into view.
+        # Keep the picker in charge of the reading position through both paints.
+        pending = []
+        page.route("**/api/upgrade/line?*", lambda route: pending.append(route))
+        with page.expect_request("**/api/upgrade/line?*"):
             sel.select_option(value=target_val)
+        page.wait_for_selector("#hub-detail[data-v3wait]")
+        assert card.evaluate("el => el.scrollTop") == before_top
+        pending[0].continue_()
         page.wait_for_function(
             "id => document.querySelector('#hub-detail')?.dataset.id === id && document.querySelector('#hub-detail>.h-card-head')?.__v3Card?.doc?.record",
             arg=target_val,
@@ -365,7 +379,18 @@ def test_card_line_select_preserves_tab_and_scroll_position(browser, env, monkey
         })""")
         assert after["id"] == target_val and after["line"] == 42.5, after
         assert after["tab"] == "maps", after
-        assert abs(after["top"] - before_top) < 8, (after, before_top)
+        assert after["top"] == before_top, (after, before_top)
+        assert sel.input_value() == target_val
+        assert card.locator('[data-v3p-map][aria-pressed="true"]').get_attribute("data-v3p-map") == chosen
+        # A cached return to the first offer also keeps the chosen map and series.
+        page.unroute("**/api/upgrade/line?*")
+        sel.select_option(value=original)
+        page.wait_for_function("id => document.querySelector('#hub-detail').dataset.id === id", arg=original)
+        assert card.get_attribute("data-v3tab") == "maps"
+        assert card.evaluate("el => el.scrollTop") == before_top
+        assert card.locator('[data-v3p-map][aria-pressed="true"]').get_attribute("data-v3p-map") == chosen
+        tab3(page, "results")
+        assert bar.get_attribute("aria-pressed") == "true"
         assert not page.errors
     finally:
         context.close()
