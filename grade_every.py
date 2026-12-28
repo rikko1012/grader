@@ -713,7 +713,7 @@ def _price_clock(row, now, book=""):
 def _price_input(rec, now):
     book = _price_source(rec)
     at, current = _price_clock(rec.get("offer") or {}, now, book)
-    if current and book in EXCHANGES and bool(_side(rec, "over")) != bool(_side(rec, "under")):
+    if current and book in EXCHANGES:
         from workspace_books import _lock_epoch
         end = _lock_epoch(rec)
         current = bool(at) and (end is None or now < end)
@@ -725,8 +725,13 @@ def _unpriced_exchange(rec, now=None):
     if _price_source(rec) not in EXCHANGES:
         return False
     a, b = _side(rec, "over"), _side(rec, "under")
-    return bool(a) != bool(b) and (_decimal(rec, "over" if a else "under") is None
-                                   or not _price_input(rec, time.time() if now is None else now)[2])
+    if (a and b and rec.get("comparison_only") and rec.get("exchange_only")
+            and not any(k in rec["offer"] for k in ("seen_at", "expires_at", "revision"))):
+        # Legacy comparison rows can show a separate board read. An undated
+        # exchange pair is never itself a price input (see _price_input).
+        return False
+    return (not (a or b) or any(_side(rec, s) and _decimal(rec, s) is None for s in SIDES)
+            or not _price_input(rec, time.time() if now is None else now)[2])
 
 
 def _own_price(rec, now=None):
@@ -758,12 +763,13 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self._quotes = self._singles = None
+        self.exchange_until, self._paired = math.inf, None
         self.from_full = False
         self.previous_only = False
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
@@ -780,6 +786,22 @@ class Read:
         if not every and not std and self.lines is not None and self.modifiers and any(k in self.lines.numbers() for k in self.modifiers):
             return {}                                      # a far alternate cannot replace the standard app line
         return std or table
+
+    @staticmethod
+    def _receipt(rec):
+        o = rec["offer"]
+        ev = rec.get("event") or {}
+        return (o.get("revision"), o.get("line"), o.get("seen_at"), o.get("expires_at"), ev.get("start_utc"), ev.get("lock_utc"),
+                _decimal(rec, "over"), _decimal(rec, "under"))
+
+    def expired_pair(self, rec, now):
+        if not self._paired:
+            return False
+        if now >= self.exchange_until:
+            return True
+        o = rec.get("offer") or {}
+        prior = self._paired.get((o.get("platform"), o.get("offer_id")))
+        return prior is not None and (prior != self._receipt(rec) or not _price_input(rec, now)[2])
 
     def published(self):
         return any(sure for _, sure in self.model.values())
@@ -846,6 +868,7 @@ class Read:
             self.own[line] = [(sum(values) / len(values), 1.) for values in by.values()]
         else:
             self.own.pop(line, None)
+        return pair is not None
 
     def _single(self, line, rec, book, at, current):
         """A payout prior belongs to its own line. It never enters the two-way book table."""
@@ -907,8 +930,9 @@ class Read:
         if not both and book:
             self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
-        if (isinstance(mc, dict) and _price_clock(mc, now)[1]
-                and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0):
+        market_vote = (isinstance(mc, dict) and _price_clock(mc, now)[1]
+                       and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0)
+        if market_vote:
             n = mc.get("sources") if type(mc.get("sources")) is int else 1
             had, own, held = self.books.get(line, (0, 0, None)), None if protected(sc) else _own(sc, self.sport), _weighed_in(sc.get("validation"))
             x = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n) if n >= had[1] else had[:2]
@@ -917,7 +941,13 @@ class Read:
                 holds = holds or {}
                 holds.setdefault(_logit(own), held)
             self.books[line] = x + (holds,)
-        self._quote(line, rec, book, at, current)
+        paired = self._quote(line, rec, book, at, current)
+        if current and book in EXCHANGES and both and (paired or market_vote):
+            o = rec["offer"]
+            if self._paired is None:
+                self._paired = {}
+            self._paired[o.get("platform"), o.get("offer_id")] = self._receipt(rec)
+            self.exchange_until = _poll_horizon(rec, now, self.exchange_until)
         p = None if protected(sc) else _own(sc, self.sport)
         if p is not None:
             hold = sc.get("hold")                            # "Model estimate": the model's chance at this very line, one side offered
@@ -1351,7 +1381,7 @@ def _short(rec, side):
 def closed(rec, now):
     """Facts that leave a row as it is: nothing to take, or the game is no longer open."""
     ev, sc, st = rec.get("event") or {}, rec.get("scout") or {}, rec.get("state") or {}
-    if ev.get("status") not in (None, "scheduled") or not (_side(rec, "over") or _side(rec, "under")):
+    if _expired_exchange(sc, now) or ev.get("status") not in (None, "scheduled") or not (_side(rec, "over") or _side(rec, "under")):
         return True
     if not _num((rec.get("offer") or {}).get("line")):
         return True
@@ -2233,6 +2263,8 @@ def _obsolete_pick(rec):
 
 
 def _slip_bound(rec, original):
+    if isinstance(original, dict) and _expired_exchange(original.get("scout")):
+        return view(original)
     if _obsolete_pick(original):
         return dict(view(original), slip_ok=False)
     lock = _binding_offer(original)
@@ -2244,7 +2276,32 @@ def _slip_bound(rec, original):
     return dict(_bound_result(rec, original, lock), slip_ok=False)
 
 
+def _expired_exchange(sc, now=None):
+    end = sc.get("exchange_until") if isinstance(sc, dict) else None
+    return end is not None and (not _num(end) or (time.time() if now is None else now) >= end)
+
+
 def view(rec, read=None, now=None):
+    if isinstance(rec, dict) and _expired_exchange(rec.get("scout"), now):
+        # A comparison tail can be returned already graded, without the
+        # original inputs. Keep only the separately saved projection.
+        sc = rec["scout"]
+        reason = "The exchange price needs a fresh check."
+        held = {k: sc[k] for k in ("read_rev", "forecast_at", "confirmed_at", "model_version", "source_hold") if k in sc}
+        held.update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, grade=None,
+                    units=0., units_model=0., no_stake=sc.get("no_stake") or "price_old", stake_reason=reason,
+                    projection=sc.get("exchange_projection"), hold=dict(code="price_old", short="Price expired",
+                         label="Price expired", reason=reason), validation=dict(kind="research", label="Price expired", detail=reason))
+        return dict(rec, scout=held, research_only=True, slip_ok=False)
+    if isinstance(read, Read) and read._paired and isinstance(rec, dict):
+        now = time.time() if now is None else now
+        if read.expired_pair(rec, now):
+            # A card can see a withdrawal before the replacement board.
+            # Preserve alternate-line restrictions without reusing the vote.
+            old = read
+            read = Read(old.sport, old.stat, old.label)
+            read.lines = old.lines
+            read.add(rec, now)
     if isinstance(rec, dict) and rec.get("sport") == "nfl" and "nfl_period_form" in rec:
         from history_point import nfl_period_form
         raw = dict(rec)
@@ -2523,6 +2580,10 @@ def _view(rec, read=None, now=None):
             new["p_under" if one[0] == "over" else "p_over"] = None
     if mid is not None:
         new["projection"] = round(mid, 2)
+    if how in ("books", "model+books") and math.isfinite(read.exchange_until):
+        new["exchange_until"] = read.exchange_until
+        if sc.get("forecast_at") and _num(sc.get("projection")):
+            new["exchange_projection"] = sc["projection"]
     if read.period:                                          # also on a line whose app names the player differently: the same 0U and sentence
         new["period_forecast"] = period_forecast.block(*read.period)
     if _short(rec, side):
@@ -2730,6 +2791,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     reads, i, spans, people, pairs = {}, start, [], {}, []
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
     exchange_until = alternate_until = math.inf
+    pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
     while i < n and text[i] != "]":
@@ -2745,8 +2807,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             if (isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only")
                     and not rec.get("cs2_research_only") and not closed(rec, now)):
                 k = prop_key(rec)
-                if (funding is not None and _price_source(rec) in EXCHANGES
-                        and bool(_side(rec, "over")) != bool(_side(rec, "under"))):
+                if funding is not None and _price_source(rec) in EXCHANGES:
                     exchange_until = _poll_horizon(rec, now, exchange_until)
                 if k in known:
                     reads[k] = known[k]
@@ -2819,6 +2880,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         changed += 1
         parts += (b",", dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
+        if funding is not None and _num(s.get("exchange_until")):
+            exchange_until = min(exchange_until, s["exchange_until"])
+            pair_clocks[str(o.get("platform")), str(o.get("offer_id"))] = s["exchange_until"]
         if funding is not None and _num(s.get("alternate_until")):
             alternate_until = min(alternate_until, s["alternate_until"])
         if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):
@@ -2844,6 +2908,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             funding["poll_until"] = horizon
     if funding is not None and math.isfinite(exchange_until):
         funding["exchange_until"] = exchange_until
+        if pair_clocks:
+            funding["pair_clocks"] = pair_clocks
     if funding is not None and math.isfinite(alternate_until):
         funding["alternate_until"] = alternate_until
     STATS["rows"], STATS["graded"] = len(spans), changed
@@ -3043,7 +3109,7 @@ def _make(key, body, cut=0, hold_rev=0):
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
         if book == "+":
-            new = _tail(str(memoryview(body)[cut:], "utf-8"), sport, base, time.time())
+            new = _tail(str(memoryview(body)[cut:], "utf-8"), sport, base, time.time(), funding)
             out, reads, rows = (b"".join((memoryview(body)[:cut], new.encode("utf-8"))) if new else body), {}, {}
             was = _OUT.get(key)
             if was and was["body"] == out:
@@ -3193,7 +3259,7 @@ def _joined(rows, base, sport, now):
     return {**(base or {}), **own} if own else base
 
 
-def _tail(text, sport, base, now):
+def _tail(text, sport, base, now, funding=None):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     out, last, n = [], 0, 0
     base = _joined(_listed(text, dec), base, sport, now) if standard_line.on() else base
@@ -3209,6 +3275,9 @@ def _tail(text, sport, base, now):
             new = rec
             try:
                 new = view(rec, (base or {}).get(prop_key(rec)), now)
+                end = (new.get("scout") or {}).get("exchange_until")
+                if funding is not None and _num(end):
+                    funding["exchange_until"] = min(funding.get("exchange_until", math.inf), end)
             except Exception:                                # noqa: BLE001 - one odd row stays as it was
                 STATS["errors"] += 1
             n += new is not rec
@@ -3311,13 +3380,18 @@ def mark(sport):
 
 def shown_side(sport, app, rid):
     """Grader's side members see on a line graded here (the last board made), or None: a dict read, nothing is graded again."""
-    kept = ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
+    kept = shown_row(sport, app, rid)
     return kept[2] if kept else None                         # (grade, p_side, side): _build keeps these three
 
 
 def shown_row(sport, app, rid):
     """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side."""
-    return ((_OUT.get((sport, None)) or {}).get("rows") or {}).get((str(app), str(rid))) if enabled() else None
+    hit = _OUT.get((sport, None)) if enabled() else None
+    if hit:
+        key = str(app), str(rid)
+        end = ((hit.get("funding") or {}).get("pair_clocks") or {}).get(key)
+        if end is None or time.time() < end:
+            return (hit.get("rows") or {}).get(key)
 
 
 def _read_of(sport, k):
@@ -3427,7 +3501,7 @@ def card_body(sport, book, rid, body):
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
     out = _card(sport, body)
-    if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out or b'"alternate_until":' in out
+    if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out or b'"alternate_until":' in out or b'"exchange_until":' in out
             or (sport == "tennis" and b'"form_projection"' in body)
             or str(book).lower().split(":")[-1] in EXCHANGES):
         return out  # Standalone cards must follow both expiry and recovery.
@@ -3500,10 +3574,12 @@ def _card(sport, body):
             return json.dumps(doc, default=str, separators=(",", ":")).encode()
         base = _OUT.get((sport, None)) or {}
         read, period = _member_read(sport, rec, base)
+        if read is not None and read.expired_pair(rec, time.time()):
+            base = {}  # The secondary book list must not restore the expired grade.
         new = view(rec, read)
         hit = new is not rec
         hold = (new.get("scout") or {}).get("hold")
-        neutral = isinstance(hold, dict) and hold.get("code") == "no_side"
+        neutral = (isinstance(hold, dict) and hold.get("code") == "no_side") or _expired_exchange(rec.get("scout"))
         locked_lean = (new.get("scout") or {}).get("no_stake") == "model_zero" and (
             new["scout"].get("grade") in ("Lean", "LEAN") and new["scout"].get("units") == 0)
         if hit:

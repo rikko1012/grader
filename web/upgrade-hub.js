@@ -869,7 +869,7 @@ export function mount(C) {
     nextPriceExpiry=until;armExpiry();
   }
   function expiredOffer(r){
-    if(r?.scout?.alternate_until!=null)C.formExpiry(r);
+    if(r?.scout?.alternate_until!=null||r?.scout?.exchange_until!=null)C.formExpiry(r);
     const o=r?.offer;
     if(!o||(!o.expires_at&&o.platform!=='dabble'))return false;
     const seen=Date.parse(o.seen_at),end=Math.min(o.expires_at==null?Infinity:Date.parse(o.expires_at),
@@ -2436,7 +2436,7 @@ export function mount(C) {
       s.projection==null && s.units===0 && num(s.p_side);
   }
   function scoutCell(r) {
-    if(r.scout?.alternate_until!=null)C.formExpiry(r);
+    if(r.scout?.alternate_until!=null||r.scout?.exchange_until!=null)C.formExpiry(r);
     const v=C.offeredRead?.(r), s=r.scout;
     if(v)return '<div class="h-scout h-offered-cell"><div class="h-direction over"><b>Over only</b><span>'+pct(v.p)+'</span></div><div class="h-scout-grade">'+gradeChip(r)+'</div></div>';
     if(r.cs2_research_only)return '<div class="h-scout"><div class="h-direction-options"><span>View only</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
@@ -3881,7 +3881,8 @@ export function mount(C) {
          the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
       const historyArrived=(current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n)||
         (shown&&current?.sport==='nhl'&&shown.history_until!==current.history_until)||
-        (shown&&current&&shown.scout?.alternate_until!==current.scout?.alternate_until);
+        (shown&&current&&(shown.scout?.alternate_until!==current.scout?.alternate_until||
+          shown.scout?.exchange_until!==current.scout?.exchange_until));
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){
@@ -5266,7 +5267,7 @@ export function mount(C) {
     if(C.started(r)||expiredOffer(r)){closeCard();return;}
     noteGameClocks([r.event.start_utc,r.event.lock_utc]);
     if(box.__appClosing)return;  /* iPhone Back is already taking this card offscreen */
-    if(H.detailDoc?.record?.scout?.alternate_until!=null)C.formExpiry(H.detailDoc.record,H.detailDoc);
+    if(H.detailDoc?.record?.scout?.alternate_until!=null||H.detailDoc?.record?.scout?.exchange_until!=null)C.formExpiry(H.detailDoc.record,H.detailDoc);
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
