@@ -68,7 +68,7 @@ def targets(league, now):
     return listed(league, now)
 
 
-def listed(league, now, resolver=None):
+def listed(league, now, resolver=None, *, matchups=None):
     """One upcoming event per series before a second. Resolved schedules outrank the ticker date."""
     from . import identity
     from .contracts import parse_utc
@@ -83,6 +83,7 @@ def listed(league, now, resolver=None):
         if not isinstance(rows, list):
             continue
         tickers = set()
+        titles = {}
         for row in rows:
             if not isinstance(row, dict) or row.get("series_ticker") != series:
                 continue
@@ -106,9 +107,16 @@ def listed(league, now, resolver=None):
                     continue
             else:
                 start = day
+                if matchups is not None:
+                    title = row.get("sub_title")
+                    if not isinstance(title, str) or len(title) > 128 or titles.setdefault(key, title) != title:
+                        titles[key] = None  # conflicting hints cannot justify a change
             tickers.add((start, key))
         # One upcoming event from every series before a second from any.
-        items.extend((rank, day, ticker, series) for rank, (day, ticker) in enumerate(sorted(tickers)))
+        ordered = sorted(tickers)
+        items.extend((rank, day, ticker, series) for rank, (day, ticker) in enumerate(ordered))
+        if matchups is not None and len(ordered) > 1:
+            matchups[series] = [(key, titles[key]) for _, key in ordered[:20] if titles.get(key)]
     return {ticker: series for _, _, ticker, series in sorted(items)[:20]}
 
 
@@ -159,7 +167,11 @@ def scheduled(leagues, now):
                         and now - t < 7200 for t in prices)
                 and (completed < now - 6 * 3600 or cycle.overdue_first(leagues[0], now))):
             return None
-    pools = [list(listed(lg, now).items()) for lg in leagues]
+    # At dispatch only the first league's resolver will be available. Keep
+    # its bounded ID hints from this pass, never cached prices or markets.
+    matchups = {}
+    pools = [list(listed(lg, now, matchups=matchups if not i and pace.resume_enabled() else None).items())
+             for i, lg in enumerate(leagues)]
     if not all(pools):
         return None
     wanted = {}
@@ -168,7 +180,50 @@ def scheduled(leagues, now):
             if i < len(pool) and len(wanted) < 20:
                 k, series = pool[i]
                 wanted[k] = series
-    return {"wanted": wanted, "recovery_only": recovery}
+    return {"wanted": wanted, "recovery_only": recovery, "matchups": matchups}
+
+
+def dispatch_tickers(plan, resolver, now):
+    """Replace a proven started game with an upcoming game in that same series.
+
+    Discovery uses ticker dates before the worker builds the schedule. A
+    previous local evening or an early game can fill the entire shared
+    request. Leave unresolved IDs and the other league's allocation alone.
+    """
+    from . import identity
+    from .contracts import parse_utc
+    from .games.kalshi_lines import teams_of
+
+    wanted, swaps = plan["wanted"], {}
+    league = getattr(resolver, "league", None)
+    for series, candidates in plan.get("matchups", {}).items():
+        if series not in kalshi.SERIES.get(league, {}):
+            continue
+        done, upcoming = [], []
+        for key, title in candidates:
+            day = kalshi.event_date(key)
+            away, home = identity.parse_game(title)
+            if not away or not home or teams_of(key) != away + home:
+                continue
+            try:
+                eid, _ = resolver.event(day, away, home)
+                game = resolver.index.events.get(eid)
+                if (not game or game.league != league or game.start_source != "espn"
+                        or game.away_team_id != resolver.teams.resolve(away, day)
+                        or game.home_team_id != resolver.teams.resolve(home, day)):
+                    continue
+                at, known = parse_utc(game.start_utc), parse_utc(game.known_at)
+                if at.tzinfo is None or known.tzinfo is None or known.timestamp() > now:
+                    continue
+                start = at.timestamp()
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+                continue
+            if key in wanted and game.status in ("scheduled", "in_progress", "final") and start <= now:
+                done.append(key)
+            elif key not in wanted and game.status == "scheduled" and start > now:
+                upcoming.append((start, key))
+        swaps.update(zip(done, (key for _, key in sorted(upcoming))))
+    return {swaps.get(key, key): series for key, series in wanted.items()} if swaps else wanted
 
 
 def player_batch(wanted, *, game_tickers=()):
