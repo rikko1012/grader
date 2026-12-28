@@ -743,7 +743,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "period")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "period", "period_inputs")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -752,6 +752,7 @@ class Read:
         self.from_full = False
         self.previous_only = False
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
+        self.period_inputs = None
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
@@ -1645,6 +1646,9 @@ def _unchanged_poll(proof, current, now):
 
 
 def _proof_fresh(hit):
+    switch = hit.get("period_switch")
+    if switch and period_forecast.on(switch[0]) != switch[1]:
+        return False
     proof = hit.get("funding")
     if not proof:
         return True
@@ -2270,6 +2274,13 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
                 gone += 1
                 continue
             read = reads.get(prop_key(rec))
+            if not base and read is not None and read.period is not None and rec["market"].get("period") in period_forecast.PERIODS:
+                # Save the source, including an app that borrows the number. _withdraw
+                # changes the answer, never which inputs that decision belongs to.
+                if read.period_inputs is None:
+                    read.period_inputs = {}
+                o = rec["offer"]
+                read.period_inputs[o["platform"], o["offer_id"]] = _period_input(rec)
             # A denial can recover without changing the public bytes. Fingerprint
             # before the private proof so that a racing replacement cannot pin it.
             if funding is not None and not funding and (rec.get("scout") or {}).get("ga") == MARK and _offer_zero(rec) == "grade_only":
@@ -2496,6 +2507,8 @@ def _joined_views(sport, recs, bindings, targets):
 def _make(key, body, cut=0, hold_rev=0):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
+    period_switch = (sport, period_forecast.on(sport)) if sport in period_forecast.STATS else None
+    period_source = _period_source(sport) if period_switch and period_switch[1] else None
     zero_unsupported = _zero_unsupported()
     funding = {}
     failures = 0
@@ -2522,7 +2535,7 @@ def _make(key, body, cut=0, hold_rev=0):
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(),
-              "zero_unsupported": zero_unsupported, "funding": funding,
+              "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if failures:
         # A transient exception is not a finished grade. Coalesce requests
@@ -2774,6 +2787,41 @@ def _read_of(sport, k):
     return read
 
 
+def _period_source(sport, base=None):
+    """A second app may supply the only period block. An unchanged poll can
+    reuse the same body. Keep only a small identifier for the publication."""
+    import workspace_listings
+    live = workspace_listings.LIVE.get(sport) or {}
+    if base and live.get("body") is base.get("src") and live.get("body") is not None:
+        return base.get("period_source")
+    return live.get("gen"), live.get("full_at"), id(live.get("body"))
+
+
+def _period_input(rec):
+    o, sc = rec["offer"], rec.get("scout") or {}
+    return o.get("revision"), o.get("line"), period_forecast.read(sc.get("period_forecast"))
+
+
+def _member_read(sport, rec, base):
+    """A listed card may arrive before its next board. Neither the player key nor
+    the quote revision changes when the full-game estimate changes or vanishes."""
+    key = prop_key(rec)
+    read = (base.get("reads") or {}).get(key) or _read_of(sport, key)
+    if sport not in period_forecast.STATS or key[3] not in period_forecast.PERIODS:
+        return read, False
+    inputs = read.period_inputs if read else None
+    if not inputs and not (rec.get("scout") or {}).get("period_forecast"):
+        if not read and rec.get("inventory_only") and key[2] in period_forecast.STATS[sport]:
+            return None, True  # the history binding itself expired; the row ID may be unchanged
+        return read, False
+    o = rec["offer"]
+    if (not inputs or not period_forecast.on(sport)
+            or (read.period and base.get("period_source") != _period_source(sport, base))
+            or inputs.get((o.get("platform"), o.get("offer_id"))) != _period_input(rec)):
+        return None, True
+    return read, True
+
+
 def member_row(sport, rec):
     """One board or tab record with the grade and stake the board shows, for the card's list of every app's line."""
     if isinstance(rec, dict) and rec.get("cs2_research_only"):
@@ -2790,7 +2838,7 @@ def member_row(sport, rec):
             if _binding_offer(rec) or _soccer_decision(rec) or _offer_zero(rec):
                 return view(rec)
             return _aside(rec) if _by_name(rec) else offer_sizing.apply(rec)
-        return view(rec, _read_of(sport, prop_key(rec)))
+        return view(rec, _member_read(sport, rec, base)[0])
     except Exception:                                        # noqa: BLE001 - the line shows as it was
         STATS["errors"] += 1
         return rec
@@ -2829,6 +2877,8 @@ def card_body(sport, book, rid, body):
     if not enabled() or not isinstance(body, (bytes, bytearray)):
         return body
     key, made = (sport, str(book), str(rid)), (mark(sport), _zero_unsupported())
+    if sport in period_forecast.STATS and period_forecast.on(sport):
+        made += (_period_source(sport),)
     kept = _CARDS.get(key)
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
@@ -2900,7 +2950,8 @@ def _card(sport, body):
         if sport == "cs2" and rec.get("cs2_research_only"):
             return body  # Separate factual card. No model, companion grade or price lookup.
         base = _OUT.get((sport, None)) or {}
-        new = view(rec, _read_of(sport, prop_key(rec)))
+        read, period = _member_read(sport, rec, base)
+        new = view(rec, read)
         hit = new is not rec
         if hit:
             doc["record"] = new
@@ -2922,7 +2973,16 @@ def _card(sport, body):
                 q.update({k: new["scout"].get(k) for k in ("grade", "p_side", "units") if k in q})
                 hit = True
                 continue
-            s = (base.get("rows") or {}).get((str(q.get("platform")), str(q.get("row_id"))))
+            key = str(q.get("platform")), str(q.get("row_id"))
+            s = (base.get("rows") or {}).get(key)
+            if period:
+                o = rec["offer"]
+                if key == (o.get("platform"), o.get("offer_id")):
+                    if (q.get("revision"), q.get("line")) != (o.get("revision"), o.get("line")):
+                        continue
+                    s = tuple(new["scout"].get(k) for k in ("grade", "p_side", "side"))
+                elif not read or (read.period_inputs.get(key) or ())[:2] != (q.get("revision"), q.get("line")):
+                    continue
             if s and (not q.get("grade") or reread(sport)):
                 q.update({k: v for k, v in (("grade", s[0]), ("p_side", s[1])) if k in q})
                 for k in ("scout_side", "side"):
