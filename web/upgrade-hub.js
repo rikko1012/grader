@@ -1296,10 +1296,13 @@ export function mount(C) {
   /* qa-boards-1210 (boards-3): an extra book's count is today's only when the last /book-lines answer sent it fresh. A count the
      server kept from an earlier good read (its feed is stale or failing now, so the tab lists no line: "BV 609" over an empty board)
      or no longer sends is unknown here: no chip count, and the book stays hidden unless the member chose it (rule above). */
-  const bookCount=(id,s)=>{
+  const primaryBookCount=(id,s)=>{
     const expiry=H.bookFeeds?.[id]?.[s]?.expires_at;
     if(expiry)noteDeadline(Date.parse(expiry));
-    const n=expiry&&!(C.serverNow()<Date.parse(expiry))||H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
+    return expiry&&!(C.serverNow()<Date.parse(expiry))||H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
+  };
+  const bookCount=(id,s)=>{
+    const n=primaryBookCount(id,s);
     const plus=additionalCount(id,[s]);
     return plus?(n||0)+plus:n;
   };
@@ -1346,24 +1349,78 @@ export function mount(C) {
   }
   /* the counts change slowly; one read per BOOK_LINES_EVERY ms however often the board refreshes (the board polls every 60 s) */
   const BOOK_LINES_EVERY=120000;
+  const bookOwner=R.me?.member,bookWait=new Map();
+  let bookSession=true,linesRead=0,extraRead=0;
+  const endBooks=()=>{bookSession=false;bookWait.clear();};
+  document.addEventListener('scout:account-changed',endBooks);
+  document.addEventListener('scout:session-ended',endBooks);
+  const ownBooks=()=>bookSession&&bookOwner===R.me?.member&&R.me?.features?.extra_books?.length;
+  // api() leaves these GETs to one retry budget, including a busy 503.
+  // Retain the server's deadline across a refresh or a second visit to this tab.
+  async function readBook(path,current,onWait){
+    for(let n=0;current();n++){
+      const delay=(bookWait.get(path)||0)-Date.now();
+      if(delay>0){
+        if(delay>2147483600)return null;
+        onWait?.();
+        await new Promise(done=>setTimeout(done,delay));
+        if(!current())return null;
+      }
+      bookWait.delete(path);
+      let after=0;
+      try{
+        const d=await api(path);
+        if(!current())return null;
+        if(d?.warming!==true)return d;
+        if(Number.isFinite(d.retry_s))after=Date.now()+d.retry_s*1000;
+      }catch(e){
+        if(!current())return null;
+        if(Number.isFinite(e?.retryAt))after=e.retryAt;
+        if(![502,503,504].includes(e?.status)){
+          if(after>Date.now())bookWait.set(path,after);
+          return null;
+        }
+      }
+      if(after>Date.now())bookWait.set(path,after);
+      if(n>=2)return null;
+      bookWait.set(path,Math.max(after,Date.now()+[4000,10000][n]+Math.random()*500));
+    }
+    return null;
+  }
   async function loadBookLines(force) {
-    if(!EXTRA)return;
+    if(!EXTRA||!ownBooks())return;
     if(!force&&H.bookLinesAt&&Date.now()-H.bookLinesAt<BOOK_LINES_EVERY)return;
+    const run=++linesRead,current=()=>run===linesRead&&ownBooks();
+    const redraw=()=>{
+      if(H.section==='board')paintBoardSoon();else syncBooks();
+      if(H.section==='books')paintBookStrip();
+    };
     H.bookLinesAt=Date.now();
-    try{
-      const d=await api('book-lines');
-      /* merge only the counts the server sent: a book or sport it left out (its feed blipped before any good count) keeps our last copy */
-      if(d&&d.books&&typeof d.books==='object'){const next={...(H.bookLines||{})};
-        for(const [pid,v] of Object.entries(d.books))if(v&&typeof v==='object'){next[pid]={...(next[pid]||{})};for(const [s,n] of Object.entries(v))if(Number.isInteger(n)&&n>=0)next[pid][s]=n;}
-        H.bookLines=next;
-        const kept=new Set(Object.entries(d.kept&&typeof d.kept==='object'?d.kept:{}).flatMap(([pid,v])=>Array.isArray(v)?v.map(s=>pid+'|'+s):[]));
-        H.bookFresh=new Set(Object.entries(d.books).flatMap(([pid,v])=>v&&typeof v==='object'?Object.keys(v).map(s=>pid+'|'+s):[]).filter(k=>!kept.has(k)));
-        /* audit-books-1210: each book's feed state + last read time per sport and its kind / priced sports (the coverage table) */
-        if(d.feeds&&typeof d.feeds==='object')H.bookFeeds=d.feeds;
-        if(d.about&&typeof d.about==='object')H.bookAbout=d.about;}
-    }catch(e){H.bookLinesAt=0;/* keep the last good copy; try again on the next board refresh */}
-    if(H.section==='board')paintBoardSoon();else syncBooks();
-    if(H.section==='books')paintBookStrip();
+    const d=await readBook('book-lines',current,()=>{
+      if(H.bookFresh?.size){H.bookFresh.clear();redraw();}
+    });
+    if(!current())return;
+    // A kept, omitted or invalid count is an unknown, including a previous zero.
+    // Only fresh, validated cells may suppress a sport or show a chip count.
+    H.bookFresh=new Set();
+    if(d?.books&&typeof d.books==='object'&&!Array.isArray(d.books)){
+      const next={...(H.bookLines||{})};
+      H.bookFeeds=d.feeds||{};
+      for(const [pid,v] of Object.entries(d.books)){
+        if(!v||typeof v!=='object'||Array.isArray(v))continue;
+        next[pid]={...(next[pid]||{})};
+        for(const [s,n] of Object.entries(v)){
+          if(!Number.isInteger(n)||n<0)continue;
+          next[pid][s]=n;
+          const state=H.bookFeeds[pid]?.[s]?.state;
+          if(Array.isArray(d.kept?.[pid])&&d.kept[pid].includes(s))continue;
+          if(!state||['ok','empty','not_offered'].includes(state))H.bookFresh.add(pid+'|'+s);
+        }
+      }
+      H.bookLines=next;
+      if(d.about&&typeof d.about==='object')H.bookAbout=d.about;
+    }else H.bookLinesAt=0;
+    redraw();
   }
   // Bound the expensive reads even on All. Only the board the member taps can
   // use a third slot. First-page packs and card reads stay independent.
@@ -3615,55 +3672,86 @@ export function mount(C) {
     }finally{moreLoading.delete(sp);}
   }
   async function loadExtra() {
-    const b=H.book;if(!isExtra(b))return;
+    const b=H.book,tab=H.sport,run=++extraRead;
+    H.extraCutBusy=false;
+    if(!isExtra(b)||!ownBooks())return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
     /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
        NBA DraftKings board too (16.5 MB); a sport switch reloads through load() -> loadExtra() */
-    const p=EXTRA.find(x=>x.id===b),sports=visibleSports().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0),want=b+'|'+sports.join(',');
+    const p=EXTRA.find(x=>x.id===b),sports=visibleSports().filter(s=>p.sports.includes(s)&&primaryBookCount(b,s)!==0),want=b+'|'+sports.join(',');
     if(!sports.length){
       H.extraCut=null;H.extraRecs=[];
       if(additionalCount(b,visibleSports()))H.extraState={book:b,want,state:'ok',secondary:true};
       else{H.book='all';H.extraState=null;}
       paintBoard();return;
     }   // counted empty here: back to All, never an error
-    if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
-    const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
-    if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
-    const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
+    // The member can leave this book and return before the old response arrives.
+    // The same book and sport names alone don't identify this visit.
+    const current=()=>run===extraRead&&H.book===b&&H.sport===tab&&H.extraState?.want===want&&ownBooks()&&
+      R.me.features.extra_books.some(x=>x.id===b)&&sports.every(s=>R.me.sports?.[s]);
+    const prevCut=H.extraCut?.book===b?H.extraCut:null,cut={book:b,sports:{}},paged=[],results=[];
+    if(H.extraState?.book!==b||H.extraState?.want!==want){
+      H.extraState={book:b,want,state:'loading'};H.extraCut=null;H.extraRecs=[];paintBoard();
+    }
+    const publish=done=>{
+      if(!current())return;
+      const docs=results.filter(Boolean),states=docs.map(d=>d.feed?.state);
+      const state=states.includes('ok')?'ok':!done?'loading':!docs.length?'error':states.find(x=>x&&x!=='not_offered')||'empty';
+      H.extraCut=done?cut:null;
+      // Only this read's successful sports participate. A good quote can expire
+      // while a sibling sport or a previously loaded page is still retrying.
+      H.extraRecs=dedupeOffers(docs.flatMap(d=>d.records).concat(paged).filter(openBookRow));
+      H.extraState={book:b,want,state,at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};
+      if(done)paintBoard();else paintBoardSoon();
+    };
+    let waiting=false;
+    const onWait=()=>{if(!waiting){waiting=true;publish(false);}};
+    await Promise.all(sports.map(async(sp,i)=>{
+      const d=await readBook('book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b),current,onWait);
+      if(!current()||!bookReply(d,b,sp))return;
+      const healthy=['ok','empty'].includes(d.feed?.state);
+      results[i]={...d,records:healthy?bookRows(d,b,sp):[],cut:healthy?d.cut:null};
+      if(waiting)publish(false);
+    }));
+    if(!current())return;
     /* audit-nbacap-1210: the NBA / NFL board's row cap leaves some of this book's lines off the main board; the tab says how many
        of them are loaded and reads more in pages (book-board ?cursor=). A refresh reads again the pages the member already loaded. */
-    const prevCut=H.extraCut?.book===b?H.extraCut:null,cut={book:b,sports:{}},paged=[];
-    for(const [i,x] of res.entries()){
-      const d=x.status==='fulfilled'?x.value:null,sp=sports[i];
+    for(const [i,d] of results.entries()){
+      const sp=sports[i];
       if(!d?.cut)continue;
       const c=cut.sports[sp]={base:d.cut.loaded,available:d.cut.available,next:d.cut.next,pages:0};
       for(let n=0;n<(prevCut?.sports?.[sp]?.pages||0)&&c.next!=null;n++){
-        try{const pg=await api(cutPath(b,sp,c.next));paged.push(...(pg.records||[]));c.available=c.base+(pg.cut?.available_cut||0);c.next=pg.cut?.next??null;c.pages++;}
-        catch(e){break;}
+        const pg=await readBook(cutPath(b,sp,c.next),current,onWait);
+        if(!current())return;
+        if(!bookReply(pg,b,sp)||pg.cut?.cursor!==c.next)break;
+        paged.push(...bookRows(pg,b,sp));c.available=c.base+(pg.cut.available_cut||0);c.next=pg.cut.next??null;c.pages++;
       }
     }
-    if(H.book!==b||H.extraState?.want!==want)return;
-    H.extraCut=cut;
-    H.extraRecs=dedupeOffers(docs.flatMap(d=>Array.isArray(d.records)?d.records:[]).concat(paged));
-    H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
-    paintBoard();
+    publish(true);
   }
+  const bookReply=(d,b,sp)=>Array.isArray(d?.records)&&(d.book==null||d.book===b)&&(d.sport==null||d.sport===sp);
+  const bookRows=(d,b,sp)=>d.records.filter(r=>r?.sport===sp&&r.event&&r.offer?.platform===b&&r.offer.offer_id!=null);
+  const openBookRow=r=>!expiredOffer(r)&&!C.started(r);
   const cutPath=(b,sp,cur)=>'book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b)+'&cursor='+encodeURIComponent(cur);
   const dedupeOffers=list=>{const seen=new Set();return list.filter(r=>{const k=r.offer?.platform+'|'+r.offer?.offer_id;if(seen.has(k))return false;seen.add(k);return true;});};
   /* audit-nbacap-1210: the next page of this book's lines the main board left out, for each sport tab on screen */
   async function loadExtraMore() {
-    const b=H.book,c=H.extraCut;if(!isExtra(b)||c?.book!==b||H.extraCutBusy)return;
-    const sports=Object.keys(c.sports).filter(sp=>(H.sport==='all'||sp===H.sport)&&c.sports[sp].next!=null);
+    const b=H.book,c=H.extraCut,tab=H.sport,run=extraRead;
+    if(!isExtra(b)||c?.book!==b||H.extraCutBusy||!ownBooks())return;
+    const sports=Object.keys(c.sports).filter(sp=>(tab==='all'||sp===tab)&&c.sports[sp].next!=null);
     if(!sports.length)return;
+    const current=()=>run===extraRead&&H.book===b&&H.sport===tab&&H.extraCut===c&&ownBooks()&&
+      R.me.features.extra_books.some(x=>x.id===b)&&sports.every(s=>R.me.sports?.[s]);
     H.extraCutBusy=true;paintBoard();
     try{
       for(const sp of sports){
-        const x=c.sports[sp];
-        try{const pg=await api(cutPath(b,sp,x.next));if(H.book!==b||H.extraCut!==c)return;
-          H.extraRecs=dedupeOffers(H.extraRecs.concat(pg.records||[]));x.available=x.base+(pg.cut?.available_cut||0);x.next=pg.cut?.next??null;x.pages++;}
-        catch(e){/* the lines already loaded stay; the button reads again */}
+        const x=c.sports[sp],pg=await readBook(cutPath(b,sp,x.next),current);
+        if(!current())return;
+        if(!bookReply(pg,b,sp)||pg.cut?.cursor!==x.next)continue;
+        H.extraRecs=dedupeOffers(H.extraRecs.concat(bookRows(pg,b,sp)).filter(openBookRow));
+        x.available=x.base+(pg.cut.available_cut||0);x.next=pg.cut.next??null;x.pages++;
       }
-    }finally{H.extraCutBusy=false;paintBoard();}
+    }finally{if(run===extraRead){H.extraCutBusy=false;if(current())paintBoard();}}
   }
   /* audit-nbacap-1210: a plain count wherever the board's row cap leaves lines out - the main board (All) and a book's own tab */
   function cutNote() {
