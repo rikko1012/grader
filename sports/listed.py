@@ -598,7 +598,7 @@ class Observer:
             start = scheduled
         elif refs is self.ladder_refs and key in self.nba_period_tips:
             # Only the clock was corroborated. The published alternate keeps
-            # its own quarter player ID, side, line and provider offer ID.
+            # its own scope, player ID, side, line and provider offer ID.
             start = scheduled
         elif (created_ok and lg == "nba" and scheduled and start == scheduled + 60
               and combo is False and team in (away, home) and self.minute_tip(
@@ -825,28 +825,29 @@ class Observer:
                 confirmed.update(key for lines in players.values() for _, key in lines)
         return confirmed
 
-    def _prove_quarter_tips(self, occurrences):
-        """Verify scheduled 1Q alternates against the same feed's matched opening board.
+    def _prove_alternate_tips(self, occurrences):
+        """Verify scheduled alternates against the same feed's matched opening board.
 
         The NBA and NBA1Q resources use different player IDs. Require the provider's
         athlete ID, both game IDs, exact time, team, role and opposing club as well.
         A matching name or a second price on the same ladder is never evidence.
         """
         if not (self.nba_openers and self.ladder_buffer and self.nba_early
-                and os.getenv("SPORTS_PP_NBA_Q1_TIP_1228", "1") == "1"):
+                and os.getenv("SPORTS_PP_NBA_ALT_TIP_1228", "1") == "1"):
             return
         anchors = {}
         for t in self.buffer:
-            if t[0] not in self.nba_openers or t[5] != "Points":
+            if t[0] not in self.nba_openers:
                 continue
             who, team, pos = self.refs[t[2]][:3]
             ppid, name = self.nba_player_ids[t[2]]
             if name == who and pos:
-                anchors.setdefault((t[3], ppid), []).append((t[2], who, team, pos, timestamp(t[8])))
+                anchors.setdefault((t[3], ppid, t[5], t[6]), []).append(t)
         counts = Counter(t[0] for _, t in self.ladder_buffer)
         for _, t in self.ladder_buffer:
             key, league, person, game, duration, stat, label, line, raw, sides, upcoming = t
-            if (stat != "Points" or label != stat or not upcoming or counts[key] != 1 or occurrences[key]
+            if ((stat, label) not in (("Points", "Points"), ("Pts+Rebs+Asts", "PRA"))
+                    or not upcoming or counts[key] != 1 or occurrences[key]
                     or not sides or not 0 < (num(line) or 0) < 5000 or key not in self.nba_period_clocks):
                 continue
             try:
@@ -854,14 +855,23 @@ class Observer:
                 who, team, pos, combo, sport = refs[person]
                 begins, status, away, home, cross, parent = refs[game]
                 ppid, name = self.nba_player_ids[person]
-                pairs = anchors.get((game, ppid), ())
-                if (len(pairs) != 1 or pairs[0][0] == person or pairs[0][1:] != (who, team, pos, timestamp(raw))
-                        or combo is not False or name != who or sport != "NBA1Q" or refs[league] != sport
-                        or refs[duration] != "1Q" or parent != "NBA" or status != "scheduled" or cross
+                pairs = anchors.get((game, ppid, stat, label), ())
+                if len(pairs) != 1:
+                    continue
+                full = pairs[0]
+                if sport == "NBA1Q" and refs[duration] == "1Q" and stat == "Points" and full[2] != person:
+                    suffix = " 1Q"
+                elif sport == "NBA" and full[1:5] == t[1:5] and DURATIONS.get(refs[duration]) == "full_game":
+                    suffix = ""
+                else:
+                    continue
+                if (self.refs[full[2]][:3] != (who, team, pos) or timestamp(full[8]) != timestamp(raw)
+                        or combo is not False or name != who or refs[league] != sport
+                        or parent != "NBA" or status != "scheduled" or cross
                         or self.refs[game] != refs[game] or not self.nba_clocks.get(game)
                         or team not in (home, away) or not home or not away or home == away
                         or not all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (key, person[1], game[1]))
-                        or self.nba_period_clocks[key] != (self.nba_clocks[game], (away if team == home else home) + " 1Q")
+                        or self.nba_period_clocks[key] != (self.nba_clocks[game], (away if team == home else home) + suffix)
                         or (datetime.fromisoformat(raw.replace("Z", "+00:00"))
                             - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() != 600):
                     continue
@@ -874,7 +884,7 @@ class Observer:
         occurrences = Counter(t[0] for t in self.buffer)
         if os.getenv("SPORTS_PP_NBA_OPENING_1228", "1") == "1":
             self.nba_openers = self._opening_tips(tips, occurrences)
-            self._prove_quarter_tips(occurrences)
+            self._prove_alternate_tips(occurrences)
         anchors = {}
         for key, league, person, game, *rest in self.buffer:
             r = rows.get(key)

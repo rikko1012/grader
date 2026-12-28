@@ -80,7 +80,7 @@ def test_unverified_special_cannot_use_the_scheduled_exception(tmp_path, part, f
 def test_ladder_never_replaces_main_or_supplies_a_side(tmp_path, monkeypatch, failure):
     doc, parts = board()
     if failure == "disabled":
-        monkeypatch.setenv("SPORTS_PP_NBA_Q1_TIP_1228", "0")
+        monkeypatch.setenv("SPORTS_PP_NBA_ALT_TIP_1228", "0")
     if failure == "empty_side":
         parts["alt"].pop("allowed_wager_types")
     if failure == "wrong_id":
@@ -90,3 +90,24 @@ def test_ladder_never_replaces_main_or_supplies_a_side(tmp_path, monkeypatch, fa
         doc["meta"]["total_count"] += 1
     _, table = publish(tmp_path, doc, "nba")
     assert not table.get("ladders") and len(table["rows"]) == 4
+
+
+@pytest.mark.parametrize("lead", [3600, 0, -599])
+@pytest.mark.parametrize("kind", ["goblin", "demon"])
+def test_matched_full_game_and_quarter_alternates_share_only_the_earlier_clock(tmp_path, kind, lead):
+    doc, parts = board(lead)
+    for i, source_id in enumerate(("1002", "2002")):
+        alt = deepcopy(next(q for q in doc["data"] if q["id"] == source_id))
+        alt["id"] = str(9901 + i)
+        alt["attributes"].update(odds_type=kind, allowed_wager_types="over", line_score=32.5 + 10*i)
+        doc["data"].append(alt)
+    doc["meta"]["total_count"] = len(doc["data"])
+    report, table = publish(tmp_path, doc, "nba")
+    assert report["state"] == "ok" and report["missing"] == report["changed"] == 0
+    seen = {r[0]: (v, r[3], r[8], r[10], r[11]) for _, group in ladders.unpack(table, NOW) for v, r in group}
+    if lead <= 0:
+        assert report["locked_fixture"] == 7 and not seen
+    else:
+        assert seen == {"420011": ("demon", "301", "points", "q1", 8.5),
+                        "9901": (kind, "102", "points", "full_game", 32.5),
+                        "9902": (kind, "102", "pra", "full_game", 42.5)}
