@@ -1,15 +1,14 @@
 """T4.1 & T7.2: Per-stat, per-game-day skew-aware dispersion model.
 
-Replaces whole-season symmetric Normal variance with a variance and distribution
-function keyed by (sport, stat, line):
+Research candidate keyed by (sport, stat, line). Coefficients are hypotheses,
+not fitted or validated gains:
   - Count stats (assists, rebounds, threes, steals, blocks, turnovers, receptions,
     rush_att, goals, shots, aces, kills, headshots, etc.) use a Negative Binomial
     (Poisson-Gamma) distribution whose variance scales with mean + alpha * mean^2,
     naturally producing right-skew so +0.5 line moves shift P(Over) and P(Under)
     asymmetrically.
   - Yardage / continuous stats (points, pass_yds, rush_yds, rec_yds, pra, etc.)
-    use a game-day line-scaled variance (tighter than whole-season variance) with
-    a mild skew-normal / log-shifted Gamma adjustment when mean is small.
+    use a line-scaled Gaussian with an integer-line continuity correction.
 
 Flag-gated behind SPORTS_GAMEDAY_DISPERSION=1 (default OFF).
 """
@@ -19,7 +18,7 @@ import math
 import os
 from typing import Dict, Optional, Tuple
 
-DISPERSION_VERSION = "disp-gd-1"
+DISPERSION_VERSION = "disp-gd-2"
 _ON = ("1", "true", "yes", "on")
 
 # Count stats modeled with Negative Binomial (right-skewed discrete counts).
@@ -27,13 +26,25 @@ COUNT_STATS = frozenset({
     "assists", "rebounds", "threes", "steals", "blocks", "stocks", "turnovers",
     "rec", "rush_att", "pass_td", "pass_int", "pass_cmp", "pass_att",
     "shots", "shots_on_target", "goals", "tackles", "saves", "aces", "double_faults",
-    "kills", "headshots", "assists_esports", "deaths",
+    "kills", "headshots", "assists_esports", "deaths", "ra", "targets", "hits",
+    "shots_on_goal", "blocked_shots", "goals_allowed", "power_play_points", "faceoffs_won",
+    "passes", "passes_attempted", "clearances", "fouls", "crosses", "attempted_dribbles",
+    "games_played", "games_won", "sets_played", "sets_won", "breakpoints_won", "tiebreaks_played",
+    "breakpoint_chances", "tiebreaks_won", "service_games", "service_points", "service_points_won",
+    "return_points_won",
 })
 
 # Default game-day overdispersion parameters (alpha in Var = mu + alpha * mu^2)
 # for count stats, and CV (std / line) for continuous stats.
-# Tighter than whole-season variance because game-day line already conditions on
-# role, matchup, and minutes.
+ALIASES = {
+    ("nhl", "shots"): "shots_on_goal", ("nhl", "sog"): "shots_on_goal",
+    ("tennis", "total_games"): "games_played", ("tennis", "break_points_won"): "breakpoints_won",
+    ("tennis", "tie_breakers_played"): "tiebreaks_played",
+    ("nfl", "receptions"): "rec", ("nfl", "rushing_attempts"): "rush_att",
+    ("nfl", "receiving_rec"): "rec", ("nfl", "receiving_tgts"): "targets",
+    ("nba", "three_points_made"): "threes",
+}
+
 DEFAULT_COUNT_ALPHA: Dict[Tuple[str, str], float] = {
     ("nba", "assists"): 0.14,
     ("nba", "rebounds"): 0.12,
@@ -55,7 +66,6 @@ DEFAULT_CONT_CV: Dict[Tuple[str, str], float] = {
     ("nba", "pra"): 0.22,
     ("nba", "pr"): 0.24,
     ("nba", "pa"): 0.24,
-    ("nba", "ra"): 0.25,
     ("nfl", "pass_yds"): 0.24,
     ("nfl", "rush_yds"): 0.38,
     ("nfl", "rec_yds"): 0.42,
@@ -93,17 +103,35 @@ def _nb_pmf(k: int, mu: float, alpha: float) -> float:
     return math.exp(log_p)
 
 
+def _number(value, name):
+    if type(value) not in (int, float) or not -1e100 <= value <= 1e100:
+        raise ValueError(f"invalid {name}")
+    return float(value)
+
+
+def _params(sport, stat, line, mean):
+    if any(not isinstance(k, str) or not k.strip() for k in (sport, stat)):
+        raise ValueError("sport and stat required")
+    sp, st = sport.strip().lower(), stat.strip().lower()
+    st = ALIASES.get((sp, st), st)
+    ln, mu = _number(line, "line"), _number(mean, "mean")
+    count = st in COUNT_STATS or (sp, st) == ("nhl", "points")
+    # The exact count CDF sums through floor(line). Bound that work even
+    # for malformed provider data and preserve a real zero mean.
+    if count and not (0 <= ln <= 10000 and 0 <= mu <= 10000):
+        raise ValueError("unsupported count range")
+    return sp, st, ln, mu, count
+
+
 def gameday_variance(sport: str, stat: str, line: float, mean: Optional[float] = None) -> float:
     """Return game-day variance keyed by (sport, stat, line)."""
-    sp = (sport or "").strip().lower()
-    st = (stat or "").strip().lower()
-    mu = max(0.25, float(mean if mean is not None else line))
-    ref = max(0.5, float(line) if line is not None and line > 0 else mu)
+    sp, st, ln, mu, count = _params(sport, stat, line, line if mean is None else mean)
+    ref = max(0.5, abs(ln) if ln else abs(mu))
 
-    if st in COUNT_STATS:
+    if count:
         alpha = DEFAULT_COUNT_ALPHA.get((sp, st), 0.16)
         # Variance around game-day line scales with mu + alpha * mu^2
-        return max(0.25, mu + alpha * (mu ** 2))
+        return mu + alpha * (mu ** 2)
 
     cv = DEFAULT_CONT_CV.get((sp, st), 0.30)
     sd = max(1.0, cv * ref)
@@ -123,13 +151,11 @@ def prob_over_under(
     and right-skew are exact. For continuous stats, uses game-day line-scaled
     Normal with continuity correction at integer lines.
     """
-    sp = (sport or "").strip().lower()
-    st = (stat or "").strip().lower()
-    mu = max(0.05, float(mean))
-    ln = float(line)
-
-    if st in COUNT_STATS:
-        alpha = float(alpha_override) if alpha_override is not None else DEFAULT_COUNT_ALPHA.get((sp, st), 0.16)
+    sp, st, ln, mu, count = _params(sport, stat, line, mean)
+    if alpha_override is not None and (not count or _number(alpha_override, "alpha") < 0):
+        raise ValueError("nonnegative count overdispersion required")
+    if count:
+        alpha = alpha_override if alpha_override is not None else DEFAULT_COUNT_ALPHA.get((sp, st), 0.16)
         is_int_line = abs(ln - round(ln)) < 1e-9
         k_int = int(round(ln)) if is_int_line else int(math.floor(ln))
 
@@ -181,8 +207,10 @@ def prob_over_under(
 
 def crps_gaussian(mean: float, sd: float, actual: float) -> float:
     """Closed-form CRPS for a Gaussian forecast N(mean, sd^2) at `actual`."""
-    s = max(1e-6, float(sd))
-    z = (float(actual) - float(mean)) / s
+    s = _number(sd, "sd")
+    if s <= 0:
+        raise ValueError("positive sd required")
+    z = (_number(actual, "actual") - _number(mean, "mean")) / s
     phi = math.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
     Phi = _norm_cdf(z)
     return s * (z * (2.0 * Phi - 1.0) + 2.0 * phi - 1.0 / math.sqrt(math.pi))

@@ -7,32 +7,40 @@ import math
 from collections import defaultdict
 
 
-def reliability_bands(rows) -> list[dict]:
-    """10-point reliability buckets (50-60, 60-70, 70-80, 80-90, 90-100) on decided settled rows."""
+def _finite(v):
+    return type(v) in (int, float) and -math.inf < v < math.inf
+
+
+def _prob(v):
+    return _finite(v) and 0 < v < 1
+
+
+def reliability_bands(rows, *, rounded=True) -> list[dict]:
+    """10-point reliability buckets on decided rows. Gates use unrounded gaps."""
     buckets = defaultdict(list)
     for r in rows:
         if r.get("outcome") not in ("win", "loss"):
             continue
         p = r.get("stated_chance")
-        if not isinstance(p, (int, float)) or not (0.0 < p < 1.0):
+        if not _prob(p):
             continue
         pct = p * 100.0
-        lo = int(min(90, max(50, (pct // 10) * 10)))
+        lo = int(min(90, (pct // 10) * 10))
         buckets[f"{lo}-{lo + 10}"].append((float(p), 1.0 if r["outcome"] == "win" else 0.0))
     out = []
-    for lo in (50, 60, 70, 80, 90):
+    for lo in range(0, 100, 10):
         key = f"{lo}-{lo + 10}"
         pts = buckets.get(key, [])
         if not pts:
             continue
-        stated = sum(p for p, _ in pts) / len(pts)
+        stated = math.fsum(p for p, _ in pts) / len(pts)
         obs = sum(y for _, y in pts) / len(pts)
         out.append({
             "band": key,
             "n": len(pts),
             "stated": round(stated, 4),
             "observed": round(obs, 4),
-            "gap": round(abs(stated - obs), 4),
+            "gap": round(abs(stated - obs), 4) if rounded else abs(stated - obs),
         })
     return out
 
@@ -47,12 +55,12 @@ def _payout_block(rows, *, model_version: str, calibration_version: str) -> dict
     losses = sum(1 for r in rows if r.get("outcome") == "loss")
     pushes = sum(1 for r in rows if r.get("outcome") == "push")
     decided = wins + losses
-    units = sum(float(r.get("units_pnl") or 0.0) for r in rows if r.get("outcome") in ("win", "loss", "push"))
-    dec_rows = [r for r in rows if r.get("outcome") in ("win", "loss") and isinstance(r.get("stated_chance"), (int, float))]
+    units = sum(r["units_pnl"] for r in rows if _finite(r.get("units_pnl")))
+    dec_rows = [r for r in rows if r.get("outcome") in ("win", "loss") and _prob(r.get("stated_chance"))]
     stated_mean = round(sum(float(r["stated_chance"]) for r in dec_rows) / len(dec_rows), 4) if dec_rows else None
     obs_mean = round(wins / decided, 4) if decided else None
     bands = reliability_bands(rows)
-    max_gap = round(max((b["gap"] for b in bands), default=0.0), 4)
+    max_gap = max((b["gap"] for b in bands), default=None)
     return {
         "model_version": model_version,
         "calibration_version": calibration_version,
@@ -69,7 +77,7 @@ def _payout_block(rows, *, model_version: str, calibration_version: str) -> dict
 
 
 def build_daily_report(rows) -> dict:
-    """Build cleanly separated projection_error and probability_payout blocks per (sport, stat).
+    """Build cleanly separated projection_error and probability_payout blocks per market, model and calibration version.
 
     - Forecasts with no settled outcome (`outcome` is None / "pending") are excluded from BOTH error blocks
       and counted strictly in `n_pending`.
@@ -78,25 +86,26 @@ def build_daily_report(rows) -> dict:
     """
     grouped = defaultdict(list)
     for r in rows:
-        grouped[(str(r.get("sport") or "unknown"), str(r.get("stat") or "unknown"))].append(r)
+        grouped[(str(r.get("sport") or "unknown"), str(r.get("stat") or "unknown"),
+                 str(r.get("model_version") or "unknown"), str(r.get("calibration_version") or "unknown"),
+                 str(r.get("config_hash") or "unknown"))].append(r)
 
     proj_blocks = []
     pay_blocks = []
-    for (sport, stat), items in sorted(grouped.items()):
-        mv = next((str(r["model_version"]) for r in items if r.get("model_version")), "unknown")
-        cv = next((str(r["calibration_version"]) for r in items if r.get("calibration_version")), "raw")
+    for (sport, stat, mv, cv, cfg), items in sorted(grouped.items()):
         pending = [r for r in items if r.get("outcome") in (None, "", "pending")]
         settled = [r for r in items if r.get("outcome") in ("win", "loss", "push")]
 
         # (a) Projection error block: MAE, CRPS, log-loss on settled forecasts only
         maes = [abs(float(r["projection"]) - float(r["actual"]))
-                for r in settled if isinstance(r.get("projection"), (int, float)) and isinstance(r.get("actual"), (int, float))]
-        crps_vals = [float(r["crps"]) for r in settled if isinstance(r.get("crps"), (int, float))]
+                for r in settled if _finite(r.get("projection")) and _finite(r.get("actual"))]
+        crps_vals = [float(r["crps"]) for r in settled if _finite(r.get("crps")) and r["crps"] >= 0]
         ll_vals = [_log_loss(r["stated_chance"], 1.0 if r["outcome"] == "win" else 0.0)
-                   for r in settled if r.get("outcome") in ("win", "loss") and isinstance(r.get("stated_chance"), (int, float))]
+                   for r in settled if r.get("outcome") in ("win", "loss") and _prob(r.get("stated_chance"))]
         proj_blocks.append({
             "sport": sport,
             "stat": stat,
+            "config_hash": cfg,
             "model_version": mv,
             "calibration_version": cv,
             "n_settled": len(settled),
@@ -116,6 +125,7 @@ def build_daily_report(rows) -> dict:
         pay_blocks.append({
             "sport": sport,
             "stat": stat,
+            "config_hash": cfg,
             "n_pending": len(pending),
             **overall,
             "by_side": by_side,
@@ -145,7 +155,7 @@ def stat_coverage_matrix(records, *, series_map: dict | None = None, refresh_map
         b["listed"] += 1
         src = str(offer.get("platform") or r.get("source") or "unknown")
         b["sources"].add(src)
-        has_proj = isinstance(sc.get("projection"), (int, float))
+        has_proj = _finite(sc.get("projection"))
         if has_proj:
             b["projected"] += 1
         else:

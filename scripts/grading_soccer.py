@@ -300,7 +300,12 @@ class Evidence:
             ).hexdigest()[:8],
             16,
         )
-        result = model.project(
+        from sports.model import soccer_bridge
+        project, options = model.project, {}
+        if soccer_bridge.enabled():
+            project = soccer_bridge.project_samples
+            options = dict(confirmed_starter=bool(x["features"]["starter"]), market=stat, period="regulation")
+        result = project(
             art,
             x["features"],
             known_at=x["features_known_at"],
@@ -308,6 +313,7 @@ class Evidence:
             start_at=x["start_at"],
             draws=10000,
             seed=seed,
+            **options,
         )
         samples = result.pop("samples")
         push = int((samples == offer["line"]).sum())

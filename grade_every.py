@@ -1532,6 +1532,8 @@ def _binding_offer(rec):
             return "payout"
     if _requires_source_hold(rec):
         return "withheld"
+    if rec.get("astra_research"):
+        return "native_research"
     if s.get("no_stake") == "model_zero":
         return "allocation"
     if rec.get("sport") == "cs2" and not s.get("ap"):

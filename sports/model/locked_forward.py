@@ -1,4 +1,4 @@
-"""T2.1 + T2.2: Strict cutoff-enforcing locked forward test harness and promotion gate for sm-2."""
+"""Locked forward evaluation of sm-2 against sm-1. No live funding authority."""
 from __future__ import annotations
 
 import hashlib
@@ -7,120 +7,235 @@ import math
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from .audit_report import reliability_bands
+from gradecore.projection_study import interval
+
+from .audit_report import _finite, _prob, reliability_bands
+from .prop_unlock import all_canonical_props
 
 EXCLUDED_MARKETS = frozenset({("nfl", "pass_yds")})
+MIN_ROWS, MIN_EVENTS = 300, 60
+SCHEMA = "astra-forward-2"
 
 
 class LeakError(ValueError):
-    """Raised when a forecast generated on or before the locked cutoff enters the forward test."""
+    """A timestamp cannot prove that both forecasts were made in the forward window."""
 
 
-def _ts(val) -> float:
-    if isinstance(val, (int, float)):
-        return float(val)
-    dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
-    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+def _ts(val, *, cutoff=False) -> float:
+    try:
+        if isinstance(val, (float, int)):
+            if not _finite(val):
+                raise ValueError
+            return datetime.fromtimestamp(val, timezone.utc).timestamp()
+        dt = datetime.fromisoformat(str(val).replace("Z", "+00:00"))
+        if not cutoff and dt.tzinfo is None:
+            raise LeakError("forecast evidence requires an explicit time zone")
+        return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+    except (ValueError, OSError, OverflowError) as exc:
+        raise LeakError("invalid or missing forward timestamp") from exc
 
 
 def config_hash(config: dict) -> str:
-    raw = json.dumps(config, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    raw = json.dumps(config, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     return hashlib.sha256(raw).hexdigest()[:16]
 
 
-def _score_model(rows, key_prefix: str) -> dict:
-    """Compute CRPS, log-loss, MAE, and max 10-pt calibration gap for one model prefix (sm2, sm1, sharp)."""
-    crps_v, ll_v, mae_v, rel_rows = [], [], [], []
+def _times(row, cutoff):
+    # The flat row is a joint capture. Any separately recorded forecast time
+    # also has to pass, even when the shared timestamp was earlier.
+    times = [_ts(row.get("forecast_at"))]
+    times.extend(_ts(row[k]) for k in ("sm1_forecast_at", "sm2_forecast_at", "captured_at") if k in row)
+    start = _ts(row.get("start_at", row.get("start_utc")))
+    locks = [start] + [_ts(row[k]) for k in ("start_utc", "lock_at", "lock_utc", "expires_at") if k in row]
+    if min(times) <= cutoff or max(times) >= min(locks):
+        raise LeakError("forecast outside (cutoff, earliest lock)")
+    if "captured_at" in row and _ts(row["captured_at"]) < max(times):
+        raise LeakError("forecast postdates capture")
+    if row.get("outcome") in ("win", "loss") and not row.get("settled_at"):
+        raise LeakError("missing settlement time")
+    if "settled_at" in row and row["settled_at"] is not None and _ts(row["settled_at"]) < start:
+        raise LeakError("settlement predates start")
+
+
+def _identifier(value):
+    return isinstance(value, str) and value.strip() == value and value.lower() not in ("", "unknown", "none", "null")
+
+
+def _paired(r, digest):
+    if (r.get("sm2_version") != "sm-2" or r.get("sm1_version") != "sm-1"
+            or r.get("model_version", "sm-2") != "sm-2" or r.get("config_hash") != digest
+            or r.get("sm2_config_hash", digest) != digest
+            or r.get("scope") != "full_game" or r.get("variant") not in ("standard", "balanced", "main")
+            or not all(_identifier(r.get(k)) for k in ("offer_id", "event_id", "player_id", "platform"))
+            or r.get("side") not in ("over", "under") or r.get("outcome") not in ("win", "loss")
+            or not _finite(r.get("line")) or not _finite(r.get("actual")) or r["actual"] == r["line"]):
+        return False
+    won = (r["actual"] > r["line"]) == (r["side"] == "over")
+    if won != (r["outcome"] == "win"):
+        return False
+    for model in ("sm1", "sm2"):
+        crps, p = r.get(model + "_crps"), r.get(model + "_p")
+        if not _finite(crps) or crps < 0 or not _prob(p):
+            return False
+        if model + "_proj" in r and not _finite(r[model + "_proj"]):
+            return False
+    return True
+
+
+def _score_model(rows, prefix):
+    """All selected rows have paired CRPS and decided-side probabilities.
+    Optional sharp scores report their own coverage and never affect approval.
+    """
+    crps, loss, mae, brier, rel = [], [], [], [], []
     for r in rows:
-        if r.get("outcome") not in ("win", "loss", "push"):
+        c, p, proj = (r.get(prefix + "_" + k) for k in ("crps", "p", "proj"))
+        if not (_finite(c) and c >= 0 and _prob(p)):
             continue
-        c = r.get(f"{key_prefix}_crps")
-        if isinstance(c, (int, float)):
-            crps_v.append(float(c))
-        proj = r.get(f"{key_prefix}_proj")
-        act = r.get("actual")
-        if isinstance(proj, (int, float)) and isinstance(act, (int, float)):
-            mae_v.append(abs(float(proj) - float(act)))
-        p = r.get(f"{key_prefix}_p")
-        if r.get("outcome") in ("win", "loss") and isinstance(p, (int, float)) and 0.0 < p < 1.0:
-            y = 1.0 if r["outcome"] == "win" else 0.0
-            pp = max(1e-6, min(1.0 - 1e-6, float(p)))
-            ll_v.append(-(y * math.log(pp) + (1.0 - y) * math.log(1.0 - pp)))
-            rel_rows.append({"outcome": r["outcome"], "stated_chance": float(p)})
-    bands = reliability_bands(rel_rows)
-    return {
-        "n": len(rows),
-        "crps": round(sum(crps_v) / len(crps_v), 5) if crps_v else None,
-        "log_loss": round(sum(ll_v) / len(ll_v), 5) if ll_v else None,
-        "mae": round(sum(mae_v) / len(mae_v), 4) if mae_v else None,
-        "max_cal_gap": round(max((b["gap"] for b in bands), default=0.0), 4),
-        "reliability_bands": bands,
-    }
+        crps.append(c)
+        if _finite(proj):
+            mae.append(abs(proj - r["actual"]))
+        won = r["outcome"] == "win"
+        loss.append(-math.log(p if won else 1 - p))
+        brier.append((p - won) ** 2)
+        rel.append({"outcome": r["outcome"], "stated_chance": p})
+    bands = reliability_bands(rel, rounded=False)
+
+    def mean(xs):
+        return math.fsum(xs) / len(xs) if xs else None
+
+    return {"n": len(crps), "crps": mean(crps), "brier": mean(brier), "log_loss": mean(loss),
+            "mae": mean(mae), "max_cal_gap": max((b["gap"] for b in bands), default=None),
+            "reliability_bands": bands}
+
+
+def _scores(rows):
+    events = [r["event_id"] for r in rows]
+    deltas = []
+    for r in rows:
+        y = int(r["outcome"] == "win")
+        deltas.append((r["sm2_p"] - y) ** 2 - (r["sm1_p"] - y) ** 2)
+    return {"events": len(set(events)), "pairs": len(rows),
+            "brier_delta": interval(deltas, events, reps=2000, seed=7),
+            **{model: _score_model(rows, model) for model in ("sm1", "sm2", "sharp")}}
 
 
 def run_locked_forward(rows, *, cutoff_utc: str, config: dict,
                        excluded=EXCLUDED_MARKETS, feature_ablations: dict | None = None) -> dict:
-    """Score untouched forward rows strictly AFTER cutoff_utc. Refuses any row at or before cutoff."""
-    cut_ts = _ts(cutoff_utc)
-    eligible = []
-    excluded_seen = set()
+    """Score one paired pre-lock capture per offer, with exact versions and config.
+
+    sm1_p and sm2_p are P(win | no push) for the same offered side. Pushes
+    and pending rows supply no decided evidence. No pooling across books or
+    payout variants within a market. A mixed cohort needs separate evaluations.
+    """
+    cut = _ts(cutoff_utc, cutoff=True)
+    digest = config_hash(config)
+    excluded = EXCLUDED_MARKETS.union(excluded)
+    canonical = all_canonical_props()
+    grouped, cohorts = defaultdict(list), {}
+    seen, identities, errors, mixed = set(), set(), set(), set()
     for r in rows:
-        ft = _ts(r["forecast_at"])
-        if ft <= cut_ts:
-            raise LeakError(f"Leak detected: forecast_at={r['forecast_at']} <= cutoff={cutoff_utc}")
-        mk = (str(r.get("sport") or "").lower(), str(r.get("stat") or "").lower())
-        if mk in excluded:
-            excluded_seen.add(f"{mk[0]}:{mk[1]}")
+        sp, st = r.get("sport"), r.get("stat")
+        if not (_identifier(sp) and _identifier(st)) or st not in canonical.get(sp, ()):
+            errors.add("unmapped_market")
             continue
-        eligible.append(r)
-
-    by_market = defaultdict(list)
-    for r in eligible:
-        by_market[(str(r["sport"]).lower(), str(r["stat"]).lower())].append(r)
-
-    per_market = {}
-    for (sp, st), mrows in sorted(by_market.items()):
-        per_market[f"{sp}:{st}"] = {
-            "sm2": _score_model(mrows, "sm2"),
-            "sm1": _score_model(mrows, "sm1"),
-            "sharp": _score_model(mrows, "sharp"),
-        }
-
-    return {
-        "cutoff_utc": cutoff_utc,
-        "config_hash": config_hash(config),
-        "sample_size": len(eligible),
-        "excluded_markets": sorted(excluded_seen | {f"{s}:{m}" for s, m in excluded}),
-        "candidate_markets": sorted(per_market.keys()),
-        "overall": {
-            "sm2": _score_model(eligible, "sm2"),
-            "sm1": _score_model(eligible, "sm1"),
-            "sharp": _score_model(eligible, "sharp"),
-        },
-        "per_market": per_market,
+        if (sp, st) in excluded:
+            continue
+        _times(r, cut)
+        if r.get("outcome") in (None, "pending", "void", "push"):
+            continue
+        key = f"{sp}:{st}"
+        if not _paired(r, digest):
+            errors.add(f"invalid_pair:{key}")
+            continue
+        cohort = {k: r[k] for k in ("sport", "stat", "platform", "variant", "scope")}
+        if cohorts.setdefault(key, cohort) != cohort:
+            mixed.add(key)
+            errors.add(f"mixed_cohort:{key}")
+            continue
+        identity = (key, r["platform"], r["event_id"], r["player_id"])
+        offer = (r["platform"], r["offer_id"])
+        if offer in seen or identity in identities:
+            errors.add(f"duplicate_offer:{key}")
+            continue
+        seen.add(offer)
+        identities.add(identity)
+        grouped[key].append(r)
+    for key in mixed:
+        grouped.pop(key, None)
+    eligible = [r for batch in grouped.values() for r in batch]
+    report = {
+        "schema": SCHEMA, "cutoff_utc": cutoff_utc, "config_hash": digest,
+        "model_version": config.get("version"), "baseline_version": "sm-1",
+        "sample_size": len(eligible), "errors": sorted(errors),
+        "excluded_markets": sorted(f"{s}:{m}" for s, m in excluded),
+        "candidate_markets": sorted(grouped), "overall": _scores(eligible),
+        "per_market": {key: {"cohort": cohorts[key], **_scores(batch)} for key, batch in grouped.items()},
         "feature_ablations": feature_ablations or {},
     }
+    # Integrity check for persisted summaries. This is not an authorization token.
+    report["report_hash"] = config_hash(report)
+    return report
+
+
+def _check(scores, name, gap_limit):
+    reasons = []
+    a, b = scores["sm2"], scores["sm1"]
+    n, events = scores["pairs"], scores["events"]
+    if (type(n) is not int or type(events) is not int or n < MIN_ROWS or not MIN_EVENTS <= events <= n
+            or a["n"] != n or b["n"] != n):
+        reasons.append(f"insufficient_pairs_or_events:{name}")
+    for model in (a, b):
+        if not all(_finite(model[k]) and model[k] >= 0 for k in ("crps", "brier", "log_loss", "max_cal_gap")):
+            reasons.append(f"missing_metric:{name}")
+            return reasons
+        bands = model["reliability_bands"]
+        if (sum(band["n"] for band in bands) != n or not all(_finite(band["gap"]) for band in bands)
+                or max((band["gap"] for band in bands), default=None) != model["max_cal_gap"]):
+            reasons.append(f"incomplete_calibration:{name}")
+    if a["crps"] >= b["crps"]:
+        reasons.append(f"crps_not_better:{name}")
+    ci = scores["brier_delta"]["ci95"]
+    if (a["brier"] >= b["brier"] or not ci or len(ci) != 2
+            or not all(map(_finite, ci)) or not ci[0] <= ci[1] < 0):
+        reasons.append(f"brier_not_better:{name}")
+    if a["max_cal_gap"] > gap_limit:
+        reasons.append(f"cal_gap_exceeded:{name}")
+    return reasons
 
 
 def promotion_decision(report: dict, *, max_cal_gap: float = 0.03, per_stat_crps_tol: float = 0.02) -> dict:
-    """T2.2 promotion gate: all criteria must hold on the locked forward window."""
+    """Research verdict only. Each exact market must improve on its own.
+
+    The legacy per_stat_crps_tol parameter no longer permits a losing market.
+    """
     reasons = []
-    ov = report.get("overall") or {}
-    sm2, sm1 = ov.get("sm2") or {}, ov.get("sm1") or {}
-    if report.get("sample_size", 0) <= 0:
-        reasons.append("no_forward_samples")
-    if sm2.get("crps") is None or sm1.get("crps") is None or sm2["crps"] >= sm1["crps"]:
-        reasons.append(f"crps_not_better (sm2={sm2.get('crps')} vs sm1={sm1.get('crps')})")
-    if sm2.get("max_cal_gap") is None or sm2["max_cal_gap"] > max_cal_gap:
-        reasons.append(f"cal_gap_exceeded ({sm2.get('max_cal_gap')} > {max_cal_gap})")
-    for mk, scores in (report.get("per_market") or {}).items():
-        c2, c1 = (scores.get("sm2") or {}).get("crps"), (scores.get("sm1") or {}).get("crps")
-        if c2 is not None and c1 is not None and (c2 - c1) > per_stat_crps_tol:
-            reasons.append(f"market_regression:{mk} (+{c2 - c1:.4f} > {per_stat_crps_tol})")
+    if not isinstance(report, dict):
+        report = {}
+    try:
+        body = {k: v for k, v in report.items() if k != "report_hash"}
+        markets = report["per_market"]
+        if (report.get("schema") != SCHEMA or report.get("report_hash") != config_hash(body)
+                or report["model_version"] != "sm-2" or report["baseline_version"] != "sm-1"
+                or not _identifier(report["config_hash"]) or not _finite(max_cal_gap)
+                or not 0 <= max_cal_gap <= 0.03 or not markets
+                or sorted(markets) != report["candidate_markets"]
+                or report["sample_size"] != report["overall"]["pairs"]
+                or sum(m["pairs"] for m in markets.values()) != report["sample_size"]):
+            reasons.append("invalid_forward_report")
+        reasons.extend(report["errors"])
+        reasons.extend(_check(report["overall"], "overall", max_cal_gap))
+        for key, scores in markets.items():
+            cohort = scores["cohort"]
+            if (key != f"{cohort['sport']}:{cohort['stat']}" or cohort["scope"] != "full_game"
+                    or key in report["excluded_markets"]):
+                reasons.append(f"invalid_cohort:{key}")
+            reasons.extend(_check(scores, key, max_cal_gap))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        reasons.append("malformed_forward_report")
     return {
-        "promote": len(reasons) == 0,
-        "model_version": "sm-2" if len(reasons) == 0 else "sm-1",
-        "config_hash": report.get("config_hash"),
-        "cutoff_utc": report.get("cutoff_utc"),
+        "promote": not reasons, "model_version": "sm-1" if reasons else "sm-2",
+        "config_hash": report.get("config_hash"), "cutoff_utc": report.get("cutoff_utc"),
+        "approved_markets": [] if reasons else sorted(markets),
+        "approved_cohorts": [] if reasons else [dict(m["cohort"]) for m in markets.values()],
         "reasons": reasons,
     }

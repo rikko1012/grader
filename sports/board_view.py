@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 
+from .model import astra
 from .model.grade_policy import STATES as _gp_states
 from .model.grade_policy import VERSION as GRADE_POLICY
 from .model.grade_policy import band as _band
@@ -1149,7 +1150,12 @@ def price_age_s(seen, now):
 def price_age_hold(league, x, platform, seen, now):
     """po-1204 -> (x, code): x replaced by the price-age hold (code PRICE_AGE_CODE) when this non-pick'em quote's price is
     older than price_max_age_s() at `now` and nothing holds it yet; else (x, None) unchanged. Switch off: always unchanged."""
-    if not isinstance(x, dict) or x.get("b") or not platform or is_pickem(platform) or not price_age_hold_on():
+    if not isinstance(x, dict) or x.get("b") or not platform:
+        return x, None
+    if astra.overdue(platform, seen, now):
+        return ({"b": PRICE_AGE_CODE, "t": "This price needs a current source check.",
+                 "v": "astra-price-1", "wh": 1}, PRICE_AGE_CODE)
+    if is_pickem(platform) or not price_age_hold_on():
         return x, None
     a = price_age_s(seen, now)
     if a is not None and a <= price_max_age_s():

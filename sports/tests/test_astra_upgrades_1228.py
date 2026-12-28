@@ -101,38 +101,94 @@ def test_t7_4_settlement_exact_push_on_both_sides():
 
 # -------------------------------------------------------------------------------- T2.1 + T2.2 Locked Forward Test & Gate
 
-def test_t2_1_locked_forward_refuses_leak_and_excludes_pass_yds():
-    cfg = {"features": ["opp_pace", "implied_team_total"], "version": "sm-2"}
-    bad_rows = [{"sport": "nba", "stat": "points", "forecast_at": "2026-12-20T00:00:00Z", "outcome": "win"}]
-    with pytest.raises(locked_forward.LeakError):
-        locked_forward.run_locked_forward(bad_rows, cutoff_utc="2026-12-20T00:00:00Z", config=cfg)
+def test_daily_report_separates_config_and_calibration_and_keeps_missing_gap_unknown():
+    row = dict(sport="nba", stat="points", model_version="sm-1", calibration_version="v1",
+               config_hash="a", outcome="win", side="under")
+    report = audit_report.build_daily_report([row, dict(row, calibration_version="v2", stated_chance=.7),
+                                             dict(row, config_hash="b", stated_chance=float("nan"))])
+    assert all(len(blocks) == 3 for blocks in report.values())
+    assert [b["max_band_gap"] for b in report["probability_payout"]] == [None, None, .3]
 
-    good_rows = []
-    for i in range(40):
-        good_rows.append({
-            "sport": "nba", "stat": "points", "forecast_at": "2026-12-25T18:00:00Z",
-            "actual": 22.0 if i < 24 else 16.0, "outcome": "win" if i < 24 else "loss",
-            "sm2_crps": 2.1, "sm2_proj": 21.0, "sm2_p": 0.60,
-            "sm1_crps": 2.4, "sm1_proj": 20.0, "sm1_p": 0.68,
-            "sharp_crps": 2.5, "sharp_proj": 19.5, "sharp_p": 0.59,
-        })
-    # Include pass_yds row — must be excluded automatically
-    good_rows.append({
-        "sport": "nfl", "stat": "pass_yds", "forecast_at": "2026-12-25T18:00:00Z",
-        "actual": 250.0, "outcome": "loss", "sm2_crps": 9.9, "sm2_proj": 310.0, "sm2_p": 0.80,
-        "sm1_crps": 2.0, "sm1_proj": 260.0, "sm1_p": 0.55,
-    })
-    rep = locked_forward.run_locked_forward(good_rows, cutoff_utc="2026-12-20T00:00:00Z", config=cfg)
-    assert "nfl:pass_yds" not in rep["candidate_markets"]
-    assert rep["sample_size"] == 40
-    assert rep["config_hash"] == locked_forward.config_hash(cfg)
+
+_CFG = {"features": ["opp_pace", "implied_team_total"], "version": "sm-2"}
+_CUT = "2026-12-20T00:00:00Z"
+
+
+def _pairs():
+    digest = locked_forward.config_hash(_CFG)
+    return [dict(sport="nba", stat="points", platform="prizepicks", variant="standard", scope="full_game",
+                 offer_id=f"o{i}", event_id=f"g{i // 5}", player_id=f"p{i}",
+                 forecast_at="2026-12-25T18:00:00Z", lock_at="2026-12-25T18:50:00Z",
+                 start_at="2026-12-25T19:00:00Z", settled_at="2026-12-25T22:00:00Z",
+                 sm1_version="sm-1", sm2_version="sm-2", config_hash=digest,
+                 actual=22 if i % 5 < 3 else 16, outcome="win" if i % 5 < 3 else "loss",
+                 side="over", line=20.5, sm2_crps=2.1, sm2_proj=21., sm2_p=.60,
+                 sm1_crps=2.4, sm1_proj=20., sm1_p=.68, sharp_crps=2.5, sharp_proj=19.5, sharp_p=.59)
+            for i in range(300)]
+
+
+def _report(rows):
+    return locked_forward.run_locked_forward(rows, cutoff_utc=_CUT, config=_CFG)
+
+
+def test_t2_1_locked_forward_paired_gate_and_exclusion():
+    pairs = _pairs()
+    rep = _report(pairs + [dict(pairs[0], sport="nfl", stat="pass_yds")])
+    assert rep["candidate_markets"] == ["nba:points"]
+    assert rep["sample_size"] == 300 and rep["overall"]["events"] == 60
+    assert rep["config_hash"] == locked_forward.config_hash(_CFG)
+    assert rep["overall"]["sm2"]["brier"] == pytest.approx(.24)
     dec = locked_forward.promotion_decision(rep)
     assert dec["promote"] is True and dec["model_version"] == "sm-2"
+    assert dec["approved_markets"] == ["nba:points"]
+    assert dec["approved_cohorts"][0]["platform"] == "prizepicks"
+    # Reports must survive persistence, but edits to an approved summary invalidate it.
+    rep["overall"]["sm2"]["crps"] = 2.9
+    blocked = locked_forward.promotion_decision(rep)
+    assert not blocked["promote"] and blocked["model_version"] == "sm-1" and blocked["reasons"]
 
-    # Synthetic failing metric (sm2 CRPS worse than sm1) must block promotion
-    bad_rep = dict(rep, overall={"sm2": {**rep["overall"]["sm2"], "crps": 2.9}, "sm1": rep["overall"]["sm1"]})
-    blocked = locked_forward.promotion_decision(bad_rep)
-    assert blocked["promote"] is False and blocked["model_version"] == "sm-1" and blocked["reasons"]
+
+@pytest.mark.parametrize("change", [dict(settled_at=None), dict(forecast_at=_CUT), dict(start_at=None), dict(start_at="2026-12-24"),
+                                    dict(sm1_forecast_at="2026-12-25T18:50:00Z"), dict(lock_utc="2026-12-25T17:58:00Z"),
+                                    dict(sm2_forecast_at=float("nan")), dict(settled_at="2026-12-24")])
+def test_locked_forward_rejects_late_missing_or_leaked_timestamps(change):
+    with pytest.raises(locked_forward.LeakError):
+        _report([dict(_pairs()[0], **change)])
+
+
+@pytest.mark.parametrize("change", [dict(sm1_crps=None), dict(sm2_crps=-1), dict(sm2_crps=float("inf")),
+                                    dict(sm1_p=None), dict(sm2_p=True), dict(sm2_p=float("nan")), dict(sm1_p=1),
+                                    dict(sm2_version="sm-1"), dict(config_hash="wrong"), dict(sm1_version=None),
+                                    dict(event_id=None), dict(offer_id="o1"), dict(outcome="loss"),
+                                    dict(sm2_config_hash="mismatched"), dict(scope="first_quarter")])
+def test_locked_forward_excludes_invalid_pairs(change):
+    rows = _pairs()
+    rows[0].update(change)
+    rep = _report(rows)
+    assert rep["sample_size"] == 299 and rep["errors"]
+    assert not locked_forward.promotion_decision(rep)["promote"]
+
+
+def test_mixed_book_count_is_independent_of_input_order():
+    rows = _pairs()
+    rows[0]["platform"] = "underdog"
+    for batch in (rows, reversed(rows)):
+        report = _report(batch)
+        assert report["errors"] == ["mixed_cohort:nba:points"]
+        assert report["sample_size"] == 0
+        assert not locked_forward.promotion_decision(report)["promote"]
+
+
+def test_locked_forward_no_promotion_for_thin_repeated_or_regressing_market():
+    rows = _pairs()
+    empty = _report([dict(r, sm2_p=None) for r in rows])
+    assert empty["overall"]["sm2"]["max_cal_gap"] is None
+    assert not locked_forward.promotion_decision(empty)["promote"]
+    for batch in (rows[:299], rows * 2, [dict(r, event_id="same") for r in rows],
+                  [dict(r, sm1_p=.60) for r in rows], [dict(r, sm2_p=.63001) for r in rows],
+                  rows + [dict(r, stat="assists", offer_id="a"+r["offer_id"], sm2_crps=2.41) for r in rows]):
+        dec = locked_forward.promotion_decision(_report(batch))
+        assert not dec["promote"] and not dec["approved_cohorts"]
 
 
 # -------------------------------------------------------------------------------- T7.3 Unders in Auto-Build

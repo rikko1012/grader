@@ -12,10 +12,12 @@ from sports.projection_candidates import soccer as soccer_cand
 # -------------------------------------------------------------------------------- T2.3 ESPN Features
 
 def test_t2_3_espn_features_coverage_and_no_silent_starter_default():
-    depth_idx = {f"p{i}": {"position": "WR", "depth": (i % 3) + 1} for i in range(20)}
-    injuries = [{"player_id": "p99", "team": "KC", "status": "Out"}]
+    times = dict(forecast_at="2026-12-20T11:00:00Z", start_at="2026-12-20T15:00:00Z")
+    stamp = dict(observed_at="2026-12-20T10:00:00Z", team="KC")
+    depth_idx = {f"p{i}": {**stamp, "position": "WR", "depth": (i % 3) + 1} for i in range(20)}
+    injuries = [{**stamp, "player_id": "p99", "status": "Out"}]
     rows = [
-        espn_features.extract_nfl_features(f"p{i}", "KC", depth_index=depth_idx, injuries=injuries)
+        espn_features.extract_nfl_features(f"p{i}", "KC", depth_index=depth_idx, injuries=injuries, **times)
         for i in range(20)
     ]
     assert espn_features.coverage_rate(rows) >= 0.95
@@ -27,13 +29,13 @@ def test_t2_3_espn_features_coverage_and_no_silent_starter_default():
 
     # Unverified source also leaves starter_today as None
     unverified = espn_features.extract_nfl_features(
-        "p0", "KC", depth_index=depth_idx, pregame_starter={"source": "beat_writer_guess", "is_starter": True}
+        "p0", "KC", depth_index=depth_idx, **times, pregame_starter={**stamp, "player_id":"p0", "source": "beat_writer_guess", "is_starter": True}
     )
     assert unverified["starter_today"] is None
 
     # Verified pregame source populates starter_today
     verified = espn_features.extract_nfl_features(
-        "p0", "KC", depth_index=depth_idx, pregame_starter={"source": "official_lineup", "is_starter": True}
+        "p0", "KC", depth_index=depth_idx, **times, pregame_starter={**stamp, "player_id":"p0", "source": "official_lineup", "is_starter": True}
     )
     assert verified["starter_today"] is True
 
@@ -86,7 +88,8 @@ def test_t3_1_soccer_fit_bridge_leak_check_and_participation_gate():
         confirmed_starter=True, draws=500,
     )
     assert ok["model_version"] == "soccer.fit"
-    assert ok["participation_p"] > 0.9 and ok["autobuild_eligible"] is True
+    assert ok["participation_p"] > 0.9 and ok["participation_eligible"] is True
+    assert ok["stake_allowed"] is ok["autobuild_eligible"] is False
     assert ok["p_over"] + ok["p_under"] + ok["p_push"] == pytest.approx(1.0, abs=1e-4)
 
     # Low participation bench player: excluded from Auto-build, still carries projection separately
@@ -96,7 +99,7 @@ def test_t3_1_soccer_fit_bridge_leak_check_and_participation_gate():
         confirmed_starter=False, prior_start_rate=0.2, draws=500,
     )
     assert bench["participation_p"] < 0.70 and bench["autobuild_eligible"] is False
-    assert bench["projection"] > 0
+    assert not bench["participation_eligible"] and bench["projection"] > 0
 
 
 # -------------------------------------------------------------------------------- T3.2 Tennis Simulate Bridge
@@ -110,7 +113,7 @@ def test_t3_2_tennis_simulate_rejects_thescore_percentages_and_models_mixture():
 
     # Verified integer counts -> produces tennis.simulate projection with retirement & first-server uncertainty
     opp_counts = {"source": "atp_charting", "service_points": 380, "service_points_won": 240, "aces": 22, "double_faults": 16}
-    proj = tennis_bridge.project_offer(valid_counts, opp_counts, "aces", 6.5, first_server=None, draws=500)
+    proj = tennis_bridge.project_offer(valid_counts, opp_counts, "aces", 6.5, first_server=None, retirement_rate=.03, draws=500)
     assert proj["projected"] is True
     assert proj["model_version"] == "tennis.simulate"
     assert proj["first_server_uncertain"] is True

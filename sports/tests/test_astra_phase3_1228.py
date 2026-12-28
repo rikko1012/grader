@@ -106,8 +106,8 @@ def test_t6_1_idempotent_rerun_and_advisory_lock_and_fail_stale():
         {"source": "prizepicks", "offer_id": "o1", "snapshot_ts": "2026-12-28T03:00:00Z", "line": 22.5},
         {"source": "prizepicks", "offer_id": "o2", "snapshot_ts": "2026-12-28T03:00:00Z", "line": 6.5},
     ]
-    pipeline_runtime.upsert_snapshots(con, batch)
-    pipeline_runtime.upsert_snapshots(con, batch)
+    pipeline_runtime.upsert_snapshots(con, batch, now=now)
+    pipeline_runtime.upsert_snapshots(con, batch, now=now)
     cnt = con.execute("SELECT COUNT(*) FROM stage_snapshots").fetchone()[0]
     assert cnt == 2
 
@@ -202,21 +202,21 @@ def test_t6_5_model_decision_logged_for_pass_and_fail():
     assert fail_dec["promote"] is False
     id1 = pipeline_runtime.record_model_decision(con, "sm-2", "cfg-aaa", fail_dec, {"sm2_crps": 2.50})
 
-    pass_report = {
-        "sample_size": 100,
-        "config_hash": "cfg-bbb",
-        "cutoff_utc": "2026-12-20T00:00:00Z",
-        "overall": {
-            "sm2": {"crps": 2.20, "max_cal_gap": 0.015},
-            "sm1": {"crps": 2.40, "max_cal_gap": 0.025},
-        },
-        "per_market": {"nba:points": {"sm2": {"crps": 2.20}, "sm1": {"crps": 2.40}}},
-    }
+    cfg = {"version": "sm-2", "features": ["opp_pace"]}
+    digest = locked_forward.config_hash(cfg)
+    pairs = [dict(offer_id=str(i), event_id=f"g{i//5}", player_id=f"p{i}", sport="nba", stat="points",
+                  platform="prizepicks", variant="standard", scope="full_game", side="over", line=20.5,
+                  actual=22 if i % 5 < 3 else 19, outcome="win" if i % 5 < 3 else "loss",
+                  forecast_at="2026-12-21T00:00:00Z", start_at="2026-12-21T01:00:00Z",
+                  settled_at="2026-12-21T04:00:00Z",
+                  sm2_version="sm-2", sm1_version="sm-1", config_hash=digest,
+                  sm2_crps=2.20, sm1_crps=2.40, sm2_p=.60, sm1_p=.70) for i in range(300)]
+    pass_report = locked_forward.run_locked_forward(pairs, cutoff_utc=fail_report["cutoff_utc"], config=cfg)
     pass_dec = locked_forward.promotion_decision(pass_report)
     assert pass_dec["promote"] is True
-    id2 = pipeline_runtime.record_model_decision(con, "sm-2", "cfg-bbb", pass_dec, {"sm2_crps": 2.20})
+    id2 = pipeline_runtime.record_model_decision(con, "sm-2", digest, pass_dec, {"sm2_crps": 2.20})
     rows = con.execute("SELECT decision_id, promoted, config_hash FROM model_decisions ORDER BY decision_id").fetchall()
-    assert rows == [(id1, 0, "cfg-aaa"), (id2, 1, "cfg-bbb")]
+    assert rows == [(id1, 0, "cfg-aaa"), (id2, 1, digest)]
 
 
 def test_t6_6_provider_circuit_breaker_403_cooldown_and_410_retire():
@@ -224,13 +224,13 @@ def test_t6_6_provider_circuit_breaker_403_cooldown_and_410_retire():
     t0 = datetime(2026, 12, 28, 3, 46, 16, tzinfo=timezone.utc)
 
     # 403 -> cooldown, cannot probe immediately, can probe after cooldown
-    r403 = pipeline_runtime.record_provider_status(con, "dabble", 403, base_cooldown_sec=900, now=t0)
+    r403 = pipeline_runtime.record_provider_status(con, "dabble", 403, base_cooldown_sec=900, now=t0, provider_wide=True)
     assert r403["state"] == "cooldown"
     assert pipeline_runtime.can_probe_provider(con, "dabble", now=t0 + timedelta(seconds=60)) is False
     assert pipeline_runtime.can_probe_provider(con, "dabble", now=t0 + timedelta(seconds=901)) is True
 
     # 410 -> retired permanently from active jobs
-    r410 = pipeline_runtime.record_provider_status(con, "epick", 410, now=t0)
+    r410 = pipeline_runtime.record_provider_status(con, "epick", 410, now=t0, provider_wide=True)
     assert r410["state"] == "retired"
     assert pipeline_runtime.can_probe_provider(con, "epick", now=t0 + timedelta(days=30)) is False
 
@@ -249,7 +249,7 @@ def test_prop_unlock_default_off_preserves_capabilities(monkeypatch):
     pts = prop_unlock.classify_prop("nba", "points")
     assert pts["status"] == "supported"
     assert pts["display_gradable"] is True
-    assert pts["autobuild_eligible"] is True
+    assert not pts["autobuild_eligible"] and not pts["stake_allowed"]
 
 
 def test_prop_unlock_flag_on_unlocks_display_but_keeps_unvalidated_out_of_autobuild(monkeypatch):
@@ -261,14 +261,17 @@ def test_prop_unlock_flag_on_unlocks_display_but_keeps_unvalidated_out_of_autobu
     assert pra["autobuild_eligible"] is False
     assert pra["stake_allowed"] is False
 
-    # Once a stat passes the locked forward gate, it becomes fully supported
-    pra_val = prop_unlock.classify_prop("nba", "pra", validated_keys={("nba", "pra")})
-    assert pra_val["status"] == "supported"
-    assert pra_val["autobuild_eligible"] is True
-    assert pra_val["stake_allowed"] is True
+    for sport, stat in (("nba", "pra"), ("nba", "points"), ("nfl", "unknown"),
+                        ("soccer", "goals"), ("tennis", "aces"), ("nhl", "shots_on_goal")):
+        entry = prop_unlock.classify_prop(sport, stat, validated_keys={(sport, stat)})
+        assert entry == prop_unlock.classify_prop(sport, stat)
+        assert not entry["stake_allowed"] and not entry["autobuild_eligible"]
+        assert not prop_unlock.classify_prop(sport, stat, scope="first_half")["display_gradable"]
+    assert prop_unlock.classify_prop("nba", "unmapped")["status"] == "unsupported"
 
     # Matrix covers NBA, NFL, Soccer, Tennis, NHL with zero dropped canonical props
     matrix = prop_unlock.unlock_matrix()
     leagues = {r["league"] for r in matrix}
     assert {"nba", "nfl", "soccer", "tennis", "nhl"} <= leagues
     assert all(r["display_gradable"] is True for r in matrix)
+    assert not any(r["stake_allowed"] or r["autobuild_eligible"] for r in matrix)

@@ -12,10 +12,12 @@ import json
 import math
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from uuid import uuid4
 
-RUNTIME_VERSION = "pipe-rt-1"
+RUNTIME_VERSION = "pipe-rt-2"
 _ON = ("1", "true", "yes", "on")
 
 # T6.2: Per-source default freshness SLOs in seconds
@@ -43,18 +45,44 @@ def _utc_now(now: Optional[datetime] = None) -> datetime:
 
 
 def _iso(dt: datetime) -> str:
-    return _utc_now(dt).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _utc_now(dt).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _parse_iso(ts: str) -> datetime:
-    d = datetime.fromisoformat(str(ts).strip().replace("Z", "+00:00"))
+    if not isinstance(ts, str) or ts.strip()[10:11] not in ("T", " "):
+        raise ValueError("expected a timestamp with an explicit offset")
+    ts = ts.strip()
+    d = datetime.fromisoformat(ts[:-1] + "+00:00" if ts.endswith("Z") else ts)
     if d.tzinfo is None:
-        d = d.replace(tzinfo=timezone.utc)
+        raise ValueError("missing timestamp offset")
     return d.astimezone(timezone.utc)
+
+
+def _finite(value: Any) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+@contextmanager
+def _atomic(con: sqlite3.Connection):
+    """A savepoint commits only when outermost, including on autocommit connections."""
+    con.execute("SAVEPOINT pipeline_write")
+    try:
+        yield
+        con.execute("RELEASE pipeline_write")
+    except BaseException:
+        if con.in_transaction:
+            con.execute("ROLLBACK TO pipeline_write")
+            con.execute("RELEASE pipeline_write")
+        raise
 
 
 def init_db(con: sqlite3.Connection) -> None:
     """Create ledger, advisory lock, idempotent snapshot, decision, breaker, and alert tables."""
+    if con.in_transaction:
+        raise RuntimeError("init_db requires an idle connection")
     con.executescript("""
         CREATE TABLE IF NOT EXISTS run_ledger (
             run_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,7 +140,6 @@ def init_db(con: sqlite3.Connection) -> None:
             message TEXT NOT NULL
         );
     """)
-    con.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -127,56 +154,63 @@ def acquire_lock(
     now: Optional[datetime] = None,
 ) -> bool:
     """Atomically acquire a per-stage advisory lock. Returns False if held & unexpired."""
+    if type(ttl_seconds) is not int or ttl_seconds <= 0 or not stage_name.strip() or not owner_id.strip():
+        raise ValueError("invalid stage lock")
     ts = _utc_now(now)
     now_s = _iso(ts)
     exp_s = _iso(ts + timedelta(seconds=ttl_seconds))
-    # Clear expired lock first
-    con.execute("DELETE FROM stage_locks WHERE stage_name = ? AND expires_at <= ?", (stage_name, now_s))
-    try:
-        con.execute(
-            "INSERT INTO stage_locks (stage_name, owner_id, acquired_at, expires_at) VALUES (?, ?, ?, ?)",
+    with _atomic(con):
+        cur = con.execute(
+            """INSERT INTO stage_locks (stage_name, owner_id, acquired_at, expires_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(stage_name) DO UPDATE SET owner_id=excluded.owner_id,
+                   acquired_at=excluded.acquired_at, expires_at=excluded.expires_at
+               WHERE stage_locks.expires_at <= excluded.acquired_at""",
             (stage_name, owner_id, now_s, exp_s),
         )
-        con.commit()
-        return True
-    except sqlite3.IntegrityError:
-        con.rollback()
-        return False
+        return cur.rowcount == 1
 
 
 def release_lock(con: sqlite3.Connection, stage_name: str, owner_id: str) -> None:
-    con.execute("DELETE FROM stage_locks WHERE stage_name = ? AND owner_id = ?", (stage_name, owner_id))
-    con.commit()
+    with _atomic(con):
+        con.execute("DELETE FROM stage_locks WHERE stage_name = ? AND owner_id = ?", (stage_name, owner_id))
 
 
-def upsert_snapshots(con: sqlite3.Connection, rows: Iterable[dict]) -> int:
+def upsert_snapshots(con: sqlite3.Connection, rows: Iterable[dict], *, now: Optional[datetime] = None) -> int:
     """Idempotently write stage rows keyed by (source, offer_id, snapshot_ts)."""
     count = 0
-    for r in rows:
-        source = str(r["source"]).strip().lower()
-        offer_id = str(r["offer_id"])
-        snap_ts = str(r["snapshot_ts"])
-        payload = json.dumps(r.get("payload", r), sort_keys=True)
-        stale = 1 if r.get("stale") else 0
-        con.execute(
-            """
-            INSERT INTO stage_snapshots (source, offer_id, snapshot_ts, payload_json, stale)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(source, offer_id, snapshot_ts) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                stale = excluded.stale
-            """,
-            (source, offer_id, snap_ts, payload, stale),
-        )
-        count += 1
-    con.commit()
+    clock = _utc_now(now)
+    with _atomic(con):
+        for r in rows:
+            source = r["source"].strip().lower()
+            offer_id = str(r["offer_id"]).strip()
+            if not source or type(r["offer_id"]) not in (str, int) or not offer_id:
+                raise ValueError("missing snapshot identity")
+            snap_ts = r["snapshot_ts"]
+            # Legacy date-only rows may be archived but never authorize downstream use.
+            observed = _parse_iso(snap_ts + "T00:00:00Z" if len(snap_ts) == 10 else snap_ts)
+            if observed > clock:
+                raise ValueError("future snapshot timestamp")
+            payload = json.dumps(r.get("payload", r), sort_keys=True, allow_nan=False)
+            stale = int(bool(r.get("stale")) or len(snap_ts) == 10)
+            con.execute(
+                """
+                INSERT INTO stage_snapshots (source, offer_id, snapshot_ts, payload_json, stale)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(source, offer_id, snapshot_ts) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    stale = excluded.stale
+                """,
+                (source, offer_id, snap_ts, payload, stale),
+            )
+            count += 1
     return count
 
 
 def mark_source_stale(con: sqlite3.Connection, source: str) -> int:
-    cur = con.execute("UPDATE stage_snapshots SET stale = 1 WHERE source = ?", (source.strip().lower(),))
-    con.commit()
-    return cur.rowcount
+    with _atomic(con):
+        cur = con.execute("UPDATE stage_snapshots SET stale = 1 WHERE source = ?", (source.strip().lower(),))
+        return cur.rowcount
 
 
 def run_stage(
@@ -187,41 +221,67 @@ def run_stage(
     source_on_fail: Optional[str] = None,
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Run a pipeline stage with advisory lock, run_ledger logging, and fail-safe stale marking."""
-    if not acquire_lock(con, job_name, owner_id, now=now):
-        return {"status": "skipped_locked", "job_name": job_name, "rows_in": 0, "rows_out": 0}
-
-    started = _iso(_utc_now(now))
-    cur = con.execute(
-        "INSERT INTO run_ledger (job_name, started_at, status) VALUES (?, ?, ?)",
-        (job_name, started, "running"),
-    )
-    run_id = cur.lastrowid
-    con.commit()
-
-    try:
-        rows_in, rows_out = fn()
-        finished = _iso(_utc_now(now))
-        con.execute(
-            "UPDATE run_ledger SET finished_at=?, status=?, rows_in=?, rows_out=? WHERE run_id=?",
-            (finished, "ok", int(rows_in), int(rows_out), run_id),
+    """Use an idle connection. The callback must leave transaction control to run_stage."""
+    if con.in_transaction:
+        raise RuntimeError("run_stage requires an idle connection")
+    if not owner_id.strip():
+        raise ValueError("missing worker identity")
+    # A worker name may be reused after expiry. Fence each invocation separately.
+    lease = f"{owner_id}:{uuid4().hex}"
+    started = _utc_now(now)
+    skipped = {"status": "skipped_locked", "job_name": job_name, "rows_in": 0, "rows_out": 0}
+    # The current writer may already be inside fn(). Read its committed lease
+    # without competing for the database write lock. The UPSERT still decides races.
+    if con.execute("SELECT 1 FROM stage_locks WHERE stage_name=? AND expires_at>?",
+                   (job_name, _iso(started))).fetchone():
+        return skipped
+    with _atomic(con):
+        if not acquire_lock(con, job_name, lease, now=started):
+            return skipped
+        cur = con.execute(
+            "INSERT INTO run_ledger (job_name, started_at, status) VALUES (?, ?, ?)",
+            (job_name, _iso(started), "running"),
         )
-        con.commit()
+        run_id = cur.lastrowid
+
+    def finish_lease(finished: str) -> bool:
+        return con.execute(
+            "DELETE FROM stage_locks WHERE stage_name=? AND owner_id=? AND expires_at>?",
+            (job_name, lease, finished),
+        ).rowcount == 1
+
+    released = False
+    try:
+        with _atomic(con):
+            rows_in, rows_out = fn()
+            if any(type(n) is not int or n < 0 for n in (rows_in, rows_out)):
+                raise ValueError("invalid stage row counts")
+            finished = _iso(_utc_now(now))
+            if not finish_lease(finished):
+                raise RuntimeError("stage lease expired or transferred")
+            con.execute(
+                "UPDATE run_ledger SET finished_at=?, status=?, rows_in=?, rows_out=? WHERE run_id=?",
+                (finished, "ok", rows_in, rows_out, run_id),
+            )
+        released = True
         return {"status": "ok", "run_id": run_id, "job_name": job_name, "rows_in": rows_in, "rows_out": rows_out}
     except Exception as exc:
         finished = _iso(_utc_now(now))
         err = f"{type(exc).__name__}: {exc}"
-        con.execute(
-            "UPDATE run_ledger SET finished_at=?, status=?, error=? WHERE run_id=?",
-            (finished, "failed", err, run_id),
-        )
-        if source_on_fail:
-            mark_source_stale(con, source_on_fail)
-        emit_alert(con, "stage_failure", source_on_fail or job_name, "error", err, now=now)
-        con.commit()
+        with _atomic(con):
+            con.execute(
+                "UPDATE run_ledger SET finished_at=?, status=?, error=? WHERE run_id=?",
+                (finished, "failed", err, run_id),
+            )
+            held = finish_lease(finished)
+            if held and source_on_fail:
+                mark_source_stale(con, source_on_fail)
+            emit_alert(con, "stage_failure", source_on_fail or job_name, "error", err, now=now)
+        released = held
         return {"status": "failed", "run_id": run_id, "job_name": job_name, "error": err}
     finally:
-        release_lock(con, job_name, owner_id)
+        if not released:
+            release_lock(con, job_name, lease)
 
 
 # ---------------------------------------------------------------------------
@@ -235,15 +295,18 @@ def evaluate_freshness(
     slo_overrides: Optional[Dict[str, int]] = None,
 ) -> Dict[str, Any]:
     """Compute freshness metadata for an offer/projection. Refuses stale inputs downstream."""
-    src = (source or "unknown").strip().lower()
-    slo = (slo_overrides or {}).get(src, DEFAULT_FRESHNESS_SLO_SEC.get(src, 3600))
-    if not updated_at:
+    src = str(source or "unknown").strip().lower()
+    slo = (slo_overrides or {}).get(src, DEFAULT_FRESHNESS_SLO_SEC.get(src))
+    if not _finite(slo) or slo <= 0:
+        slo = None
+    try:
+        age_sec = (_utc_now(now) - _parse_iso(updated_at)).total_seconds()
+    except (ValueError, OverflowError, TypeError):
         return {"source": src, "age_sec": None, "slo_sec": slo, "freshness": "stale", "stale": True}
-    age_sec = max(0.0, (_utc_now(now) - _parse_iso(updated_at)).total_seconds())
-    is_stale = age_sec > slo
+    is_stale = slo is None or age_sec < 0 or age_sec >= slo
     return {
         "source": src,
-        "age_sec": round(age_sec, 1),
+        "age_sec": age_sec,
         "slo_sec": slo,
         "freshness": "stale" if is_stale else "fresh",
         "stale": is_stale,
@@ -256,20 +319,30 @@ def filter_fresh_for_downstream(
     slo_overrides: Optional[Dict[str, int]] = None,
     con: Optional[sqlite3.Connection] = None,
 ) -> Tuple[List[dict], List[dict]]:
-    """Split offers into (fresh_eligible, stale_excluded) for grading / Auto-build."""
+    """Split by time validity only. Freshness never grants downstream permissions."""
     fresh: List[dict] = []
     stale: List[dict] = []
     breached_sources = set()
+    clock = _utc_now(now)
 
     for o in offers:
-        src = str(o.get("source") or o.get("platform") or "unknown").lower()
-        fr = evaluate_freshness(src, o.get("updated_at") or o.get("snapshot_ts"), now=now, slo_overrides=slo_overrides)
-        is_stale = bool(o.get("stale")) or fr["stale"]
+        src = str(o.get("source") or o.get("platform") or "unknown").strip().lower()
+        stamps = [o[k] for k in ("updated_at", "snapshot_ts") if k in o]
+        is_stale = (bool(o.get("stale")) or str(o.get("freshness", "fresh")).lower() != "fresh"
+                    or not stamps or any(evaluate_freshness(src, stamp, clock, slo_overrides)["stale"]
+                                         for stamp in stamps))
+        deadlines = ("expires_at", "expires_utc", "lock_utc", "start_utc", "start_at", "lock_at")
+        try:
+            if any(_parse_iso(o[k]) <= clock for k in deadlines if k in o):
+                is_stale = True
+        except (ValueError, OverflowError, TypeError):
+            is_stale = True
         annotated = dict(o)
         annotated["freshness"] = "stale" if is_stale else "fresh"
         annotated["stale"] = is_stale
-        annotated["autobuild_eligible"] = bool(o.get("autobuild_eligible", True)) and not is_stale
-        annotated["gradable"] = bool(o.get("gradable", True)) and not is_stale
+        annotated["gradable"] = not is_stale and o.get("gradable") is True
+        annotated["stake_allowed"] = annotated["gradable"] and o.get("stake_allowed") is True
+        annotated["autobuild_eligible"] = annotated["stake_allowed"] and o.get("autobuild_eligible") is True
         if is_stale:
             stale.append(annotated)
             breached_sources.add(src)
@@ -278,7 +351,7 @@ def filter_fresh_for_downstream(
 
     if con is not None:
         for src in sorted(breached_sources):
-            emit_alert(con, "slo_breach", src, "warn", f"Source {src} exceeded freshness SLO; offers marked stale", now=now)
+            emit_alert(con, "slo_breach", src, "warn", f"Stale or invalid timing evidence for {src}", now=clock)
     return fresh, stale
 
 
@@ -296,22 +369,24 @@ def gated_calibration_refresh(
     now: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """Accept a new calibration version only if held-out gap does not worsen beyond tolerance."""
-    regressed = candidate_heldout_gap > (current_heldout_gap + tolerance)
-    if regressed:
+    valid = (all(_finite(v) and 0 <= v <= 1 for v in (current_heldout_gap, candidate_heldout_gap, tolerance))
+             and all(isinstance(v, str) and v.strip() for v in (current_version, candidate_version)))
+    if not valid or candidate_heldout_gap > current_heldout_gap + tolerance:
+        reason = "heldout_gap_regression" if valid else "invalid_calibration_evidence"
         if con is not None:
             emit_alert(
                 con,
                 "calibration_regression",
-                candidate_version,
+                str(candidate_version),
                 "warn",
-                f"Rejected {candidate_version} (gap {candidate_heldout_gap:.4f} > {current_heldout_gap:.4f} + {tolerance:.4f})",
+                f"Rejected {candidate_version} ({reason})",
                 now=now,
             )
         return {
             "accepted": False,
             "active_version": current_version,
             "rejected_version": candidate_version,
-            "reason": "heldout_gap_regression",
+            "reason": reason,
         }
     return {
         "accepted": True,
@@ -343,6 +418,10 @@ def check_feature_health(
     missing_rates: Dict[str, float] = {}
     dropped_features: List[str] = []
     drifted_features: List[str] = []
+    if not _finite(max_missing_rate) or not 0 <= max_missing_rate <= 1:
+        raise ValueError("invalid missing rate threshold")
+    if not _finite(z_drift_threshold) or z_drift_threshold <= 0:
+        raise ValueError("invalid drift threshold")
 
     for feat, vals in recent_values.items():
         n = len(vals)
@@ -350,17 +429,20 @@ def check_feature_health(
             missing_rates[feat] = 1.0
             dropped_features.append(feat)
             continue
-        non_null = [float(v) for v in vals if v is not None]
+        non_null = [float(v) for v in vals if _finite(v)]
         miss = 1.0 - (len(non_null) / n)
         missing_rates[feat] = round(miss, 4)
-        if miss > max_missing_rate:
+        if not non_null or miss > max_missing_rate:
             dropped_features.append(feat)
             if con is not None:
                 emit_alert(con, "feature_missing_spike", feat, "warn", f"{feat} missing rate {miss:.1%}", now=now)
             continue
         if feat in train_stats and non_null:
             t_mean, t_std = train_stats[feat]
-            r_mean = sum(non_null) / len(non_null)
+            if not _finite(t_mean) or not _finite(t_std) or t_std < 0:
+                dropped_features.append(feat)
+                continue
+            r_mean = sum(v / len(non_null) for v in non_null)
             z = abs(r_mean - t_mean) / max(1e-6, t_std)
             if z > z_drift_threshold:
                 drifted_features.append(feat)
@@ -389,22 +471,24 @@ def record_model_decision(
     now: Optional[datetime] = None,
 ) -> int:
     """Persist every promotion or rejection decision to `model_decisions`."""
-    cur = con.execute(
-        """
-        INSERT INTO model_decisions (decided_at, model_version, config_hash, promoted, reasons_json, metrics_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (
-            _iso(_utc_now(now)),
-            model_version,
-            config_hash,
-            1 if decision.get("promote") else 0,
-            json.dumps(decision.get("reasons", [])),
-            json.dumps(metrics, sort_keys=True),
-        ),
-    )
-    con.commit()
-    return int(cur.lastrowid)
+    if not model_version.strip() or not config_hash.strip():
+        raise ValueError("missing model or configuration")
+    with _atomic(con):
+        cur = con.execute(
+            """
+            INSERT INTO model_decisions (decided_at, model_version, config_hash, promoted, reasons_json, metrics_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                _iso(_utc_now(now)),
+                model_version,
+                config_hash,
+                int(decision.get("promote") is True),
+                json.dumps(decision.get("reasons", []), allow_nan=False),
+                json.dumps(metrics, sort_keys=True, allow_nan=False),
+            ),
+        )
+        return int(cur.lastrowid)
 
 
 # ---------------------------------------------------------------------------
@@ -419,12 +503,12 @@ def emit_alert(
     message: str,
     now: Optional[datetime] = None,
 ) -> int:
-    cur = con.execute(
-        "INSERT INTO pipeline_alerts (created_at, kind, source, severity, message) VALUES (?, ?, ?, ?, ?)",
-        (_iso(_utc_now(now)), kind, source, severity, message),
-    )
-    con.commit()
-    return int(cur.lastrowid)
+    with _atomic(con):
+        cur = con.execute(
+            "INSERT INTO pipeline_alerts (created_at, kind, source, severity, message) VALUES (?, ?, ?, ?, ?)",
+            (_iso(_utc_now(now)), kind, source, severity, message),
+        )
+        return int(cur.lastrowid)
 
 
 def record_provider_status(
@@ -433,83 +517,69 @@ def record_provider_status(
     http_code: int,
     base_cooldown_sec: int = 900,
     now: Optional[datetime] = None,
+    *,
+    provider_wide: bool = False,
 ) -> Dict[str, Any]:
-    """Update provider circuit breaker state:
-      - 200..299 -> active, reset failures
-      - 403      -> cooldown with exponential backoff (prevents retry storms)
-      - 410      -> retired (withdrawal: removed from active jobs)
+    """Only an explicit provider-wide probe may trip or reset a provider circuit.
+
+    Individual 410s concern a single offer. Even a successful offer read cannot
+    reset a provider cooldown. Permanent withdrawal requires manual reinstatement.
     """
     src = source.strip().lower()
+    if not src or type(http_code) is not int or not 100 <= http_code <= 599:
+        raise ValueError("invalid provider status")
     ts = _utc_now(now)
-    row = con.execute(
-        "SELECT state, consecutive_failures FROM provider_circuits WHERE source = ?",
-        (src,),
-    ).fetchone()
-    prev_fail = int(row[1]) if row else 0
+    with _atomic(con):
+        row = con.execute(
+            "SELECT state, consecutive_failures FROM provider_circuits WHERE source = ?",
+            (src,),
+        ).fetchone()
+        state, fails = row or ("active", 0)
+        if provider_wide is not True or state == "retired":
+            return {"source": src, "state": state, "active": state == "active"}
 
-    if 200 <= http_code < 300:
+        until = None
+        if 200 <= http_code < 300:
+            state, reason, fails = "active", "ok", 0
+        elif http_code == 410:
+            state, reason, fails = "retired", "provider_withdrawal", fails + 1
+            emit_alert(con, "provider_retired", src, "error", f"{src} returned 410 Gone", now=ts)
+        else:
+            if type(base_cooldown_sec) is not int or base_cooldown_sec <= 0:
+                raise ValueError("invalid cooldown")
+            seconds = min(6 * 3600, base_cooldown_sec * 2 ** min(fails, 15))
+            until = _iso(ts + timedelta(seconds=seconds))
+            state, reason, fails = "cooldown", "http_block", fails + 1
+            emit_alert(con, "circuit_tripped", src, "warn", f"{src} returned {http_code}, cooldown until {until}", now=ts)
         con.execute(
             """
             INSERT INTO provider_circuits (source, state, last_code, tripped_at, cooldown_until, consecutive_failures, reason)
-            VALUES (?, 'active', ?, NULL, NULL, 0, 'ok')
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(source) DO UPDATE SET
-                state='active', last_code=excluded.last_code, tripped_at=NULL,
-                cooldown_until=NULL, consecutive_failures=0, reason='ok'
+                state=excluded.state, last_code=excluded.last_code, tripped_at=excluded.tripped_at,
+                cooldown_until=excluded.cooldown_until, consecutive_failures=excluded.consecutive_failures,
+                reason=excluded.reason
             """,
-            (src, http_code),
+            (src, state, http_code, _iso(ts) if fails else None, until, fails, reason),
         )
-        con.commit()
-        return {"source": src, "state": "active", "active": True}
-
-    if http_code == 410:
-        con.execute(
-            """
-            INSERT INTO provider_circuits (source, state, last_code, tripped_at, cooldown_until, consecutive_failures, reason)
-            VALUES (?, 'retired', 410, ?, NULL, ?, 'provider_withdrawal')
-            ON CONFLICT(source) DO UPDATE SET
-                state='retired', last_code=410, tripped_at=excluded.tripped_at,
-                cooldown_until=NULL, consecutive_failures=excluded.consecutive_failures, reason='provider_withdrawal'
-            """,
-            (src, _iso(ts), prev_fail + 1),
-        )
-        emit_alert(con, "provider_retired", src, "error", f"{src} returned 410 Gone; retired from active jobs", now=ts)
-        con.commit()
-        return {"source": src, "state": "retired", "active": False}
-
-    # 403 or other block -> cooldown with backoff (cap at 6h)
-    fails = prev_fail + 1
-    cooldown_sec = min(6 * 3600, base_cooldown_sec * (2 ** (fails - 1)))
-    until = _iso(ts + timedelta(seconds=cooldown_sec))
-    con.execute(
-        """
-        INSERT INTO provider_circuits (source, state, last_code, tripped_at, cooldown_until, consecutive_failures, reason)
-        VALUES (?, 'cooldown', ?, ?, ?, ?, 'http_block')
-        ON CONFLICT(source) DO UPDATE SET
-            state='cooldown', last_code=excluded.last_code, tripped_at=excluded.tripped_at,
-            cooldown_until=excluded.cooldown_until, consecutive_failures=excluded.consecutive_failures,
-            reason='http_block'
-        """,
-        (src, http_code, _iso(ts), until, fails),
-    )
-    emit_alert(con, "circuit_tripped", src, "warn", f"{src} returned {http_code}; cooldown until {until}", now=ts)
-    con.commit()
-    return {"source": src, "state": "cooldown", "active": False, "cooldown_until": until}
+        result = {"source": src, "state": state, "active": state == "active"}
+        if until:
+            result["cooldown_until"] = until
+        return result
 
 
 def can_probe_provider(con: sqlite3.Connection, source: str, now: Optional[datetime] = None) -> bool:
     """Return True if the provider is active or its cooldown has expired (ready to re-probe)."""
     src = source.strip().lower()
+    if not src:
+        return False
     row = con.execute(
         "SELECT state, cooldown_until FROM provider_circuits WHERE source = ?",
         (src,),
     ).fetchone()
-    if not row:
+    if not row or row[0] == "active":
         return True
-    state, until = row
-    if state == "retired":
+    try:
+        return row[0] == "cooldown" and _utc_now(now) >= _parse_iso(row[1])
+    except (ValueError, OverflowError, TypeError):
         return False
-    if state == "active":
-        return True
-    if not until:
-        return True
-    return _utc_now(now) >= _parse_iso(until)

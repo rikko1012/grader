@@ -21,6 +21,10 @@ def version(sport):
     engine = opportunity_soccer if sport == "soccer" else opportunity_tennis
     extra = [] if sport == "soccer" else [Path(engine.__file__).with_name("tennis.py"),
                                            Path(__file__).with_name("expansion_formats.py")]
+    from .model import soccer_bridge, tennis_bridge
+    bridge = soccer_bridge if sport == "soccer" else tennis_bridge
+    if bridge.enabled():
+        extra.append(bridge.__file__)
     return op.version(sport + "-exposure-1", __file__, op.__file__, engine.__file__, tail.__file__, *extra)
 
 

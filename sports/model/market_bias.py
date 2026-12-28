@@ -56,7 +56,7 @@ def compute_source_bias(
             continue
         side = str(r.get("side") or "over").strip().lower()
         mid = r.get("midpoint")
-        if mid is None:
+        if not src or side not in ("over", "under") or type(mid) not in (int, float):
             continue
         mid_f = float(mid)
         if not (0.0 < mid_f < 1.0):

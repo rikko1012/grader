@@ -496,7 +496,10 @@ def _early(rid, o, platform, events, seen, now, now_s):
         return f"game {ev.status}", None
     if start <= now_s:
         return "started / locked", None
-    last = max(x for x in (seen.get(rid), o.observed_at) if x)
+    from ..model import astra
+    last = max((x for x in (seen.get(rid), o.observed_at) if x), default=None)
+    if last is None or astra.overdue(platform, last, now):
+        return "price not fresh: source deadline", None
     age = (now - parse_utc(last)).total_seconds()
     if age > STALE_S:
         return f"price not fresh: last seen {int(age // 60)} min ago", None

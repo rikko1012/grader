@@ -233,10 +233,10 @@ def test_every_surface_uses_the_calibrated_chance(tmp_path, monkeypatch):
     fcs = {"f1": _fc("f1", 0.40, 0.60, 26.0)}
     mk = {"l": 24.5, "c": {"po": 0.70, "pu": 0.30, "pp": 0.0, "n": 3, "used": ["a", "b", "c"]}, "bk": [], "at": {}}
     q = {"platform": "underdog", "record_id": "r1", "line": 24.5, "forecast_id": "f1", "variant": "standard",
-         "last_seen_at": "T", "source_updated_at": None, "gradable": True, "sides": []}
+         "last_seen_at": "2026-11-05T11:59:00Z", "source_updated_at": None, "gradable": True, "sides": []}
     row = _row([q], mk)
     view = {"lines": {"24.5": [6, 4, 0, 10, 3, 2, 0, 5]}}
-    snapshots.guard_row("nba", row, fcs, view, "T")
+    snapshots.guard_row("nba", row, fcs, view, "2026-11-05T12:00:00Z")
     ca = q["cal"]
     want = cal.adjust("nba", "points", 0.40, 0.60, 0.0, mk["c"])
     assert ca["po"] == want["po"] and ca["mode"] == "M" and ca["raw"][:2] == [0.4, 0.6] and ca["f"] == "f1"

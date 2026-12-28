@@ -351,14 +351,17 @@ def _slate_offers(scon, league, event_ids, *, window=None, **filters):
     old line. Archived historical offers are not new forecast candidates.
     """
     from ..snapshots import _slate_offers as read_slate
+    from . import astra
     ids = set(event_ids)
+    cut = now_utc()
+    check = astra.runtime.enabled()
     if window is None:
-        rows = ((rid, offer) for rid, offer, _ in read_slate(scon, league, ids, now_utc()))
+        rows = read_slate(scon, league, ids, cut)
     else:
         if window.db is not scon or window.league != league:
             raise ValueError("cross-league or cross-connection slate")
-        rows = window.read(ids, now_utc())
-    for rid, offer in rows:
+        rows = ((rid, offer, None) for rid, offer in window.read(ids, cut))
+    for rid, offer, meta in rows:
         if offer.event_id not in ids:
             continue
         if filters.get("stat") is not None and offer.stat != filters["stat"]:
@@ -367,6 +370,10 @@ def _slate_offers(scon, league, event_ids, *, window=None, **filters):
             continue
         if offer.platform in (filters.get("exclude_platforms") or ()):
             continue
+        if check and astra.price_limit(offer.platform) is not None:
+            seen = window.times(rid)[0] if window is not None else meta.get("last_seen_at")
+            if astra.overdue(offer.platform, seen or offer.observed_at, cut):
+                continue
         yield rid, offer
 
 
