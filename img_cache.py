@@ -603,6 +603,11 @@ def fetch_one(key, get=None):
         failed[url] = FAIL_S
     with _LOCK:
         _cooldowns_locked(key, failed)
+        # A Dota provider miss makes the already verified DLTV fallback
+        # eligible. An unchanged board would otherwise reuse its empty index
+        # until some unrelated photo was stored. Keep ready files in place.
+        if key[:2] == ("p", "dota") and key[2].startswith("pp") and key in _MISS and key not in _READY:
+            _VERSION[0] += 1
     STATS["failed" if transient else "missed"] += 1
     return "fail" if transient else "miss"
 

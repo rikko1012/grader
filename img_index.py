@@ -62,7 +62,10 @@ def _snap(srv, sport):
 
 def _records(srv, sport):
     """-> (body object, records list, offer index or None) from the sport's current snapshot, or (None, [], None)."""
-    snap = _snap(srv, sport)
+    return _snapshot_records(_snap(srv, sport))
+
+
+def _snapshot_records(snap):
     if not snap or not snap.get("body"):
         return None, [], None
     body = snap["body"]
@@ -329,8 +332,8 @@ def _roster_photos(sport, snap):
     return extra, refs
 
 
-def build(srv, sport):
-    body, recs, snap = _records(srv, sport)
+def build(srv, sport, *, snapshot=None):
+    body, recs, snap = _records(srv, sport) if snapshot is None else _snapshot_records(snapshot)
     if body is None:
         return None, EMPTY
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
@@ -467,11 +470,23 @@ def index(srv, sport, wait=False):
             v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
             if sport == "cs2":
                 v = (v, stamp)
-            if h2 and h2[1] == v and h2[0] is not None and h2[0] == _body_id(srv, sport):
-                _MEMO[sport] = (h2[0], v, now, h2[3])      # same board, same pictures: nothing to rebuild
-                return h2[3]
             try:
-                body, out = build(srv, sport)
+                # These workers deliberately reuse unchanged public board bytes
+                # when the private image map changes. Check the map as well,
+                # using the very same snapshot for a rebuild (one read total).
+                snapshot = None
+                if sport in ("soccer", "tennis") or sport in img_newsports.SPORTS:
+                    snapshot = _snap(srv, sport) or {}
+                    images = snapshot.get("images")
+                    links = (frozenset((k, u) for k, u in images.items() if isinstance(u, str))
+                             if isinstance(images, dict) else frozenset())
+                    v = (v, links)
+                if h2 and h2[1] == v and h2[0] is not None:
+                    current_id = id(snapshot.get("body")) if snapshot is not None else _body_id(srv, sport)
+                    if h2[0] == current_id:
+                        _MEMO[sport] = (h2[0], v, now, h2[3])
+                        return h2[3]
+                body, out = build(srv, sport) if snapshot is None else build(srv, sport, snapshot=snapshot)
             except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
                 out = last()
                 _MEMO[sport] = (None, v, now, out)

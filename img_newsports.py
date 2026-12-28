@@ -62,6 +62,59 @@ def _checked(sport, pid, url):
     return None
 
 
+def _own_portraits(sport, snap, aliases, logs):
+    """A research line and a linked alternate can have two display IDs for one app ID.
+
+    Keep the app's own headshot under its own ID only. Every appearance must
+    agree on the player, teams, provider fixture, clock and official fixture.
+    """
+    wanted = {pid: next(iter(ids)) for pid, ids in logs.items()
+              if len(ids) == 1 and aliases[pid] == {pid, *ids}}
+    if not wanted:
+        return {}
+    labels = {}
+    for item in snap["index"].values():
+        row, rec = item.get("row") or {}, item.get("rec") or {}
+        offer = row.get("offer") or {}
+        pid = offer.get("player_id")
+        if pid not in wanted:
+            continue
+        app = pid.split(":")[1]
+        player, event = rec.get("player") or {}, rec.get("event") or {}
+        log = row.get("research_log") or {}
+        link = row.get("link") or {}
+        eid = log.get("event_id")
+        fields = tuple(offer.get(k) for k in ("event_id", "start", "team", "opponent", "role", "player"))
+        if (offer.get("sport") != sport or offer.get("platform") != app
+                or rec.get("sport") != sport or (rec.get("offer") or {}).get("platform") != app
+                or not all(isinstance(v, str) and v.strip() for v in fields)
+                or not re.fullmatch(rf"{sport}:{app}:[1-9][0-9]{{0,11}}", fields[0])
+                or fields[2] == fields[3] or "+" in fields[-1] or row.get("inferred_roster")
+                or research_portraits.roster_id(sport, row, allow_link=True) != wanted[pid]
+                or (link.get("player_id") and link.get("event_id") != eid)
+                or (player.get("team"), player.get("opponent"), player.get("name")) != (*fields[2:4], fields[-1])
+                or event.get("start_utc") != fields[1] or labels.setdefault(pid, (fields, eid)) != (fields, eid)
+                or event.get("id") != link.get("event_id", fields[0]) or player.get("id") != link.get("player_id", pid)
+                or not ((rec.get("history") or {}).get("l10") or {}).get("n")):
+            wanted.pop(pid)
+    if not wanted:
+        return {}
+    # The worker can also send an official key as a fallback for missing
+    # provider art. Do not inherit an image owned by a second provider ID.
+    owners = {}
+    for key, raw in snap["images"].items():
+        url = ic.safe_url(raw)
+        if url:
+            owners.setdefault(url.partition("?")[0], set()).add(key)
+    out = {}
+    for pid, official in wanted.items():
+        url = _checked(sport, pid, snap["images"].get(pid))
+        host = "static.prizepicks.com" if ":prizepicks:" in pid else "assets.underdogfantasy.com"
+        if url and urlsplit(url).hostname == host and owners[url.partition("?")[0]] <= {pid, official}:
+            out[pid] = [url]
+    return out
+
+
 def sources(sport, snap, *, ready_refs=None):
     """Map a provider photo to the exact visible player. Reject ambiguous links and URLs shared across players."""
     images = (snap or {}).get("images")
@@ -118,6 +171,8 @@ def sources(sport, snap, *, ready_refs=None):
                 # A linked line and its research-only sibling agree on
                 # athlete and fixture. Reuse only an already-ready photo.
                 ready_refs[pid] = official
+    if sport in ("cbb", "cfb", "nhl"):
+        out.update(_own_portraits(sport, snap, aliases, logs))
     return out
 
 

@@ -99,7 +99,20 @@ def lookup(pid, entries):
     rows = entry.get("rows")
     if not isinstance(rows, (tuple, list)):
         return None
-    series = tuple(dict.fromkeys(r[0] for r in rows[:12] if isinstance(r, (tuple, list)) and r and _id(r[0])))[:3]
+    # The production history tuples carry both the player's ID and the
+    # team on each map. A transfer or conflicting map cannot supply art.
+    from dota_player_data import PLAYER_ID, TEAM
+    seen, blocked = {}, set()
+    for r in rows[:12]:
+        if not isinstance(r, (tuple, list)) or not r or not _id(r[0]):
+            continue
+        if (("team_id" in entry and (not _id(entry["team_id"]) or len(r) <= TEAM or not _id(r[TEAM])
+                                     or r[TEAM] != entry["team_id"]))
+                or (len(r) > PLAYER_ID and (not _id(r[PLAYER_ID]) or r[PLAYER_ID] != entry["id"]))):
+            blocked.add(r[0])
+        else:
+            seen[r[0]] = None
+    series = tuple(sid for sid in seen if sid not in blocked)[:3]
     now = time.monotonic()
     with _LOCK:
         hit = _known(pid, series, now, renew=True)

@@ -79,7 +79,7 @@ def _candidates(sport, snap, recs, allow_archive):
     mapping = sources.get("riot_ids") or {}
     verified = sources.get("verified") or {}
     index = snap.get("index") or {}
-    entries = {}
+    entries, teams, conflicted = {}, {}, set()
     ids, owners, groups = defaultdict(set), defaultdict(set), defaultdict(set)
     for r in recs:
         if r.get("sport") != sport:
@@ -91,7 +91,10 @@ def _candidates(sport, snap, recs, allow_archive):
             continue
         if sport == "dota":
             stored = ix.get("player") or {}
-            if stored.get("id") != pid or stored.get("source_id") != pl.get("source_id"):
+            team = pl.get("team")
+            if (stored.get("id") != pid or stored.get("source_id") != pl.get("source_id")
+                    or stored.get("team") != team or teams.setdefault(pid, team) != team):
+                conflicted.add(pid)
                 continue
             source = str(pl.get("source_id") or "")
             key = ("dltv", source) if _ID.fullmatch(source) and verified.get(pid) == source else ("offer", pid)
@@ -112,7 +115,7 @@ def _candidates(sport, snap, recs, allow_archive):
             owners[pp_id].add(key)
     out = {}
     for pid, keys in groups.items():
-        if len(keys) != 1:
+        if len(keys) != 1 or pid in conflicted:
             continue
         key = next(iter(keys))
         rid = mapping.get(key[1]) if sport == "lol" else None
@@ -120,7 +123,9 @@ def _candidates(sport, snap, recs, allow_archive):
             out[pid] = (("p", sport, "riot" + rid), [riot[rid]])
         elif len(ids[key]) == 1:
             pp_id = next(iter(ids[key]))
-            if len(owners[pp_id]) == 1 and pp_id in pp:
+            pp_player = "pp-" + pp_id
+            if (len(owners[pp_id]) == 1 and pp_id in pp and
+                    (sport != "dota" or (pp_player not in conflicted and teams.get(pp_player) == teams[pid]))):
                 out[pid] = (("p", sport, "pp" + pp_id), [pp[pp_id]])
         # A cold first page reads only existing first-party image files.
         # Archive lookups, including renewal, belong to the full index.
