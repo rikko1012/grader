@@ -16,9 +16,16 @@ MAX_TEXT = 8 * 1024 * 1024
 
 
 def prime(con, players, cutoff, deadline, window=None, primary=False):
-    if con is None or not con.in_transaction or not cutoff or time.monotonic() >= deadline:
+    if con is None or not con.in_transaction or not cutoff:
         return {}
     if not 24 <= len(players) <= MAX_PLAYERS or any(not p.startswith("nhl:") for p in players):
+        return {}
+    # Only the member roster may rank overflow on a later individual read.
+    # A price-only turn has its own batch deadline and fallback policy.
+    if (primary and getattr(window, "sport", None) == "nhl" and getattr(window, "wide", False)
+            and con is getattr(window, "con", None)):
+        window.primary_cutoff = cutoff
+    if time.monotonic() >= deadline:
         return {}
     # Dedicated snapshot from history_batch, never the worker's writer.
     con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 4096)

@@ -103,6 +103,7 @@ class Window:
         self.players = {}
         self.priority = frozenset()
         self.primary_priority = None  # Same-build NHL roster only, never written to disk.
+        self.primary_cutoff = None
         self.full = False
         self.dirty = False
         self.reused = self.loaded = 0
@@ -225,6 +226,44 @@ class Window:
             self.players.pop(player, None)
             return None
 
+    def _nhl_overflow(self, player, cutoff, known):
+        """Read only the selected payloads from this pinned snapshot. Never cache a partial source."""
+        # A skater can have four or more revisions of every game. Use the covering
+        # index for the newest observed candidate, with the same rowid tiebreak
+        # as store.history. If ANY candidate is too early to use, an older
+        # correction might win. Let the ordinary reader rerank the whole set.
+        # The second rowid stands in for the payload until select has ranked it.
+        sql = """SELECT event,scope,start,observed,rowid,revision,rowid,""" + known + """
+                 FROM observations o WHERE rowid IN (
+                     SELECT rid FROM (
+                         SELECT rowid AS rid, ROW_NUMBER() OVER (
+                             PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
+                         FROM observations INDEXED BY revision_latest
+                         WHERE sport='nhl' AND player=? AND observed<=?
+                     ) WHERE rn=1 LIMIT ?
+                 ) ORDER BY rowid"""
+        candidates = []
+        for row in self.con.execute(sql, (player, cutoff, MAX_REVISIONS + 1)):
+            if len(candidates) >= MAX_REVISIONS or row[2] >= cutoff or (row[7] and row[7] > cutoff):
+                return None
+            candidates.append(row)
+        if not self.con.in_transaction:
+            return None
+        ranked = nhl_window.select(candidates, cutoff, limit=self.sample)
+        if not ranked:
+            return []
+        ids = [r[0] for r in ranked]
+        query = "SELECT rowid,payload FROM observations WHERE rowid IN (" + ",".join("?" * len(ids)) + ")"
+        pages, size = {}, 0
+        for rid, payload in self.con.execute(query, ids):
+            size += len(payload)
+            if size > self.player_bytes:
+                return None
+            pages[rid] = payload
+        if not self.con.in_transaction or pages.keys() != set(ids):
+            return None
+        return [(pages[rid], stamp, rev) for rid, stamp, rev in ranked]
+
     def single(self, player, cutoff):
         """Bounded progress after a cold bulk-read deadline. No partial player windows."""
         if not self.con.in_transaction or not player.startswith(self.sport + ":"):
@@ -233,17 +272,25 @@ class Window:
         if got is not None:
             self.reused += 1
             return got
-        # A single player fits easily under the same per-player limit, even
-        # for a full season of split results. Larger windows use store.history.
+        # Do not decode a whole window only to discard it on the 257th row.
         known = ("(SELECT imported_at FROM import_availability WHERE revision=o.revision)"
                  if self.has_import else "NULL")
         sql = "SELECT event,scope,start,observed,rowid,revision,payload,"+known+(
             " FROM observations o WHERE sport=? AND player=? LIMIT ?")
         try:
+            primary = (self.wide and self.sport == "nhl" and cutoff and self.primary_cutoff == cutoff
+                       and player.startswith("nhl:nhl:") and os.getenv("SPORTS_NHL_RANK_OVERFLOW_1228", "1") == "1")
+            if primary and self.con.execute("SELECT 1 FROM observations INDEXED BY revision_latest "
+                                            "WHERE sport='nhl' AND player=? LIMIT 1 OFFSET ?",
+                                            (player, MAX_REVISIONS)).fetchone():
+                return self._nhl_overflow(player, cutoff, known)
             values, size = [], 0
             for row in self.con.execute(sql, (self.sport, player, MAX_REVISIONS+1)):
                 size += len(row[6])
                 if len(values) >= MAX_REVISIONS or size > self.player_bytes:
+                    if primary:
+                        values.clear()
+                        return self._nhl_overflow(player, cutoff, known)
                     return None
                 values.append(row)
             self.cache(player, values, cutoff)
