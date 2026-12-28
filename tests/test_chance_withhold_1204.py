@@ -316,7 +316,11 @@ def test_receipt_renderers_label_the_stored_chance_and_never_read_the_withhold()
         "Withholding (cw-1204 / ecw-1) applies to CURRENT recommendations only", "")
     # a draft (untracked) leg is a current surface: its line held since prints no chance (upgrade.js legPrinted)
     assert "if (r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld) return null;" in src["web/upgrade.js"]
-    assert "read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`" in src["web/upgrade.js"]
+    js = src["web/upgrade.js"]
+    assert "against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`" in js
+    # The separate personal display requires an exact, current 0U record and no hold.
+    assert "current.shown.p === info.row.scout.p_side && personalSide(info.row)" in js
+    assert "s.units===0&&s.no_stake==='model_zero'&&!s.hold&&!s.grade&&!s.chance_withheld" in js
 
 
 LEG_JS = r"""

@@ -138,17 +138,17 @@ def test_a_sub_letter_pick_says_lean(fx):
 
 
 def test_with_every_line_graded_the_slip_carries_the_boards_stake_and_no_view_only_line(fx, monkeypatch):
-    """ap-1 (SCOUT_GRADE_EVERY, on where members are): the board prints a stake beside a Lean, and a line only ap-1 graded goes on
-    a slip with that grade (gen-2; for viewing only with the switch off). A shared slip says the same as that board."""
+    """The board and shared slip both honor native zero. Grade-only sharing still follows gen-2."""
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     monkeypatch.setenv("SCOUT_GRADE_EVERY_WAIT", "1")
     grade_every.reset()
     fx.by("raiko").update(p=.531, grade="LEAN", model_grade="LEAN", units=0.0)
     board = records(fx)
-    assert board[("raiko", "underdog")]["scout"]["units"] == .5
+    assert board[("raiko", "underdog")]["scout"]["units"] == 0
+    assert board[("raiko", "underdog")]["scout"]["no_stake"] == "model_zero"
     share(fx, picks=(("raiko", "under"), ("vargo", "over")))
     lean, letter = feed(fx)["slips"][0]["legs"]
-    assert (lean["grade"], lean["chance"], lean["units"]) == ("Lean", .531, .5)
+    assert (lean["grade"], lean["chance"]) == ("Lean", .531) and "units" not in lean
     assert (letter["grade"], letter["units"]) == tuple(board[("vargo", "underdog")]["scout"][k] for k in ("grade", "units"))
     ls = legs(fx, *PAIR)
     fx.by("orlo").update(side=None)
