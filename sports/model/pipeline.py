@@ -154,13 +154,21 @@ def write_reports(now=None):
             studies[p.stem] = summarize_study(json.loads(p.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             continue
+    sc = bands = None
+    if os.environ.get("SPORTS_MODEL_REPORT_ONCE_1228", "1") == "1":
+        try:
+            sc, bands = learning.admin_sections()
+        except Exception:                                            # noqa: BLE001
+            pass  # Preserve independent sections if one store or computation fails.
     try:
-        sc = learning.scorecard()
+        if sc is None:
+            sc = learning.scorecard()
         gates, diag = learning.forward_gate(scored=sc), learning.diagnostics(200)
     except Exception as e:                                           # noqa: BLE001 - snapshot stays writable
         sc, gates, diag = [], [], [{"error": str(e)[:200]}]
     try:
-        bands = learning.grade_band_report()
+        if bands is None:
+            bands = learning.grade_band_report()
     except Exception as e:                                           # noqa: BLE001
         bands = [{"error": str(e)[:200]}]
     try:

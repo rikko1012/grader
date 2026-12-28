@@ -528,11 +528,11 @@ def _score_one(lcon, icon, fid, fc, offer, cur):
 _group_key = itemgetter("model_version", "league", "stat")
 
 
-def _report_rows(con, table, model_version=None):
+def _report_rows(con, table, model_version=None, *, projections=True):
     # Shadow tables may have no point estimate; their probability scoring stays
     # unchanged. The champion scorecard gains projection diagnostics separately.
     fields = "model_version, league, stat, event_id, p_side, p_push, status"
-    if table == 'scorecard':
+    if table == 'scorecard' and projections:
         q = (f"SELECT {fields},pr.error AS projection_error,pr.absolute_error AS projection_absolute_error,"
              "pr.squared_error AS projection_squared_error FROM scorecard LEFT JOIN projection_reviews pr "
              "ON pr.forecast_id=scorecard.forecast_id AND pr.settlement_id=scorecard.settlement_id WHERE superseded=0")
@@ -624,21 +624,46 @@ def grade_bands(rows):
     return out
 
 
+def _band_rows(stack, rows):
+    path = config.DATA_DIR / "model" / "shadow.db"
+    if path.exists():
+        from . import shadow
+        try:
+            shadow_db = stack.enter_context(closing(shadow.db(path)))
+            shadow_rows = _report_rows(shadow_db, "shadow_scorecard")
+            return heapq.merge(rows, shadow_rows, key=_group_key)
+        except sqlite3.Error:
+            pass
+    return rows
+
+
 def grade_band_report(lcon=None):
-    """Grade bands of the main scorecard + the sm-2 shadow scorecard (shadow.db), for the admin learning report."""
+    """Grade bands never use point projections, even for the champion."""
     with ExitStack() as stack:
         con = lcon if lcon is not None else stack.enter_context(closing(db()))
-        rows = _report_rows(con, "scorecard")
-        path = config.DATA_DIR / "model" / "shadow.db"
-        if path.exists():
-            from . import shadow
-            try:
-                shadow_db = stack.enter_context(closing(shadow.db(path)))
-                shadow_rows = _report_rows(shadow_db, "shadow_scorecard")
-                rows = heapq.merge(rows, shadow_rows, key=_group_key)
-            except sqlite3.Error:
-                pass
+        rows = _band_rows(stack, _report_rows(con, "scorecard", projections=False))
         return [result for _, group in itertools.groupby(rows, _group_key) for result in grade_bands(group)]
+
+
+def admin_sections(lcon=None):
+    """One ordered scorecard read for both sections of the hourly report.
+
+    The former second projection join did an indexed lookup per settled
+    forecast. Keep one market in memory and preserve the rowid ordering
+    within it, including any shadow entries with the same model name.
+    """
+    scored, bands = [], []
+    with ExitStack() as stack:
+        con = lcon if lcon is not None else stack.enter_context(closing(db()))
+        rows = _band_rows(stack, _report_rows(con, "scorecard"))
+        for _, group in itertools.groupby(rows, _group_key):
+            batch = list(group)
+            # Only the main SELECT includes this column, even on a LEFT
+            # JOIN miss. Shadow scores belong exclusively to grade bands.
+            scored.extend(_scorecard_groups(r for r in batch if "projection_error" in r))
+            bands.extend(grade_bands(batch))
+            del batch
+    return scored, bands
 
 
 def forward_gate(lcon=None, *, scored=None):
