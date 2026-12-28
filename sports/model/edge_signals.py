@@ -1,303 +1,191 @@
-"""Phase 4: Book-Beating Edge Signal Engine (sports/model/edge_signals.py).
+"""Offline comparison of a captured sm-1 forecast with two exact two-way prices.
 
-Quantifies the 4 structural edges where bottom-up & latency-aware models beat
-sportsbooks and fixed-payout DFS pick'em apps (PrizePicks / Underdog):
-  1. Stale-Line / Sharp Steam Edge: DFS fixed line lags sharp no-vig consensus
-     (Pinnacle, Kalshi, FanDuel, DraftKings) after a line or juice move.
-  2. Injury Cascade / Teammate-Out Usage Edge: Confirmed pregame absence of a
-     high-usage teammate shifts minutes & usage faster than DFS reprices.
-  3. Game-Script / Blowout / Pace / B2B Edge: NBA spread >= 10 Q4 blowout clip,
-     B2B fatigue, pace mismatch; NFL heavy-favorite run-heavy / underdog pass-heavy
-     script adjustments.
-  4. Soft-Market Bottom-Up Edge: Low-liquidity markets (Esports, Soccer, Tennis,
-     NHL, NBA peripheral/combo stats) where bottom-up projection diverges from line.
-
-Also tags 50-53% efficient lines with `coin_flip=True` so top letter grades only
-fire on real structural edges instead of saturating the board with noise.
-
-Flag-gated behind SPORTS_EDGE_SIGNALS=1 (default OFF).
+Only pregame receipts are inputs. No model fitting, line translation, injury
+multipliers, payout assumptions, grade, alert or stake decision lives here.
 """
 from __future__ import annotations
 
+from datetime import datetime
 import os
-from typing import Any, Dict, List, Optional
+import re
 
-EDGE_VERSION = "edge-sig-1"
+from gradecore import book_rules
+from .. import capabilities
+from .pipeline_runtime import DEFAULT_FRESHNESS_SLO_SEC
+
+EDGE_VERSION = "edge-sig-2"
 _ON = ("1", "true", "yes", "on")
-
-SOFT_MARKETS = frozenset({
-    ("nba", "steals"), ("nba", "blocks"), ("nba", "stocks"), ("nba", "turnovers"),
-    ("nba", "pra"), ("nba", "pr"), ("nba", "pa"), ("nba", "ra"),
-    ("nfl", "pass_att"), ("nfl", "pass_cmp"), ("nfl", "pass_td"), ("nfl", "pass_int"),
-    ("nfl", "rush_rec_yds"), ("nfl", "pass_rush_yds"),
-    ("soccer", "shots"), ("soccer", "shots_on_target"), ("soccer", "tackles"), ("soccer", "saves"),
-    ("tennis", "aces"), ("tennis", "double_faults"), ("tennis", "total_games"),
-    ("nhl", "shots_on_goal"), ("nhl", "blocked_shots"), ("nhl", "saves"),
-})
-
+_MARKET = {"sport", "event_id", "player_id", "stat", "scope", "line", "start_utc"}
+_QUOTE = _MARKET | {"platform", "offer_id", "revision", "variant", "availability", "promotional",
+                    "sides", "status", "observed_at", "expires_at", "lock_utc"}
+_FORECAST = _MARKET | {"platform", "offer_id", "revision", "variant", "model_version", "forecast_id",
+                       "input_asof", "forecast_at", "captured_at", "projection_mean", "p_over", "p_under", "p_push"}
 FORBIDDEN_POST_EVENT_KEYS = frozenset({
-    "actual_minutes", "actual_snaps", "actual_stat", "actual_value",
-    "final_score", "box_score", "settled_outcome",
+    "actual_minutes", "actual_snaps", "actual_stat", "actual_value", "actual", "result",
+    "final_score", "box_score", "settled_outcome", "outcome", "settled_at",
 })
 
 
 class EdgeLeakError(ValueError):
-    """Raised when post-event fields are passed into pregame edge scoring."""
+    """A post-event field was supplied in a pregame record."""
 
 
-def enabled() -> bool:
-    return os.environ.get("SPORTS_EDGE_SIGNALS", "").strip().lower() in _ON
+def enabled():
+    return os.getenv("SPORTS_EDGE_SIGNALS", "").strip().lower() in _ON
 
 
-def _check_pregame(context: Dict[str, Any]) -> None:
-    bad = FORBIDDEN_POST_EVENT_KEYS.intersection(context.keys())
-    if bad:
-        raise EdgeLeakError(f"Post-event keys forbidden in edge signals: {sorted(bad)}")
+def _require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
 
 
-def american_to_implied(odds: float) -> float:
-    """Convert American odds (e.g. -145, +120) to raw implied probability."""
-    o = float(odds)
-    if o < 0:
-        return (-o) / (-o + 100.0)
-    return 100.0 / (o + 100.0)
+def _number(value):
+    return type(value) in (int, float) and -1e100 <= value <= 1e100
 
 
-def novig_two_way(over_odds: float, under_odds: float) -> Dict[str, float]:
-    """Remove vig proportionally from a two-way American odds quote."""
-    po = american_to_implied(over_odds)
-    pu = american_to_implied(under_odds)
-    tot = po + pu
-    if tot <= 0:
-        return {"p_over": 0.5, "p_under": 0.5}
-    return {"p_over": round(po / tot, 6), "p_under": round(pu / tot, 6)}
+def _clock(value):
+    try:
+        if type(value) is str:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if dt.tzinfo:
+                return dt.timestamp()
+    except (ValueError, OSError, OverflowError):
+        pass
+    raise ValueError("invalid_clock")
 
 
-def stale_steam_edge(
-    dfs_line: float,
-    sharp_line: Optional[float] = None,
-    sharp_p_over: Optional[float] = None,
-    sharp_over_odds: Optional[float] = None,
-    sharp_under_odds: Optional[float] = None,
-    min_prob_edge: float = 0.04,
-) -> Dict[str, Any]:
-    """Detect when a fixed-payout DFS line lags sharp market consensus.
-
-    Triggers when either:
-      - Sharp consensus line has moved >= 0.5 away from the DFS line, OR
-      - Sharp no-vig probability on Over or Under is >= 0.54 + min_prob_edge (58%+),
-        well above 5/6-pick Flex break-even (~54.25%).
-    """
-    p_over = sharp_p_over
-    if p_over is None and sharp_over_odds is not None and sharp_under_odds is not None:
-        p_over = novig_two_way(sharp_over_odds, sharp_under_odds)["p_over"]
-
-    line_diff = (float(sharp_line) - float(dfs_line)) if sharp_line is not None else 0.0
-    prob_edge = 0.0
-    side: Optional[str] = None
-
-    if p_over is not None:
-        p_o = float(p_over)
-        p_u = 1.0 - p_o
-        if p_o >= p_u:
-            side = "over"
-            prob_edge = p_o - 0.5425  # edge over 5/6-pick flex break-even
-        else:
-            side = "under"
-            prob_edge = p_u - 0.5425
-    elif abs(line_diff) >= 0.5:
-        side = "over" if line_diff > 0 else "under"
-        prob_edge = min(0.12, abs(line_diff) * 0.03)
-
-    is_stale = (abs(line_diff) >= 0.5) or (prob_edge >= min_prob_edge)
-    return {
-        "stale_steam": is_stale,
-        "side": side if is_stale else None,
-        "line_diff": round(line_diff, 2),
-        "sharp_p_over": round(float(p_over), 4) if p_over is not None else None,
-        "flex_ev_edge": round(prob_edge, 4),
-    }
+def _fields(row, fields, reason):
+    # Closed shapes also reject unknown aliases, nested outcomes and unverified
+    # features. No unknown context field can silently affect the comparison.
+    if type(row) is dict and FORBIDDEN_POST_EVENT_KEYS.intersection(row):
+        raise EdgeLeakError("post_event_input")
+    _require(type(row) is dict and row.keys() == fields, reason)
 
 
-def injury_cascade_adjustment(
-    base_mean: float,
-    teammate_absent_usage: float = 0.0,
-    teammate_absence_confirmed: bool = False,
-    projected_minutes_delta: float = 0.0,
-    baseline_minutes: float = 30.0,
-) -> Dict[str, Any]:
-    """Bottom-up projection shift when a confirmed teammate absence opens usage/minutes.
-
-    Only applies when `teammate_absence_confirmed` is True (pregame verified).
-    Caps single-game cascade multiplier at +35% to prevent runaway estimates.
-    """
-    if not teammate_absence_confirmed or base_mean <= 0:
-        return {"applied": False, "multiplier": 1.0, "delta": 0.0, "adjusted_mean": round(base_mean, 3)}
-
-    usage_bump = max(0.0, min(0.20, float(teammate_absent_usage) * 0.65))
-    min_base = max(10.0, float(baseline_minutes))
-    min_bump = max(-0.15, min(0.25, float(projected_minutes_delta) / min_base))
-    mult = min(1.35, max(0.85, 1.0 + usage_bump + min_bump))
-    adj = base_mean * mult
-    return {
-        "applied": mult > 1.02,
-        "multiplier": round(mult, 4),
-        "delta": round(adj - base_mean, 3),
-        "adjusted_mean": round(adj, 3),
-    }
+def _id(value):
+    return (type(value) is str and 0 < len(value) <= 256 and value.strip() == value
+            and value.isprintable() and value.lower() not in ("unknown", "none", "null"))
 
 
-def game_script_adjustment(
-    sport: str,
-    stat: str,
-    base_mean: float,
-    spread: Optional[float] = None,      # negative = player's team is favored (e.g. -12.5)
-    is_starter: bool = True,
-    is_b2b: bool = False,
-    expected_pace: Optional[float] = None,
-    league_avg_pace: float = 99.5,
-) -> Dict[str, Any]:
-    """Adjust projection for blowout Q4 minutes clipping, B2B fatigue, pace, and NFL script."""
-    sp = (sport or "").strip().lower()
-    st = (stat or "").strip().lower()
-    mult = 1.0
-    notes: List[str] = []
-
-    if sp == "nba":
-        if spread is not None and abs(float(spread)) >= 10.0 and is_starter:
-            # Heavy blowout risk clips starter Q4 minutes (~7% at 10pt spread up to 14% at 18pt)
-            clip = min(0.14, 0.07 + (abs(float(spread)) - 10.0) * 0.00875)
-            mult *= (1.0 - clip)
-            notes.append(f"blowout Q4 clip ({-clip*100:.0f}%)")
-        if is_b2b and is_starter:
-            mult *= 0.96
-            notes.append("B2B fatigue (-4%)")
-        if expected_pace is not None and league_avg_pace > 0:
-            pace_ratio = max(0.90, min(1.10, float(expected_pace) / float(league_avg_pace)))
-            if abs(pace_ratio - 1.0) >= 0.02:
-                mult *= pace_ratio
-                notes.append(f"pace {pace_ratio:.2f}x")
-
-    elif sp == "nfl" and spread is not None:
-        s = float(spread)
-        # Negative spread = team favored heavily -> run-heavy Q4 clock kill
-        if s <= -7.5:
-            if st in ("rush_att", "rush_yds"):
-                mult *= 1.09
-                notes.append("heavy favorite run script (+9%)")
-            elif st in ("pass_yds", "pass_att", "pass_cmp", "rec", "rec_yds"):
-                mult *= 0.93
-                notes.append("heavy favorite pass suppression (-7%)")
-        # Positive spread = heavy underdog -> pass-heavy trailing script
-        elif s >= 7.5:
-            if st in ("pass_yds", "pass_att", "pass_cmp", "rec", "rec_yds"):
-                mult *= 1.07
-                notes.append("underdog trailing pass script (+7%)")
-            elif st in ("rush_att", "rush_yds"):
-                mult *= 0.91
-                notes.append("underdog run suppression (-9%)")
-
-    adj = max(0.05, base_mean * mult)
-    return {
-        "applied": abs(mult - 1.0) >= 0.02,
-        "multiplier": round(mult, 4),
-        "delta": round(adj - base_mean, 3),
-        "adjusted_mean": round(adj, 3),
-        "notes": notes,
-    }
+def american_to_implied(odds):
+    """American odds only. Reject decimal prices and missing-value sentinels."""
+    _require(_number(odds) and abs(odds) >= 100, "invalid_american_price")
+    return -odds / (100 - odds) if odds < 0 else 100 / (100 + odds)
 
 
-def evaluate_edge(
-    sport: str,
-    stat: str,
-    line: float,
-    base_mean: float,
-    calibrated_p_best: float,
-    best_side: str,
-    context: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    """Run all 4 structural edge detectors and produce a unified edge profile + plain-English Why."""
-    ctx = dict(context or {})
-    _check_pregame(ctx)
+def novig_two_way(over_odds, under_odds):
+    po, pu = american_to_implied(over_odds), american_to_implied(under_odds)
+    # The paired-price study excludes inverted and high-margin markets.
+    _require(1 - 1e-12 <= po + pu <= 1.18, "invalid_two_way_margin")
+    p = round(po / (po + pu), 6)
+    _require(0 < p < 1, "invalid_two_way_price")
+    return {"p_over": p, "p_under": round(1 - p, 6)}
 
-    sp = (sport or "").strip().lower()
-    st = (stat or "").strip().lower()
 
-    steam = stale_steam_edge(
-        dfs_line=line,
-        sharp_line=ctx.get("sharp_line"),
-        sharp_p_over=ctx.get("sharp_p_over"),
-        sharp_over_odds=ctx.get("sharp_over_odds"),
-        sharp_under_odds=ctx.get("sharp_under_odds"),
-    )
-    cascade = injury_cascade_adjustment(
-        base_mean=base_mean,
-        teammate_absent_usage=float(ctx.get("teammate_absent_usage") or 0.0),
-        teammate_absence_confirmed=bool(ctx.get("teammate_absence_confirmed")),
-        projected_minutes_delta=float(ctx.get("projected_minutes_delta") or 0.0),
-        baseline_minutes=float(ctx.get("baseline_minutes") or 30.0),
-    )
-    script = game_script_adjustment(
-        sport=sp,
-        stat=st,
-        base_mean=cascade["adjusted_mean"],
-        spread=ctx.get("spread"),
-        is_starter=bool(ctx.get("is_starter", True)),
-        is_b2b=bool(ctx.get("is_b2b", False)),
-        expected_pace=ctx.get("expected_pace"),
-        league_avg_pace=float(ctx.get("league_avg_pace") or 99.5),
-    )
+def _empty(reason):
+    return dict(edge_version=EDGE_VERSION, available=False, research_only=True,
+                reason=reason, why="No experimental comparison.", adjusted_mean=None,
+                edge_tags=[], edge_score=None, recommended_tier=None, coin_flip=None,
+                autobuild_eligible=False, stake_allowed=False, display_gradable=False,
+                comparison=None)
 
-    adj_mean = script["adjusted_mean"]
-    is_soft = (sp, st) in SOFT_MARKETS or sp in ("cs2", "lol", "dota2", "valorant")
-    soft_edge = is_soft and abs(adj_mean - line) / max(1.0, abs(line)) >= 0.08
 
-    tags: List[str] = []
-    reasons: List[str] = []
-    score = 0.0
+def stale_steam_edge(dfs_line, sharp_line=None, sharp_p_over=None, sharp_over_odds=None,
+                     sharp_under_odds=None, min_prob_edge=None):
+    """One undated price cannot prove movement or expected payout."""
+    return dict(_empty("missing_quote_history"), stale_steam=False, side=None,
+                sharp_p_over=None, line_diff=None, flex_ev_edge=None)
 
-    if steam["stale_steam"]:
-        tags.append("stale_steam")
-        score += 3.0 + max(0.0, steam["flex_ev_edge"] * 25.0)
-        reasons.append(f"DFS line lags sharp consensus ({steam['line_diff']:+.1f})")
-    if cascade["applied"]:
-        tags.append("injury_cascade")
-        score += 2.5 + abs(cascade["multiplier"] - 1.0) * 15.0
-        reasons.append(f"teammate out boosts projection {(cascade['multiplier']-1)*100:+.0f}%")
-    if script["applied"]:
-        tags.append("game_script")
-        score += 1.5 + abs(script["multiplier"] - 1.0) * 12.0
-        reasons.extend(script["notes"])
-    if soft_edge:
-        tags.append("soft_market")
-        score += 1.8
-        reasons.append("soft market bottom-up divergence")
 
-    p_best = float(calibrated_p_best)
-    # Coin-flip filter: < 55.5% with no structural edge is noise, never a top grade
-    coin_flip = (p_best < 0.555) and (len(tags) == 0)
-    if p_best >= 0.59 and not coin_flip:
-        tier = "A+" if (p_best >= 0.62 and len(tags) >= 1) else "A"
-    elif p_best >= 0.565 and not coin_flip:
-        tier = "B+"
-    elif p_best >= 0.545 and not coin_flip:
-        tier = "B"
-    elif p_best >= 0.53:
-        tier = "Lean"
+def injury_cascade_adjustment(base_mean, teammate_absent_usage=0., teammate_absence_confirmed=False,
+                              projected_minutes_delta=0., baseline_minutes=30.):
+    """A flag or usage percentage cannot establish an individual counterfactual."""
+    return dict(_empty("unvalidated_injury_effect"), applied=False, multiplier=None, delta=None)
+
+
+def game_script_adjustment(sport, stat, base_mean, spread=None, is_starter=True, is_b2b=False,
+                           expected_pace=None, league_avg_pace=None):
+    return dict(_empty("unvalidated_script_effect"), applied=False, multiplier=None, delta=None, notes=[])
+
+
+def _quote(q, market, at, *, reference=False):
+    _fields(q, _QUOTE | ({"over_odds", "under_odds"} if reference else set()), "invalid_quote_fields")
+    _require(_number(q["line"]) and all(q[k] == v for k,v in market.items()), "market_mismatch")
+    _require(all(_id(q[k]) for k in ("offer_id", "revision", "platform")), "missing_quote_id")
+    _require(q["availability"] == "open" and q["status"] == "scheduled" and q["promotional"] is False
+             and q["sides"] in (["over","under"], ["under","over"]), "unavailable_quote")
+    seen = _clock(q["observed_at"])
+    _require(seen <= at < min(_clock(q[k]) for k in ("expires_at", "lock_utc", "start_utc")), "closed_quote")
+    platform = q["platform"]
+    if reference:
+        # Limit the comparison to direct, standard sportsbook receipts with
+        # verified DNP and overtime rules. No relay identity inference.
+        rule = book_rules.rule(platform, market["sport"]) or {}
+        _require(q["variant"] == "main" and platform == book_rules.base_book(platform)
+                 and platform not in book_rules.NEVER_A_SOURCE
+                 and book_rules.family_of(platform) != book_rules.UNLISTED
+                 and rule.get("dnp") == "void" and rule.get("overtime") == "included",
+                 "unconfirmed_reference")
     else:
-        tier = "Pass"
+        _require((platform, q["variant"]) in (("prizepicks","standard"), ("underdog","balanced")),
+                 "unsupported_offer")
+    # Ledger replay limits. Always obey an earlier provider deadline.
+    _require(at-seen < min(600, DEFAULT_FRESHNESS_SLO_SEC.get(platform, 600)), "stale_quote")
+    return seen
 
-    diff = adj_mean - line
-    why_tail = ("; " + ", ".join(reasons)) if reasons else "; efficient market line"
-    why = f"Projected {adj_mean:.1f} vs {line:g} line ({diff:+.1f}) — {best_side.title()} {p_best*100:.1f}%{why_tail}."
 
-    return {
-        "edge_version": EDGE_VERSION,
-        "adjusted_mean": round(adj_mean, 3),
-        "edge_tags": tags,
-        "edge_score": round(score, 3),
-        "coin_flip": coin_flip,
-        "recommended_tier": tier,
-        "why": why,
-        "components": {"steam": steam, "cascade": cascade, "script": script},
-    }
+def _compare(sport, stat, line, ctx, base_mean, calibrated_p_best, best_side):
+    _fields(ctx, {"as_of", "target", "forecast", "references"}, "missing_pregame_receipts")
+    # An optional nba8-1 stat never becomes sm-1 through display capability.
+    _require(sport in ("nba", "nfl") and stat in capabilities.SUPPORTED[sport], "native_market_required")
+    yards = stat in ("pass_yds", "rush_yds", "rec_yds")
+    _require(_number(line) and line % 1 == .5 and (yards or line > 0), "invalid_half_line")
+    at = _clock(ctx["as_of"])
+    q, f, refs = ctx["target"], ctx["forecast"], ctx["references"]
+    _fields(q, _QUOTE, "invalid_target")
+    market = dict(sport=sport, stat=stat, line=line, scope="full_game", start_utc=q["start_utc"])
+    for k, prefix in (("event_id", "espn"), ("player_id", "player:espn")):
+        _require(_id(q[k]) and re.fullmatch(f"{sport}:{prefix}:[1-9][0-9]*", q[k]), "missing_canonical_id")
+        market[k] = q[k]
+    target_seen = _quote(q, market, at)
+    _fields(f, _FORECAST, "missing_incumbent")
+    _require(f["model_version"] == "sm-1" and _id(f["forecast_id"])
+             and _number(f["line"]) and all(f[k] == q[k] for k in _FORECAST & _QUOTE),
+             "incumbent_mismatch")
+    captured = _clock(f["captured_at"])
+    _require(max(target_seen, _clock(f["input_asof"])) <= _clock(f["forecast_at"]) <= captured <= at,
+             "invalid_forecast_chronology")
+    mu, po, pu, pp = (f[k] for k in ("projection_mean", "p_over", "p_under", "p_push"))
+    _require(_number(mu) and (yards or mu >= 0) and (base_mean is None or _number(base_mean) and base_mean == mu),
+             "invalid_incumbent_mean")
+    _require(all(_number(p) for p in (po, pu, pp)) and 0 < po < 1 and 0 < pu < 1
+             and pp == 0 and abs(po + pu - 1) <= 1e-6
+             and (po == pu == .5 or min(po, pu) < .5 < max(po, pu)), "invalid_incumbent_chance")
+    if best_side is not None or calibrated_p_best is not None:
+        _require(_number(calibrated_p_best) and calibrated_p_best == max(po,pu) and po != pu
+                 and best_side == ("over" if po > pu else "under"), "conflicting_direction")
+    _require(type(refs) is list and len(refs) == 2, "need_two_book_families")
+    seen = [_quote(r, market, at, reference=True) for r in refs]
+    _require(captured < min(seen) and abs(seen[0]-seen[1]) <= 120, "reference_chronology")
+    families = book_rules.families([r["platform"] for r in refs])
+    _require(len(families) == 2, "shared_book_family")
+    prices = [novig_two_way(r["over_odds"], r["under_odds"])["p_over"] for r in refs]
+    # Preserve disagreement and neutral reads. No signal award in any case.
+    relation = ("neutral" if .5 in [po, *prices] else
+                "books_disagree" if (prices[0] > .5) != (prices[1] > .5) else
+                "incumbent_disagrees" if (po > .5) != (prices[0] > .5) else "same_direction")
+    return dict(forecast_id=f["forecast_id"], model_version=f["model_version"], as_of=ctx["as_of"],
+                incumbent_over=po, family_over={book_rules.family_of(r["platform"]): p for r,p in zip(refs, prices)},
+                relation=relation)
+
+
+def evaluate_edge(sport, stat, line, base_mean=None, calibrated_p_best=None, best_side=None, context=None):
+    """Compare provided pregame snapshots only. Never infer a new directional signal."""
+    if not enabled():
+        return _empty("disabled")
+    try:
+        comparison = _compare(sport, stat, line, context, base_mean, calibrated_p_best, best_side)
+    except ValueError as exc:
+        return _empty(str(exc))
+    return dict(_empty("comparison_only"), available=True, comparison=comparison,
+                why="Pregame forecast and two independent book families compared for research.")

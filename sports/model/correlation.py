@@ -1,31 +1,19 @@
-"""Phase 4: Empirical Covariance & Same-Game Correlation Engine (sports/model/correlation.py).
+"""Historical combo and same-game diagnostics only. No forecast or selection.
 
-Solves two high-value gaps at once:
-  1. Combo Prop Joint Covariance: Models PRA, P+R, P+A, R+A, Stocks, Rush+Rec Yds,
-     and Pass+Rush Yds using empirical within-player stat correlations instead of
-     refusing combos or naively summing independent probabilities.
-  2. Same-Game Correlated Slip Stacking: Quantifies the true joint hit probability
-     of correlated multi-leg slips (e.g. QB Pass Yds Over + WR Rec Yds Over,
-     NBA PG Assists Over + Center Points Over, CS2 close-series teammates) via a
-     Gaussian copula so Auto-Build can capture +8-20% slip ROI lift and avoid
-     negatively correlated traps.
-
-Flag-gated behind SPORTS_CORRELATION_ENGINE=1 (default OFF).
+A game contributes one complete, dated box score known before the research
+cutoff. Reapply the specified thresholds to the common observations. These
+counts do not say which lines were offered or what a future entry will pay.
 """
 from __future__ import annotations
 
-import math
+from collections import Counter
+from datetime import datetime, timezone
+from itertools import combinations
 import os
-from typing import Dict, List, Optional, Tuple
+import statistics
 
-from . import dispersion
-
-CORR_VERSION = "corr-1"
-_ON = ("1", "true", "yes", "on")
-
-# Empirical within-player stat correlations for combo props (NBA & NFL).
-# Positive correlation widens combo variance: Var(X+Y) = Var(X) + Var(Y) + 2*rho*sdX*sdY.
-COMBO_COMPONENTS: Dict[Tuple[str, str], Tuple[str, ...]] = {
+CORR_VERSION = "historical-alignment-1"
+COMBO_COMPONENTS = {
     ("nba", "pra"): ("points", "rebounds", "assists"),
     ("nba", "pr"): ("points", "rebounds"),
     ("nba", "pa"): ("points", "assists"),
@@ -34,212 +22,196 @@ COMBO_COMPONENTS: Dict[Tuple[str, str], Tuple[str, ...]] = {
     ("nfl", "rush_rec_yds"): ("rush_yds", "rec_yds"),
     ("nfl", "pass_rush_yds"): ("pass_yds", "rush_yds"),
 }
-
-WITHIN_PLAYER_RHO: Dict[Tuple[str, str, str], float] = {
-    ("nba", "points", "rebounds"): 0.22,
-    ("nba", "points", "assists"): 0.26,
-    ("nba", "rebounds", "assists"): 0.14,
-    ("nba", "steals", "blocks"): 0.08,
-    ("nfl", "rush_yds", "rec_yds"): -0.08,
-    ("nfl", "pass_yds", "rush_yds"): -0.12,
+# Restrict the arithmetic to explicitly supported integer outcomes.
+_STATS = {
+    "nba": {"points", "rebounds", "assists", "steals", "blocks", "threes", "turnovers"},
+    "nfl": {"pass_att", "pass_cmp", "pass_td", "pass_int", "pass_yds", "rush_att",
+            "rush_yds", "rec_yds", "rec", "targets"},
+    "cs2": {"kills", "hs"},
 }
-
-# Empirical same-game cross-player correlations (same team unless noted 'opp').
-# Key: (sport, relation, stat_a, stat_b) -> rho when BOTH legs take the SAME direction (Over/Over or Under/Under).
-SAME_GAME_RHO: Dict[Tuple[str, str, str, str], float] = {
-    # NFL strong positive stacks
-    ("nfl", "same_team", "pass_yds", "rec_yds"): 0.58,
-    ("nfl", "same_team", "pass_yds", "rec"): 0.48,
-    ("nfl", "same_team", "pass_cmp", "rec"): 0.52,
-    ("nfl", "same_team", "pass_td", "rec_yds"): 0.42,
-    ("nfl", "opp_team", "pass_yds", "pass_yds"): 0.24,      # shootout correlation
-    ("nfl", "same_team", "pass_yds", "rush_yds"): -0.22,    # negative script conflict
-    # NBA positive & negative stacks
-    ("nba", "same_team", "assists", "points"): 0.28,        # PG assists + teammate points
-    ("nba", "same_team", "assists", "threes"): 0.24,        # PG assists + shooter threes
-    ("nba", "opp_team", "points", "points"): 0.18,          # fast-pace / OT game stack
-    ("nba", "same_team", "points", "points"): -0.14,        # shot-volume cannibalization
-    ("nba", "same_team", "rebounds", "rebounds"): -0.18,    # rebound cannibalization
-    # Esports (CS2 / LoL / Dota) close-series length correlation
-    ("cs2", "same_team", "kills", "kills"): 0.34,           # long/OT maps lift all players
-    ("cs2", "opp_team", "kills", "kills"): 0.38,            # close 2-map series lifts both sides
-    ("lol", "same_team", "kills", "assists"): 0.52,         # bloody win lifts kills & assists together
-    # Soccer & NHL
-    ("soccer", "same_team", "shots", "shots_on_target"): 0.25,
-    ("nhl", "same_team", "points", "assists"): 0.44,        # line-mate scoring stack
-}
+_PERIODS = {"nba": {"full_game"}, "nfl": {"full_game"}, "cs2": {"map1", "maps12", "maps13"}}
 
 
-def enabled() -> bool:
-    return os.environ.get("SPORTS_CORRELATION_ENGINE", "").strip().lower() in _ON
+def enabled():
+    return os.environ.get("SPORTS_CORRELATION_ENGINE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _norm_cdf(z: float) -> float:
-    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+def _result(reason, **fields):
+    return dict(correlation_version=CORR_VERSION, available=reason is None, reason=reason,
+                research_only=True, display_gradable=False, autobuild_eligible=False, stake_allowed=False,
+                projection_mean=None, p_over=None, p_under=None, p_push=None,
+                p_independent=None, p_correlated=None, lift_pct=None, has_negative_trap=None,
+                **fields)
 
 
-def _inv_norm_cdf(p: float) -> float:
-    """Acklam-style rational approximation for standard normal inverse CDF."""
-    p = max(1e-6, min(1.0 - 1e-6, float(p)))
-    a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
-         1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00]
-    b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
-         6.680131188771972e+01, -1.328068155288572e+01]
-    c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00,
-         -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00]
-    d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00,
-         3.754408661907416e+00]
-    plow, phigh = 0.02425, 1.0 - 0.02425
-    if p < plow:
-        q = math.sqrt(-2.0 * math.log(p))
-        return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
-    if p > phigh:
-        q = math.sqrt(-2.0 * math.log(1.0 - p))
-        return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
-    q = p - 0.5
-    r = q * q
-    return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1.0)
+def _time(value):
+    try:
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value)
+        if isinstance(value, datetime) and value.utcoffset() is not None:
+            return value.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        pass
+    return None
 
 
-def _pair_rho(sport: str, a: str, b: str) -> float:
-    sp = sport.strip().lower()
-    return WITHIN_PLAYER_RHO.get((sp, a, b), WITHIN_PLAYER_RHO.get((sp, b, a), 0.0))
+def _id(value):
+    return isinstance(value, str) and value and value.strip() == value
 
 
-def combo_joint_projection(
-    sport: str,
-    combo_stat: str,
-    component_means: Dict[str, float],
-    line: float,
-    component_vars: Optional[Dict[str, float]] = None,
-) -> Dict[str, object]:
-    """Compute covariance-adjusted joint projection and Over/Under/Push probabilities
-    for a combo prop (PRA, P+R, P+A, R+A, Stocks, Rush+Rec Yds, Pass+Rush Yds)."""
-    sp = (sport or "").strip().lower()
-    st = (combo_stat or "").strip().lower()
-    parts = COMBO_COMPONENTS.get((sp, st))
-    if not parts:
-        raise ValueError(f"Unsupported combo market: {sp}:{st}")
-
-    means = {k: max(0.0, float(component_means[k])) for k in parts}
-    vars_ = {}
-    for k in parts:
-        if component_vars and k in component_vars:
-            vars_[k] = max(0.05, float(component_vars[k]))
-        else:
-            vars_[k] = dispersion.gameday_variance(sp, k, line=max(0.5, means[k]), mean=means[k])
-
-    total_mean = sum(means.values())
-    indep_var = sum(vars_.values())
-    cov_term = 0.0
-    for i in range(len(parts)):
-        for j in range(i + 1, len(parts)):
-            rho = _pair_rho(sp, parts[i], parts[j])
-            cov_term += 2.0 * rho * math.sqrt(vars_[parts[i]] * vars_[parts[j]])
-    joint_var = max(0.25, indep_var + cov_term)
-    sd = math.sqrt(joint_var)
-
-    ln = float(line)
-    is_int = abs(ln - round(ln)) < 1e-9
-    if is_int:
-        p_under = _norm_cdf((ln - 0.5 - total_mean) / sd)
-        p_over = 1.0 - _norm_cdf((ln + 0.5 - total_mean) / sd)
-        p_push = max(0.0, 1.0 - p_over - p_under)
-    else:
-        p_under = _norm_cdf((ln - total_mean) / sd)
-        p_over = 1.0 - p_under
-        p_push = 0.0
-
-    return {
-        "sport": sp,
-        "stat": st,
-        "components": list(parts),
-        "projection_mean": round(total_mean, 3),
-        "independent_variance": round(indep_var, 4),
-        "joint_variance": round(joint_var, 4),
-        "p_over": round(p_over, 6),
-        "p_under": round(p_under, 6),
-        "p_push": round(p_push, 6),
-        "correlation_version": CORR_VERSION,
-    }
+def _valid_leg(leg):
+    if not isinstance(leg, dict) or not all(_id(leg.get(k)) for k in (
+            "event_id", "sport", "period", "player_id", "team_id", "stat")):
+        return False
+    sp, stat, line = leg["sport"], leg["stat"], leg.get("line")
+    return (leg["period"] in _PERIODS.get(sp, ())
+            and (stat in _STATS[sp] or (sp, stat) in COMBO_COMPONENTS)
+            and type(line) in (float, int) and -1e6 < line < 1e6 and (2 * line) % 1 == 0
+            and _time(leg.get("start_utc")) is not None)
 
 
-def lookup_pair_correlation(leg_a: dict, leg_b: dict) -> float:
-    """Return signed empirical correlation between two legs in the same game."""
-    if not leg_a.get("event_id") or leg_a.get("event_id") != leg_b.get("event_id"):
-        return 0.0
-    sp = str(leg_a.get("sport") or "").strip().lower()
-    sa = str(leg_a.get("stat") or "").strip().lower()
-    sb = str(leg_b.get("stat") or "").strip().lower()
-    same_team = (leg_a.get("team") and leg_a.get("team") == leg_b.get("team"))
-    rel = "same_team" if same_team else "opp_team"
-
-    rho = SAME_GAME_RHO.get((sp, rel, sa, sb), SAME_GAME_RHO.get((sp, rel, sb, sa), 0.0))
-    # Flip sign if one leg is Over and the other is Under
-    dir_a = 1.0 if str(leg_a.get("side") or "over").lower() == "over" else -1.0
-    dir_b = 1.0 if str(leg_b.get("side") or "over").lower() == "over" else -1.0
-    return round(rho * dir_a * dir_b, 4)
-
-
-def _bivariate_normal_prob(za: float, zb: float, rho: float, steps: int = 32) -> float:
-    """Approximate P(Z1 <= za, Z2 <= zb) via Gauss-Legendre / midpoint integration over rho."""
-    base = _norm_cdf(za) * _norm_cdf(zb)
-    if abs(rho) < 1e-6:
-        return base
-    # Plackett identity: d/drho Phi2(a, b; r) = phi2(a, b; r)
-    dr = rho / steps
-    acc = 0.0
-    for k in range(steps):
-        r = (k + 0.5) * dr
-        denom = max(1e-9, 1.0 - r * r)
-        expo = -(za * za - 2.0 * r * za * zb + zb * zb) / (2.0 * denom)
-        acc += (1.0 / (2.0 * math.pi * math.sqrt(denom))) * math.exp(expo) * dr
-    return max(0.0, min(1.0, base + acc))
+def _values(game, legs, components):
+    """Extract all requested outcomes from one final. Never splice partial records."""
+    players = game.get("players")
+    if not isinstance(players, list):
+        return None
+    by_player = {}
+    for p in players:
+        if not isinstance(p, dict) or not _id(p.get("player_id")) or p["player_id"] in by_player:
+            return None
+        by_player[p["player_id"]] = p
+    values = []
+    for leg in legs:
+        p = by_player.get(leg["player_id"])
+        if not p or p.get("played") is not True or p.get("team_id") != leg["team_id"]:
+            return None
+        stats = p.get("stats")
+        if not isinstance(stats, dict):
+            return None
+        names = COMBO_COMPONENTS.get((leg["sport"], leg["stat"]), (leg["stat"],))
+        parts = tuple(stats.get(k) for k in names)
+        if any(type(v) is not int or abs(v) >= 1_000_000 or (v < 0 and not k.endswith("_yds"))
+               for k, v in zip(names, parts)):
+            return None
+        if components:
+            return parts
+        values.append(sum(parts))
+    return tuple(values)
 
 
-def correlated_slip_prob(legs: List[dict]) -> Dict[str, object]:
-    """Estimate true joint win probability for a multi-leg slip accounting for same-game correlations.
+def _align(legs, observations, as_of, *, components=False):
+    """Return a refusal or a complete-case matrix, one row per historical event."""
+    cutoff = _time(as_of)
+    if not cutoff or not all(_valid_leg(l) for l in legs):
+        return _result("missing_identity_scope_or_clock"), None
+    first = legs[0]
+    start = _time(first["start_utc"])
+    if start <= cutoff:
+        return _result("target_not_pregame"), None
+    if (any(any(l[k] != first[k] for k in ("sport", "period", "event_id"))
+            or _time(l["start_utc"]) != start for l in legs)
+            or len({l["player_id"] for l in legs}) != len(legs)
+            or len({l["team_id"] for l in legs}) > 2):
+        return _result("incompatible_targets"), None
+    if not isinstance(observations, (list, tuple)) or not observations:
+        return _result("missing_dated_observations"), None
 
-    Returns:
-      - p_independent: product of marginal win probabilities
-      - p_correlated: correlation-adjusted joint win probability
-      - lift_pct: relative lift (%) over independence (>0 = positive stack edge, <0 = negative trap)
-      - pair_correlations: list of non-zero same-game pairs
-      - has_negative_trap: True if any pair has rho <= -0.10
+    games, conflicts = {}, set()
+    for g in observations:
+        if (not isinstance(g, dict) or g.get("sport") != first["sport"]
+                or g.get("period") != first["period"] or not _id(g.get("event_id"))
+                or g["event_id"] == first["event_id"]):
+            continue
+        observed = _time(g.get("observed_at"))
+        if observed is None or observed >= cutoff:
+            continue  # An update unknown at the cutoff cannot affect inclusion.
+        event = g["event_id"]
+        began, ended = _time(g.get("start_utc")), _time(g.get("final_at"))
+        if (g.get("status") != "final" or not _id(g.get("source"))
+                or not began or not ended or not began < ended <= observed):
+            conflicts.add(event)
+            continue
+        values = _values(g, legs, components)
+        signature = (began, ended, values)
+        if values is None or games.setdefault(event, signature) != signature:
+            conflicts.add(event)
+
+    rows = [(key, *games[key]) for key in sorted(games) if key not in conflicts]
+    # Two IDs for a player's same scheduled instant cannot be counted as two games.
+    starts = Counter(row[1] for row in rows)
+    rows = [r for r in rows if starts[r[1]] == 1]
+    evidence = dict(n_games=len(rows), event_ids=[r[0] for r in rows], as_of=cutoff.isoformat())
+    if len(rows) < 2:
+        return _result("fewer_than_two_complete_games", **evidence), None
+    return _result(None, **evidence), [row[-1] for row in rows]
+
+
+def combo_joint_projection(sport, combo_stat, component_means, line, component_vars=None,
+                           *, target=None, observations=None, as_of=None):
+    """Legacy call shape. Component guesses cannot supply empirical covariance.
+
+    Return sample variances, observed mean, and historical counts on this line.
+    No distribution is fitted. The forecast fields always remain empty.
     """
-    if not legs:
-        return {"p_independent": 0.0, "p_correlated": 0.0, "lift_pct": 0.0, "pair_correlations": [], "has_negative_trap": False}
+    if not enabled():
+        return _result("disabled")
+    if (not _valid_leg(target) or target["sport"] != sport or target["stat"] != combo_stat
+            or type(line) not in (int, float) or target["line"] != line
+            or (sport, combo_stat) not in COMBO_COMPONENTS):
+        return _result("missing_or_mismatched_combo_target")
+    result, rows = _align([target], observations, as_of, components=True)
+    if rows is None:
+        return result
+    totals = [sum(row) for row in rows]
+    columns = list(zip(*rows))
+    parts = COMBO_COMPONENTS[sport, combo_stat]
+    result.update(sport=sport, stat=combo_stat, components=list(parts), line=line,
+                  observed_mean=statistics.mean(totals),
+                  independent_variance=sum(statistics.variance(col) for col in columns),
+                  joint_variance=statistics.variance(totals),
+                  covariance=[dict(a=parts[i], b=parts[j], value=statistics.covariance(columns[i], columns[j]))
+                              for i, j in combinations(range(len(parts)), 2)],
+                  counts=dict(over=sum(t > line for t in totals), under=sum(t < line for t in totals),
+                              push=totals.count(line)))
+    return result
 
-    p_ind = 1.0
-    for l in legs:
-        p_ind *= max(1e-6, min(1.0 - 1e-6, float(l["p_win"])))
 
+def correlated_slip_prob(legs, *, observations=None, as_of=None):
+    """Count historical co-occurrences for a single game, never price a slip.
+
+    Every joint count uses the very same games, including pushes in the
+    denominator. Pairwise phi is descriptive and uses only decided pairs.
+    """
+    if not enabled():
+        return _result("disabled")
+    if (not isinstance(legs, (tuple, list)) or not 2 <= len(legs) <= 6
+            or not all(isinstance(l, dict) and l.get("side") in ("over", "under") for l in legs)):
+        return _result("invalid_legs")
+    result, rows = _align(legs, observations, as_of)
+    if rows is None:
+        return result
+
+    def outcome(value, leg):
+        if value == leg["line"]:
+            return None
+        return int((value > leg["line"]) == (leg["side"] == "over"))
+
+    outcomes = [tuple(outcome(v, l) for v, l in zip(row, legs)) for row in rows]
     pairs = []
-    mult = 1.0
-    neg_trap = False
-    for i in range(len(legs)):
-        for j in range(i + 1, len(legs)):
-            rho = lookup_pair_correlation(legs[i], legs[j])
-            if abs(rho) < 1e-4:
-                continue
-            if rho <= -0.10:
-                neg_trap = True
-            pa = float(legs[i]["p_win"])
-            pb = float(legs[j]["p_win"])
-            p_joint_pair = _bivariate_normal_prob(_inv_norm_cdf(pa), _inv_norm_cdf(pb), rho)
-            pair_ratio = p_joint_pair / max(1e-9, pa * pb)
-            mult *= pair_ratio
-            pairs.append({
-                "leg_a": i, "leg_b": j, "rho": rho, "pair_ratio": round(pair_ratio, 4),
-            })
+    for i, j in combinations(range(len(legs)), 2):
+        decided = [(r[i], r[j]) for r in outcomes if r[i] is not None and r[j] is not None]
+        a, b = [v[0] for v in decided], [v[1] for v in decided]
+        phi = statistics.correlation(a, b) if len(set(a)) == len(set(b)) == 2 else None
+        pairs.append(dict(leg_a=i, leg_b=j, decided=len(decided),
+                          both_hit=sum(x*y for x, y in decided), phi=phi))
+    all_hits = sum(all(row) for row in outcomes)
+    result.update(all_hit_games=all_hits, games_with_push=sum(None in r for r in outcomes),
+                  observed_all_hit_fraction=all_hits / len(rows),
+                  leg_hits=[col.count(1) for col in zip(*outcomes)], pair_correlations=pairs)
+    return result
 
-    p_corr = max(0.0, min(1.0, p_ind * mult))
-    lift_pct = ((p_corr / p_ind) - 1.0) * 100.0 if p_ind > 0 else 0.0
-    return {
-        "p_independent": round(p_ind, 6),
-        "p_correlated": round(p_corr, 6),
-        "lift_pct": round(lift_pct, 2),
-        "pair_correlations": pairs,
-        "has_negative_trap": neg_trap,
-        "correlation_version": CORR_VERSION,
-    }
+
+def lookup_pair_correlation(leg_a, leg_b, *, observations=None, as_of=None):
+    """Historical binary phi, or None when it cannot be estimated."""
+    study = correlated_slip_prob([leg_a, leg_b], observations=observations, as_of=as_of)
+    return study["pair_correlations"][0]["phi"] if study["available"] else None
