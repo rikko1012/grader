@@ -178,7 +178,7 @@ def test_real_servers_player_history_and_navigation(ctx, env, monkeypatch, tmp_p
            'variant':'balanced','start':start,'observed_at':now_utc(),
            'sides':{'over':{'multiplier':1.0},'under':{'multiplier':1.0}},'revision':'fixture-rev'}
     expansion_board.save('tennis',[row],{'underdog':{'ok':True,'checked_at':now_utc()}},now_utc())
-    match = {'event_id':'atp:espn:atp:t:upcoming','competition':'atp','start':start,
+    match = {'event_id':'atp:espn:atp:t:upcoming','competition':'atp','start':start,'status':'scheduled',
              'participants':[{'id':'atp:player:espn:1','name':'Test Server'},
                              {'id':'atp:player:espn:2','name':'Test Returner'}]}
     expansion_history.atomic_json(tmp_path/'expansion/tennis/current-matches.json',[match])
@@ -189,8 +189,12 @@ def test_real_servers_player_history_and_navigation(ctx, env, monkeypatch, tmp_p
         StatObservation(old,'atp','atp:player:espn:1','player','full_game','no','games_won','count',14,
                         'played','espn','old',True,known,known)])
     con.close()
-    from sports.expansion_research import publish
+    from sports.expansion_research import key, publish, saved
     publish('tennis')
+    # A linked fixture needs an independently scheduled match. A missing status
+    # closes the line and the empty tab correctly returns to All.
+    event = saved('tennis')['players'][key(row)]['event']
+    assert (event['status'], event['start'], event['event_id']) == ('scheduled', start, match['event_id'])
     srv=service.Server(('127.0.0.1',0),threads=4)
     monkeypatch.setenv('SPORTS_API_BASE', f'http://127.0.0.1:{srv.server_address[1]}')
     threading.Thread(target=srv.serve_forever,daemon=True).start()
@@ -205,7 +209,9 @@ def test_real_servers_player_history_and_navigation(ctx, env, monkeypatch, tmp_p
             print(json.dumps({'body':page.locator('body').inner_text()[:4000],'errors':errors},ensure_ascii=True))
             raise
         assert 'Test Server' in page.locator('#hub-rows').inner_text()
-        page.locator('#hub-rows .h-player').first.click()
+        tennis = page.locator('#hub-sports [data-hub=sport][data-id=tennis]')
+        pw.expect(tennis).to_have_attribute('aria-pressed', 'true')
+        page.locator('#hub-rows .h-player').click()
         page.locator('#hub-detail .h-history-panel').wait_for(timeout=15000)
         # The panel mounts before the asynchronous line detail has arrived.
         pw.expect(page.locator('#hub-detail .h-history-panel')).to_contain_text('14', timeout=15000)

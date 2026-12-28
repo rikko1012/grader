@@ -114,11 +114,21 @@ def test_saved_forecast_uses_existing_readable_board_and_card(ctx, env, expansio
     no_h_scroll(p)
 
 
-def test_old_page_redirects_to_main_board_and_private_routes_stay_gated(ctx, env, expansion):
-    p = open_page(ctx, env, '/sports/expansion.html?sport=tennis')
-    p.wait_for_url('**/#scout/board?sport=tennis')
+@pytest.mark.parametrize('sport,market', [('tennis', 'Aces'), ('soccer', 'Shots')])
+def test_old_page_redirects_to_main_board_and_private_routes_stay_gated(ctx, env, expansion, sport, market):
+    p = open_page(ctx, env, '/sports/expansion.html?sport=' + sport)
+    p.wait_for_url('**/#scout/board?sport=' + sport)
     p.wait_for_selector('#hub-rows .h-player')
-    assert 'Aces' in p.locator('#hub-rows').inner_text()
+    expect(p.locator(f'#hub-sports [data-id="{sport}"]')).to_have_attribute('aria-pressed', 'true')
+    assert market in p.locator('#hub-rows').inner_text()
+    # Navigate the open member page with a direct link to the other sport.
+    # All can contain both markets, so check the active tab as well as the rows.
+    other, other_market = ('soccer', 'Shots') if sport == 'tennis' else ('tennis', 'Aces')
+    p.goto(env.url + '/#scout/board?sport=' + other)
+    expect(p.locator(f'#hub-sports [data-id="{other}"]')).to_have_attribute('aria-pressed', 'true')
+    expect(p.locator('#hub-rows')).to_contain_text(other_market)
+    expect(p.locator('#hub-rows')).not_to_contain_text(market)
+    assert not p.errors
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
