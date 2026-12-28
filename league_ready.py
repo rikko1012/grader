@@ -221,7 +221,8 @@ def _hard(sport, snap):
     if sport not in LEAGUES or not snap.get("built_at"):
         return float("inf")
     import workspace_newsports as wn
-    return min(snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S, snap.get("history_until", float("inf")))
+    return min(snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S, snap.get("history_until", float("inf")),
+               snap.get("price_due", float("inf")))
 
 
 def _keep(srv, sport, body, snap, src):

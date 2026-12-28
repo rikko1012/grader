@@ -1119,6 +1119,81 @@ def _period_limit(snap, due):
         snap.update(history_until=due, hold_rev=int(due * 1_000_000))
 
 
+def _clock_records(index, built):
+    """Bind a browser-visible lifetime to exactly the same proof as line_doc.
+
+    Keep the provider's revision and observation time intact. One player can
+    outlive another on a shared response. No renewal from the web cache.
+    """
+    if os.getenv("SCOUT_NS_CLOCK_1228", "1") != "1":
+        return None
+    stop = built + SNAPSHOT_MAX_AGE_S
+    due = stop
+    stamps = {}
+    for item in index.values():
+        end = min(stop, _tab_deadline(item["row"]))
+        offer = item["rec"]["offer"]
+        if offer.get("expires_at"):
+            end = min(end, _ts(offer["expires_at"]) or 0)
+        if end not in stamps:
+            stamps[end] = datetime.fromtimestamp(end, timezone.utc).isoformat()
+        offer["expires_at"] = stamps[end]
+        item["until"] = end
+        due = min(due, end)
+    return due
+
+
+def _retire_quotes(srv, sport):
+    """Prune an elapsed per-line proof once, even if a refresh is late.
+
+    Only a real worker publication can add back a row. Never refetch,
+    republish a cached grade, or change deadlines for the other players.
+    """
+    with _PERIOD_LOCK:
+        s, now = _SNAP.get(sport), time.time()
+        if not s or now < s.get("price_due", math.inf):
+            return s
+        limit = s["built_at"] + SNAPSHOT_MAX_AGE_S
+        if now >= limit:
+            return None
+        index = {k: item for k, item in s["index"].items() if now < item["until"]}
+        removed = len(s["index"]) - len(index)
+        if not removed:
+            return s
+        props = {k: keep for k, ids in s["props"].items() if (keep := [i for i in ids if i in index])}
+        platforms = {k[0] for k in index}
+        feeds = {k: (dict(v, state="stale", error=None) if k not in platforms and v.get("state") == "ok" else v)
+                 for k, v in s["feeds"].items()}
+        records = [i["rec"] for i in index.values()]
+        got = sum(1 for i in index.values() if "forecast" in i["row"] or i["rec"]["history"]["l10"])
+        coverage = dict(s["coverage"], current_offers=len(records), with_history=got,
+                        pending_history=len(records)-got)
+        # A ladder count is only valid on the capture that proved its scope.
+        if "period_prices" in coverage and any(s["index"][k]["rec"].get("price_ladder_only")
+                                                for k in s["index"].keys() - index.keys()):
+            coverage.pop("period_prices")
+        left = dict(s["left"], expired=s["left"].get("expired", 0) + removed)
+        body = _board_bytes(sport, records, feeds, coverage)
+        due = min((i["until"] for i in index.values()), default=limit)
+        # Never advance good_until: the next real read must be unconditional.
+        fresh = dict(s, body=body, index=index, feeds=feeds, props=props, coverage=coverage,
+                     rows=len(index), left=left, price_due=due, etag=None,
+                     open_until=max((i["until"] for i in index.values()), default=0))
+        _swap_shared(srv, sport, s["body"], body)
+        _SNAP[sport] = fresh
+        return fresh
+
+
+def _swap_shared(srv, sport, before, after):
+    # Only the current shared answer. Keep its original TTL and memory charge.
+    if hasattr(srv, "_RG"):
+        with srv._RG:
+            key = ("ws_newsports", sport)
+            hit = getattr(srv, "_RESULTS", {}).get(key)
+            if hit and hit[2] is before:
+                srv._RESULTS[key] = (*hit[:2], after, *hit[3:])
+
+
 def _retire_periods(srv):
     """One replacement per boundary. Keep the original quote, source clocks, locks and feed revision."""
     with _PERIOD_LOCK:
@@ -1138,6 +1213,8 @@ def _retire_periods(srv):
             row = _without_period(item["row"])
             rec = (_ladder_record(row, "nhl", len(item["price_data"][1]))
                    if row.get("price_ladder_only") else _bare_record(row, "nhl"))
+            if "until" in item:
+                rec["offer"]["expires_at"] = item["rec"]["offer"]["expires_at"]
             index[key] = dict(item, row=row, rec=rec)
             retired += bool(item["rec"]["history"]["l10"])
         coverage = dict(s["coverage"])
@@ -1146,14 +1223,7 @@ def _retire_periods(srv):
         body = _board_bytes("nhl", [x["rec"] for x in index.values()], s["feeds"], coverage)
         fresh = dict(s, index=index, body=body, coverage=coverage)
         _period_limit(fresh, due)
-        # shared() uses the same bytes to coalesce readers. Swap just that reference,
-        # retaining the original expiry and conservative charge. Never touch a newer result.
-        if hasattr(srv, "_RG"):
-            with srv._RG:
-                key = ("ws_newsports", "nhl")
-                hit = getattr(srv, "_RESULTS", {}).get(key)
-                if hit and hit[2] is s["body"]:
-                    srv._RESULTS[key] = (*hit[:2], body, *hit[3:])
+        _swap_shared(srv, "nhl", s["body"], body)
         _SNAP["nhl"] = fresh
         return fresh
 
@@ -1249,6 +1319,7 @@ def _build(srv, sport):
     coverage = {"current_offers": len(records), **_period_coverage(doc, sport, records, left, now),
                 "with_history": with_history, "pending_history": len(records)-with_history,
                 "history_at": doc.get("analysis_at", doc.get("built_at"))}
+    price_due = _clock_records(index, built)
     body = _board_bytes(sport, records, feeds, coverage)
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     spent.equal([x["rec"] for x in index.values()])
@@ -1271,14 +1342,14 @@ def _build(srv, sport):
                     **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     **({"research_boxes": doc["research_boxes"]} if sport in ("wnba","cbb","nhl","mlb","cfb") and doc.get("research_boxes") else {}),
                     "rows": len(records), "left": left, "open_until": open_until}
+    if price_due is not None:
+        publication.update(price_due=price_due, coverage=coverage)
     if sport == "nhl":
         due = min((r["history_until"] for r in records if "history_until" in r), default=float("inf"))
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)
-        with _PERIOD_LOCK:
-            _SNAP[sport] = publication
-    else:
+    with _PERIOD_LOCK:
         _SNAP[sport] = publication
     if not (prev and prev["body"] is body):
         import workspace_api
@@ -1297,6 +1368,8 @@ def snapshot(srv, sport):
     except Exception:                                  # noqa: BLE001 - transient-failure rule: the age limit below decides
         pass
     s = _SNAP.get(sport)
+    if s and time.time() >= s.get("price_due", math.inf):
+        s = _retire_quotes(srv, sport)
     if sport == "nhl" and s and s.get("history_until", float("inf")) <= time.time() <= s["built_at"] + SNAPSHOT_MAX_AGE_S:
         s = _retire_periods(srv)
     if s is None or not 0 <= time.time() - s["built_at"] <= SNAPSHOT_MAX_AGE_S:
@@ -1366,7 +1439,8 @@ def line_doc(srv, sport, book, rid, snap=None):
     x = snap.get("index", {}).get((book, rid))
     now = time.time()
     extra = x and x["row"].get("price_ladder_only")
-    if not x or (_bare_problem(x["row"], sport, now, alternative=True) if extra else _row_problem(x["row"], sport, now)):
+    if not x or now >= x.get("until", math.inf) or (
+            _bare_problem(x["row"], sport, now, alternative=True) if extra else _row_problem(x["row"], sport, now)):
         return 404, {"error": "offer_unavailable"}
     r, row = x["rec"], x["row"]
     ladder = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row)) if x.get("price_data") else []
@@ -1376,6 +1450,8 @@ def line_doc(srv, sport, book, rid, snap=None):
         # Drop only expired evidence, leaving the same still-open price.
         row = _without_period(row)
         r = _ladder_record(row, sport, len(ladder)) if extra else _bare_record(row, sport)
+        if "until" in x:
+            r["offer"]["expires_at"] = x["rec"]["offer"]["expires_at"]
     options = {"price_ladder": ladder} if ladder else {}
     import workspace_h2h
     opp = r["player"].get("opponent")
