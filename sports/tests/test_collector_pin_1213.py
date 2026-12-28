@@ -19,6 +19,10 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
         assert pin != "266692e4ee08116b3e21a14333ecf914f7e61f12"
+        assert pin != "56ef10070f71bf3ab8ef45d671ce2e84a5414f54"
+        assert "git grep -q 'cfb_priority.idle(' -- sports/new_sports/priority.py" in text
+        assert "git grep -q 'def _verified(' -- sports/new_sports/cfb_priority.py" in text
+        assert "git ls-files --error-unmatch sports/new_sports/cfb_priority_games.json" in text
         assert "git grep -q 'class _VlrArchive:' -- scripts/github_sport_backfill.py" in text
         assert "git grep -q 'client.vlr_stored(' -- sports/new_sports/collect.py" in text
         assert pin != "5fab477ca0f62f95e92081c69c063273c0037ecd"
@@ -76,6 +80,9 @@ def test_pinned_collector_has_expected_capabilities():
     text = (ROOT / ".github" / "workflows" / FLOWS[0]).read_text(encoding="utf8")
     (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
     for name, needle in (
+        ("sports/new_sports/priority.py", "cfb_priority.idle("),
+        ("sports/new_sports/cfb_priority.py", "def _verified("),
+        ("sports/new_sports/cfb_priority_games.json", '"kickoff":'),
         ("sports/new_sports/history_capacity.py", "def split_limit("),
         ("sports/new_sports/splits.py", "espn.scorer.1"),
         ("sports/new_sports/split_collect.py", "scorer_proof"),

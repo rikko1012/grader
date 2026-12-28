@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 56ef10070f71bf3ab8ef45d671ce2e84a5414f54
+          ref: 2378e3e48ac75140ef78f9ee92913794035b379b
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
@@ -43,6 +43,9 @@ jobs:
           git grep -q 'def _recheck_file' -- sports/expansion_footballdata.py
           git grep -q 'self.csv_attempts' -- scripts/github_sport_backfill.py
           git grep -q 'class SourceRetries' -- scripts/github_sport_backfill.py
+          git grep -q 'cfb_priority.idle(' -- sports/new_sports/priority.py
+          git grep -q 'def _verified(' -- sports/new_sports/cfb_priority.py
+          git ls-files --error-unmatch sports/new_sports/cfb_priority_games.json
           git grep -q 'class _VlrArchive:' -- scripts/github_sport_backfill.py
           git grep -q 'client.vlr_stored(' -- sports/new_sports/collect.py
           git grep -q 'def _scoreboard(self, report, state)' -- scripts/github_sport_backfill.py
