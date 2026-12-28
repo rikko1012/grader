@@ -725,11 +725,6 @@ def _unpriced_exchange(rec, now=None):
     if _price_source(rec) not in EXCHANGES:
         return False
     a, b = _side(rec, "over"), _side(rec, "under")
-    if (a and b and rec.get("comparison_only") and rec.get("exchange_only")
-            and not any(k in rec["offer"] for k in ("seen_at", "expires_at", "revision"))):
-        # Legacy comparison rows can show a separate board read. An undated
-        # exchange pair is never itself a price input (see _price_input).
-        return False
     return (not (a or b) or any(_side(rec, s) and _decimal(rec, s) is None for s in SIDES)
             or not _price_input(rec, time.time() if now is None else now)[2])
 
@@ -1928,6 +1923,7 @@ def _shared_side(rec, original):
 # placeholder alone is not a native risk decision.
 _OFFER_ZERO = {
     "price_old": "No current exchange price for this side. Stake 0U.",
+    "exchange_only": "Exchange price for comparison only. Stake 0U.",
     "no_edge": "The book price leaves no edge. Stake 0U.",
     "push_basis": "The grade depends on excluding pushes. Stake 0U.",
     "grade_only": "This grade is for research only. Stake 0U.",
@@ -1947,8 +1943,14 @@ def _offer_zero(rec, now=None):
     if sc.get("pb"):
         return "push_basis"
     key = sc.get("no_stake")
-    if key in (None, "grade_only") and _unpriced_exchange(rec, now):
+    if key in (None, "grade_only", "exchange_only") and _unpriced_exchange(rec, now):
         return "price_old"
+    # An explicit display-only quote is never a board budget. Compact
+    # comparisons may omit the empty history fields in a full quote.
+    if ((rec.get("view_only") is True or rec.get("exchange_only") is True)
+            and _price_source(rec) in EXCHANGES
+            and (key == "grade_only" or not isinstance(key, str) or key not in _OFFER_ZERO)):
+        return "exchange_only"
     if isinstance(key, str) and key in _OFFER_ZERO:
         return key
     if sc.get("ga") == MARK and not sc.get("ap") and rec.get("slip_ok") is False:
@@ -2190,7 +2192,7 @@ def _board_proof(raw, rec, now):
 
 def _offer_budget(rec, original, now=None, *, board=True):
     key = _offer_zero(original, now)
-    if key == "price_old":
+    if key in ("price_old", "exchange_only"):
         rec = dict(rec, slip_ok=False)
     if not key:
         return rec
@@ -2287,9 +2289,11 @@ def view(rec, read=None, now=None):
         # original inputs. Keep only the separately saved projection.
         sc = rec["scout"]
         reason = "The exchange price needs a fresh check."
+        prior = sc.get("no_stake")
         held = {k: sc[k] for k in ("read_rev", "forecast_at", "confirmed_at", "model_version", "source_hold") if k in sc}
         held.update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, grade=None,
-                    units=0., units_model=0., no_stake=sc.get("no_stake") or "price_old", stake_reason=reason,
+                    units=0., units_model=0., no_stake=prior if prior and prior != "exchange_only" else "price_old",
+                    stake_reason=reason,
                     projection=sc.get("exchange_projection"), hold=dict(code="price_old", short="Price expired",
                          label="Price expired", reason=reason), validation=dict(kind="research", label="Price expired", detail=reason))
         return dict(rec, scout=held, research_only=True, slip_ok=False)
@@ -3278,6 +3282,11 @@ def _tail(text, sport, base, now, funding=None):
                 end = (new.get("scout") or {}).get("exchange_until")
                 if funding is not None and _num(end):
                     funding["exchange_until"] = min(funding.get("exchange_until", math.inf), end)
+                # An already graded comparison can share its side again
+                # after an exchange veto. Preserve its original key order
+                # only after rechecking the deadlines and all terms.
+                if new is not rec and (rec.get("scout") or {}).get("ga") == MARK and new == rec:
+                    new = rec
             except Exception:                                # noqa: BLE001 - one odd row stays as it was
                 STATS["errors"] += 1
             n += new is not rec
@@ -3648,7 +3657,7 @@ def receipt(sport, payload, rec=None):
         s = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
         return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
                     units=0., units_model=0., stake_reason=s.get("stake_reason"))
-    if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero", "price_old"):
+    if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero", "price_old", "exchange_only"):
         s = member_row(sport, rec).get("scout") or {}
         funded = s.get("stake_basis") == "board" and s.get("side") == payload["scout_side"]
         current = dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),

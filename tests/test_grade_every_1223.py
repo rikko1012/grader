@@ -290,7 +290,9 @@ def test_price_only_rows_carry_the_boards_grade():
     att = a[:-1] + b',"novig_rows":' + json.dumps([nv, nv]).encode() + b',"comparison_rows":[]}'
     out = json.loads(g.tail_body("nba", a, att))
     s = out["novig_rows"][0]["scout"]
-    assert s["side"] == "over" and s["grade"] and s["units"] > 0 and len(out["novig_rows"]) == 2 and out["comparison_rows"] == []
+    assert (s["side"], s["grade"], s["p_side"]) == ("over", "Lean", out["records"][0]["scout"]["p_side"])
+    assert s["units"] == 0 and s["no_stake"] == "price_old" and out["novig_rows"][0]["slip_ok"] is False
+    assert len(out["novig_rows"]) == 2 and out["comparison_rows"] == []
     assert out["records"] == json.loads(a)["records"]
     assert g.tail_body("nba", a, a) is a
 

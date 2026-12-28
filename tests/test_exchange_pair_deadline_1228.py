@@ -122,3 +122,65 @@ def test_comparison_only_copy_cannot_hold_a_paired_grade_past_expiry(monkeypatch
     after = g.tail_body("nfl", base, first)
     expired = json.loads(after)["novig_rows"][0]["scout"]
     assert expired["grade"] is None and expired["units"] == 0
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("units_all", ["0", "1"])
+@pytest.mark.parametrize("compact", [False, True])
+def test_display_exchange_comparison_has_no_budget_even_without_history(monkeypatch, sport, units_all, compact):
+    from tests.test_comparison_prices_1221 import T, board, n, seed, sq
+    monkeypatch.setenv("SCOUT_BOOK_NOVIG", "1")
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
+    monkeypatch.setattr(n, "STARTED", True)
+    monkeypatch.setattr(n, "SLOTS", {sport: {}})
+    monkeypatch.setattr(sq, "CACHE", {})
+    monkeypatch.setattr(sq, "_other", lambda *a: [])
+    monkeypatch.setenv("SCOUT_UNITS_ALL", units_all)
+    monkeypatch.setenv("SCOUT_PRICE_GUARD", "0")
+    monkeypatch.setenv("SCOUT_SELECTION_PRICE", "0")
+    monkeypatch.setattr(g.time, "time", lambda: T)
+    event, market, source = seed(sport)
+    raw, snap = board(source)
+    n.SLOTS[sport]["data"] = n.parse(sport, [event], [market], T-1, T)
+    rec = json.loads(sq.attach(sport, snap, raw, lambda: T))["novig_rows"][0]
+    assert rec["exchange_only"] and rec["comparison_only"] and rec["slip_ok"] is False
+    if compact:
+        rec.pop("history")
+    # Exercise the earlier provider deadline as well as the hard five minutes.
+    end = T+1 if compact else T+299
+    rec["offer"]["expires_at"] = timestamp(end)
+    attached = raw[:-1] + b',"novig_rows":' + json.dumps([rec]).encode() + b'}'
+    live = g.tail_body(sport, raw, attached)
+    shown = json.loads(live)["novig_rows"][0]
+    s = shown["scout"]
+    assert s["grade"] and s["ap"] == "books" and s["exchange_until"] == end
+    assert s["units"] == 0 and s["no_stake"] == ("exchange_only" if compact else "missing_history")
+    assert shown["slip_ok"] is False and g.failed_until(sport, live) == end
+    g._OUT.pop((sport, "+"))
+    assert g.tail_body(sport, raw, live) == live
+    monkeypatch.setattr(g.time, "time", lambda: end)
+    for original in (attached, live):
+        expired = json.loads(g.tail_body(sport, raw, original))["novig_rows"][0]
+        sc = expired["scout"]
+        assert sc["grade"] is None and not sc["units"] and expired["slip_ok"] is False
+        assert sc["no_stake"] in ("missing_history", "price_old")
+
+
+@pytest.mark.parametrize("units_all", ["0", "1"])
+def test_explicit_view_only_exchange_cannot_receive_an_independent_stake(monkeypatch, units_all):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", units_all)
+    rec = pair()
+    rec.update(view_only=True)
+    rec["scout"].update(side="over", p_over=.68, p_under=.32, p_side=.68, grade="A", hold=None)
+    rec["scout"].pop("no_stake")
+    raw = body(rec, sport="nfl")
+    for at in (NOW, NOW+1):
+        monkeypatch.setattr(g.time, "time", lambda: at)
+        for shown in (read(g.board_body("nfl", raw))["o1"], g.member_row("nfl", rec),
+                      g.for_slips("nfl", [rec])[0], json.loads(g.card_body("nfl", "polymarket", "o1", card(rec)))["record"]):
+            s = shown["scout"]
+            assert s["side"] == "over" and s["grade"] == "A" and s["p_side"] == .68
+            assert s["units"] == 0 and not s.get("stake_basis") and shown["slip_ok"] is False
+            assert s["no_stake"] == ("exchange_only" if at == NOW else "price_old")
+        stored = g.receipt("nfl", {"scout_side": "over", "grade": "A", "units": 0, "on_side": True}, rec)
+        assert stored["units"] == 0 and stored["grade"] == "A"
