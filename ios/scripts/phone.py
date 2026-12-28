@@ -37,13 +37,19 @@ def smallest(data,sdk):
 
 def version(data,wanted):
     """An iPhone for one iOS version, as (device type, runtime, runtime build) for simctl create. Empty if that version is not installed."""
-    phones=('iPhone 17','iPhone 16','iPhone 15')
+    # The first supported device can have two displays. Prefer a single
+    # portrait display, with a deterministic fallback across Xcode versions.
+    phones=('iPhone 17','iPhone 16','iPhone 15','iPhone 18 Pro','iPhone 17 Pro',
+            'iPhone 18 Pro Max','iPhone 17 Pro Max','iPhone 17e','iPhone 16e')
+    def priority(kind):
+        name=kind['name']
+        return (name.startswith('iPhone Duo'),phones.index(name) if name in phones else len(phones),name)
     for runtime in data['runtimes']:
         if runtime.get('platform')!='iOS' or not runtime.get('isAvailable',True):continue
         if runtime['version'].split('.')[:2]!=wanted.split('.')[:2]:continue
         kinds=[k for k in runtime.get('supportedDeviceTypes',[]) if k['name'].startswith('iPhone')]
         if not kinds:continue
-        kind=min(kinds,key=lambda k:phones.index(k['name']) if k['name'] in phones else len(phones))
+        kind=min(kinds,key=priority)
         print('Testing',kind['name'],'iOS',runtime['version'],runtime['buildversion'],file=sys.stderr)
         return ' '.join((kind['identifier'],runtime['identifier'],runtime['buildversion']))
     return ''

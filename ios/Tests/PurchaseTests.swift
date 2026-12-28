@@ -306,30 +306,31 @@ private final class ListLog:@unchecked Sendable {
         try await until("Apple hears that the plan was delivered"){await Self.unfinished()==0}
     }
     func testCancelOnThePageIsToldAsCancelledAndTheNextTapBuys() async throws {
-        try await needsSimulatedErrors()
-        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
-        try await tap(.monthly)
-        try await over("cancelled")
-        XCTAssertTrue(MemberServer.orders.isEmpty)
-        storeSellsAgain()
+        try await withCancelledPurchase("testCancelOnThePageIsToldAsCancelledAndTheNextTapBuys") { _ in
+            try await tap(.monthly)
+            try await over("cancelled")
+            XCTAssertTrue(MemberServer.orders.isEmpty)
+        }
         let before=session.revision
         try await tap(.monthly)
         try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.orders.count,1)
     }
     func testCancelOnOurOwnSheetHasWordsAndLeavesBothButtons() async throws {
-        try await needsSimulatedErrors()
-        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
-        try await sheet(.monthly)
-        await access.buy()
-        XCTAssertEqual(access.issue,.closed)
-        XCTAssertTrue(session.showPlans && !access.busy && !access.loadingPlans && !access.purchased)
-        XCTAssertEqual(access.products.count,2)
-        // Restore, closed at Apple's sign-in: not silent either.
-        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.appStoreSync)
-        await access.restore()
-        XCTAssertEqual(access.issue,.restoreClosed)
-        XCTAssertTrue(session.showPlans && access.needsRestore && !access.busy && MemberServer.orders.isEmpty)
-        storeSellsAgain()
+        try await withCancelledPurchase("testCancelOnOurOwnSheetHasWordsAndLeavesBothButtons") { real in
+            try await sheet(.monthly)
+            await access.buy()
+            XCTAssertEqual(access.issue,.closed)
+            XCTAssertTrue(session.showPlans && !access.busy && !access.loadingPlans && !access.purchased)
+            XCTAssertEqual(access.products.count,2)
+            // Restore, closed at Apple's sign-in: not silent either.
+            if real {try await store.setSimulatedError(.generic(.userCancelled),forAPI:.appStoreSync)}
+            else {SubscriptionAccess.syncPurchases={throw StoreKitError.userCancelled}}
+            await access.restore()
+            XCTAssertEqual(access.issue,.restoreClosed)
+            XCTAssertTrue(session.showPlans && access.needsRestore && !access.busy && MemberServer.orders.isEmpty)
+        }
         // A tap left over from the old Subscribe button cannot start a new purchase.
         let before=session.revision
         await access.buy()
@@ -341,6 +342,8 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertFalse(access.needsRestore)
         await access.buy()
         try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.orders.count,1)
     }
     func testInterruptedPurchaseThatFinishesLaterOpensTheBoard() async throws {
         let original=session.revision
@@ -1119,16 +1122,17 @@ private final class ListLog:@unchecked Sendable {
         XCTAssertTrue(session.showPlans)
     }
     func testAppleSheetClosedWithoutAnAnswerLeavesTheButton() async throws {
-        try await needsSimulatedErrors()
-        appleIsSilent()
-        try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
-        try await tap(.monthly)
-        try await over("cancelled")
-        storeSellsAgain()
+        try await withCancelledPurchase("testAppleSheetClosedWithoutAnAnswerLeavesTheButton") { _ in
+            appleIsSilent()
+            try await tap(.monthly)
+            try await over("cancelled")
+        }
         SubscriptionAccess.entitlement=Self.noted(SubscriptionAccess.listed)
         let before=session.revision
         try await tap(.monthly)
         try await board(Self.monthly,after:before)
+        XCTAssertEqual(bought,1)
+        XCTAssertEqual(MemberServer.orders.count,1)
     }
     func testAppleSilenceNeverSignsAMemberOut() async throws {
         let before=session.revision
@@ -2680,17 +2684,55 @@ private final class ListLog:@unchecked Sendable {
         store.resetToDefaultState()
         store.disableDialogs=true
     }
+    /// Keep the real cancellation when StoreKit supports it. On the two affected
+    /// runtimes only, exercise our cancellation path at its existing test seam.
+    /// Releasing the overrides before retry is part of the test: the second
+    /// purchase still has to reach StoreKit and deliver a single monthly plan.
+    private func withCancelledPurchase(_ name:String,exercise:@MainActor (Bool) async throws -> Void) async throws {
+        let os=ProcessInfo.processInfo.operatingSystemVersion
+        let real=try await storeSimulatesErrors(rejectUnexpected:true)
+        let sale=SubscriptionAccess.sale,sync=SubscriptionAccess.syncPurchases
+        defer {
+            SubscriptionAccess.sale=sale
+            SubscriptionAccess.syncPurchases=sync
+            storeSellsAgain()
+        }
+        if real {
+            try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        } else {
+            guard os.majorVersion==27 && (os.minorVersion==0 || os.minorVersion==1) else {
+                XCTFail("Unexpected cancellation simulation failure on this iOS")
+                return
+            }
+            guard store.allTransactions().isEmpty else {
+                XCTFail("StoreKit delivered a transaction while checking cancellation")
+                return
+            }
+            print("PURCHASE CONTROLLED CANCEL \(name) iOS \(UIDevice.current.systemVersion)")
+            SubscriptionAccess.sale={_ in .userCancelled}
+        }
+        try await exercise(real)
+        XCTAssertEqual(bought,0)
+        XCTAssertTrue(MemberServer.orders.isEmpty)
+    }
     /// The test store of iOS 27.0 and 27.1 answers a simulated error with one of its own (ASDServerErrorDomain 907). Asked here without the app.
-    private func storeSimulatesErrors() async throws -> Bool {
+    private func storeSimulatesErrors(rejectUnexpected:Bool=false) async throws -> Bool {
         let ids=[Self.monthly]
         let plans:[Product]?=await within(18){try? await Product.products(for:ids)}
         let item=try XCTUnwrap(plans?.first,"The local store did not return the monthly plan")
         try await store.setSimulatedError(.generic(.userCancelled),forAPI:.purchase)
+        defer {storeSellsAgain()}
         var honoured=false
-        do {if case .userCancelled=try await item.purchase(){honoured=true}}
+        do {
+            if case .userCancelled=try await item.purchase(){honoured=true}
+            else if rejectUnexpected{XCTFail("The cancellation probe returned a different purchase state")}
+        }
         catch StoreKitError.userCancelled {honoured=true}
-        catch {print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) a simulated cancel came back as \(error)")}
-        storeSellsAgain()
+        catch StoreKitError.unknown {print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) a simulated cancel came back as unknown")}
+        catch {
+            if rejectUnexpected {throw error}
+            print("PURCHASE STORE iOS \(UIDevice.current.systemVersion) a simulated cancel came back as \(error)")
+        }
         return honoured
     }
     /// Says nothing about the app where the test store cannot do its part: skipped, and counted as skipped.

@@ -57,6 +57,14 @@ boot(){
   tail -2 "$work/boot.log"
   return "$ended"
 }
+# Some runtimes offer more than one screen. Keep the primary image in
+# those runs too. A missing capture is an explicit test failure.
+capture(){
+  if ! xcrun simctl io "$id" screenshot "$1"; then
+    xcrun simctl io "$id" screenshot --display=1 "$1" || return 1
+  fi
+  [[ -s "$1" ]]
+}
 remove(){ limit 5 xcrun simctl shutdown "$id"; limit 5 xcrun simctl delete "$id"; }
 unload(){
   local disk
@@ -155,13 +163,13 @@ for ios in $wanted; do
     started=
     xcrun simctl install "$id" "$app" && started=$(xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios | awk '{print $NF}')
     if [[ "$loaded" == yes ]]; then sleep 60; else sleep 25; fi
-    xcrun simctl io "$id" screenshot "$out/open-$ios.png"
+    capture "$out/open-$ios.png" || { bad=1; note "iOS $ios: missing open checkout screenshot"; }
     if [[ "${started:-}" =~ ^[0-9]+$ ]] && kill -0 "$started" 2>/dev/null; then echo "iOS $ios: the app is still running"
     else ended=1; note "iOS $ios: THE APP STOPPED after a plain start"; echo "::error::The app stops on iOS $ios"; fi
     # The purchase screen after an attempt without a purchase, with the App Store's own prices.
     xcrun simctl install "$id" "$app" && xcrun simctl launch --terminate-running-process "$id" com.propsgrader.ios --open-plans --plans-state=closed
     if [[ "$loaded" == yes ]]; then sleep 30; else sleep 12; fi
-    xcrun simctl io "$id" screenshot "$out/closed-$ios.png"
+    capture "$out/closed-$ios.png" || { bad=1; note "iOS $ios: missing closed checkout screenshot"; }
   fi
   remove
   unload
