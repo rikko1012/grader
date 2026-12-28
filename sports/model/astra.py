@@ -143,7 +143,7 @@ def record_ledger(root, lg, obj):
 
 
 
-def attach_research(lg, row, summary, now):
+def attach_research(lg, row, summary, now, event=None):
     """Carry verified form in the exact quote even when board_view is omitted.
 
     Never create a probability from a point, or replace a forecast or hold.
@@ -156,15 +156,24 @@ def attach_research(lg, row, summary, now):
     cap = prop_unlock.classify_prop(lg, row.get("stat"), scope=scope)
     if cap["status"] != "unlocked_display":
         return
-    point = (summary or {}).get("point") or {}
-    if (point.get("model") != "history-p1" or not _number(point.get("projection"))
-            or type(point.get("n")) is not int or not 3 <= point["n"] <= 20):
-        return
+    from . import universal_projector as up, astra_snapshot
     for q in row.get("quotes", ()):
-        if (q.get("scope") != scope or q.get("availability") != "open" or q.get("promotional")
-                or q.get("forecast_id") or q.get("line_read") or q.get("x") or not q.get("record_id")
-                or q.get("variant") not in ("standard", "balanced")
-                or {s.get("side") for s in q.get("sides", ()) if s.get("offered")} != {"over", "under"}
-                or overdue(q["platform"], q.get("last_seen_at"), now)):
+        if not isinstance(q, dict):
             continue
-        q["astra_point"] = point
+        q.pop("astra_point", None)
+        q.pop("astra_ttl", None)
+        try:
+            start = event.start_utc if event else q.get("listed_start_utc")
+            status = event.status if event else "scheduled"
+            if event and event.event_id != row["event_id"]:
+                continue
+            point = up.verified_point(lg, row, q, summary, now, start, status)
+            # This estimate must expire at the shortest known deadline even
+            # when the optional provider-wide freshness policy is off.
+            until = astra_snapshot._earliest(q, start)
+            ttl = int(until - astra_snapshot._at(q["last_seen_at"]))
+            if ttl < 1 or astra_snapshot._at(now) >= astra_snapshot._at(q["last_seen_at"]) + ttl:
+                continue
+        except (AttributeError, KeyError, ValueError, TypeError, ArithmeticError):
+            continue
+        q.update(astra_point=point, astra_ttl=ttl)

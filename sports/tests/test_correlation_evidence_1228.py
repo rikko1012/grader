@@ -164,3 +164,37 @@ def test_six_legs_have_one_joint_sample_and_respect_all_subset_bounds():
         for subset in itertools.combinations(legs,n):
             assert result["all_hit_games"] <= compare(rows,subset)["all_hit_games"]
     assert rows == original
+
+
+@pytest.mark.parametrize("field,value", [
+    ("scope", "first_quarter"), ("status", "cancelled"), ("availability", "suspended"),
+    ("lock_utc", AT), ("expires_at", AT), ("known_at", AT), ("observed_at", "invalid"),
+    ("team_id", "nfl:espn:abc"), ("player_id", "VALORANT:abc"), ("hold", "medical"),
+])
+def test_expired_wrong_scope_and_unbound_target_rejected(field, value):
+    out = compare([game(1, 10, 14), game(2, 14, 13)], [leg(**{field: value}), leg(1)])
+    assert not out["available"]
+    no_forecast(out)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("known_at", AT), ("known_at", "2026-12-01T13:00:00Z"), ("scope", "first_quarter"),
+    ("actor_sport", "cfb"), ("actor_period", "first_half"), ("actor_scope", "map1"),
+    ("actor_event_id", "g2"), ("event_id", "NFL:wrong")
+])
+def test_nested_receipts_are_verified_before_computing_correlation(field, value):
+    g = game(1, 10, 14)
+    if field.startswith("actor_"):
+        g["players"][0][field[6:]] = value
+    else:
+        g[field] = value
+    out = compare([g, game(2, 14, 13)])
+    assert not out["available"] and out["event_ids"] == ["g2"]
+
+
+def test_component_sum_cannot_disagree_with_the_recorded_value():
+    g = game(1, 10)
+    g["players"][0]["stats"]["pra"] = 77
+    out = c.combo_joint_projection("nba", "pra", None, 21, target=leg(stat="pra", line=21),
+                                   observations=[g, game(2, 14)], as_of=AT)
+    assert not out["available"] and out["event_ids"] == ["g2"]

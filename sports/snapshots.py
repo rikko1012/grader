@@ -1433,6 +1433,14 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
     kept_games = (board_keep.Games(con, league, now, teams, board_keep.folder(snap_root(base), league), hi_dir,
                                    lambda pid_, trace: player_games(con, league, pid_, now, teams, ev_cache, trace))
                   if history and board_keep.on() and board_read.ready(con) else None)
+    # Only read in-memory evidence after the guard pass. No extra source fetches.
+    phase4 = None
+    if history and not stale_hold:
+        try:
+            from .model import astra_snapshot
+            phase4 = astra_snapshot.begin(root, league, now)
+        except Exception as exc:
+            manifest["astra_snapshot"] = {"error": type(exc).__name__}
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
                                        {**base_meta, "part": "view", "rule": board_view.VERSION})
     for pid in pids:
@@ -1464,7 +1472,7 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
                             counts=ue_counts)
             if history and not av and not stale_hold and r.get("capability") == "research_only":
-                astra.attach_research(league, r, vrows.get(r["key"]), now)
+                astra.attach_research(league, r, vrows.get(r["key"]), now, events[r["event_id"]][1])
             std_lines.stamp(league, r["quotes"] + r["kalshi"] + r["alternates"], compact_quote)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
@@ -1534,6 +1542,10 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
             extra_history.update(player_research_context.block(league, pid, next_ev, research_context))
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
             extra_history = {}
+        if phase4 is not None:
+            phase4.player(rows, games, vrows, events, forecasts, glines, research_boxes,
+                          lambda eid: astra_snapshot.ruled_out(pid, tid, eid, team_players, inj_cur, av_desig, events, now),
+                          av_code)
         if kept_games is not None:
             kept_games.write(pid, safe_name(pid), {**base_meta, "player_id": pid, "family": fam}, games, extra_history, _write)
         else:
@@ -1544,6 +1556,9 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
         stage_s.append([f"player games ({kept_games.kept} of {n_players} kept) took_s", round(kept_games.spent, 1)])
     del research_boxes, research_context
     sizes["board_view"] = view_out.close()
+    if phase4 is not None:
+        manifest["astra_snapshot"] = phase4.finish()
+        del phase4
     # bp-1 (display only): one featured best prop per NBA player and game, from the guarded signals (grade_rules)
     manifest["grade_rules"] = {"sel": {"version": grade_rules.SEL_VERSION, "on": grade_rules.sel_on(league),
                                        "stats": sorted(grade_rules.SEL_STATS.get(league, ()))},
@@ -1636,8 +1651,9 @@ def compact_quote(q):
     limit = astra.price_limit(q["platform"])
     if limit is not None:
         out["source_ttl"] = limit
-    if q.get("astra_point"):
+    if q.get("astra_point") and type(q.get("astra_ttl")) is int and 0 < q["astra_ttl"] <= 600:
         out["astra_point"] = q["astra_point"]
+        out["source_ttl"] = min(limit or 600, q["astra_ttl"])
     if o.get("multiplier") is not None or u.get("multiplier") is not None:
         out["m"] = [o.get("multiplier"), u.get("multiplier")]
     if o.get("bid") is not None or o.get("ask") is not None:

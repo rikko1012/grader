@@ -106,3 +106,41 @@ def test_forward_only_reads_current_confirmed_quotes(monkeypatch,cached):
     assert current() == ["renewed"]
     monkeypatch.setenv("SPORTS_AUTO_PIPELINE","0")
     assert current() == list(seen)
+
+
+@pytest.mark.parametrize("pipeline", ["0", "1"])
+@pytest.mark.parametrize("projector", ["0", "1"])
+def test_independent_compact_display_obeys_earliest_expiry(monkeypatch, pipeline, projector):
+    monkeypatch.setenv("SPORTS_UNLOCK_ALL_PROPS", "1")
+    monkeypatch.setenv("SPORTS_UNIVERSAL_PROJECTOR", projector)
+    monkeypatch.setenv("SPORTS_AUTO_PIPELINE", pipeline)
+    o, q, m = _quote("pra")
+    ev = w.ev(1)
+    row = dict(key=m["k"], event_id=o.event_id, player_id=o.player_id, quotes=[q],
+               scope="full_game", stat="pra", capability="research_only")
+    games = [dict(event_id=str(i), start_utc=f"2026-10-0{i}T00:00:00Z",
+                  participation="played",values={"pra":20+i}) for i in (3,2,1)]
+    view = board_view.player_rows([row], games)[m["k"]]
+    due = w.NOW + timedelta(seconds=41)
+    q.update(lock_utc=due.isoformat(), expires_at=(due+timedelta(seconds=10)).isoformat())
+    astra.attach_research("nba", row, view, w.NOW, ev)
+    compact = snapshots.compact_quote(q)
+    assert compact["source_ttl"] == 341 and compact["astra_point"] == view["point"]
+    fresh, refresh = ws.price_age_hub("nba", compact, due-timedelta(seconds=1))
+    assert fresh is compact and refresh == due.timestamp()
+    closed, _ = ws.price_age_hub("nba", compact, due)
+    rec, _ = ws.record_of("nba", {}, m, closed, {})
+    assert not rec.get("point_estimate") and not rec["scout"]["units"]
+    astra.attach_research("nba", row, view, due, ev)
+    assert "astra_point" not in q
+    for bad in (dict(last_seen_at=(w.NOW-timedelta(seconds=601)).isoformat()),
+                dict(observed_at=due.isoformat()), dict(listed_start_utc=w.NOW.isoformat()),
+                dict(player_id="unrelated"), dict(stat="points"), dict(hold="role"),
+                dict(platform="underdog",variant="standard")):
+        other = dict(q, **bad)
+        astra.attach_research("nba", dict(row, quotes=[other]), view, w.NOW, ev)
+        assert "astra_point" not in other
+    astra.attach_research("nba", row, dict(view, to10=w.NOW.isoformat()), w.NOW, ev)
+    assert "astra_point" not in q
+    astra.attach_research("nba", row, view, w.NOW, w.ev(2))
+    assert "astra_point" not in q

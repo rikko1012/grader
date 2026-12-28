@@ -213,9 +213,21 @@ def unless_off(name, env=None):
     return (env.get(name) or "").strip().lower() not in _OFF
 
 
+# Read-only diagnostics. These switches are deliberately absent from SWITCHES
+# so apply() can never enable a candidate or edit an operator's setting.
+ASTRA_OPT_IN = (
+    "SPORTS_CHANCE_CAP", "SPORTS_ESPN_FEATURES", "SPORTS_SOCCER_FIT", "SPORTS_TENNIS_SIM",
+    "SPORTS_GAMEDAY_DISPERSION", "SPORTS_MARKET_BIAS_LOG", "SPORTS_AUTO_PIPELINE",
+    "SPORTS_UNLOCK_ALL_PROPS", "SPORTS_EDGE_SIGNALS", "SPORTS_CORRELATION_ENGINE",
+    "SPORTS_UNIVERSAL_PROJECTOR",
+)
+
+
 def effective(process, env=None):
     """The admin read: this service's switches as on / off. Never the text of a value."""
     env = os.environ if env is None else env
     return {"service": process, "commit": env.get("RENDER_GIT_COMMIT", "")[:40],
+            **({"astra": {n: env.get(n, "").strip().lower() in _ON for n in ASTRA_OPT_IN}}
+               if process == SPORTS else {}),
             "switches": [{"name": s.name, "on": env.get(s.name, "").strip().lower() in (*_ON, s.value, *s.also), "what": s.what} for s in rows(process)]
             + [{"name": s.name, "on": env.get(s.name) == "1", "what": s.what} for s in OWNER_ONLY if process in s.used_by]}

@@ -13,7 +13,7 @@ from gradecore import book_rules
 from .. import capabilities
 from .pipeline_runtime import DEFAULT_FRESHNESS_SLO_SEC
 
-EDGE_VERSION = "edge-sig-2"
+EDGE_VERSION = "edge-sig-3"
 _ON = ("1", "true", "yes", "on")
 _MARKET = {"sport", "event_id", "player_id", "stat", "scope", "line", "start_utc"}
 _QUOTE = _MARKET | {"platform", "offer_id", "revision", "variant", "availability", "promotional",
@@ -90,22 +90,197 @@ def _empty(reason):
                 comparison=None)
 
 
+def _check_pregame(context):
+    """Reject named leakage even in a nested quote or feature record."""
+    pending = [context]
+    count = 0
+    while pending:
+        item = pending.pop()
+        count += 1
+        if count > 4096:
+            raise EdgeLeakError("oversized_context")
+        if isinstance(item, dict):
+            if FORBIDDEN_POST_EVENT_KEYS.intersection(item):
+                raise EdgeLeakError("post_event_input")
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+
+
+def _movement(start, end, threshold):
+    # A market move requires *both* independently priced books to have
+    # moved toward and now favor the same side on an unchanged line.
+    _require(type(start) is dict and type(end) is dict and len(start) >= 2 and start.keys() == end.keys()
+             and all(_number(p) and 0 < p < 1 for p in (*start.values(), *end.values())),
+             "incompatible_market_history")
+    diff = [end[k] - start[k] for k in start]
+    if min(diff) >= threshold and min(end.values()) > .5:
+        return "over", min(diff)
+    if max(diff) <= -threshold and max(end.values()) < .5:
+        return "under", -max(diff)
+    return None, 0.
+
+
 def stale_steam_edge(dfs_line, sharp_line=None, sharp_p_over=None, sharp_over_odds=None,
-                     sharp_under_odds=None, min_prob_edge=None):
-    """One undated price cannot prove movement or expected payout."""
-    return dict(_empty("missing_quote_history"), stale_steam=False, side=None,
-                sharp_p_over=None, line_diff=None, flex_ev_edge=None)
+                     sharp_under_odds=None, min_prob_edge=.04, *, context=None):
+    """Report measured same-line movement in two dated pairs. No payout estimate."""
+    result = dict(_empty("missing_quote_history" if enabled() else "disabled"),
+                  stale_steam=False, side=None, sharp_p_over=None, line_diff=None, flex_ev_edge=None)
+    if not enabled() or context is None:
+        return result
+    _check_pregame(context)
+    try:
+        _fields(context, {"as_of","target","references","previous_references"}, "missing_quote_history")
+        _require(all(x is None for x in (sharp_line, sharp_p_over, sharp_over_odds, sharp_under_odds)),
+                 "unbound_price_conflict")
+        _require(_number(min_prob_edge) and 0 < min_prob_edge < 1, "invalid_movement_threshold")
+        q = context["target"]
+        _fields(q, _QUOTE, "invalid_target")
+        at = _clock(context["as_of"])
+        _require(_number(dfs_line) and dfs_line % 1 == .5 and q["line"] == dfs_line,
+                 "invalid_half_line")
+        _require(q["sport"] in ("nba","nfl") and q["scope"] == "full_game"
+                 and q["stat"] in capabilities.SUPPORTED[q["sport"]]
+                 and all(_id(q[k]) for k in ("event_id","player_id")), "native_market_required")
+        market = {k:q[k] for k in _MARKET}
+        first = _quote(q, market, at)
+        def batch(refs):
+            _require(type(refs) is list and len(refs) == 2, "need_two_book_families")
+            times = [_quote(r, market, at, reference=True) for r in refs]
+            prices = {book_rules.family_of(r["platform"]):
+                      novig_two_way(r["over_odds"], r["under_odds"])["p_over"] for r in refs}
+            _require(len(prices) == 2 and max(times)-min(times) <= 120, "reference_chronology")
+            return times, prices
+        prior, start = batch(context["previous_references"])
+        now, end = batch(context["references"])
+        _require(first <= min(prior) and max(prior) < min(now), "reference_chronology")
+        old = {r["platform"]: r for r in context["previous_references"]}
+        _require(all(r["platform"] in old and old[r["platform"]]["offer_id"] == r["offer_id"]
+                     and old[r["platform"]]["revision"] != r["revision"] for r in context["references"]),
+                 "reference_identity_changed")
+        side, delta = _movement(start, end, min_prob_edge)
+        result.update(available=True, stale_steam=bool(side), side=side, line_diff=0.,
+                      reason="two_book_move" if side else "no_common_move", min_change=round(delta, 6),
+                      why=(f"Both books moved toward {side.title()} by at least {delta:.1%} at {dfs_line:g}."
+                           if side else "No common price move at this line."))
+    except ValueError as exc:
+        result.update(reason=str(exc))
+    return result
 
 
 def injury_cascade_adjustment(base_mean, teammate_absent_usage=0., teammate_absence_confirmed=False,
-                              projected_minutes_delta=0., baseline_minutes=30.):
-    """A flag or usage percentage cannot establish an individual counterfactual."""
-    return dict(_empty("unvalidated_injury_effect"), applied=False, multiplier=None, delta=None)
+                              projected_minutes_delta=0., baseline_minutes=30., *, target=None,
+                              injuries=None, as_of=None):
+    """Count distinct latest verified outs. A status cannot establish a minutes delta."""
+    result = dict(_empty("missing_injury_evidence" if enabled() else "disabled"), applied=False,
+                  multiplier=None, delta=None, confirmed_out=None)
+    if not enabled() or not target or not injuries:
+        return result
+    _check_pregame(injuries)
+    from . import espn_features
+    try:
+        at = _clock(as_of)
+        _require(at < _clock(target["start_utc"]) and _id(target["team_id"]) and _id(target["player_id"])
+                 and _id(target["event_id"]) and type(injuries) is list, "invalid_injury_target")
+        for row in injuries:
+            _fields(row, {"source","team","event_id","player_id","status","confirmed","observed_at","known_at"},
+                    "invalid_injury_fields")
+            _require(row["source"] in ("espn","official_lineup","team_pregame_release")
+                     and row["event_id"] == target["event_id"] and row["team"] == target["team_id"]
+                     and _id(row["player_id"]) and row["player_id"] != target["player_id"]
+                     and _id(row["status"]) and type(row["confirmed"]) is bool
+                     and _clock(row["observed_at"]) <= _clock(row["known_at"]) <= at, "unverified_injury")
+        n = espn_features.extract_nfl_features(target["player_id"], target["team_id"], injuries=injuries,
+                forecast_at=as_of, start_at=target["start_utc"])["teammate_absence_confirmed"]
+        result.update(available=True, confirmed_out=n, reason="dated_injury_report",
+                      why=(f"{n} confirmed teammate absence(s). Usage impact is unmeasured." if n
+                           else "No confirmed teammate absence in these reports."))
+    except (KeyError, TypeError, ValueError):
+        result["reason"] = "unverified_injury"
+    return result
 
 
-def game_script_adjustment(sport, stat, base_mean, spread=None, is_starter=True, is_b2b=False,
-                           expected_pace=None, league_avg_pace=None):
-    return dict(_empty("unvalidated_script_effect"), applied=False, multiplier=None, delta=None, notes=[])
+def game_script_adjustment(sport, stat, base_mean, spread=None, is_starter=None, is_b2b=None,
+                           expected_pace=None, league_avg_pace=None, *, target=None, script=None, as_of=None):
+    """Classify dated team-side context. Thresholds label scenarios only."""
+    result = dict(_empty("missing_script_evidence" if enabled() else "disabled"),
+                  applied=False, multiplier=None, delta=None, notes=[], tags=[])
+    if not enabled() or not target or not script:
+        return result
+    _check_pregame(script)
+    try:
+        at, start = _clock(as_of), _clock(target["start_utc"])
+        _require(sport in ("nba","nfl") and sport == target["sport"] and stat == target["stat"]
+                 and _id(target["team_id"]) and _id(target["event_id"]) and type(script) is dict
+                 and script.keys() <= {"event_id","team","player_id","source","observed_at","known_at","spread",
+                                       "last_start_utc","expected_pace","league_avg_pace"}
+                 and _id(target["player_id"]) and script["player_id"] == target["player_id"]
+                 and script["team"] == target["team_id"] and script["event_id"] == target["event_id"]
+                 and _id(script["source"]) and _clock(script["observed_at"]) <= at < start
+                 and ("known_at" not in script or _clock(script["observed_at"]) <= _clock(script["known_at"]) <= at),
+                 "invalid_script")
+        notes, tags = [], []
+        s = script.get("spread")
+        if s is not None:
+            _require(_number(s), "invalid_spread")
+            if sport == "nba" and abs(s) >= 10:
+                tags.append("blowout")
+                notes.append(f"NBA team spread {s:+g} suggests blowout risk.")
+            elif sport == "nfl" and abs(s) >= 7.5:
+                tags.append("run_script" if s < 0 else "pass_script")
+                notes.append(f"NFL team spread {s:+g} suggests a possible {'run' if s < 0 else 'pass'}-heavy script.")
+        if sport == "nba" and "last_start_utc" in script:
+            last = _clock(script["last_start_utc"])
+            _require(last < _clock(script["observed_at"]), "invalid_previous_start")
+            if start - last < 1.6 * 86400:  # same cutoff as snapshots.factors
+                tags.append("back_to_back")
+                notes.append("Back-to-back schedule.")
+        if sport == "nba" and ("expected_pace" in script or "league_avg_pace" in script):
+            a,b = script["expected_pace"],script["league_avg_pace"]
+            _require(_number(a) and _number(b) and a > 0 and b > 0, "invalid_pace")
+            if abs(a/b - 1) >= .02:
+                tags.append("pace")
+                notes.append(f"Projected pace {a:g} vs league {b:g}.")
+        result.update(available=True, reason="dated_script", notes=notes, tags=tags,
+                      why=" ".join(notes) or "No script threshold met.")
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        result["reason"] = "unverified_script"
+    return result
+
+
+def contextual(target, as_of, context):
+    """Private contextual report. No side is selected and no probabilities are changed."""
+    if not enabled():
+        return _empty("disabled")
+    _check_pregame(context)
+    _require(type(context) is dict and context.keys() <= {"injuries","script","p_over","p_under","p_push"},
+             "unbound_context")
+    out = _empty("missing_context")
+    tags, why, components = [], [], {}
+    if any(k in context for k in ("p_over","p_under","p_push")):
+        po, pu, pp = (context.get(k) for k in ("p_over","p_under","p_push"))
+        _require(all(_number(p) and 0 <= p <= 1 for p in (po, pu, pp))
+                 and abs(po+pu+pp-1) < 1e-6 and po+pu > 0, "invalid_chances")
+        out["coin_flip"] = max(po,pu)/(po+pu) <= .53
+        why.append("Near-even forecast after pushes." if out["coin_flip"] else "Forecast outside the 47 to 53% band.")
+    if context.get("injuries"):
+        inj = injury_cascade_adjustment(None, target=target, injuries=context["injuries"], as_of=as_of)
+        _require(inj["available"], "unverified_injury")
+        components["confirmed_out"] = inj["confirmed_out"]
+        if inj["confirmed_out"]:
+            tags.append("injury_cascade")
+        why.append(inj["why"])
+    if context.get("script"):
+        script = game_script_adjustment(target["sport"], target["stat"], None,
+                                       target=target, script=context["script"], as_of=as_of)
+        _require(script["available"], "unverified_script")
+        components["script"] = {k:v for k,v in context["script"].items()
+                                if k in ("spread","last_start_utc","expected_pace","league_avg_pace")}
+        tags.extend(script["tags"])
+        why.append(script["why"])
+    if why:
+        out.update(available=True, reason="pregame_context", why=" ".join(why), edge_tags=tags, components=components)
+    return out
 
 
 def _quote(q, market, at, *, reference=False):
@@ -180,12 +355,31 @@ def _compare(sport, stat, line, ctx, base_mean, calibrated_p_best, best_side):
 
 
 def evaluate_edge(sport, stat, line, base_mean=None, calibrated_p_best=None, best_side=None, context=None):
-    """Compare provided pregame snapshots only. Never infer a new directional signal."""
+    """Read a verified incumbent and separately timed reference prices. Keep every veto."""
     if not enabled():
         return _empty("disabled")
+    _check_pregame(context)
+    if context is None and _number(calibrated_p_best) and .5 <= calibrated_p_best <= 1:
+        return dict(_empty("unbound_chance"), coin_flip=calibrated_p_best <= .53)
     try:
-        comparison = _compare(sport, stat, line, context, base_mean, calibrated_p_best, best_side)
+        _require(type(context) is dict, "missing_pregame_receipts")
+        extra = {"previous_references","injuries","script","team_id"}
+        ctx = {k:v for k,v in context.items() if k not in extra}
+        comparison = _compare(sport, stat, line, ctx, base_mean, calibrated_p_best, best_side)
+        target = dict(ctx["target"], team_id=context.get("team_id"))
+        flags = {k:ctx["forecast"][k] for k in ("p_over","p_under","p_push")}
+        flags.update({k:context[k] for k in ("injuries","script") if k in context})
+        out = contextual(target, ctx["as_of"], flags)
+        why = [out["why"], {"books_disagree":"The books disagree.", "incumbent_disagrees":"The books oppose the forecast.",
+               "neutral":"A reference or forecast is even.", "same_direction":"The books and forecast agree."}[comparison["relation"]]]
+        if "previous_references" in context:
+            steam = stale_steam_edge(line, context={k:context[k] for k in (
+                "target","references","previous_references","as_of")})
+            _require(steam["available"], steam["reason"])
+            out["components"]["steam"] = steam
+            why.append(steam["why"])
+            if steam["stale_steam"] and comparison["relation"] == "same_direction" and not out["coin_flip"]:
+                out["edge_tags"].append("stale_steam")
+        return dict(out, reason="comparison_only", comparison=comparison, why=" ".join(why))
     except ValueError as exc:
         return _empty(str(exc))
-    return dict(_empty("comparison_only"), available=True, comparison=comparison,
-                why="Pregame forecast and two independent book families compared for research.")

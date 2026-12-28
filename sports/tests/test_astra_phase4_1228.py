@@ -28,7 +28,9 @@ def test_script_does_not_create_an_effect():
 
 def test_unbound_sharp_claims_and_actuals_cannot_upgrade_a_pick(monkeypatch):
     monkeypatch.setenv("SPORTS_EDGE_SIGNALS", "1")
-    for ctx in ({"actual_minutes":36}, {"sharp_line":21}, {"sharp_p_over":.2}, {"sharp_p_over":.8}):
+    with pytest.raises(edge.EdgeLeakError):
+        edge.evaluate_edge("nba","points",20.5,17,.729,"under",{"actual_minutes":36})
+    for ctx in ({"sharp_line":21}, {"sharp_p_over":.2}, {"sharp_p_over":.8}):
         out = edge.evaluate_edge("nba","points",20.5,17,.729,"under",ctx)
         assert not out["available"] and not out["stake_allowed"] and not out["edge_tags"]
         assert out["recommended_tier"] is None
