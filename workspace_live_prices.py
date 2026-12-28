@@ -195,10 +195,10 @@ def _market_attachments(snapshot, now):
     family weighting are applied later. A tied disagreement stays withdrawn
     until a strictly newer observation replaces it.
     """
-    from gradecore.book_rules import base_book
+    from gradecore import book_rules
     best = {}
     for key, b, x in wb.quote_attachments(snapshot):
-        book = base_book(key[0])
+        book = book_rules.base_book(key[0])
         key = (book, *key[1:])
         seen = wb.quote_time(b.get("seen_at"))
         if not seen:

@@ -189,3 +189,71 @@ def test_missing_or_conflicting_tables_do_not_generate(monkeypatch):
     monkeypatch.setattr(payouts, "tiers", lambda *args: {2: 99.})
     out = sq.build(pool([.80, .80]), opts())
     assert not out["slips"] and "unavailable" in out["shortage"]
+
+
+def test_live_generator_rejects_positive_rank_when_the_same_entry_misses_on_published_chances(monkeypatch):
+    # A favorable band can lift all three ranks above 55.39%. The underlying
+    # .54 predictions meet the 2-pick reference and miss this exact Flex entry.
+    table = {"sport_bands": {"nba": [dict(lo=.52, hi=.55, n=400, observed=.58,
+                                        printed=.54, name="52-55%")]}}
+    rows = [row(str(i), .54, book="underdog", grade="B") for i in range(3)]
+    def request():
+        return generate(monkeypatch, rows, table=table, platform="underdog", entry_type="flex", size=3)
+    monkeypatch.setenv("SCOUT_SELECTION_PRICE", "0")
+    old, = request()["slips"]
+    rates = entry.tiers("underdog", "flex", 3)
+    assert entry.decided_return([(l["rank_p"], 1.) for l in old["legs"]], rates) > 1
+    assert entry.decided_return([(l["p"], 1.) for l in old["legs"]], rates) == pytest.approx(.95038272)
+    for flag in ("SCOUT_SELECTION_PRICE", "SCOUT_PRICE_GUARD"):
+        monkeypatch.setenv(flag, "1")
+        out = request()
+        assert not out["slips"] and "base payout" in out["shortage"]
+        monkeypatch.setenv(flag, "0")
+
+
+def test_two_complete_scenarios_do_not_invent_a_per_leg_minimum():
+    legs = pool([.68,.54])
+    legs[0]["rank_p"], legs[1]["rank_p"] = .54,.68
+    # Both .68 * .54 * 3 > 1. An artificial third case .54 * .54 fails.
+    assert sq.build(legs, opts())["slips"]
+    legs[0]["p"] = .60
+    assert not sq.build(legs, opts())["slips"]
+    assert not slip_modes.build_around(legs, opts(), legs[1])["slips"]
+
+
+def test_model_bound_remains_fast_for_dense_below_base_slate():
+    legs = pool([.62] * 180)
+    for leg in legs:
+        leg["p"] = .54
+    out = sq.build(legs, opts(3, "flex"))
+    assert not out["slips"] and out["search"]["exact"] and out["search"]["nodes"] < 10
+
+
+def test_exact_book_scenario_is_not_replaced_with_a_model():
+    legs = pool([.55,.55])
+    for leg in legs:
+        leg.update(rank_p=.62, market_decided=True)
+    assert sq.build(legs, opts())["slips"]
+    del legs[0]["market_decided"]
+    assert not sq.build(legs, opts())["slips"]
+
+
+@pytest.mark.parametrize("sport,extra,conditional", [
+    ("nba", {"price_basis": "sports-decided-rank-1"}, False),
+    ("nfl", {"price_basis": "sports-decided-rank-1", "board": True}, False),
+    ("cs2", {"price_basis": "cs2-decided-rank-1"}, True),
+    ("dota", {}, True), ("nhl", {}, True), ("tennis", {}, True),
+    ("cs2", {}, False)
+])
+def test_original_push_mass_is_applied_exactly_once(sport,extra,conditional):
+    legs = pool([.62,.60])
+    legs[0].update(sport=sport, p_push=.2, line=22, rank_p=.60, **extra)
+    # .62*.60 clears. .62*.80*.60 does not.
+    assert bool(sq.build(legs, opts())["slips"]) is not conditional
+
+
+@pytest.mark.parametrize("bad", [None, True, float("nan"), .5, 1.0])
+def test_missing_or_invalid_forecast_cannot_win_on_a_rank(bad):
+    legs = pool([.72,.69,.64])
+    legs[0]["p"] = bad
+    assert sq.build(legs, opts())["slips"][0]["legs"] == legs[1:]

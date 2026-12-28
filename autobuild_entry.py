@@ -69,6 +69,30 @@ def _mass(leg, book):
     return min(p, score, decided), decided
 
 
+def _forecast_mass(leg, rank_mass):
+    """The actual forecast on this side, before any results-band adjustment.
+
+    make_leg keeps the original p unchanged. Some sports publish a decided
+    probability, while typed NBA/NFL records already exclude pushed outcomes
+    from their win mass. Exact book builds use only their verified price.
+    """
+    if rank_mass is None or leg.get("market_decided"):
+        return rank_mass
+    p = leg.get("p")
+    if not _number(p) or not 0 < p < 1:
+        return None
+    decided = rank_mass[1]
+    if decided < 1:
+        import slip_quality as sq
+        if (leg.get("price_basis") == "cs2-decided-rank-1"
+                or leg.get("sport") in sq.EXPANSION_SPORTS + sq.NEWER_SPORTS + ("dota",)
+                or (leg.get("board") and leg.get("price_basis") != "sports-decided-rank-1")):
+            p *= decided
+    if not decided * .5 < p <= decided + 1e-6:
+        return None
+    return min(p, decided), decided
+
+
 def decided_return(masses, rates):
     """Contribution from fully decided outcomes alone, assuming separate games.
 
@@ -93,24 +117,30 @@ class Screen:
         self.rates = tiers(book, kind, size)
         self.conflict = book == "underdog" and kind == "flex" and size not in rules.UD_FLEX_LISTED
         self.by_id = {id(l): _mass(l, book) for l in legs}
+        self.forecasts = {id(l): _forecast_mass(l, self.by_id[id(l)]) for l in legs}
         self.rejected = False
 
     def candidates(self, legs):
         """Remove unusable prices before applying the search cap or preferred scope."""
-        valid = [l for l in legs if self.by_id[id(l)]]
+        valid = [l for l in legs if self.forecasts[id(l)]]
         if len(valid) < len(legs):
             self.rejected = True
         return valid
 
     def accepts(self, chosen):
         masses = [self.by_id[id(l)] for l in chosen]
+        forecasts = [self.forecasts[id(l)] for l in chosen]
         identities = {(l["sport"], l["row_id"]) for l in chosen}
-        if self.rates and all(masses) and len(identities) == len(chosen):
+        if (self.rates and all(forecasts) and len(identities) == len(chosen)
+                and len({bool(l.get("market_decided")) for l in chosen}) == 1):
             if len({(l["sport"], l["event"]) for l in chosen}) < len(chosen):
                 # Only explicitly requested stacks can reach here. The shared
                 # game stays a research draft, with no payout or all-hit claim.
                 return True
-            if decided_return(masses, self.rates) > 1 + 1e-9:
+            # Each complete estimate must stand on its own. Taking a per-leg
+            # minimum across the two would price a third, artificial scenario.
+            if (decided_return(masses, self.rates) > 1 + 1e-9
+                    and (forecasts == masses or decided_return(forecasts, self.rates) > 1 + 1e-9)):
                 return True
         self.rejected = True
         return False
@@ -121,21 +151,28 @@ class Screen:
         The verified tiers are monotone with hits. This upper bound can stop
         an unprofitable dense slate before enumerating thousands of slips.
         """
-        suffix = [()] * (len(legs) + 1)
-        for i in range(len(legs) - 1, -1, -1):
-            mass = self.by_id[id(legs[i])]
-            if mass:
-                suffix[i] = tuple(sorted((*suffix[i + 1], (mass[0], 1.)), reverse=True)[:size])
-            else:
-                suffix[i] = suffix[i + 1]
+        def upper(values):
+            suffix = [()] * (len(legs) + 1)
+            for i in range(len(legs) - 1, -1, -1):
+                mass = values[id(legs[i])]
+                if mass:
+                    suffix[i] = tuple(sorted((*suffix[i + 1], (mass[0], 1.)), reverse=True)[:size])
+                else:
+                    suffix[i] = suffix[i + 1]
+            return suffix
+
+        bounds = [(self.by_id, upper(self.by_id))]
+        if self.by_id != self.forecasts:
+            bounds.append((self.forecasts, upper(self.forecasts)))
 
         def possible(chosen, i, need):
-            prefix = [self.by_id[id(l)] for l in chosen]
-            if (self.rates and all(prefix) and len(suffix[i]) >= need
-                    and decided_return(prefix + list(suffix[i][:need]), self.rates) > 1 + 1e-9):
-                return True
-            self.rejected = True
-            return False
+            for values, suffix in bounds:
+                prefix = [values[id(l)] for l in chosen]
+                if (not self.rates or not all(prefix) or len(suffix[i]) < need
+                        or decided_return(prefix + list(suffix[i][:need]), self.rates) <= 1 + 1e-9):
+                    self.rejected = True
+                    return False
+            return True
         return possible
 
     def shortage(self, original, filled):
