@@ -81,3 +81,26 @@ def test_late_response_does_not_reuse_the_longer_quote_clock(phone, monkeypatch)
     shown["scout"].update(donor_until=NOW+40, exchange_until=NOW+180)
     page, line, card, _ = open_read(phone, monkeypatch, shown, NOW+40)
     retired(page, line, card)
+
+
+def test_nested_market_quote_expires_while_its_only_offer_is_still_current(phone, monkeypatch):
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    target = sample(1, "prizepicks", .68, 600)
+    target["scout"] = row()["scout"]
+    target["history"] = {"scope": "full_game", "recent": [], "l5": None, "l10": None, "l20": None}
+    target["market_chance"] = dict(p_over=.70, p_under=.30, sources=3,
+                                   seen_at=timestamp(NOW-5), expires_at=timestamp(NOW+40))
+    shown = read(g.build("nba", body(target), now=NOW)[0])["o1"]
+    sc = shown["scout"]
+    assert sc["ap"] == "books" and sc["donor_until"] == NOW+40 and not sc["units"]
+    page, line, card, _ = open_read(phone, monkeypatch, shown, NOW)
+    chance = f'{100*sc["p_side"]:.1f}%'
+    page.evaluate("t => afterDeadline(t)", (NOW+40)*1000-1)
+    assert chance in line.inner_text() and chance in card.inner_text()
+    page.evaluate("t => afterDeadline(t)", (NOW+40)*1000)
+    page.wait_for_function("s => !document.querySelector('#hub-decision').innerText.includes(s)", arg=chance)
+    for item in (line, card):
+        assert chance not in item.inner_text() and "Estimate expired" in item.inner_text()
+    assert card.is_visible() and not card.locator('[data-hub="build-around"]').count()
+    no_h_scroll(page)
+    assert not page.errors

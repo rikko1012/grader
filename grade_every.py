@@ -689,31 +689,37 @@ def _price_source(rec):
     return feed if sep and base in ("oddsapi", "oddspapi", "espn") else base
 
 
-def _price_clock(row, now, book=""):
-    """(revision time, current). Keep the time of an expired revision so no relay can revive an older pair."""
+def _price_deadline(row, now, book="", sport=None):
+    """A newer withdrawn quote must still suppress an earlier relay."""
     from market_column import _stamp
 
     def stamp(v):
-        return float(v) if _num(v) else _stamp(v)
+        if type(v) in (int, float):
+            return v if 0 < v < 253402300800 else None
+        return _stamp(v)
 
-    limit = 300 if book in EXCHANGES else 1800
     if "seen_at" in row:
         at = stamp(row["seen_at"])
-        if not at or not 0 <= now - at < limit:
-            return None, False
-    elif "revision" in row or "expires_at" in row:
-        return None, False
+        if not at or at > now:
+            return None, 0.
+        end = offer_sizing.quote_deadline(row, at, offer_sizing.quote_window(sport, book in EXCHANGES))
+    elif "revision" in row or "expires_at" in row or "age_s" in row:
+        return None, 0.
     else:
-        at = 0.                                            # old records with no revision or quote clock
-    valid = ("expires_at" not in row or (stamp(row["expires_at"]) or 0) > now)
-    if "age_s" in row:
-        valid = valid and _num(row["age_s"]) and 0 <= row["age_s"] < limit
-    return at, valid
+        return 0., math.inf  # Legacy rows without revision or observation data.
+    if "expires_at" in row:
+        end = min(end, stamp(row["expires_at"]) or 0.)
+    return at, end
+
+
+def _price_clock(row, now, book="", sport=None):
+    at, end = _price_deadline(row, now, book, sport)
+    return at, now < end
 
 
 def _price_input(rec, now):
     book = _price_source(rec)
-    at, current = _price_clock(rec.get("offer") or {}, now, book)
+    at, current = _price_clock(rec.get("offer") or {}, now, book, rec.get("sport"))
     if current and book in EXCHANGES:
         from workspace_books import _lock_epoch
         end = _lock_epoch(rec)
@@ -733,12 +739,10 @@ def _donor_until(rec, now):
             or e.get("status") not in (None, "scheduled", "pregame", "upcoming")):
         return 0.
     end = math.inf
-    if o.get("seen_at") is not None:
-        book = _price_source(rec)
-        at, current = _price_clock(o, now, book)
-        if not current:
+    if o.get("seen_at") is not None or "age_s" in o:
+        _, end = _price_deadline(o, now, _price_source(rec), rec.get("sport"))
+        if now >= end:
             return 0.
-        end = at + (300 if book in EXCHANGES or rec.get("sport") in ("soccer", "tennis") else 1800)
     for value in (e.get("start_utc"), e.get("lock_utc"), o.get("expires_at"),
                   rec.get("expires_at"), rec.get("inventory_until"), rec.get("history_until"),
                   s.get("donor_until"), s.get("exchange_until"), s.get("alternate_until"), s.get("stake_until")):
@@ -941,7 +945,7 @@ class Read:
                     return pick
             elif book in EXCHANGES:
                 return None if _unpriced_exchange(rec, now) else by[book][1]
-        if book in EXCHANGES and (not _price_input(rec, now)[2] or _decimal(rec, side) is None):
+        if (book in EXCHANGES and _decimal(rec, side) is None) or not _price_input(rec, now)[2]:
             return None
         return (False, 0, book), side, ratio(rec, side), _share(rec, side)
 
@@ -980,9 +984,11 @@ class Read:
         if not both and book:
             self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
-        market_vote = (isinstance(mc, dict) and _price_clock(mc, now)[1]
-                       and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0)
+        market_end = _price_deadline(mc, now, sport=self.sport)[1] if isinstance(mc, dict) else 0.
+        market_vote = (now < market_end and _num(mc.get("p_over")) and _num(mc.get("p_under"))
+                       and mc["p_over"] + mc["p_under"] > 0)
         if market_vote:
+            self.donor_until = min(self.donor_until, market_end)
             n = mc.get("sources") if type(mc.get("sources")) is int else 1
             had, own, held = self.books.get(line, (0, 0, None)), None if protected(sc) else _own(sc, self.sport), _weighed_in(sc.get("validation"))
             x = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n) if n >= had[1] else had[:2]
@@ -2071,7 +2077,8 @@ def _poll_horizon(rec, now, limit):
             if not end:
                 continue
             if field == "seen_at" and end <= now:
-                end += 300 if key == "offer" and _price_source(rec) in EXCHANGES else 1800
+                window = offer_sizing.quote_window(rec.get("sport"), key == "offer" and _price_source(rec) in EXCHANGES)
+                end = offer_sizing.quote_deadline(source, end, window)
             if now < end < limit:
                 limit = end
     return limit
@@ -2769,6 +2776,12 @@ def _view(rec, read=None, now=None):
             new["p_under" if one[0] == "over" else "p_over"] = None
     if mid is not None:
         new["projection"] = mid if _measured_point(sc) else round(mid, 2)
+    # Even an unfunded price-only grade on a single app can expire before
+    # the member offer. Store its actual deadline on every derived copy.
+    if how in ("books", "model+books", "share", "payout"):
+        due = min(read.donor_until, _donor_until(rec, now))
+        if now < due < math.inf:
+            new["donor_until"] = due
     if how in ("books", "model+books") and math.isfinite(read.exchange_until):
         new["exchange_until"] = read.exchange_until
         if sc.get("forecast_at") and _num(sc.get("projection")):
@@ -3083,6 +3096,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             pair_clocks[str(o.get("platform")), str(o.get("offer_id"))] = s["exchange_until"]
         if funding is not None and _num(s.get("alternate_until")):
             alternate_until = min(alternate_until, s["alternate_until"])
+        if funding is not None and _num(s.get("donor_until")):
+            own_until = min(own_until, s["donor_until"])
         if funding is not None and _num(s.get("stake_until")) and s.get("stake_basis") != "board":
             own_until = min(own_until, s["stake_until"])
         if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):

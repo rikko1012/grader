@@ -4,6 +4,7 @@ import json
 
 import pytest
 import grade_every as ge
+import slip_quality as sq
 from tests.test_grade_every_1223 import NOW, body, on  # noqa: F401
 from tests.test_explicit_allocation_1227 import quote
 from tests.test_grade_value_1228 import surfaces, value_mode  # noqa: F401
@@ -60,3 +61,41 @@ def test_own_quote_deadline_in_cached_cards_and_board(monkeypatch, where, field)
     fresh = priced()
     fresh["offer"]["seen_at"] = NOW + 6
     assert ge.view(fresh)["scout"]["units"] == .5
+
+
+@pytest.mark.parametrize("sport,limit", [("cs2", 1800), ("nba", 1800), ("soccer", 300), ("tennis", 300)])
+@pytest.mark.parametrize("with_seen", [False, True])
+def test_explicit_price_age_can_veto_a_newer_or_missing_clock(sport, limit, with_seen):
+    r = quote(sport=sport, app="prizepicks", p=.65)
+    if with_seen:
+        r["offer"]["seen_at"] = NOW - 10
+    r["offer"]["age_s"] = limit
+    original = deepcopy(r)
+    assert sq._quote_until(r, NOW) == 0
+    for obj in surfaces(r):
+        sc = obj["scout"]
+        assert not sc["units"] and not sc.get("stake_until") and not sc.get("featured")
+        assert sc["grade"] == r["scout"]["grade"] and sc["p_side"] == .65
+        assert obj["slip_ok"] is False
+    assert r == original
+    r["offer"]["age_s"] = limit - .25
+    # With no clock a cached age could be renewed indefinitely. A clock
+    # ten seconds ago plus that provider delay is also over the limit.
+    assert ge.view(r, now=NOW)["scout"]["units"] == 0
+    r["offer"]["seen_at"] = NOW
+    assert ge.view(r, now=NOW)["scout"]["units"] == .5
+    assert ge.view(r, now=NOW)["scout"]["stake_until"] == sq._quote_until(r, NOW) == NOW + .25
+    for t in (NOW + .25, NOW + 100):
+        assert ge.view(r, now=t)["scout"]["units"] == 0
+        assert sq._quote_until(r, t) == 0
+    r["offer"]["seen_at"] = NOW - limit
+    r["offer"]["age_s"] = 0
+    assert ge.view(r, now=NOW)["scout"]["units"] == 0
+
+
+@pytest.mark.parametrize("age", [False, -1, "5", None, float("inf"), float("nan"), 10**400])
+def test_invalid_age_without_seen_at_cannot_authorize_an_allocation(age):
+    r = quote(sport="cs2", app="prizepicks", p=.65)
+    r["offer"]["age_s"] = age
+    assert ge._donor_until(r, NOW) == 0
+    assert not ge.view(r, now=NOW)["scout"]["units"]

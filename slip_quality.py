@@ -509,14 +509,14 @@ def _quote_until(rec, at=None):
     end = None
     # Match grade_every._donor_until for the two pick'em apps. Preserve the
     # slip reader's legacy UTC handling and never restart a clock on cache hits.
-    limit = 300 if rec.get("sport") in EXPANSION_SPORTS else 1800
-    if offer.get("seen_at") is not None:
-        seen = _leg_epoch(offer["seen_at"])
+    if offer.get("seen_at") is not None or "age_s" in offer:
+        import offer_sizing
+        seen = _leg_epoch(offer.get("seen_at"))
         if not seen or (at is not None and seen > at):
             return 0
-        end = seen + limit
-    if "age_s" in offer and not (type(offer["age_s"]) in (int, float) and 0 <= offer["age_s"] < limit):
-        return 0
+        end = offer_sizing.quote_deadline(offer, seen, offer_sizing.quote_window(rec.get("sport")))
+        if not end or (at is not None and at >= end):
+            return 0
     for raw in (offer.get("expires_at"), rec.get("expires_at"), rec.get("inventory_until"), rec.get("history_until"),
                 sc.get("donor_until"), sc.get("exchange_until"), sc.get("alternate_until"),
                 sc.get("stake_until")):

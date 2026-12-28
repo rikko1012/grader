@@ -16,6 +16,23 @@ COMPARABLE = ("form", "books", "model+books", "model")
 NO_FORECAST = ("Stat not graded", "No forecast", "Research")
 
 
+def quote_window(sport, book_is_exchange=False):
+    return 300 if book_is_exchange or sport in ("soccer", "tennis") else 1800
+
+
+def quote_deadline(row, seen, window):
+    """Absolute last use. A provider age at receipt is never refreshed on read.
+
+    Treat an explicit age as time already spent when the feed was received.
+    Without a receipt clock an age alone cannot date the price. Legacy rows
+    with neither field are handled separately by callers.
+    """
+    age = row.get("age_s", 0)
+    if (not seen or type(age) not in (int, float) or not 0 <= age < window):
+        return 0.
+    return seen + (window - age)
+
+
 def enabled():
     # Optional display-sizing policy. Do not change a published board, card
     # or manual tracking receipt when only the automatic selection gate is on.
