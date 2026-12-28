@@ -174,7 +174,19 @@ def test_role_uses_only_verified_two_way_history(browser,env,monkeypatch,mode):
                 assert not el.locator(".rf-range .rf-point.is-weighted").count()
             p.wait_for_function("typeof window.returnRoleQuote === 'function'")
             p.evaluate("window.returnRoleQuote()")
-            p.wait_for_function("document.querySelector('#hub-detail .sc-matchup__team--a .v3p-odds')?.textContent==='65%'")
+            if mode == "late-wrong":
+                # Wait for the delayed quote to reach this event before
+                # checking rejection by both the header and the role panel.
+                p.wait_for_function("""id => {
+                    const prices = window.ScoutV3.teamPrices.get('cs2');
+                    const quote = prices?.doc?.events?.[id];
+                    return !prices?.busy && quote?.source === 'Delayed fixture' &&
+                           quote.teams[0] === 'Wrong opponent';
+                }""", arg=r["event"]["id"])
+                assert p.locator("#hub-detail .sc-matchup__team--a").is_visible()
+                assert not p.locator("#hub-detail .sc-matchup__team .v3p-odds").count()
+            else:
+                p.wait_for_function("document.querySelector('#hub-detail .sc-matchup__team--a .v3p-odds')?.textContent==='65%'")
             if mode=='late-pair':
                 p.wait_for_function("document.querySelector('.rf-range-keys .is-weighted b')?.textContent==='28.5'")
                 assert "65.0%" in el.locator(".rf-range").inner_text()

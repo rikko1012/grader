@@ -660,6 +660,7 @@ def test_board_rows_show_real_counts_placeholders_chips_and_compare(ctx, env, si
 
     def hits(route):
         response = route.fetch()
+        assert response.status == 200
         d = response.json()
         rows = d['rows']
         if first[0]:
@@ -669,7 +670,10 @@ def test_board_rows_show_real_counts_placeholders_chips_and_compare(ctx, env, si
             for k, v in rows.items():
                 v['l20'] = {'over': 7, 'under': 2, 'push': 0, 'n': 9}
             d['complete'] = True
-        route.fulfill(response=response, json=d)
+        # The real pass can already be complete. Its validator on our empty
+        # first page would make the next conditional fetch return a bare 304.
+        tag = '"fixture-hits-done"' if d['complete'] else '"fixture-hits-filling"'
+        route.fulfill(json=d, headers={'ETag': tag})
     p = ctx.new_page()
     p.errors = []
     p.on('pageerror', lambda e: p.errors.append(str(e)))
@@ -693,10 +697,14 @@ def test_board_rows_show_real_counts_placeholders_chips_and_compare(ctx, env, si
     assert row.locator('.h-c-scout .h-grade.h-grade-b').inner_text() == 'B'                 # side, chance and letter in one Grader cell
     assert 'Over' in row.locator('.h-c-scout').inner_text()
     assert row.locator('.h-chevron').count() == 0
-    assert row.locator('.h-prop-toggle').inner_text() == '+3'
+    # One other main prop. The comparison still includes both PP alternates.
+    assert row.locator('.h-prop-toggle').inner_text() == '+1'
     compare = row.locator('.h-compare')
     assert '3 lines' in compare.inner_text() and '34.5–42.5' in compare.inner_text()
     assert 'PrizePicks 34.5' in compare.get_attribute('title')
+    in_sheet(p, '[data-hub=include-alts][aria-pressed=false]').click()
+    close_sheet(p)
+    assert row.locator('.h-prop-toggle').inner_text() == '+3'
     p.locator('#hub-sports [data-id=nba]').click()
     p.locator('#hub-q').fill('Karl Anders')
     nba = p.locator('#hub-rows tr[data-record]').first
