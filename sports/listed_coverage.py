@@ -252,7 +252,11 @@ class Read:
             tab = refs.get(("league", league))
             scope = listed.DURATIONS.get(refs.get(("duration", terms[3])))
             match = listed.PP_NAMES.fullmatch(tab or "")
-            if (not game or game[1] != "created" or game[4] or game[5] != "NBA"
+            # A matched opening board may still say scheduled for the ten
+            # minutes after its official lock. No other scheduled gap closes.
+            opening = (game and game[1] == "scheduled" and rid in self.obs.nba_openers
+                       and terms[0] == "standard" and kind == "team" and scope == "full_game")
+            if (not game or (game[1] != "created" and not opening) or game[4] or game[5] != "NBA"
                     or external != self.obs.nba_clocks.get(fixture)
                     or not match or match[1] != "NBA" or not player or player[4] != tab
                     or listed.PARTS.get(match[2], "full_game") != scope
@@ -263,6 +267,8 @@ class Read:
             if not scheduled or not (scheduled <= self.at < terms[-1]):
                 continue
             diff = terms[-1] - scheduled
+            if opening and diff != 600:
+                continue
             if diff == 60:
                 # The one-minute slip is not a general grace period. Only
                 # verified singles with this exact opposing club may close.
