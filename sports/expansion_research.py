@@ -967,7 +967,7 @@ def _publish(sport, budget_s=20, results_at=None):
     due_front = [k for k in sorted(front, key=next_market, reverse=True)
                  if k in previous and k not in players]
     front_spent = 0.
-    front_group, front_hits = None, 0
+    front_group, front_hits, front_stats = None, 0, {}
     while queues[False] or queues[True]:
         member_window = time.monotonic() < member_deadline
         waiting = new_members if member_window else unseen
@@ -996,7 +996,11 @@ def _publish(sport, budget_s=20, results_at=None):
                 until = min(deadline, started + (budget_s * .2 - front_spent) / 2)
                 front_group = soccer_ladder_history.refresh_group(
                     (p for p in reversed(due_front) if p not in players), front, previous,
-                    resolve, checked, matches, now_utc(), until, time.monotonic)
+                    resolve, checked, matches, now_utc(), until, time.monotonic, stats=front_stats)
+                if front_group:
+                    # Pop completed series before a cold fallback can use up
+                    # the alternate share. Keep the original order within each.
+                    due_front.sort(key=front_group.__contains__)
                 elapsed = time.monotonic() - started
                 front_spent += elapsed
                 spent[False] += elapsed
@@ -1419,6 +1423,8 @@ def _publish(sport, budget_s=20, results_at=None):
                        ladder_ready=sum(soccer_ladder_history.ready(q, bindings[k], instant)
                                         for k, q in published_front.items()),
                        ladder_grouped=front_hits,
+                       ladder_group_timeout=front_stats.get("timeout", 0),
+                       ladder_group_capped=front_stats.get("capped", 0),
                        ladder_missing=len(front) - len(published_front),
                        ladder_read_ms=round(front_spent * 1000))
         out.update(relinked_candidates=len(recovered),

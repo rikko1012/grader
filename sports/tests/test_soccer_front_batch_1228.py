@@ -110,11 +110,11 @@ def test_worker_only_batches_due_proofs_after_primary_and_rechecks_before_delive
         if args[3] == "assists":
             tick[0] = 8
         return normal(*args)
-    def grouped(*args):
+    def grouped(*args, **kwargs):
         assert calls == ["assists"] and tick[0] == 8
         assert args[-2] == 9.5
         calls.append("batch")
-        result = batch(*args)
+        result = batch(*args, **kwargs)
         assert len(result) == 2
         if case == "minute":
             monkeypatch.setattr(research, "now_utc", lambda: "2026-12-03T17:11:00Z")
@@ -129,6 +129,7 @@ def test_worker_only_batches_due_proofs_after_primary_and_rechecks_before_delive
     status = research.publish("soccer", budget_s=15, results_at=RNOW)
     assert status["ladder_with_history"] == 2 and status["member_missing"] == 0
     assert status["ladder_grouped"] == (2 if case == "normal" else 0)
+    assert status["ladder_group_timeout"] == status["ladder_group_capped"] == 0
     assert calls[0] == "assists" and ("batch" in calls) == (case != "disabled")
     current = research.saved("soccer")["ladder_players"]
     assert {k: v["games"] for k, v in current.items()} == {k: v["games"] for k, v in old.items()}
@@ -143,3 +144,61 @@ def test_worker_only_batches_due_proofs_after_primary_and_rechecks_before_delive
             assert all(q["checked_at"] == stamp for q in current.values())
         else:
             assert set(calls[-2:]) == {"shots", "fouls"}
+
+
+@pytest.mark.parametrize("stop", ["time", "bytes"])
+def test_cold_archive_keeps_only_complete_series_before_slow_fallback(pair, monkeypatch, stop):
+    path, _, renew, board = pair
+    monkeypatch.setenv("SPORTS_SOCCER_LADDER_BATCH_1228", "1")
+    research.publish("soccer", results_at=RNOW)
+    old = research.saved("soccer")["ladder_players"]
+    stamp = renew(600)
+    tick, calls = [0], []
+    monkeypatch.setattr(research, "time", SimpleNamespace(monotonic=lambda: tick[0]))
+    normal, order, batch = history.history_games, archive.fetch_order, front._archive_games
+
+    def individual(*args):
+        calls.append(args[3])
+        if args[3] == "assists":
+            tick[0] = 8
+            return normal(*args)
+        tick[0] = 15  # An individual miss would consume the remaining window.
+        return []
+
+    def parts(con, rids, *args, **kwargs):
+        rids = list(rids)
+        if len(rids) != 12:
+            yield from order(con, rids, *args, **kwargs)
+            return
+        # A cold file holds all six observations for the second market, but
+        # only five of six for the market normally first in the queue.
+        yield rids[6:] + rids[:5]
+        if stop == "time":
+            tick[0] = 9.5
+        yield rids[5:6]
+
+    def grouped(*args, **kwargs):
+        assert calls == ["assists"] and args[-2] == 9.5
+        with monkeypatch.context() as ctx:
+            if stop == "bytes":
+                rows = args[0].execute("SELECT payload FROM records_all WHERE kind='stat' AND player_id=?", [PID])
+                ctx.setattr(front, "MAX_BYTES", sum(len(row[0]) for row in rows) - 1)
+            ctx.setattr(archive, "fetch_order", parts)
+            result = batch(*args, **kwargs)
+        assert list(result) == list(args[3])[1:]
+        calls.append("batch")
+        return result
+
+    monkeypatch.setattr(history, "history_games", individual)
+    monkeypatch.setattr(front, "_archive_games", grouped)
+    status = research.publish("soccer", budget_s=15, results_at=RNOW)
+    assert status["member_missing"] == 0 and status["ladder_grouped"] == status["ladder_ready"] == 1
+    assert status["ladder_group_timeout"] == int(stop == "time")
+    assert status["ladder_group_capped"] == int(stop == "bytes")
+    assert calls[:2] == ["assists", "batch"] and len(calls) == 3
+    current = research.saved("soccer")["ladder_players"]
+    ready = [k for k, v in current.items() if v["games"] and v["checked_at"] == stamp]
+    assert len(ready) == 1 and current[ready[0]]["games"] == old[ready[0]]["games"]
+    data = research.attach("soccer", board)
+    page = json.loads(ladder.append(b"{}", path.parent.parent, "soccer", data, NOW + 665))["pp_ladder"]
+    assert len(page["alternate_history"]) == 1

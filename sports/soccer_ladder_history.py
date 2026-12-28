@@ -76,11 +76,12 @@ def candidates(directory, board, previous, bindings, instant):
         return {}
 
 
-def _archive_games(con, path, signature, pairs, before, until, clock):
+def _archive_games(con, path, signature, pairs, before, until, clock, *, stats=None):
     """Select the same complete current revisions as a per-stat query, then
     visit each compressed file together. Never treat a cut page as a series.
     """
     from . import archive, expansion_history as history, store
+    stats = {} if stats is None else stats
     if "stat" not in store.archived_kinds(con):
         return {}
     # Stay inside the worker's 2,000-row player page allowance, including
@@ -90,35 +91,54 @@ def _archive_games(con, path, signature, pairs, before, until, clock):
     where = f"kind = ? AND {store.CURRENT_SQL} AND player_id=? AND stat=? AND known_at <= ?"
     ids = {}
     for player, stat in pairs:
-        if clock() >= until or left <= 0:
+        if clock() >= until:
+            stats["timeout"] = 1
+            return {}
+        if left <= 0:
+            stats["capped"] = 1
             break
         heads = store._archive_heads(con, where, ["stat", player, stat, before], left + 1)
-        if not heads or len(heads) > left:
+        if len(heads) > left:
+            stats["capped"] = 1
+            continue
+        if not heads:
             continue
         ids[player, stat] = [r[0] for r in heads]
         left -= len(heads)
     if len(ids) < 2:
         return {}
-    rows, room = {}, MAX_BYTES
+    if clock() >= until:
+        stats["timeout"] = 1
+        return {}
+    rows, results, room = {}, {}, MAX_BYTES
     for part in archive.fetch_order(con, [rid for group in ids.values() for rid in group]):
         if clock() >= until:
-            return {}
+            stats["timeout"] = 1
+            return results
         query = f"SELECT rid, payload FROM records_all WHERE rid IN ({','.join('?' * len(part))})"
         for row in con.execute(query, part):
             room -= len(row["payload"])
             if room < 0:
-                return {}
+                stats["capped"] = 1
+                break
             rows[row["rid"]] = row
-    results = {}
-    for pair, rids in ids.items():
-        if clock() >= until:
+        # Reduce a player/stat as soon as every requested revision is in hand.
+        # A later cold file may exhaust our share. A missing row could be a
+        # conflicting provider, so never reduce a partial series.
+        for pair, rids in ids.items():
+            if pair in results or not all(r in rows for r in rids):
+                continue
+            if clock() >= until:
+                stats["timeout"] = 1
+                return results
+            results[pair] = history._games_from_rows(con, str(path), signature, (rows[r] for r in rids),
+                                                      "regulation", before)
+        if room < 0:
             break
-        results[pair] = history._games_from_rows(con, str(path), signature, (rows[r] for r in rids),
-                                                  "regulation", before)
     return results
 
 
-def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until, clock):
+def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until, clock, *, stats=None):
     """One local read for due, previously proved count rows in one league.
 
     The queue still rechecks each key, exact identity, store signature and
@@ -126,6 +146,7 @@ def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until
     """
     from . import expansion_history as history, expansion_research as research
     from .expansion_stats import model_of
+    stats = {} if stats is None else stats
     if not history._EVENTS_ON[0] or os.getenv("SPORTS_SOCCER_LADDER_BATCH_1228", "1") != "1":
         return {}
     try:
@@ -133,8 +154,12 @@ def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until
         before = now.replace(second=0, microsecond=0).isoformat().replace("+00:00", "Z")
         comp, targets = None, {}
         for k in keys:
-            if len(targets) >= 64 or clock() >= until:
+            if len(targets) >= 64:
+                stats["capped"] = 1
                 break
+            if clock() >= until:
+                stats["timeout"] = 1
+                return {}
             offer, old = front[k], previous[k]
             if (not old.get("games") or old.get("error") or old.get("scope") != "regulation"
                     or offer.get("scope") != "full_game" or offer["stat"] in history.FM_ZERO_STATS
@@ -152,12 +177,15 @@ def refresh_group(keys, front, previous, resolve, checked, matches, stamp, until
             comp = identity["competition"]
             targets[k] = (identity, (identity["player_id"], offer["stat"]))
         pairs = dict.fromkeys(pair for _, pair in targets.values())
-        if len(pairs) < 2 or clock() >= until:
+        if len(pairs) < 2:
+            return {}
+        if clock() >= until:
+            stats["timeout"] = 1
             return {}
         path = checked(comp)
         signature = history._file_signature(path)
         with research._research_reader(history, path, signature) as con:
-            games = _archive_games(con, path, signature, pairs, before, until, clock)
+            games = _archive_games(con, path, signature, pairs, before, until, clock, stats=stats)
         if history._file_signature(path) != signature:
             return {}
         return {k: (identity, signature, before, stamp, games[pair])
