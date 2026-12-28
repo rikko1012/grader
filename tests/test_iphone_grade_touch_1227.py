@@ -24,7 +24,7 @@ def target(n):
     }""")
 
 
-@pytest.mark.parametrize("w,h,theme", [(320, 568, "light"), (375, 667, "dark"), (390, 844, "light"), (440, 932, "dark")])
+@pytest.mark.parametrize("w,h,theme", [(320, 568, "light"), (360, 844, "dark"), (375, 667, "dark"), (390, 844, "light"), (440, 932, "dark")])
 def test_tap_to_see_grade_evidence(webkit, app, monkeypatch, w, h, theme):  # noqa: F811
     p = open_phone(webkit, app, monkeypatch, w, h, theme)
     pos = target(p.locator(ROW + " .h-player").first)
@@ -34,6 +34,14 @@ def test_tap_to_see_grade_evidence(webkit, app, monkeypatch, w, h, theme):  # no
     p.wait_for_function("!!document.querySelector('#hub-detail>.h-card-head')?.__v3Card?.doc?.record")
     g = target(grade)
     assert g["whole"], g
+    # Keep the 44-point target inside its column around the smaller visible badge.
+    assert grade.evaluate("""el => {
+        const cell = el.closest(".h-dec-pick") || el.parentElement;
+        const box = cell.getBoundingClientRect(), chip = el.getBoundingClientRect();
+        const center = chip.left + chip.width / 2, half = 22 / visualViewport.scale;
+        return cell.scrollWidth <= cell.clientWidth + 1 &&
+            center - half >= box.left - 1 && center + half <= box.right + 1;
+    }"""), g
     p.touchscreen.tap(g["x"]+20, g["y"])
     p.wait_for_selector('#hub-detail [data-v3p-tab="evidence"][aria-selected="true"]')
     assert not p.errors
