@@ -209,6 +209,12 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
         if got:
             r = wb.derive(pid, p["label"], p["kind"], sport, got, o["line"], *sides, None, seen, o["offer_id"],
                           read=read or (lambda base, line: (None, _history(games, line))), variant="alternate")
+            # The NBA/NFL board may already carry this exact comparison.
+            # Keep its public hash, never the raw vendor identifier. The
+            # derived x- id stays unchanged for card and saved-line lookups.
+            if sport in ("nba", "nfl") and wb.comparison_ref(o["offer_id"]):
+                r["extra"]["comparison_ref"] = o["offer_id"]
+                r["extra"]["comparison_seen"] = o["seen_at"]
         else:
             base = people.get((q["event"]["id"], q["player"]["key"]))
             if base is None:

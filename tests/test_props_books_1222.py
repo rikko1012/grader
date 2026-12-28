@@ -17,7 +17,7 @@ import supplemental_quotes as sq
 import workspace_api
 import workspace_books as wb
 from tests.test_all_props_1222 import NOW, Srv, attached, board, quiet, quote, serve  # noqa: F401
-from tests.test_card_books_1222 import ln as line
+from tests.test_card_books_1222 import iso, ln as line
 from tests.test_workspace_all_sports import env, get, past, recs  # noqa: F401
 
 ROOT = Path(cb.__file__).parent
@@ -26,7 +26,9 @@ SPORTSBOOKS = {"fanduel", "betrivers", "unibet_au", "bovada"}
 
 def ln(*a, **k):
     k.setdefault("end", NOW + 900)
-    return line(*a, **k)
+    # The shared helper otherwise timestamps observations with its own,
+    # later fixture clock. A future price must never pass the live check.
+    return dict(line(*a, **k), seen_at=iso(NOW - 60))
 
 
 @pytest.fixture(autouse=True)

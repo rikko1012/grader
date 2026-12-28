@@ -884,7 +884,15 @@ export function mount(C) {
     }
     const seen=Date.parse(o.seen_at),end=Math.min(inventory,o.expires_at==null?Infinity:Date.parse(o.expires_at),
       o.platform==='dabble'?seen+900000:Infinity,Date.parse(r.event?.start_utc),Date.parse(r.event?.lock_utc||r.event?.start_utc));
-    if(!Number.isFinite(end)||!(seen<=C.serverNow()&&C.serverNow()<end))return true;
+    const now=C.serverNow();
+    if(!Number.isFinite(end)||!Number.isFinite(seen)||now>=end)return true;
+    // HTTP Date is in whole seconds. A newly captured quote can arrive
+    // milliseconds ahead of that clock. Keep it hidden until observed,
+    // then repaint locally instead of waiting for the next board poll.
+    if(seen>now){
+      if(seen<end&&seen-now<1000)noteDeadline(seen);
+      return true;
+    }
     noteDeadline(end);return false;
   }
   function expirePrices(){
@@ -1134,7 +1142,32 @@ export function mount(C) {
   }
   const additionalCount=(id,sports)=>H.research?.exchange?.count?.(id,sports)||0;
   const isMore=r=>r.extra?.more===true&&r.sport===H.sport;   /* a prop only sportsbooks list (loadMore) */
-  const boardSource=()=>isExtra(H.book)?H.extraRecs.concat(supplemental(H.book,allowed())):
+  // NBA and NFL books can send the same offer through the comparison
+  // panel and the book's detail page. One current offer, one row. Never
+  // infer equivalence by a name, line value, or close start time.
+  function bookRowsOnce(main,comparisons){
+    if(!main.length||!comparisons.length)return main.concat(comparisons);
+    const source=new Map();
+    for(const r of comparisons)if(r.comparison_only)source.set(r.offer.offer_id,r);
+    if(!source.size)return main.concat(comparisons);
+    const taken=new Set(),out=[];
+    for(const r of main){
+      const ref=r.extra?.comparison_ref,c=source.get(ref);
+      if(!c||c.sport!==r.sport||c.offer.platform!==r.offer.platform||r.event?.id!==c.event?.id||
+         r.player?.id!==c.player?.id||r.market?.stat!==c.market?.stat||r.market?.period!==c.market?.period||
+         r.offer.line!==c.offer.line){out.push(r);continue;}
+      if(taken.has(c))continue;
+      taken.add(c);
+      const newer=Date.parse(c.offer.seen_at)>Date.parse(r.extra.comparison_seen||r.offer.seen_at);
+      // Keep the original row, including its own history, price and action
+      // rights. Never copy a grade or slip permission into a comparison.
+      const preferQuote=newer||unavailableReason(r)||C.started(r)||
+        (playerAlternate(r)&&!playerAlternate(c)&&!includeAlternates());
+      out.push(preferQuote?c:r);
+    }
+    return out.concat(comparisons.filter(r=>!taken.has(r)));
+  }
+  const boardSource=()=>isExtra(H.book)?bookRowsOnce(H.extraRecs,supplemental(H.book,allowed())):
     isExchange(H.book)?supplemental(H.book,allowed()):H.shown?H.shown:   /* board-instant-1222: the first page stands in until the board is here */
     H.book==='all'&&H.extraRecs.some(isMore)?H.records.concat(H.extraRecs.filter(isMore)):H.records;
   // The board is a view. Retain all exact quotes in boardSource, the card
@@ -1301,9 +1334,19 @@ export function mount(C) {
     if(expiry)noteDeadline(Date.parse(expiry));
     return expiry&&!(C.serverNow()<Date.parse(expiry))||H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
   };
+  const comparisonSets=new WeakMap();
+  const additionalOnly=(id,s,n)=>{
+    const plus=additionalCount(id,[s]),refs=H.bookFeeds?.[id]?.[s]?.also_on_board;
+    // A stale/unknown count can never swallow an independently live quote.
+    if(!plus||!n||!Array.isArray(refs)||!refs.length)return plus;
+    let seen=comparisonSets.get(refs);
+    if(!seen){seen=new Set(refs);comparisonSets.set(refs,seen);}
+    const duplicate=supplemental(id,[s]).filter(r=>r.comparison_only&&seen.has(r.offer.offer_id)).length;
+    return plus-Math.min(n,plus,duplicate);
+  };
   const bookCount=(id,s)=>{
     const n=primaryBookCount(id,s);
-    const plus=additionalCount(id,[s]);
+    const plus=additionalOnly(id,s,n);
     return plus?(n||0)+plus:n;
   };
   function bookLinesState(id,sport=H.sport) {
@@ -3590,7 +3633,8 @@ export function mount(C) {
   }
   const comparisonLabel=n=>`${n.toLocaleString()} view-only comparison${n===1?'':'s'}`;
   function extraBanner() {
-    const comparisons=additionalCount(H.book,visibleSports());
+    const comparisons=additionalCount(H.book,visibleSports())?
+      boardSource().filter(r=>r.comparison_only&&(H.sport==='all'||H.sport===r.sport)&&!C.started(r)&&!unavailableReason(r)).length:0;
     if(H.extraState?.secondary||comparisons&&!H.extraRecs.some(r=>r.offer.platform===H.book&&
       (H.sport==='all'||H.sport===r.sport)&&!C.started(r)&&!unavailableReason(r)))return '';
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
@@ -3608,7 +3652,7 @@ export function mount(C) {
         x.graded?'Grades apply only to eligible lines. Check each line for its grade or hold.':
         'Check each line for its available tools.';
       const stamp=x.at?checkedAgo(Date.parse(x.at)):'';
-      return `<details class="h-extra-state"><summary>${label} · ${comparisonLabel(comparisons)}</summary><p>Comparison prices have no grade or stake and cannot be added to a slip. ${scope}</p>${stamp?`<p>Other ${label} lines · ${esc(stamp)}</p>`:''}${facts}</details>`;
+      return `<details class="h-extra-state h-mixed-prices"><summary>${label} · ${comparisonLabel(comparisons)}</summary><p>Comparison prices have no grade or stake and cannot be added to a slip. ${scope}</p>${stamp?`<p>Other ${label} lines · ${esc(stamp)}</p>`:''}${facts}</details>`;
     }
     /* the CS2 sentence only where the tab can show a CS2 or LoL line */
     const esp=(H.sport==='all'?(p?.sports||[]):[H.sport]).some(s=>s==='cs2'||s==='lol');
@@ -6490,7 +6534,7 @@ export function mount(C) {
         ...supplemental(x.id,here).map(r=>Date.parse(r.offer.seen_at)).filter(Number.isFinite));
       const primary=[];let comparisons=0;
       for(const [s,n] of pos){
-        const extra=additionalCount(x.id,[s]);
+        const extra=additionalOnly(x.id,s,primaryBookCount(x.id,s));
         comparisons+=extra;
         if(n>extra)primary.push(s);
       }

@@ -2162,6 +2162,9 @@ def _book_lines(srv, sports):
                 if at:
                     _BOOK_LINES_AT[(pid, sport)] = at
                 f = {k: v for k, v in (("state", state), ("at", at or _BOOK_LINES_AT.get((pid, sport)))) if v}
+                refs = workspace_books.comparison_refs(sport, pid, n, now)
+                if refs:
+                    f["also_on_board"] = refs
                 if pid == "dabble" and n:
                     ends = book_providers.state("dabble").get("deadlines") or {}
                     end = next((d for d in ends.get(sport, ()) if d > now), None)

@@ -275,6 +275,11 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-clear:not([hidden]){flex:none;min-height:44px;margin:0}
 #hub-board-section:has(#hub-q:not(:placeholder-shown)):not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title:has(#hub-chips>[data-id=q]:only-child){display:none!important}   /* the open field says it already */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>#hub-health,#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>#sc-bd-legend{display:none!important}
+/* A mixed book needs its price-only explanation even with tools closed. */
+#hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>#hub-health:has(>.h-mixed-prices){grid-column:1/-1!important;display:block!important;min-width:0;width:100%;margin:0}
+#hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>#hub-health:has(>.h-mixed-prices)>:not(.h-mixed-prices){display:none!important}
+#hub-health .h-mixed-prices{min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.45}
+#hub-health .h-mixed-prices summary{min-height:44px;align-content:center;color:var(--u-accent,currentColor)}
 
 /* the top bar's search button opens the board's own field, under the two rows (or under the open tools); it closes empty */
 #hub-board-section:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q){grid-area:3/1/4/5!important;position:relative;z-index:1;display:flex!important;box-sizing:border-box;width:auto!important;max-width:none!important;min-width:0!important;margin:4px 0 8px!important}

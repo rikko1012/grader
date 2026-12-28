@@ -155,7 +155,25 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
         rows = p.evaluate(ROW_TEXT)
         v = next(t for t in rows if "vargo" in t)
         # each side's own number, printed once; the phone card (cards-1223) prints the one for Grader's side
-        assert v.count("1.80x") == 1 and v.count("1.76x") == (1 if size is DESK else 0), v
+        # Both quotes fit on the current phone card. Check each price once,
+        # and that neither quote is clipped by the card or the viewport.
+        assert v.count("1.80x") == v.count("1.76x") == 1, v
+        assert p.evaluate("""() => {
+          const tr = [...document.querySelectorAll('#hub-rows tr[data-record]')].find(r=>r.innerText.includes('vargo'));
+          const card = tr.getBoundingClientRect();
+          return ['1.80x','1.76x'].every(price=>{
+            const walker = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT);
+            while(walker.nextNode()){
+              const n=walker.currentNode, i=n.textContent.indexOf(price);
+              if(i<0)continue;
+              const range=document.createRange(); range.setStart(n,i);range.setEnd(n,i+price.length);
+              const box=range.getBoundingClientRect();
+              if(box.width>0 && box.left>=Math.max(0,card.left)-1 &&
+                  box.right<=Math.min(innerWidth,card.right)+1)return true;
+            }
+            return false;
+          });
+        }""")
         assert p.locator("#hub-table th.h-c-medge").count() == 0                    # no market edge on this tab: no column of dashes
         assert "Books—" not in v.replace(" ", "").replace("\n", "")
         # the feed goes past its freshness limit: the tab says so and the pill prints no count

@@ -19,6 +19,8 @@ import hashlib
 import itertools
 import json
 import math
+import os
+import re
 import statistics
 import sys
 import threading
@@ -1302,6 +1304,29 @@ def _app_deadline(record, now=None):
     return end if now is None or now < end else 0.0
 
 
+def comparison_ref(oid):
+    """Only a sealed board reference is suitable for the optional counter."""
+    return (isinstance(oid, str) and re.fullmatch(r"s-[0-9a-f]{24}", oid) is not None
+            and os.getenv("SCOUT_BOOK_UNION_1228", "1") == "1")
+
+
+def comparison_refs(sport, pid, n, now):
+    """Subset of this open count the board can see as comparisons too.
+
+    Sparse indices reference the lock epochs already counted by open_lines.
+    Never make another board read or hold a second copy of a quote.
+    """
+    if not n or sport not in ("nba", "nfl"):
+        return ()
+    c = _LINES.get((sport, pid))
+    if not c or len(c) < 8 or c[1] != "ok":
+        return ()
+    clocks = c[2]
+    if sum(1 for t in clocks if t is None or t > now) != n:
+        return ()
+    return [oid for i, oid in c[7] if clocks[i] is None or clocks[i] > now]
+
+
 def _note_lines(sport, pid, body, doc, *, restored=False):
     feed = doc.get("feed") or {}
     locks = [_lock_epoch(r) for r in doc.get("records") or []]
@@ -1319,6 +1344,15 @@ def _note_lines(sport, pid, body, doc, *, restored=False):
         if stamp and type(feed.get("stale_after_s")) in (float, int):
             end = min(end, stamp + feed["stale_after_s"])
         note += (built, min(end, built + TTL), counters)
+    if sport in ("nba", "nfl") and pid in ("fanduel", "betrivers", "unibet_au", "bovada"):
+        # An older cached board may predate the link. Treat it as unlinked.
+        refs = [(i, oid) for i, r in enumerate(doc.get("records") or [])
+                if (oid := (r.get("extra") or {}).get("comparison_ref"))
+                and comparison_ref(oid) and r.get("sport") == sport
+                and r["offer"].get("platform") == pid
+                and r["offer"].get("offer_id") == "x-" + _sha(pid, oid)[:24]]
+        if refs:
+            note += ((0, 0, {}) if len(note) == 4 else ()) + (refs,)
     _LINES[(sport, pid)] = note
 
 
