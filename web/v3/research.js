@@ -670,6 +670,14 @@
      try{tickets=W.ScoutTickets.create(env);}catch{/* Optional research tool. */}
    }
    let selectedForBuild=[];
+   // An explicit line-type filter takes precedence over the ordinary board.
+   // Keep the general toggle local to this sport and book.
+   const includeAlternates=(view=f)=>!!(view.type||view.alts==='include'||view.alts==='alternate'||
+     (view===f&&pane==='gaps'&&exps));
+   function toggleAlternates(){
+     update({...f,alts:f.alts==='include'?'':'include'});
+     page=H.page=0;
+   }
    function matches(r,view=f){
      return (H.book!=='all'||!hide.includes(r.offer.platform))&&(!active||M.matches(r,view,meta,currentTime,category));
    }
@@ -888,7 +896,9 @@
      // the old shortcuts synchronously, including the directory behind them.
      directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
      page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
-     const {games,teams,tiers,rival,role,periods,marketPeriod,...rest}=f;focusDefense='';update(rest);
+     const {games,teams,tiers,rival,role,periods,marketPeriod,...rest}=f;
+     if(rest.alts==='include')delete rest.alts;
+     focusDefense='';update(rest);
    }
    function clear(){update({});page=0;situation='any';crowdMode='';}
    function resetOrder(){const {order,asc,...rest}=f;update(rest);}
@@ -931,7 +941,7 @@
      const view=f.marketPeriod?{...f,marketPeriod:null}:f;
      const scope=stat==='all'?null:{...env.boardFilter(),stat:'all'};
      for(const r of scope?pool:list){
-       if(scope&&(!env.matches(r,scope)||!matches(r,view)))continue;
+       if(scope&&(!env.matches(r,scope)||!matches(r,view)||!includeAlternates(view)&&env.playerAlternate?.(r)))continue;
        const id=r.sport+'|'+r.market.stat;
        let x=groups.get(id);
        if(!x){
@@ -977,7 +987,8 @@
      }
      directory=loadMarkets();
      const current=directory.find(x=>x.id===H.stat);
-     marketNav.hidden=directory.length<2&&!(directory[0]?.periods.size>1)&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
+     const canToggle=!f.type&&(!f.alts||f.alts==='include')&&(H.alternateCount>0||f.alts==='include');
+     marketNav.hidden=!canToggle&&directory.length<2&&!(directory[0]?.periods.size>1)&&H.stat==='all'&&!moreCount(H.sport)&&!directory.some(x=>x.id==='cs2|hs');
      if(marketNav.hidden&&marketNav.firstElementChild){lastMarket='';marketNav.replaceChildren();}
      if(!marketNav.hidden){
        const all=button('markets',icon('explore',15)+'<span>Markets</span><b>'+directory.length+'</b>','',
@@ -998,6 +1009,10 @@
        let rail=(current?chip(current):'')+promo+moreLink(H.sport)+options.map(chip).join('');
        if(!single&&directory.some(x=>x.pair))rail+=button('markets','Duos','pairs','aria-haspopup="dialog" aria-label="Browse duo markets"');
        const reset=button('market','All','all','aria-label="All markets" aria-pressed="'+(H.stat==='all')+'"');
+       const alt=canToggle?button('include-alts','Alt lines','',
+         'aria-pressed="'+(f.alts==='include')+'" aria-label="Include alternate lines, Goblins and Demons" title="Include alternate lines, Goblins and Demons"'):'';
+       // Don't push Headshots, the chosen stat or a fantasy shortcut off the phone.
+       if(alt)rail=(current||promo||H.sport==='cs2')?rail+alt:alt+rail;
        setMarkup(marketNav,all+'<div class="rx-market-rail">'+reset+rail+'</div>');
        if(lastMarket!==H.sport+'|'+H.stat){
          lastMarket=H.sport+'|'+H.stat;
@@ -1909,7 +1924,7 @@
        '<label '+(dayKind==='calendar'?'':'hidden')+' id="rx-calendar"><span>Local date</span><input type="date" value="'+e(dayKind==='calendar'?f.date:M.day(currentTime))+'"></label>'+
        field('Team',sel('match',f.match||'',[['','Either side'],['favorite','Favorite'],['dog','Underdog']],'Team price'))+
        field('Line type',sel('type',f.type||'',[['','Every type'],...[...types].map(x=>[x,kinds[x]])],'Line type'))+
-       field('Alternates',sel('alts',f.alts||'',[['','Show all'],['primary','Standard only'],['alternate','Other lines']],'Alternates'))+
+       field('Alternates',sel('alts',f.alts||'',[['','Main lines'],['include','Include all'],['primary','Standard only'],['alternate','Other lines']],'Alternates'))+
        field('Order',sel('order',f.order||'',[['','Use board order'],...Object.entries(orderNames)],'Order'))+field('Direction',sel('dir',f.asc?'asc':'desc',[['desc','High to low'],['asc','Low to high']],'Direction'))+'</div>';
      openSheet('<h2 id="rx-title">Refine the board</h2><p>Results use the exact line on the Grader’s side. Missing values drop out only when you set a range.</p>'+menus+
        rangeGroup('Recent results',['l5','l10','l15','l20','h2h','season'])+
@@ -1945,7 +1960,7 @@
        for(const r of pool){
          if(!env.matches(r,base)||(base.book==='all'&&newHide.includes(r.offer.platform)))continue;
          n++;
-         if(M.matches(r,chosen,meta,currentTime,category))found++;
+         if((includeAlternates(chosen)||!env.playerAlternate?.(r))&&M.matches(r,chosen,meta,currentTime,category))found++;
        }
        const phrase=found.toLocaleString()+' of '+n.toLocaleString()+' '+(n===1?'line':'lines');
        if(node.textContent!==phrase)node.textContent=phrase;
@@ -1979,7 +1994,7 @@
      if(f.rival&&next.games.length){next.rival=f.rival;next.role=f.role;next.periods=f.periods;}
      for(const k of ['above','agree'])next[k]=dlg.querySelector('input[name='+k+']').checked;
      if(!draftApps.some(x=>x.on))return fail('Keep at least one app visible.');
-     if(next.type&&next.alts&&((next.type==='standard')!==(next.alts==='primary')))return fail('Choose a line type included by the alternates filter.');
+     if(next.type&&next.alts&&next.alts!=='include'&&((next.type==='standard')!==(next.alts==='primary')))return fail('Choose a line type included by the alternates filter.');
      const newHide=draftApps.filter(x=>!x.on).map(x=>x.id), newOrder=draftApps.map(x=>x.id);
      const height=val('rowMode')==='compact'?'compact':'standard', beside=['form','none'].includes(val('inlineLook'))?val('inlineLook'):'apps';
      return {next,newHide,newOrder,height,beside};
@@ -2070,6 +2085,7 @@
      if(!btn||btn.disabled||!ev.currentTarget.contains(btn))return;
      const id=btn.dataset.rid, action=btn.dataset.rx;
      switch(action){
+       case 'include-alts':toggleAlternates();break;
        case 'markets':marketSheet(id);return;
        case 'market':selectMarket(id,btn.dataset.period);return;
        case 'market-all-periods':{
@@ -2210,7 +2226,7 @@
    setInterval(refreshQuotes,15000);
    // launch-1225: the player card reads the board card's own facts (opponent allows, place in the match, win) through this
    if(W.ScoutV3)W.ScoutV3.matchFacts=card;
-   return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
+   return {matches,prepare,includeAlternates,toggleAlternates,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x,true);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
      setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};

@@ -88,11 +88,10 @@ def test_one_row_per_player_stat_period_with_every_line_in_the_ladder(tmp_path):
     assert sum(g["total"] for g in groups) == len(EVERY)                # no line is lost or counted twice
 
 
-def test_the_row_shows_a_graded_slip_line_when_the_sort_does_not_rank_lines(tmp_path):
+def test_ordinary_quote_leads_a_graded_goblin_without_std_marker(tmp_path):
     pts = run(tmp_path, EVERY)["groups"][0]
-    # graded lines first (pp-29g B+, bv-34 C, bv-33 / br-33 Lean), then a PrizePicks / Underdog line, then a standard line: bv-34 and
-    # the Leans are graded but not slip lines, pp-29g is a goblin slip line with a letter -> it leads
-    assert pts["main"] == "pp-29g"
+    # The ordinary graded price still leads, even if a Goblin has a higher grade.
+    assert pts["main"] == "bv-33" and "pp-29g" in pts["lines"]
     jd = run(tmp_path, EVERY)["groups"][3]
     assert jd["main"] == "ud-j" and jd["total"] == 2 and jd["values"] == 1 and jd["books"] == 2
 
@@ -116,8 +115,8 @@ def test_a_ranked_sort_shows_the_line_that_ranked_the_row(tmp_path):
     # sorted by chance, high to low: the row leads with the line the sort put first
     order = ["pp-29g", "ud-j", "pp-j", "ud-a", "ud-q1", "bv-34", "ud-32", "pp-33", "bv-33", "br-33"]
     out = run(tmp_path, order, ranked=True)
-    assert [g["main"] for g in out["groups"]] == ["pp-29g", "ud-j", "ud-a", "ud-q1"]
-    assert out["groups"][0]["matched"] == ["pp-29g", "bv-34", "ud-32", "pp-33", "bv-33", "br-33"]
+    assert [g["main"] for g in out["groups"]] == ["ud-j", "ud-a", "ud-q1", "bv-34"]
+    assert out["groups"][3]["matched"] == ["bv-34", "ud-32", "pp-33", "bv-33", "br-33", "pp-29g"]
 
 
 def test_a_filtered_row_keeps_its_whole_ladder_and_counts_the_matches(tmp_path):
@@ -137,8 +136,8 @@ def test_best_line_for_a_side(tmp_path):
     # offering the Over (Underdog 32.5); Under: the highest offering the Under (PrizePicks 33.0)
     assert out["bestOver"] == "ud-32" and out["bestUnder"] == "pp-33"
     assert out["one"] is None and out["none"] is None
-    # the row's mark follows the row line's Grader side (pp-29g leans Over)
-    assert out["groups"][0]["best"] == "ud-32"
+    # The ordinary headline leans Under. The Goblin's side cannot flip it.
+    assert out["groups"][0]["best"] == "pp-33"
     # same line on two apps: nothing is priced on either, the first stays (no invented tie-break)
     assert out["groups"][3]["best"] in ("ud-j", "pp-j")
 

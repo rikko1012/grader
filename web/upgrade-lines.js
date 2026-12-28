@@ -17,7 +17,19 @@ export function bookLineRank(r) {
 /* std-1 (owner 2026-12-23: "grading off standard line for all sports not demons, goblins or alt lines"): the server marks every line that
    is not its prop's standard one (scout.std names the number the prop is graded at). Such a line never leads the prop's row, whatever
    the sort: an easy 7.5 on a ladder would otherwise put the prop on top of the board with a chance its real line does not have. */
-export const sideLine = r => !!(r.scout && r.scout.std);
+// Some receipts have no scout.std (notably single-book tennis). A variant
+// still belongs with the player's other prices, even when both sides are sold.
+// A one-sided quote or a different price alone is never proof of a variant.
+const ALT_TYPE = /^(?:goblin|gob|demon|dem|promo|taco|boost|discount)$/i;
+export function playerAlternate(r) {
+  const m = r.market || {}, kind = m.line_type || '';
+  if (r.price_ladder_only || ALT_TYPE.test(kind) || m.promo || r.offer.promotional) return true;
+  // Exchange contracts and comparison-only feeds can use "alternate" for
+  // the entire feed. Keep those quotes on their own tabs.
+  if (r.exchange_only || r.comparison_only) return false;
+  return (pickem(r) && !!r.scout?.std) || /^(?:alt|alternate|ladder rung)$/i.test(kind);
+}
+export const sideLine = r => !!r.scout?.std || playerAlternate(r);
 const balance = r => { const ps = prices(r); return ps.length ? Math.max(...ps.map(p => Math.abs(1 / p - 0.5))) : Infinity; };
 
 export const propKey = r => [r.sport, r.event.id, r.player.key, r.market.stat, r.market.period].join('|');

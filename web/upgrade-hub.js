@@ -2,7 +2,7 @@
  * No grades or prices are calculated here. The original pages and their tools stay intact.
  */
 import {panels as cardPanels} from '/upgrade/cards.js';
-import {groupProps,groupPlayers,lineId,propKey as linePropKey} from '/upgrade/lines.js';
+import {groupProps,groupPlayers,lineId,propKey as linePropKey,playerAlternate} from '/upgrade/lines.js';
 export function mount(C) {
   /* UI_NEXT (redesign 2026-11-11): the page's head script chose the design (UI_NEXT=1 or the member's /preview/next cookie) and
      loaded its sheets; hub.css is not loaded with it. Display only: no number on the board or a card differs between the designs. */
@@ -1127,13 +1127,26 @@ export function mount(C) {
   const boardSource=()=>isExtra(H.book)?H.extraRecs.concat(supplemental(H.book,allowed())):
     isExchange(H.book)?supplemental(H.book,allowed()):H.shown?H.shown:   /* board-instant-1222: the first page stands in until the board is here */
     H.book==='all'&&H.extraRecs.some(isMore)?H.records.concat(H.extraRecs.filter(isMore)):H.records;
+  // The board is a view. Retain all exact quotes in boardSource, the card
+  // index and each group's full ladder, including alternate-only players.
+  let classicAltScope='';
+  const altScope=()=>H.sport+'|'+H.book;
+  const includeAlternates=()=>H.research?.includeAlternates?.()??(classicAltScope===altScope());
   function rows() {
     // owner rules (no unsure labels; transient failures hide the line): a row whose source is stale, failed or held is left off, never labelled
     // games stay together: start time, then the game, then the player (a game header row opens each run)
     // never sort by an empty column: with no edge on any shown line, Edge sorting falls back to start time and the sort control says so
     const f=boardFilter(), pool=liveOf(boardSource());
     H.research?.prepare(pool);
-    const list=pool.filter(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
+    const include=includeAlternates();
+    let alternates=0;
+    const list=pool.filter(r=>{
+      if(!matches(r,f)||H.research&&!H.research.matches(r))return false;
+      if(!playerAlternate(r))return true;
+      alternates++;
+      return include;
+    });
+    H.alternateCount=alternates;
     const sort=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     /* Standard lines with a real estimate can be sorted. A prior or a payout alone has no research gap. */
     H.sortFallback=(sort==='edge'&&!list.some(r=>sortEdge(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>pastEdge(r)))||((WINDOWS.has(sort)||sort==='grade'||sort==='stake')&&!list.some(r=>sortValue(r,sort)!=null));
@@ -1153,11 +1166,27 @@ export function mount(C) {
       ||(researched.size?Number(researched.has(gameKey(b)))-Number(researched.has(gameKey(a))):0)
       ||gameKey(a).localeCompare(gameKey(b))
       ||Number(!!a.view_only)-Number(!!b.view_only)||a.player.name.localeCompare(b.player.name);
-    if(H.research?.sorted(list))return list;
-    if(FAST)return mapsFirst(sortFast(list,asc,start,researched));
+    // The classic app folds by player after sorting. A large Goblin chance
+    // must not headline that player even when the member requests all prices.
+    // Keep time-sorted game headers contiguous, including on the fast path.
+    const mainFirst=sorted=>{
+      if(!include||!alternates||alternates===sorted.length)return sorted;
+      const out=[],pending=[];
+      let game;
+      for(const r of sorted){
+        if(H.sortBy==='start'&&game!==gameKey(r)){
+          for(const x of pending)out.push(x);
+          pending.length=0;game=gameKey(r);
+        }
+        (playerAlternate(r)?pending:out).push(r);
+      }
+      return out.concat(pending);
+    };
+    if(H.research?.sorted(list))return mainFirst(list);
+    if(FAST)return mainFirst(mapsFirst(sortFast(list,asc,start,researched)));
     /* an empty cell (no side, no games at this line, no edge) sorts after every filled one, in either direction */
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
-    return mapsFirst(list.sort((a,b)=> {
+    return mainFirst(mapsFirst(list.sort((a,b)=> {
       if(H.sortBy==='start') return asc?byStart(a,b):byStart(b,a);
       if(H.sortBy==='player') return (asc?1:-1)*a.player.name.localeCompare(b.player.name)||byStart(a,b);
       if(H.sortBy==='chance'){const x=sortValue(a,'chance'),y=sortValue(b,'chance');   /* n4s-1 / pb-1: a 0U side after every staked one, either direction */
@@ -1171,7 +1200,7 @@ export function mount(C) {
          every line above it, and a line with no key after both, so 100% hit rates at a price that cannot pay never flood the top */
       if(H.sortBy==='hit'){const x=pastEdge(a),y=pastEdge(b),rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
       return byStart(a,b);
-    }));
+    })));
   }
   /* speed-1217: the comparator of rows() below, with each line's values read once instead of on every comparison (an 8,000-line board
      compares ~100,000 times). Same order, same ties (both sorts are stable): tests/test_speed_pages_1217_browser.py holds them equal */
@@ -1608,7 +1637,9 @@ export function mount(C) {
     const counts=new Map(),tabCount=s=>s===H.sport&&boardShown.sport===s?boardShown.lines:counts.get(s)||0;
     if(everyRead){
       const all=boardFilter('all'), bySport=new Map(sports.map(s=>[s,boardFilter(s)]));
+      const include=includeAlternates();
       for(const r of liveOf(boardSource())){
+        if(!include&&playerAlternate(r))continue;
         if(matches(r,all))counts.set('all',tabCount('all')+1);
         const f=bySport.get(r.sport);
         if(f&&matches(r,f))counts.set(r.sport,tabCount(r.sport)+1);
@@ -3161,6 +3192,8 @@ export function mount(C) {
       const u=extraUnready();
       if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}`;
     }
+    if(H.alternateCount&&!includeAlternates())
+      return '<b class="h-empty-title">Only alternate lines match</b><button data-hub="include-alts">Show alternate lines</button>';
     const f=boardFilter(), base=tabLines(), help=QOL()?emptyHelp(f,base):'';if(help)return help;
     const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
@@ -3256,7 +3289,9 @@ export function mount(C) {
       putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
-    setHtml($('hub-chips'),filterChips());paintAsk();
+    const classicAlt=!H.research&&(H.alternateCount||includeAlternates())?
+      '<button type="button" data-hub="include-alts" aria-pressed="'+includeAlternates()+'">'+(includeAlternates()?'Main lines only':'Include alt lines')+'</button>':'';
+    setHtml($('hub-chips'),filterChips()+classicAlt);paintAsk();
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     /* an automatic try does not take the message away and put it back: it stays until lines or an answer come */
     const failing=launched('failed')&&!list.length&&!isExtra(H.book)&&unread().length===visibleSports().length, blank=list.length||H.loading&&!failing?'':emptyReasons(), told=blank.includes('data-failed')&&(!H.research?.pane||H.research.pane()==='board');
@@ -6208,6 +6243,9 @@ export function mount(C) {
       const why=emptyReasons();if(why.includes('data-failed')){const html=`<div class="h-empty">${why}</div>`;if(box.innerHTML!==html)box.innerHTML=html;return;}
     }
     if(u){box.innerHTML=`<div class="h-empty"><b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}</div>`;return;}
+    if(!ordered.length&&!H.loading&&H.alternateCount&&!includeAlternates()){
+      setHtml(box,'<div class="h-empty">'+emptyReasons()+'</div>');return;
+    }
     const hidden=!ordered.length&&!H.loading?new Set(tabLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(gameKey)).size:0;
     if(extra&&!hidden){box.innerHTML=`<div class="h-empty"><b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button></div>`;return;}
     box.innerHTML=ordered.length?ordered.map(([k,rs])=>{const r=rs[0],players=new Set(rs.map(x=>x.player.key)),markets=new Set(rs.map(x=>x.market.stat)),books=new Set(rs.map(x=>x.offer.platform_label));return `<article class="h-game-card"><header><span class="h-eyebrow">${eventTag(r)}</span><time>${esc(when(r.event.start_utc))} ${countdownHtml(r)}</time></header><h2>${esc(r.event.label)}</h2><p>${plural(players.size,'player')} · ${plural(markets.size,'market')} · ${plural(rs.length,'line')}</p><div class="h-game-books">${[...books].map(b=>`<span>${esc(b)}</span>`).join('')}</div><button data-hub="game-board" data-id="${esc(k)}">Show this game's props <span aria-hidden="true">→</span></button></article>`;}).join('')
@@ -7222,6 +7260,11 @@ export function mount(C) {
   }
   const actions={
     'card-line':cardLine,
+    'include-alts'(){
+      if(H.research?.toggleAlternates)H.research.toggleAlternates();
+      else classicAltScope=classicAltScope===altScope()?'':altScope();
+      H.page=0;paintBoard();
+    },
     'share-card'(){C.shareSlip();},
     quick(id){if(!V2||!['freshOnly','soonOnly','movedOnly'].includes(id))return;H[id]=!H[id];H.page=0;paintBoard();},
     // By game keeps the board's filters: the games listed are the ones those filters show
@@ -7258,6 +7301,7 @@ export function mount(C) {
           if(offers.length&&!offers.some(r=>statKey(r)===H.stat)){H.stat='all';C.say('Showing all markets. '+appName(id)+' doesn’t list that market.');}
         }
       }
+      if(id!==H.book&&H.research?.snapshot?.()?.alts==='include')H.research.toggleAlternates();
       deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();
     },
     'extra-more'(){loadExtraMore();},
@@ -7273,7 +7317,7 @@ export function mount(C) {
       target.scrollIntoView({block:'start'});
       const head=target.querySelector('h3');if(head){head.tabIndex=-1;head.focus({preventScroll:true});}
     },
-    'clear-filters'(){askDrop();H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
+    'clear-filters'(){classicAltScope='';askDrop();H.research?.clear();Object.assign(H,{...(QOL()?{}:{book:'all'}),q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
     'filter-remove'(id){if(id==='ask'){askSortBack();H.ask=null;H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});return;}const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
     'focus-board'(){const on=$('u-hub').classList.toggle('h-focus-board');$('hub-focus').setAttribute('aria-pressed',String(on));$('hub-focus').textContent=on?'Show slip':'Hide slip';fitBar();},
     view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
@@ -8032,7 +8076,7 @@ export function mount(C) {
   function mountResearch(late=false){
     if(H.research||!V3UI()||!window.ScoutResearch)return;
     try{
-    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,searchDirectory,ready:()=>preferencesReady,
+    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed:()=>mineFirst(allowed()),gradeOrder,SORT_KEYS,EXTRA,key,boardFilter,matches,playerAlternate,searchDirectory,ready:()=>preferencesReady,
       welcome:welcome||(MY_ON()?{member:R.me.member,get sports(){return H.my.v;},apps:[],focus:'board',pending:false,finish(){}}:undefined),exchanges,noteDeadline,openBoardLines:()=>liveOf(boardSource()),
       checkingSport:s=>!!(discovering||discoveryTimer||discoveryDeferred)&&waitForSport(s),
       gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,

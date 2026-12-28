@@ -123,7 +123,7 @@
     if(['favorite','dog'].includes(x.match))f.match=x.match;
     if(['today','next','weekend'].includes(x.date)||(typeof x.date==='string'&&/^\d{4}-\d\d-\d\d$/.test(x.date)))f.date=x.date;
     if(['standard','single','goblin','demon','adjusted','fixed','other','exchange','alternate','ladder'].includes(x.type))f.type=x.type;
-    if(['primary','alternate'].includes(x.alts))f.alts=x.alts;
+    if(['include','primary','alternate'].includes(x.alts))f.alts=x.alts;
     for(const k of ['games','teams','tiers','apps']){
       const a=strings(x[k]);if(a.length)f[k]=a;
     }
@@ -161,7 +161,7 @@
        f.marketPeriod.period!==periodKey(r.market.period)))return false;
     if(f.apps&&!f.apps.includes(r.offer.platform))return false;
     if(f.type&&classify(r)!==f.type)return false;
-    if(f.alts&&((f.alts==='primary')!==(classify(r)==='standard')))return false;
+    if(f.alts&&f.alts!=='include'&&((f.alts==='primary')!==(classify(r)==='standard')))return false;
     if(f.games&&!f.games.includes(r.sport+'|'+r.event.id))return false;
     if(f.teams&&!f.teams.includes(r.sport+'|'+r.player.team))return false;
     if(f.rival&&(fold(r.player.opponent)!==fold(f.rival)||!f.periods?.includes(r.market.period)||
