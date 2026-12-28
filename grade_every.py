@@ -1546,7 +1546,7 @@ def _offered_estimate(r, now):
             return
         if sport == "nba":
             x = h["l20"]
-            from history_point.nba_forms import MILESTONES
+            from history_point.nba_forms import MILESTONES, form_probability
             if (o["platform"] != "prizepicks" or m["stat"] not in MILESTONES
                     or m["stat_label"] != MILESTONES[m["stat"]][0]
                     or m["line_type"] != "demon" or o["line"] != .5 or r.get("ladder_size") != 1
@@ -1555,11 +1555,7 @@ def _offered_estimate(r, now):
                     or x["push"] != 0 or x["over"] + x["under"] != n or x["over"] == x["under"]
                     or any(type(x[k]) is not int or x[k] < 0 for k in ("over", "under", "push"))):
                 return
-            # Preserve the existing DD rule. For sparse triple-doubles use
-            # Jeffreys' half-hit and half-miss, avoiding both hard 0/100
-            # and the four extra successes of the older DD estimator.
-            weight = .5 if MILESTONES[m["stat"]][2] == 3 else 4
-            prob, kind = (x["over"] + weight) / (n + 2 * weight), "binary"
+            prob, kind = form_probability(m["stat"], x["over"], n), "binary"
         else:
             f = s["offer_fact"]
             prob, kind = s["p_over"], "model"

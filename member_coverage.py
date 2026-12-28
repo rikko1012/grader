@@ -207,7 +207,73 @@ def _history(row):
     return "history_ready"
 
 
-def _findings(sport, row, key, signature, start, evidence=None, forms=None):
+def _secondary(row, now):
+    """Count separate evidence at publication. Never credit it as a sport forecast.
+
+    The raw no_projection counter, eligibility, recommendations and regression
+    flags intentionally stay independent. Do not evaluate an older observation
+    against today's clock or treat an expired number as available to a member.
+    """
+    s, e, o = (_obj(row.get(k)) for k in ("scout", "event", "offer"))
+    if not _number(now) or now <= 0:
+        return "unverified_display"
+    if (e.get("status") != "scheduled" or row.get("stale") or row.get("price_pending")
+            or _obj(row.get("state")).get("kind", "ok") != "ok"):
+        return "no_secondary"
+    seen, start = _ts(o.get("seen_at")), _ts(e.get("start_utc"))
+    if not seen or seen > now or not start or start <= now:
+        return "no_secondary"
+    for deadline in (row.get("history_until"), row.get("inventory_until"), s.get("alternate_until"),
+                     e.get("lock_utc"), o.get("expires_at")):
+        if deadline is not None and (_ts(deadline) or 0) <= now:
+            return "no_secondary"
+    if _number(_obj(row.get("dota_estimate")).get("projection")) and row.get("sport") == "dota":
+        return "dota_display"
+    if s.get("chance_withheld"):
+        return "no_secondary"
+    h, v = _obj(_obj(row.get("history")).get("l20")), _obj(s.get("offered_estimate"))
+    if (row.get("sport") == "nba" and v.get("kind") == "binary" and v.get("side") == "over"
+            and _number(v.get("until")) and v["until"] == s.get("alternate_until")
+            and type(v.get("n")) is int and 5 <= v["n"] == h.get("n") <= 20
+            and _number(v.get("p")) and 0 < v["p"] < 1 and v["p"] != .5
+            and row.get("price_ladder_only") and row.get("view_only") and row.get("research_only")
+            and row.get("slip_ok") is False and not s.get("units") and not s.get("units_model")
+            and o.get("platform") == "prizepicks" and o.get("line") == .5
+            and _obj(o.get("over")).get("offered") is True and _obj(o.get("under")).get("offered") is False):
+        from history_point.nba_forms import MILESTONES, form_probability
+        m = _obj(row.get("market"))
+        spec = MILESTONES.get(_tag(m.get("stat")))
+        if (spec and m.get("stat_label") == spec[0] and m.get("period") == "full_game"
+                and m.get("line_type") == "demon" and h.get("push") == 0
+                and all(type(h.get(k)) is int and h[k] >= 0 for k in ("under","over"))
+                and h["over"] + h["under"] == v["n"]):
+            if v["p"] == form_probability(m["stat"], h["over"], v["n"]):
+                return "binary_display"
+    pair = _obj(row.get("pair_form"))
+    parts = pair.get("components")
+    if (pair.get("model") == "paired-p1" and row.get("inventory_only") and row.get("research_only")
+            and row.get("slip_ok") is False and o.get("platform") == "prizepicks"
+            and _number(pair.get("valid_until")) and pair["valid_until"] > now and _number(pair.get("projection"))
+            and isinstance(parts, list) and len(parts) == 2
+            and all(isinstance(c, dict) and _number(c.get("mean")) and type(c.get("n")) is int
+                    and 3 <= c["n"] <= 20 and c.get("name") and c.get("team") for c in parts)
+            and abs(parts[0]["mean"] + parts[1]["mean"] - pair["projection"]) <= .00001
+            and not s.get("grade") and not s.get("side")):
+        return "paired_display"
+    p = _obj(row.get("point_estimate"))
+    if (p.get("model") in ("history-p1", "cfb-usage-form-1") and _number(p.get("projection"))
+            and type(p.get("n")) is int and 3 <= p["n"] <= 20
+            and any(_number(row.get(k)) for k in ("inventory_until", "history_until"))
+            and (not s.get("side") or (row.get("price_ladder_only") and row.get("view_only")
+                 and row.get("research_only") and row.get("slip_ok") is False and not s.get("grade")
+                 and _obj(s.get("hold")).get("code") == "std_line" and s.get("ap") in ("model", "books")
+                 and s.get("units") == 0 and s.get("units_model") == 0
+                 and s.get("side") in ("over", "under") and _obj(o.get(s["side"])).get("offered") is True))):
+        return "form_display"
+    return "no_secondary"
+
+
+def _findings(sport, row, key, signature, start, evidence=None, forms=None, issued_at=None):
     s, o = _obj(row.get("scout")), _obj(row.get("offer"))
     _, line, stat, period, pid, _, _, over, under = signature
     offered = over[0] is True or under[0] is True
@@ -232,7 +298,8 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
                 and _number(sample.get("until")) and sample["until"] > 0
                 and _history({"history": sample}) == "history_ready"):
             yield "player_sample"
-    if forms is not None and sport == "nhl":
+    if forms is not None and (sport == "nhl" or
+            (sport == "cfb" and period in ("full_game", "first_half"))):
         # Missing history can replace both internal IDs while the same
         # PrizePicks offer stays view-only. Bind to the provider terms.
         player, event, market = (_obj(row.get(k)) for k in ("player", "event", "market"))
@@ -246,7 +313,7 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
             digest = hashlib.blake2b(repr(token).encode("utf8", "surrogatepass"), digest_size=16)
             flags = 1 if status == "history_ready" else 2
             forms.append((int.from_bytes(digest.digest(), "big") << 5) | flags)
-    elif forms is not None:
+    elif forms is not None and sport != "cfb":
         view = bool(row.get("view_only"))
         ladder = bool(row.get("price_ladder_only"))
         if view:
@@ -272,6 +339,7 @@ def _findings(sport, row, key, signature, start, evidence=None, forms=None):
         yield "payout_only"
     if not numeric:
         yield "no_projection"
+        yield _secondary(row, issued_at)
     prob = s.get("p_side")
     if prob is None:
         yield "no_estimate"
@@ -493,7 +561,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
     # NBA/NFL extra listings are appended after publication_watch reads the
     # primary snapshot. They never enter the eligible forecast population.
     listed = sport in ("nba", "nfl")
-    provider = defaultdict(list) if listed or sport in ("soccer", "tennis", "nhl") else None
+    provider = defaultdict(list) if listed or sport in ("soccer", "tennis", "nhl", "cfb") else None
     for row in _records(body, result_meta):
         key = _key(row)
         signature = _signature(row)
@@ -529,7 +597,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         for k in _offer_errors(sport, row, rules.get(key, 0), issued_at):
             group[k] += 1
             book[k] += 1
-        for k in _findings(sport, row, key, signature, start, flags, forms):
+        for k in _findings(sport, row, key, signature, start, flags, forms, issued_at):
             group[k] += 1
             book[k] += 1
     for name, values in evidence.items():
@@ -1258,7 +1326,7 @@ def assess(sport, data, mem, now, up):
         removed, degraded = _breaks(item, mem, now)
         missing = _forecast_breaks(item, mem, now)
         lost, review, severe = _sample_losses(item, mem, now)
-        if sport in ("soccer", "tennis", "nba", "nfl", "nhl"):
+        if sport in ("soccer", "tennis", "nba", "nfl", "nhl", "cfb"):
             linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now)
             # A single expired athlete link can affect one or two future
             # offers in each of many different periods and stat markets.
@@ -1266,7 +1334,15 @@ def assess(sport, data, mem, now, up):
         # Both tables now contain only the new definition. Unverified reads
         # and unconfirmed empty boards never finish this migration.
         mem["projection_basis"] = "athlete"
-    text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a projection"
+    text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a main projection"
+    # These counters partition raw gaps only. They never repair forecast,
+    # bookmaker, grade, wager or player-history alerts.
+    if n["no_projection"] and not n["unverified_display"]:
+        details = [(n["form_display"], "recent form"), (n["binary_display"], "binary rate"),
+                   (n["paired_display"], "paired form"), (n["dota_display"], "Dota estimate"),
+                   (n["no_secondary"], "without a separate estimate")]
+        if sum(count for count, _ in details) == n["no_projection"]:
+            text += " (" + ", ".join(f"{count:,} {label}" for count, label in details if count) + ")"
     losses = sum(n[k] for k in HARD)
     if losses:
         text += ". " + ", ".join(f"{k.replace('_',' ')} {n[k]}" for k in HARD if n[k])
@@ -1277,7 +1353,7 @@ def assess(sport, data, mem, now, up):
     if n["units_without_evidence"]:
         text += f". {n['units_without_evidence']} with units but incomplete history or projection"
     if linked_lost:
-        if sport == "nhl":
+        if sport in ("nhl", "cfb"):
             text += f". Unchanged PrizePicks ladder offers that lost history {linked_lost}"
         else:
             text += f". Unchanged app offers that lost history and became view-only {linked_lost}"

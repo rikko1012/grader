@@ -40,6 +40,18 @@ MILESTONES = {
 }
 
 
+def form_probability(stat, hits, n):
+    """Display-only binary form. Never a wager, a payout or a count forecast."""
+    # Keep the existing double-double rule. Rare triple-doubles use half a
+    # hit and half a miss to avoid both absolute certainty and a four-hit prior.
+    spec = MILESTONES.get(stat)
+    if (not spec or type(hits) is not int or type(n) is not int or not 5 <= n <= 20
+            or not 0 <= hits <= n or 2*hits == n):
+        return None
+    weight = .5 if spec[2] == 3 else 4
+    return round((hits + weight) / (n + 2 * weight), 6)
+
+
 def _milestone(row):
     """Exact current PP over-only full-game contract. No player-only joins."""
     if (row[8] not in MILESTONES or row[9] != MILESTONES[row[8]][0]
