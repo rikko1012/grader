@@ -1954,7 +1954,7 @@ html[data-ui-v3][data-theme=light] #u-hub #hub-detail.v3p-l3 .v3p-fantasy select
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-fantasy li{grid-template-columns:minmax(0,1fr) max-content 57px}
 }
 /* One price comparison anchored to the open player and the current sample. */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-ladder,.v3p-more-lines){
   --ld-ok:#63dfb3;--ld-miss:#f38983;--ld-rail:color-mix(in srgb,var(--c-blue) 10%,transparent);
   margin:12px var(--c-gut) 2px;min-width:0;
   font:500 14px/1.3 var(--c-body);font-variant-numeric:tabular-nums;color:var(--c-text);
@@ -1971,6 +1971,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{
   & small,& p{font:500 12px/1.35 var(--c-body);color:var(--c-muted)}
   & svg{width:16px;height:16px;flex:none;color:var(--c-muted)}
   & details[open]>summary svg{transform:rotate(180deg)}
+  & details[open]>summary .v3p-ladder__hint{display:none}
   & .v3p-ladder__body{padding:0 10px 12px}
   & .v3p-ladder__head{display:flex;justify-content:space-between;align-items:center;gap:7px;padding:10px 3px;border-top:1px solid var(--c-line);flex-wrap:wrap}
   & .v3p-ladder__head strong{font-size:13px;font-weight:600}
@@ -1980,7 +1981,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{
   & button[aria-pressed=true]{border-color:color-mix(in srgb,var(--c-blue) 32%,transparent);color:var(--c-blue);background:var(--ld-rail)}
   & button[aria-pressed=true] small{color:inherit}
   & button:disabled{opacity:.45;cursor:default}
-  & .v3p-ladder__rows{display:grid;gap:3px;max-height:min(330px,42vh);overflow:auto;overflow-anchor:none}
+  & :is(.v3p-ladder__rows,.v3p-more-lines__rows){display:grid;gap:3px;max-height:min(330px,42vh);overflow:auto;overflow-anchor:none}
   & .v3p-ladder__rung{display:grid;grid-template-columns:minmax(62px,1fr) minmax(40px,2fr) minmax(44px,1fr) minmax(40px,.85fr);align-items:center;gap:7px;min-height:50px;width:100%;padding:5px 8px;border:1px solid transparent;border-radius:10px}
   & .v3p-ladder__rung span:first-child{display:grid;gap:1px;text-align:left}
   & .v3p-ladder__rung b{font:730 17px/1.15 PGBoardDisplay,var(--c-head);letter-spacing:-.02em;color:var(--c-text)}
@@ -1999,16 +2000,26 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{
   & button:active{background:var(--ld-rail)}
   @media (hover:hover){& :is(button,summary):hover{background:var(--ld-rail)}}
 }
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-more-lines{
+  & .v3p-more-lines__rows{padding:5px 8px 8px;background:transparent;border-radius:0;border-top:1px solid var(--c-line)}
+  & .v3p-more-lines__rows button{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;min-height:54px;gap:8px;padding:7px;text-align:left}
+  & .v3p-more-lines__rows span{display:grid;gap:2px;overflow-wrap:anywhere}
+  & .v3p-more-lines__rows span:last-child{text-align:right}
+  & .v3p-more-lines__rows b{font-size:14px;line-height:1.25;color:var(--c-text)}
+  & .v3p-more-lines__rows [aria-current]{background:var(--ld-rail);border-color:color-mix(in srgb,var(--c-blue) 30%,transparent);cursor:default}
+  & .v3p-more-lines__rows [aria-current] b{color:var(--c-blue)}
+}
 html[data-ui-v3][data-theme=light] #u-hub #hub-detail.v3p-l3>.v3p-ladder{--ld-ok:#16815c;--ld-miss:#ca4d45}
 @container v3card (min-width:900px){
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{grid-column:2;margin-left:0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-ladder,.v3p-more-lines){grid-column:2;margin-left:0}
 }
 @container v3card (max-width:370px){
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-ladder{
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-ladder,.v3p-more-lines){
     & summary{gap:7px;padding:10px}
     & summary b{font-size:14px}
     & .v3p-ladder__rung{padding:5px;gap:4px;grid-template-columns:54px 1fr 44px 50px}
     & .v3p-ladder__dots{gap:2px}
+    & .v3p-ladder__rung span:first-child small{overflow-wrap:anywhere}
     & [role=group]{width:100%}
     & [role=group] button{flex:1}
   }

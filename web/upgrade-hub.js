@@ -7210,11 +7210,19 @@ export function mount(C) {
   // supplies both the selected number and the game log for that number.
   async function comparedLine(id,button) {
     const current=H.detail, parent=H.detailDoc?.record, box=$('hub-detail'), side=button.dataset.ladderOpen;
-    const group=button.closest('[data-ladder-id]'), expiry=Number(group?.dataset.ladderUntil), tick=()=>window.scoutNow?.()??Date.now();
-    if(!parent||key(parent)!==current||current!==group?.dataset.ladderId||!box.contains(button)||!(tick()<expiry)||
+    const proof=window.ScoutV3?.player?.lines, data=button.dataset, prop=data.propStat!=null;
+    const group=button.closest(prop?'[data-prop-owner]':'[data-ladder-id]')?.dataset, tick=()=>window.scoutNow?.()??Date.now();
+    const owner=prop?group?.propOwner:group?.ladderId, expiry=Number(prop?group?.propUntil:group?.ladderUntil);
+    const available=r=>proof?.end(r,tick())>0&&!C.started(r)&&!unavailableReason(r);
+    if(!available(parent)||key(parent)!==current||current!==owner||!box.contains(button)||!(tick()<expiry)||
        !['over','under'].includes(side)||!id||id===current)return;
     const [sport,book,...rid]=id.split('|');
-    if(sport!==parent.sport||book!==parent.offer.platform||!rid.length)return;
+    if(sport!==parent.sport||book!==(prop?'prizepicks':parent.offer.platform)||!rid.length)return;
+    const target=rec(id), matches=r=>available(r)&&key(r)===id&&proof.samePlayer(parent,r)&&
+      r.offer.line===Number(data.cut)&&r.offer[side]?.offered===true&&r.market.line_type===data.lineType&&
+      (prop?r.market.stat===data.propStat&&r.market.period===data.propPeriod&&String(r.offer.revision)===data.quoteRev:
+        propKeyOf(parent)===propKeyOf(r));
+    if((prop||target)&&!matches(target))return;
     const seq=H.detailSeq, request={id,seq}, changed='This line changed. Refresh the board for the latest data.';
     pendingLine=request;button.setAttribute('aria-busy','true');
     let doc;
@@ -7225,22 +7233,25 @@ export function mount(C) {
     clearPendingLine();
     if(!doc||seq!==H.detailSeq||H.detail!==current||!cardOpen()||!box.contains(button))return;
     const r=doc.record, before=rec(id);
-    if(!r||key(r)!==id||propKeyOf(parent)!==propKeyOf(r)||parent.player.id!==r.player.id||
-       !(tick()<expiry)||r.offer.line!==Number(button.dataset.cut)||!r.offer[side]?.offered||
-       C.started(r)||(before&&detailRev(before)!==detailRev(r)))return C.say(changed);
-    const y=button.getBoundingClientRect().top, scroll=button.closest('.v3p-ladder__rows').scrollTop, focus=document.activeElement===button;
+    if(!(tick()<expiry)||!available(parent)||!available(rec(current))||!proof.sameQuote(parent,rec(current))||
+       !matches(r)||(target&&(!before||!proof.sameQuote(target,r)))||
+       (before&&(!matches(before)||detailRev(before)!==detailRev(r))))return C.say(changed);
+    const railSelector=prop?'.v3p-more-lines__rows':'.v3p-ladder__rows';
+    const y=button.getBoundingClientRect().top, scroll=button.closest(railSelector).scrollTop, focus=document.activeElement===button;
     if(!before)(H.cardRecs||(H.cardRecs=new Map())).set(id,r);
     const accepted=++H.detailSeq;
     clearTimeout(H.going?.slow);H.going=null;H.cardWait=false;
+    if(prop&&propKeyOf(parent)!==propKeyOf(r)){H.expanded=H.lastCard=id;H.dotaAll=false;hubTitle();}
     H.histSide=side;H.detail=id;H.detailDoc=doc;H.detailRev=detailRev(r);H.detailIssue=null;H.detailState='ready';H.detailReload=null;
     H.awaitingHistory=waitingHistory(r);
     if(!markOpen())paintBoard();
     paintDetail();
     requestAnimationFrame(()=>{
       if(H.detailSeq!==accepted||H.detail!==id||!cardOpen())return;
-      const row=box.querySelector('.v3p-ladder [aria-current="true"]');
+      const row=box.querySelector((prop?'.v3p-more-lines':'.v3p-ladder')+' [aria-current="true"]');
       if(!row)return;
-      const rail=row.closest('.v3p-ladder__rows');rail.scrollTop=scroll;
+      row.closest('details').open=true;
+      const rail=row.closest(railSelector);rail.scrollTop=scroll;
       box.scrollTop+=row.getBoundingClientRect().top-y;
       if(focus){row.tabIndex=-1;row.focus({preventScroll:true});}
     });

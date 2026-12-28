@@ -2117,6 +2117,87 @@
      the selected wager or a player's choice of maps, split, app or side. */
   var ladderChoice = null, ladderExpiry = null;
   function ladderTime() { return window.scoutNow ? window.scoutNow() : Date.now(); }
+  function lineEnd(r, now) {
+    var o = r && r.offer, e = r && r.event;
+    if (!o || !e || !r.market || !r.player || !r.player.id || !r.player.key || !e.id || !r.market.stat || !r.market.period ||
+        !num(o.line) || !o.offer_id || !o.revision || r.stale || r.withdrawn || r.suspended || r.closed || r.locked ||
+        o.stale || o.withdrawn || o.suspended || o.closed || o.locked || o.open === false ||
+        /^(?:suspended|expired|withdrawn|inactive|closed|locked|cancelled|canceled|paused)$/i.test(o.status || '') ||
+        e.started || e.locked || (e.status && !['scheduled','pregame','upcoming'].includes(e.status)) ||
+        !['fresh','ok','ready','live'].includes((r.state || {}).kind) || !(Date.parse(o.seen_at) <= now) ||
+        !(o.over && o.over.offered === true || o.under && o.under.offered === true)) return 0;
+    var end = Math.min(Date.parse(e.start_utc), Date.parse(e.lock_utc || e.start_utc));
+    if (o.expires_at != null) end = Math.min(end, Date.parse(o.expires_at));
+    if (r.inventory_only || r.inventory_until != null) end = Math.min(end, num(r.inventory_until) ? r.inventory_until * 1000 : 0);
+    if (r.price_ladder_only && (r.slip_ok !== false || !r.view_only || !r.research_only)) return 0;
+    return now < end ? end : 0;
+  }
+  function samePlayer(a,b) {
+    return a.sport === b.sport && a.event.id === b.event.id && a.player.id === b.player.id && a.player.key === b.player.key &&
+      Date.parse(a.event.start_utc) === Date.parse(b.event.start_utc);
+  }
+  function sameQuote(a,b) {
+    return samePlayer(a,b) && keyOf(a) === keyOf(b) && a.offer.revision === b.offer.revision && a.offer.line === b.offer.line &&
+      a.market.stat === b.market.stat && a.market.period === b.market.period && a.market.line_type === b.market.line_type &&
+      ['over','under'].every(function (side) {
+        var x = a.offer[side] || {}, y = b.offer[side] || {};
+        return x.offered === y.offered && x.price === y.price && x.payout === y.payout;
+      });
+  }
+  var levels = {goblin:'Goblin · Easier', demon:'Demon · Harder'};
+  function lineTypes(entries) {
+    return ['goblin','demon'].filter(function (kind) { return entries.some(function (v) { return v.line_type === kind; }); })
+      .map(function (kind) { return levels[kind]; }).join('  /  ');
+  }
+  /* Some props have only a Goblin or Demon on the board. List those exact
+     quotes on this player's card, separately from the selected stat's log. */
+  var moreExpiry = null;
+  function moreLines(box, header, r, doc, id, after) {
+    clearTimeout(moreExpiry);
+    var now = ladderTime(), end = lineEnd(r, now), seen = new Set(), groups = new Set(), rows = [];
+    function hide() { drop(box, 'v3p-more-lines'); return after; }
+    if (!end || !header || !Array.isArray(header.markets) || header.doc !== doc || keyOf(r) !== id ||
+        !lineEnd(header.row, now) || !sameQuote(r,header.row) || r.cs2_research_only) return hide();
+    var group = function (q) { return JSON.stringify([q.market.stat,q.market.period]); };
+    header.markets.forEach(function (q) {
+      var until = lineEnd(q, now);
+      if (!until || q.offer.platform !== 'prizepicks' || !samePlayer(q,r) || seen.has(keyOf(q)) ||
+          (q.price_ladder_only && !q.offer.expires_at && !num(q.inventory_until)) ||
+          !/^(goblin|demon|standard)$/.test(q.market.line_type) || !/^[A-Za-z0-9._:\-]{1,128}$/.test(q.offer.offer_id)) return;
+      seen.add(keyOf(q));
+      rows.push(q);
+      if (q.market.line_type !== 'standard') groups.add(group(q));
+    });
+    if (!groups.size) return hide();
+    rows = rows.filter(function (q) { return groups.has(group(q)); });
+    var was = box.querySelector(':scope > .v3p-more-lines details[open]');
+    if (!was && rows.every(function (q) { return keyOf(q) === id; })) return hide();
+    rows.sort(function (a,b) { return group(a).localeCompare(group(b)) || a.offer.line - b.offer.line || keyOf(a).localeCompare(keyOf(b)); });
+    var buttons = rows.map(function (q) {
+      var m = q.market, o = q.offer, side = o.over && o.over.offered ? 'over' : 'under', current = keyOf(q) === id;
+      var level = levels[m.line_type] || 'Standard', title = m.stat_label || m.stat, period = m.period_label || m.period;
+      var cut = (o.over && o.over.offered && o.under && o.under.offered ? 'Over / Under ' : cap1(side) + ' ') + raw(o.line);
+      end = Math.min(end, lineEnd(q, now));
+      return '<button type="button" data-id="' + esc(keyOf(q)) + '" data-cut="' + esc(String(o.line)) +
+        '" data-prop-stat="' + esc(m.stat) + '" data-prop-period="' + esc(m.period) + '" data-line-type="' + esc(m.line_type) +
+        '" data-quote-rev="' + esc(String(o.revision)) + '" aria-label="' + esc([current ? 'Current PrizePicks' : 'PrizePicks', title, period, level, cut].join(', ')) +
+        '" ' + (current ? 'aria-current="true" aria-disabled="true"' : 'data-hub="card-line" data-ladder-open="' + side + '"') +
+        '><span><b>' + esc(title) + '</b><small>' + esc(period) + '</small></span><span><b>' + esc(cut) +
+        '</b><small>' + esc(level) + '</small></span></button>';
+    }).join('');
+    var hint = lineTypes(rows.map(function (q) { return q.market; }));
+    var html = '<details data-prop-owner="' + esc(id) + '" data-prop-until="' + end + '"><summary>' +
+      (V.bookLogo ? V.bookLogo('prizepicks') : '') + '<span><b>More PrizePicks lines</b><small>' + esc(hint) +
+      '</small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>' +
+      '<div class="v3p-more-lines__rows" role="group" aria-label="PrizePicks lines for this player">' + buttons + '</div></details>';
+    var node = put(box, 'v3p-more-lines', html, after);
+    moreExpiry = setTimeout(function expire() {
+      if (!node.isConnected || id !== box.dataset.id) return;
+      if (ladderTime() < end) { moreExpiry = setTimeout(expire, Math.min(2147483600,end-ladderTime()+10)); return; }
+      schedule();
+    }, Math.min(2147483600, end-now+10));
+    return node;
+  }
   function ladderHtml(r, doc, id, side, cur) {
     if (!doc || !Array.isArray(doc.price_ladder) || doc.price_ladder.length > 96 || !doc.record ||
         !doc.record.offer || !r.offer || !r.event || !r.market || !r.player || !doc.record.player ||
@@ -2125,7 +2206,7 @@
         r.event.id !== doc.record.event.id || r.player.id !== doc.record.player.id ||
         r.market.stat !== doc.record.market.stat || r.market.period !== doc.record.market.period) return '';
     var o = r.offer, app = o.platform, tick = ladderTime();
-    var end = Date.parse(r.event.lock_utc || r.event.start_utc);
+    var end = lineEnd(r,tick);
     if (!Number.isFinite(end) || tick >= end || ['prizepicks','underdog'].indexOf(app) < 0) return '';
     var entries = [], used = new Set(), types = {goblin:'Goblin', demon:'Demon', alternate:'Alternate', standard:'Standard'};
     var words = app === 'prizepicks' ? 'PrizePicks' : 'Underdog';
@@ -2171,14 +2252,15 @@
         var state = g.value === v.line ? 'push' : (g.value > v.line) === (which === 'over') ? 'hit' : 'miss';
         return '<i class="' + state + '"></i>';
       }).join('');
-      var text = (current ? 'Current ' : '') + types[v.line_type] + ' ' + name + ' ' + raw(v.line)
+      var level = levels[v.line_type] || types[v.line_type];
+      var text = (current ? 'Current ' : '') + level + ' ' + name + ' ' + raw(v.line)
         + (factor ? ', ' + factor : '') + (log.n ? ', ' + hits + ' of ' + log.dec + ' decided, ' + pushes + ' pushes' : '');
       var live = !current && hasId(v.offer_id);
       var tag = live ? 'button' : 'div';
       return '<' + tag + ' class="v3p-ladder__rung' + (current ? ' is-current' : '') + (reference ? ' is-standard' : '') +
         '" aria-label="' + esc(text) + '"' + (current ? ' aria-current="true"' : '') +
-        (live ? ' type="button" data-hub="card-line" data-ladder-open="' + which + '" data-cut="' + esc(String(v.line)) + '" data-id="' + esc([r.sport,app,v.offer_id].join('|')) + '"' : '') + '>' +
-        '<span><b>' + esc(raw(v.line)) + '</b><small>' + types[v.line_type] + '</small></span>' +
+        (live ? ' type="button" data-hub="card-line" data-ladder-open="' + which + '" data-line-type="' + v.line_type + '" data-cut="' + esc(String(v.line)) + '" data-id="' + esc([r.sport,app,v.offer_id].join('|')) + '"' : '') + '>' +
+        '<span><b>' + esc(raw(v.line)) + '</b><small>' + level + '</small></span>' +
         '<span class="v3p-ladder__dots" aria-hidden="true">' + dots + '</span>' +
         '<span><b>' + (log.n ? log.dec ? hits + '<small>/' + log.dec + '</small>' : 'Push' : '') + '</b>' +
         (pushes ? '<small>' + pushes + (pushes === 1 ? ' push' : ' pushes') + '</small>' : '') + '</span>' +
@@ -2188,11 +2270,12 @@
     }
     var sub = (games.length ? 'Last ' + games.length + ' ' + unitOf(r,games.length) + ' · ' + name : 'Available lines · ' + name);
     var note = games.length ? 'Green shows hits. Ties stay out of the count. ' : '';
-    var expiry = Math.floor(end);
+    var expiry = Math.floor(end), hint = app === 'prizepicks' && lineTypes(entries);
     return '<details data-ladder-until="' + expiry + '" data-ladder-id="' + esc(id) + '"' +
       (cur === 'lines' || r.price_ladder_only || (choice && choice.open) ? ' open' : '') + '>' +
       '<summary>' + (V.bookLogo ? V.bookLogo(app) : '') + '<span><b>Compare lines</b><small>' +
-      esc(words + ' · ' + entries.length + (entries.length === 1 ? ' option' : ' options')) + '</small></span><b>' +
+      esc(words + ' · ' + entries.length + (entries.length === 1 ? ' option' : ' options')) + '</small>' +
+      (hint ? '<small class="v3p-ladder__hint">' + esc(hint) + '</small>' : '') + '</span><b>' +
       esc(raw(entries[0].line)) + (entries.length > 1 ? '<i aria-label=" through "></i>' + esc(raw(entries[entries.length-1].line)) : '') +
       '</b><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>' +
       '<div class="v3p-ladder__body"><div class="v3p-ladder__head"><strong>' + esc(sub) + '</strong>' +
@@ -3174,6 +3257,7 @@
     else if (books && aboveTabs.style.minHeight) aboveTabs.style.minHeight = '';
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
+    aboveTabs = moreLines(box, head.__v3Card, r, doc, id, aboveTabs);
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
     last.chart = function (selection) { return chart2Html(r, doc, st, id, study, selection); };
     if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
@@ -3360,6 +3444,7 @@
     if (V.splits) V.splits.release();
     box.setAttribute('data-v3wait', '');
     drop(box, 'v3p-ladder');
+    drop(box, 'v3p-more-lines');
     paintLine(box, r, null, st);
     box.querySelectorAll(':scope > .v3p-market-links [data-hub="player-market"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.id === box.dataset.id)); });
     if (V.bookLines && box.querySelector(':scope > .v3p-lines')) {
@@ -3434,6 +3519,7 @@
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
     if (!head || !doc) {
       if (V.splits) V.splits.release();
+      drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder');
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
     if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
@@ -3715,6 +3801,7 @@
   }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
   /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
   V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
+  V.player.lines = {end:lineEnd, samePlayer:samePlayer, sameQuote:sameQuote};
 
   /* ================================================================ launch-1224: ui_v3.py LAUNCH names the parts that are on */
   function part(name) { return (' ' + (document.documentElement.dataset.launch || '') + ' ').indexOf(' ' + name + ' ') >= 0; }
