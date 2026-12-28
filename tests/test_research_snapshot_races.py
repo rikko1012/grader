@@ -33,6 +33,13 @@ class Member:
         return self.send(status, body)
 
 
+def shift_graded_lines(rows, delta):
+    # Both publications must have eligible forecasts at their own prices.
+    for raw in rows:
+        for field in ("line", "graded_line", "proj"):
+            raw[field] += delta
+
+
 @pytest.fixture
 def slate(monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
@@ -44,7 +51,9 @@ def slate(monkeypatch, tmp_path):
     fx = Fixture(tmp_path)
     fx.rows = board()
     for raw in fx.rows:
-        raw.update(prop="headshots", line=raw["line"] - 16)
+        raw["prop"] = "headshots"
+        raw["l10_avg"] -= 16
+    shift_graded_lines(fx.rows, -16)
     for key, val in (("_RESULTS", {}), ("_RES_BYTES", [0, 0.0]), ("_INFLIGHT", {}), ("BOARD", {})):
         monkeypatch.setattr(server, key, val)
     monkeypatch.setattr(server, "graded_board", fx.payload)
@@ -67,8 +76,7 @@ def slate(monkeypatch, tmp_path):
 
 
 def publish_move(slate):
-    for raw in slate.rows:
-        raw["line"] += 5
+    shift_graded_lines(slate.rows, 5)
     slate.updated += .01
     api._build(server)
 
@@ -155,10 +163,12 @@ def submit(view, query=None):
 
 
 def test_filtered_build_is_single_flight_per_publication_and_cannot_replay_old_view(slate, monkeypatch):
-    snap = api.snapshot(server)
-    legs = api._slip_pool_of(dict(snap), "cs2", None)[0]
-    view = [["cs2", l["row_id"], l["revision"], l["read_rev"], l["side"], l["line"]]
-            for l in legs if l["book"] == BOOK]
+    def current_view():
+        legs = api._slip_pool_of(dict(api.snapshot(server)), "cs2", None)[0]
+        return [["cs2", l["row_id"], l["revision"], l["read_rev"], l["side"], l["line"]]
+                for l in legs if l["book"] == BOOK]
+
+    view = current_view()
     assert len(view) > 4
     real, builds = api._generate, []
 
@@ -176,6 +186,12 @@ def test_filtered_build_is_single_flight_per_publication_and_cannot_replay_old_v
         replies = list(pool.map(lambda _: submit(view), range(4)))
     assert all(st == 200 and not body["slips"] and body["pool"]["legs"] == 0 for st, body in replies)
     assert len(builds) == 2
+    # An empty second pool would reject the stale view for the wrong reason.
+    fresh = current_view()
+    assert {r[1] for r in fresh} == {r[1] for r in view}
+    st, body = submit(fresh)
+    assert st == 200 and len(body["slips"]) == 2 and body["pool"]["legs"] == len(fresh)
+    assert len(builds) == 3
     assert slate.boards == 2 * len(api.BOOKS)
 
 
