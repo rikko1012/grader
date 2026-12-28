@@ -1161,6 +1161,16 @@ def price_age_hold(league, x, platform, seen, now):
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
 
 
+def _with_cap(league, stat, po, pu, pp, ca):
+    try:                                                # T1.1/T7.1 (SPORTS_CHANCE_CAP, default OFF): containment cap
+        from .model import chance_cap
+        if chance_cap.enabled():
+            return chance_cap.apply_to_view(league, stat, po, pu, pp, ca)
+    except Exception:                                   # noqa: BLE001 - never break a snapshot
+        pass
+    return ca
+
+
 def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
     """THE displayed Grader chance at one quote. pc-1 (sports/model/chance_cal.py, owner decision 2026-11-05) first:
     every NBA / NFL sm-1 view (own forecast or line read) prints its chronologically fitted, held-out-tested calibrated
@@ -1175,7 +1185,7 @@ def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
         from .model import chance_cal
         ca = chance_cal.adjust(league, stat, po, pu, pp)
         if ca:
-            return ca
+            return _with_cap(league, stat, po, pu, pp, ca)
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
     ps3 = None
@@ -1189,19 +1199,20 @@ def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
         from .model import cal
         ca = cal.adjust(league, stat, po, pu, pp, mkc, ps3=ps3)
         if ca:
-            return ca
+            return _with_cap(league, stat, po, pu, pp, ca)
         if cal.input_problem(po, pu, pp) and cal.market_on(league, stat):
             return None                                 # cf-1: a cal-mi ON market with broken inputs is not re-routed
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
     ca = cal_tier_view(league, stat, po, pu, pp)          # cal-tier-1220: where no cal-mi market chance is shown
     if ca:
-        return ca
+        return _with_cap(league, stat, po, pu, pp, ca)
     try:                                                # ac-2 (NBA_ASSISTS_CAL2, default OFF): NBA assists only, while
         from .model import ac2                          # cal-mi-1 is OFF for it (cal-mi wins whenever it passes)
-        return ac2.adjust(league, stat, po, pu, pp)
+        ca = ac2.adjust(league, stat, po, pu, pp)
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
-        return None
+        ca = None
+    return _with_cap(league, stat, po, pu, pp, ca)
 
 
 def cal_tier_view(league, stat, po, pu, pp):
