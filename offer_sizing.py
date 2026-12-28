@@ -26,9 +26,13 @@ def selection_enabled():
     return enabled() or os.environ.get("SCOUT_SELECTION_PRICE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def value_enabled():
+    return os.environ.get("SCOUT_GRADE_VALUE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def for_selection(rec, original=None):
     """Apply the offered-price check only to a private selection copy."""
-    return _apply(rec, original) if selection_enabled() and isinstance(rec, dict) else rec
+    return _apply(rec, original, strict=value_enabled()) if selection_enabled() and isinstance(rec, dict) else rec
 
 
 def _number(x):
@@ -141,15 +145,84 @@ def apply(rec, original=None):
     return _apply(rec, original)
 
 
-def _apply(rec, original):
+def funded(rec, original, *, board=False):
+    """A displayed allocation needs both risk authority and this offer's price.
+
+    The caller alone can attest to a fresh independent board allocation. A
+    cached stake_basis label is not evidence. Never upgrade a zero or change
+    a forecast, even if another app has a cheaper number.
+    """
+    if not isinstance(rec, dict):
+        return rec
+    s = _d(rec.get("scout"))
+    if not _number(s.get("units")) or s["units"] <= 0 or not value_enabled():
+        return rec
+    return _apply(rec, original, strict=True, board=board)
+
+
+def _verified_reference(rec, side):
+    ref = reference(rec, side)
+    o, payout = _d(rec.get("offer")), _d(rec.get("payout"))
+    if (not ref or payout.get("assumed") or o.get("price_side_known") is False or
+            o.get("promotional") or _d(rec.get("market")).get("promo")):
+        return None
+    book = o.get("platform")
+    if book in PICKEM:
+        expected = "pp_power2" if book == "prizepicks" else "ud_std2"
+        if payout.get("basis") not in (None, expected) or payout.get("modifier") not in (None, "standard"):
+            return None
+        be = _d(payout.get("break_even")).get(side)
+        if be is not None and (not _number(be) or abs(be - ref[0]) > .00006):
+            return None
+        if (_d(o.get("over")).get("payout") is None) != (_d(o.get("under")).get("payout") is None):
+            return None
+        for k in ("over", "under"):
+            leg = _d(o.get(k))
+            mult = leg.get("payout")
+            if (leg.get("ask") is not None or leg.get("price") is not None or (mult is None and book == "underdog")
+                    or (mult is not None and (not _number(mult) or abs(mult - 1) > 1e-9))):
+                return None
+    return ref
+
+
+def grade_reference(rec):
+    """Explain the gap to the offer on the expanded card, never in slip EV.
+
+    Omit comparison estimates, guesses about adjusted payouts and withheld
+    decisions. The priced side of a whole-number market uses wins divided by
+    wins plus losses, independently of how the source stores a push.
+    """
+    s, o = _d(rec.get("scout")), _d(rec.get("offer"))
+    side = s.get("side")
+    if (not s.get("grade") or not o.get("revision") or not o.get("offer_id")
+            or not _number(o.get("line")) or side not in ("over", "under")
+            or any(s.get(k) for k in ("hold", "std", "ap", "letter_held", "source_hold", "uncalibrated",
+                                       "chance_withheld", "unavailable", "side_unavailable", "shadow"))
+            or rec.get("view_only") or rec.get("extra") or _d(rec.get("state")).get("kind") != "ok"):
+        return None
+    q = own_chance(s, sport=rec.get("sport"))
+    ref = _verified_reference(rec, side)
+    if not ref or q is None or _d(s.get("offer_fact")).get("actionable") is False:
+        return None
+    return dict(side=side, be=round(ref[0], 8), basis=ref[1], decided=round(q, 8),
+                reference=o["platform"] in PICKEM, push=bool(s.get("p_push")),
+                revision=o["revision"], offer_id=o["offer_id"], line=o["line"],
+                platform=o["platform"], p_side=s["p_side"])
+
+
+def _apply(rec, original, *, strict=False, board=False):
     s = _d(rec.get("scout"))
     side = s.get("side")
-    if side not in ("under", "over") or s.get("std"):
+    if not strict and (side not in ("under", "over") or s.get("std")):
         return rec
     raw = _d((original or rec).get("scout"))
     if s.get("units") is None and not s.get("grade"):
         return rec
-    q, ref = own_chance(s, sport=rec.get("sport")), reference(rec, side)
+    q = own_chance(s, sport=rec.get("sport"))
+    ref = _verified_reference(rec, side) if strict else reference(rec, side)
+    native = own_chance(raw, sport=rec.get("sport")) if strict and raw.get("side") == side else None
+    board = (board and s.get("stake_basis") == "board" and not s.get("ap")
+             and raw.get("no_stake") in (None, "grade_only") and raw.get("ga") == "ga-1")
     why = ""
     prior = _d(s.get("sizing"))
     if (prior.get("version") == VERSION and s.get("units") == 0 and s.get("no_stake")
@@ -177,7 +250,8 @@ def _apply(rec, original):
                  and s.get("units") == 0 and s.get("no_stake") == "unmatched_forecast"
                  and raw.get("no_stake") in (None, "unmatched_forecast"))
     blocked = (s.get("hold") or (raw.get("hold") and not missing)
-               or ((raw.get("no_stake") or s.get("no_stake")) and not inventory)
+               or (((raw.get("no_stake") and not board) or s.get("no_stake")) and not inventory)
+               or (strict and any(a.get("std") or a.get("pe") is False or a.get("pb") for a in (s, raw)))
                or any(a.get(k) for a in (raw, s) for k in ("uncalibrated", "chance_withheld", "source_hold", "reliability",
                                                             "letter_held", "unavailable", "side_unavailable", "shadow", "hltv_retry"))
                or any(_d(a.get("offer_fact")).get("actionable") is False for a in (s,raw))
@@ -195,16 +269,25 @@ def _apply(rec, original):
         why, detail = "price_pending", "Check the exact entry payout before sizing this pick."
     elif q <= ref[0] + 5e-7:
         why, detail = "entry_price", f"{ref[1]} needs {ref[0]:.1%} per pick. This estimate does not clear it."
+        if strict:
+            label = "Listed odds" if ref[1] == "Listed price" else ref[1] + " reference"
+            detail = f"{label} needs {ref[0]:.2%}. The estimate is {q:.2%} excluding pushes."
     elif raw.get("side") and raw.get("side") != side:
         why, detail = "model_hold", "The original forecast favors the other side."
+    elif strict and raw.get("side") == side and native is None:
+        why, detail = "source_only", "The original probability cannot be verified for this line."
+    elif native is not None and native <= ref[0] + 5e-7:
+        why, detail = "entry_price", f"The original estimate of {native:.2%} does not clear {ref[0]:.2%} on this offer."
     elif ap in COMPARABLE:
         why, detail = "comparison", "Research estimate. The sport model has no stake for this line."
+    elif board:
+        return rec
     elif (rec.get("sport") in ("nba", "nfl") and _d(raw.get("validation")).get("kind") == "research"
           and raw.get("grade") and raw.get("units_model", raw.get("units")) == 0 and not ap and not raw.get("ga")):
         # These two feeds never allocate units. An explicitly requested
         # research pool can rank the sport's own predictions. This is not
         # an allocation, including when the displayed letter is strong.
-        why, detail = "research", "Research grade."
+        why, detail = "research", "The probability clears the reference. The model assigned no stake." if strict else "Research grade."
     elif any(not _number(v) or v <= 0 for x in (raw, s) for v in (x.get("units"), x.get("units_model", x.get("units")))):
         # The sport can publish a research-only prediction or withhold an
         # allocation. Neither a fresh letter nor a second book creates one.
@@ -223,6 +306,8 @@ def _apply(rec, original):
     if why != "research":
         size["no_stake"] = why
     size.pop("featured", None)
+    size.pop("stake_basis", None)
+    size.pop("stake_until", None)
     out = dict(rec, scout=size)
     if _d(rec.get("parity")).get("sizes_pct") is not None:
         out["parity"] = {k: v for k, v in rec["parity"].items() if k != "sizes_pct"}

@@ -136,17 +136,25 @@ def test_no_sport_grades_a_goblin_a_demon_or_an_alternate(sport):
 
 
 def test_a_prop_that_exists_as_a_goblin_only_never_gets_a_letter(monkeypatch):
-    rows = lambda: (at(1, 4.5, kind="goblin", scout=own(.81, "A+", units=3.0), sport="soccer"), at(2, 9.5, kind="demon", sport="soccer", player="p2"))  # noqa: E731
+    def rows():
+        return (at(1, 4.5, kind="goblin", scout=own(.81, "A+", units=3.0), sport="soccer"),
+                at(2, 9.5, kind="demon", sport="soccer", player="p2",
+                   history={"l20":{"over":4, "under":16, "n":20}, "avg":6.}))
+    missing = board(at(2, 9.5, kind="demon", sport="soccer", player="p2"), sport="soccer")["o2"]["scout"]
+    assert missing["grade"] is None and missing["p_side"] is None and missing["units"] == 0
     for r in board(*rows(), sport="soccer").values():         # one-1 (Dec 24): no letter and no stake at all
         assert r["scout"]["grade"] is None and r["scout"]["units"] is None and r["scout"]["std"] == {"line": None, "grade": None} and r["scout"]["p_side"]
     monkeypatch.setenv("SCOUT_ONE_CHANCE", "0")
-    out = board(at(1, 4.5, kind="goblin", scout=own(.81, "A+", units=3.0), sport="soccer"), at(2, 9.5, kind="demon", sport="soccer", player="p2"), sport="soccer")
+    out = board(*rows(), sport="soccer")
     a, b = out["o1"]["scout"], out["o2"]["scout"]
     assert (a["grade"], a["units"], a.get("std")) == ("Lean", .5, None) and b["grade"] in ("Lean", "D") and 0 < b["units"] <= .5
 
 
 def test_a_side_lines_price_does_not_steer_the_grade_where_the_standard_line_has_one():
     rung = at(3, 7.5, "polymarket", ask=(.36, .68), market_chance={"p_over": .35, "p_under": .65, "sources": 3})
+    undated = board(at(1, 6.5), rung)["o1"]["scout"]
+    assert undated.get("p_side") is None and undated.get("units") == 0
+    rung["offer"].update(seen_at=NOW-5, expires_at=NOW+120)
     ud = at(2, 5.5, "underdog", over=.9, under=1.1)
     a = board(at(1, 6.5), ud, rung)["o1"]["scout"]
     b = board(at(1, 6.5), ud)["o1"]["scout"]

@@ -618,23 +618,36 @@
   // Never renew a form band just because a cached line was re-read.
   function formExpiry(r, doc, t = serverNow()) {
     const s = r?.scout;
-    if (s?.exchange_until != null) {
-      const end = Math.min(isNum(s.exchange_until) ? s.exchange_until * 1000 : 0,
+    if (s?.exchange_until != null || s?.donor_until != null) {
+      const deadline = value => value == null ? Infinity : isNum(value) ? value * 1000 : 0;
+      const end = Math.min(deadline(s.exchange_until), deadline(s.donor_until),
         Date.parse(r.event.start_utc), Date.parse(r.event.lock_utc || r.event.start_utc),
         r.offer.expires_at == null ? Infinity : Date.parse(r.offer.expires_at));
-      if (t < end) { formSports.add(r.sport); armHistory(end, t); return false; }
-      // A derived book price can end before its line or saved projection.
-      const reason = "The exchange price needs a fresh check.";
-      r.scout = {read_rev:s.read_rev, forecast_at:s.forecast_at, confirmed_at:s.confirmed_at,
-        model_version:s.model_version, projection:s.exchange_projection ?? null,
-        source_hold:s.source_hold, units:0, units_model:0, no_stake:s.no_stake || "price_old",
-        grade:null, side:null, p_side:null, p_over:null, p_under:null, p_push:null,
-        hold:{code:"price_old",short:"Price expired",label:"Price expired",reason},
-        validation:{kind:"research",label:"Price expired",detail:reason}, stake_reason:reason};
-      r.slip_ok = false;
-      for (const q of doc?.books || []) if (q.platform === r.offer.platform && q.row_id === r.offer.offer_id)
-        Object.assign(q, {grade:null,side:null,scout_side:null,p_side:null,units:0});
-      return true;
+      if (t < end) { formSports.add(r.sport); armHistory(end, t); }
+      else {
+        // A source quote can end while the selected offer remains open.
+        const shared = deadline(s.donor_until) < deadline(s.exchange_until);
+        const label = shared ? "Estimate expired" : "Price expired";
+        const reason = shared ? "This shared estimate needs a fresh source quote." : "The exchange price needs a fresh check.";
+        r.scout = {read_rev:s.read_rev, forecast_at:s.forecast_at, confirmed_at:s.confirmed_at,
+          model_version:s.model_version, projection:s.exchange_projection ?? null,
+          source_hold:s.source_hold, units:0, units_model:0, no_stake:s.no_stake || "price_old",
+          grade:null, side:null, p_side:null, p_over:null, p_under:null, p_push:null,
+          hold:{code:"price_old",short:label,label,reason},
+          validation:{kind:"research",label,detail:reason}, stake_reason:reason};
+        r.slip_ok = false;
+        if (s.donor_until != null) {
+          r.scout.donor_expired = true; // distinguish a fresh native read on the same revision
+          r.scout.chance_withheld = true; // legacy generated slips retain their own copy of the probability
+          if (doc) {
+            delete doc.grade_inputs;
+            if (doc.forecast) doc.forecast = {id:doc.forecast.id, model_version:doc.forecast.model_version};
+          }
+        }
+        for (const q of doc?.books || []) if (q.platform === r.offer.platform && q.row_id === r.offer.offer_id)
+          Object.assign(q, {grade:null,side:null,scout_side:null,p_side:null,units:0});
+        return true;
+      }
     }
     if (!s || s.alternate_until == null && !["alternate_history","alternate_model","player_form"].includes(s.validation?.kind)) return false;
     const end = Math.min(isNum(s.alternate_until) ? s.alternate_until * 1000 : 0,
@@ -753,7 +766,7 @@
     for (const sport of sports) {
       const active = R.boards[sport];
       for (const board of [active, active?.first]) if (board?.recs) {
-        for (const r of board.recs.values()) if (r.scout?.alternate_until != null || r.scout?.exchange_until != null) formExpiry(r, null, t);
+        for (const r of board.recs.values()) if (r.scout?.alternate_until != null || r.scout?.exchange_until != null || r.scout?.donor_until != null) formExpiry(r, null, t);
       }
     }
     periodHistory(P.doc?.record, P.doc, t);
@@ -790,7 +803,7 @@
           !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
         invalid++; return;
       }
-      if (r.scout.alternate_until != null || r.scout.exchange_until != null) formExpiry(r);
+      if (r.scout.alternate_until != null || r.scout.exchange_until != null || r.scout.donor_until != null) formExpiry(r);
       if (r.history_until != null && periodHistory(r) && doc.coverage) {
         doc.coverage.with_history--; doc.coverage.pending_history++;
       }
@@ -2795,7 +2808,7 @@
   const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.scoutCards;
   const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
     Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
-  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold", "exchange_until"];
+  const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold", "exchange_until", "donor_until"];
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && a.scout.alternate_until === b.scout.alternate_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
@@ -2808,7 +2821,8 @@
     // A warm board can have the same price and forecast as the cold response.
     rec.sport === "dota" && !!rec.history?.l5?.n, ...(rec.history_until == null ? [] : [rec.history_until]),
     ...(rec.scout.alternate_until == null ? [] : ["form", rec.scout.alternate_until]),
-    ...(rec.scout.exchange_until == null ? [] : ["exchange", rec.scout.exchange_until])]);
+    ...(rec.scout.exchange_until == null ? [] : ["exchange", rec.scout.exchange_until]),
+    ...(rec.scout.donor_until == null && !rec.scout.donor_expired ? [] : ["donor", rec.scout.donor_until])]);
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < (had.early && cardsReady() ? BOARD_KEEP : 15000) && researchKey(had.doc.record) === k

@@ -2969,7 +2969,27 @@
   /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
   /* Keep an estimated chance separate from scored results. Show only the
      exact offer's recorded price basis. No conversion of a slip into odds. */
-  function gradeRead(r, side) {
+  function gradePrice(r, side, ref) {
+    if (!ref) return '';
+    var o = r.offer || {}, s = r.scout || {}, now = (window.scoutNow ? window.scoutNow() : Date.now()) / 1000;
+    if (ref.side !== side || side !== s.side || ref.p_side !== s.p_side ||
+        ref.platform !== o.platform || ref.revision !== o.revision || ref.offer_id !== o.offer_id ||
+        ref.line !== o.line || !o[side] || o[side].offered !== true ||
+        (ref.until != null && !(num(ref.until) && now < ref.until)) ||
+        !(num(ref.decided) && ref.decided >= 0 && ref.decided <= 1 && num(ref.be) && ref.be > 0 && ref.be < 1)) return '';
+    var margin = (ref.decided - ref.be) * 100;
+    var label = Math.abs(margin) < .05 ? 'At break-even' :
+      (margin > 0 ? '+' : '−') + Math.abs(margin).toFixed(1) + ' pts';
+    var note = ref.reference ? 'Assumes two independent picks with equal chances. Check the final payout.' :
+      'Break-even uses the listed odds for this side.';
+    if (ref.push) note += ' Pushes are excluded.';
+    var tone = margin < -.05 ? ' is-short' : margin > .05 && s.units > 0 ? ' is-clear' : '';
+    return '<div class="v3p-price-test' + tone + '"><div><b>' + esc(ref.basis) + '</b><b class="sc-num">' + label +
+      '</b></div><dl><div><dt>Estimate</dt><dd>' + (ref.decided * 100).toFixed(2) +
+      '%</dd></div><div><dt>Break-even</dt><dd>' + (ref.be * 100).toFixed(2) +
+      '%</dd></div></dl><small>' + note + '</small></div>';
+  }
+  function gradeRead(r, side, ref) {
     var sc = r.scout || {}, o = r.offer || {}, v = sc.validation || {}, z = sc.sizing || {};
     // Native CS2 can publish a grade or Lean without an allocation. Those
     // records have no entry-sizing explanation and no app-derived read.
@@ -2985,13 +3005,17 @@
     var message = sc.ap && typeof v.detail === 'string' ? v.detail : '';
     if (research && !sized) message = (/^[A-D][+-]?$/.test(sc.grade) ? 'The grade describes the model’s estimate.' :
       'The lean shows which side the model favors.') + ' No stake is recommended on this line.';
-    if (!sized && !message) return '';
+    var price = gradePrice(r, side, ref);
+    if (!sized && !message && !price) return '';
     var basis = sized && num(z.be) && z.be>0 && z.be<1 && z.basis && z.reason !== 'entry_price'
       ? '<span>' + esc(z.basis) + ' · ' + esc((z.be * 100).toFixed(1)) + '% break-even</span>' : '';
-    return '<div class="v3p-basis"><div><b>' + esc(source) + '</b>' +
-      (sized || research ? '<b class="sc-num">0U</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
-      (sized && sc.stake_reason ? '<p>' + esc(sc.stake_reason.replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
-      basis + '</div>';
+    var priceExplained = price && z.reason === 'entry_price' && ref.decided <= ref.be + .0000005;
+    var status = sized || research ? '0U' : '';
+    if (price && sc.units === 0) status = '0U';
+    return '<div class="v3p-basis"><div><b>' + esc(price ? 'Price check' : source) + '</b>' +
+      (status ? '<b class="sc-num">' + status + '</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
+      (sized && sc.stake_reason && !priceExplained ? '<p>' + esc(sc.stake_reason.replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
+      (price || basis) + '</div>';
   }
   function ev3Html(r, doc, st, id, brief) {
     if (!doc) return '';
@@ -3030,7 +3054,7 @@
     if (!body && (brief || !part('evidence'))) return '';
     if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
     if (!brief && part('evline')) { body = used + body; used = ''; }
-    if (!brief) body = gradeRead(r,side) + body;
+    if (!brief) body = gradeRead(r,side,doc.grade_reference) + body;
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }

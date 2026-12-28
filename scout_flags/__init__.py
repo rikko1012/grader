@@ -111,6 +111,7 @@ SWITCHES = (
     Switch("SCOUT_GRADE_EVERY", _BOTH, "Every line on the board carries a grade and a stake (ap-1); off = the models' own letters only. On the sports "
            "service it only lets std-1 mark the classic NBA / NFL pages' quotes (sports/std_lines.py)."),
     Switch("SCOUT_SELECTION_PRICE", _W, "Recheck the exact offer, side and eligibility in Auto-build and the daily pick."),
+    Switch("SCOUT_GRADE_VALUE", _W, "Require a verified price and a qualifying allocation for every funded grade, including independent board stakes."),
     Switch("SCOUT_ENTRY_CHECK", _W, "Check a quoted payout locally for a verified slip without changing its grades or tracking."),
     Switch("SCOUT_NBA_AGREE", _W, "NBA: a line graded from book prices and our model has a letter only where our model is on the same side."),
     Switch("LOL_LPF3", _W, "LoL assists: newer model file (lpf-3); off = lpf-2 and its file."),

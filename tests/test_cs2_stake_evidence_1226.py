@@ -13,7 +13,7 @@ def test_cs2_zero_allocation_evidence():
     result = subprocess.run([node, "-e", r"""
 const assert = require('node:assert/strict');
 const body = require('fs').readFileSync('web/v3/player.js','utf8');
-const start = body.indexOf('  function gradeRead(');
+const start = body.indexOf('  function gradePrice(');
 const end = body.indexOf('  function ev3Html(', start);
 assert(start >= 0 && end > start);
 const num = Number.isFinite, esc = String;

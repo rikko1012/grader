@@ -869,7 +869,7 @@ export function mount(C) {
     nextPriceExpiry=until;armExpiry();
   }
   function expiredOffer(r){
-    if(r?.scout?.alternate_until!=null||r?.scout?.exchange_until!=null)C.formExpiry(r);
+    if(r?.scout?.alternate_until!=null||r?.scout?.exchange_until!=null||r?.scout?.donor_until!=null)C.formExpiry(r);
     const o=r?.offer;
     if(!o)return false;
     // A ladder may carry only the inventory deadline. Expire the row,
@@ -2478,7 +2478,7 @@ export function mount(C) {
       s.projection==null && s.units===0 && num(s.p_side);
   }
   function scoutCell(r) {
-    if(r.scout?.alternate_until!=null||r.scout?.exchange_until!=null)C.formExpiry(r);
+    if(r.scout?.alternate_until!=null||r.scout?.exchange_until!=null||r.scout?.donor_until!=null)C.formExpiry(r);
     const v=C.offeredRead?.(r), s=r.scout;
     if(v)return '<div class="h-scout h-offered-cell"><div class="h-direction over"><b>Over only</b><span>'+pct(v.p)+'</span></div><div class="h-scout-grade">'+gradeChip(r)+'</div></div>';
     if(r.cs2_research_only)return '<div class="h-scout"><div class="h-direction-options"><span>View only</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
@@ -3933,7 +3933,8 @@ export function mount(C) {
       const historyArrived=(current?.sport==='dota'&&current.history?.l5?.n&&H.awaitingHistory&&!shown?.history?.l5?.n)||
         (shown&&current?.sport==='nhl'&&shown.history_until!==current.history_until)||
         (shown&&current&&(shown.scout?.alternate_until!==current.scout?.alternate_until||
-          shown.scout?.exchange_until!==current.scout?.exchange_until));
+          shown.scout?.exchange_until!==current.scout?.exchange_until||
+          shown.scout?.donor_until!==current.scout?.donor_until||shown.scout?.donor_expired!==current.scout?.donor_expired));
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
         else if(H.detailReload!==want){
@@ -5335,7 +5336,7 @@ export function mount(C) {
     if(C.started(r)||expiredOffer(r)){closeCard();return;}
     noteGameClocks([r.event.start_utc,r.event.lock_utc]);
     if(box.__appClosing)return;  /* iPhone Back is already taking this card offscreen */
-    if(H.detailDoc?.record?.scout?.alternate_until!=null||H.detailDoc?.record?.scout?.exchange_until!=null)C.formExpiry(H.detailDoc.record,H.detailDoc);
+    if(H.detailDoc?.record?.scout?.alternate_until!=null||H.detailDoc?.record?.scout?.exchange_until!=null||H.detailDoc?.record?.scout?.donor_until!=null)C.formExpiry(H.detailDoc.record,H.detailDoc);
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
     const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
@@ -8180,5 +8181,8 @@ export function mount(C) {
   return {refreshSlip,noteDeadline,historyTick(sports=[]){
     if(H.section==='board')paintBoard();
     if(cardOpen()&&(rec(H.detail)?.sport==='nhl'||sports.includes(rec(H.detail)?.sport)))paintDetail();
+    const retired=l=>sports.includes(l.sport)&&R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.scout?.donor_expired;
+    if(T.legs.some(retired))refreshSlip();
+    if(H.section==='studio'&&H.studioTab==='build'&&H.batch?.slips?.some(s=>s.legs.some(retired))&&batchReads()!==H.batchReads)paintBatch();
   }};
 }

@@ -17,6 +17,9 @@ def test_comparison_survives_generate_and_respects_member_filters(monkeypatch):
             r["event"]["id_kind"] = "canonical"
             r["scout"].update(forecast_at=now.isoformat(), read_rev=f"r{i}", p_side=.62)
             r["offer"].update(revision=f"offer{i}", seen_at=now.isoformat())
+            # A generated pick must be resolvable against its exact saved model and line.
+            r.update(graded_line=r["offer"]["line"], line=r["offer"]["line"],
+                     p=r["scout"]["p_side"], graded_model=r["scout"]["model_version"])
             rows[(app, r["offer"]["offer_id"])] = r
     snap = dict(index=rows, body=b"entry proof", at=now.timestamp(),
                 feeds={app: dict(state="ok", at=now.isoformat()) for app in ("underdog", "prizepicks")})
@@ -43,3 +46,9 @@ def test_comparison_survives_generate_and_respects_member_filters(monkeypatch):
     baseline = generate()
     assert "Underdog" not in baseline["why"]
     assert dict(slip, why=baseline["why"]) == baseline
+    for r in rows.values():
+        r.pop("graded_model")
+    api._SLIP_POOL.clear()
+    status, body = api._generate(_Srv(), _opts(count=1, sports=("cs2",)), log=False)
+    assert status == 200 and not json.loads(body)["slips"]
+    assert json.loads(body)["pool"]["excluded"]["no_forecast"] == 4

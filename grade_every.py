@@ -722,6 +722,47 @@ def _price_input(rec, now):
     return book, at, current and not (isinstance(hold, dict) and hold.get("code") == "price_old")
 
 
+def _donor_until(rec, now):
+    """Last use as evidence for another offer, independent of the target's own clocks."""
+    from market_column import _stamp
+    o, e, s = rec.get("offer") or {}, rec.get("event") or {}, rec.get("scout") or {}
+    if (rec.get("stale") or o.get("available") is False
+            or any(x.get(k) for x in (o, e) for k in
+                   ("stale", "started", "closed", "locked", "suspended", "cancelled", "canceled"))
+            or o.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired")
+            or e.get("status") not in (None, "scheduled", "pregame", "upcoming")):
+        return 0.
+    end = math.inf
+    if o.get("seen_at") is not None:
+        book = _price_source(rec)
+        at, current = _price_clock(o, now, book)
+        if not current:
+            return 0.
+        end = at + (300 if book in EXCHANGES or rec.get("sport") in ("soccer", "tennis") else 1800)
+    for value in (e.get("start_utc"), e.get("lock_utc"), o.get("expires_at"),
+                  rec.get("expires_at"), rec.get("inventory_until"), rec.get("history_until"),
+                  s.get("donor_until"), s.get("exchange_until"), s.get("alternate_until"), s.get("stake_until")):
+        if value is not None:
+            end = min(end, value if _num(value) else _stamp(value) or 0.)
+    return end
+
+
+def _expired_donor(rec, now):
+    end = (rec.get("scout") or {}).get("donor_until") if isinstance(rec, dict) else None
+    return end is not None and (not _num(end) or now >= end)
+
+
+def _without_donor(rec):
+    # An already graded copy no longer contains the recipient's own forecast.
+    # A fresh raw record can recover. Never use this copy as its own evidence.
+    out = _no_pick(rec, Read(rec.get("sport"), (rec.get("market") or {}).get("stat")))
+    sc = out["scout"]
+    reason = "This shared estimate needs a fresh source quote."
+    sc.update(no_stake="price_old", stake_reason=reason+" Stake 0U.")
+    sc["hold"]["reason"] = sc["validation"]["detail"] = reason
+    return out
+
+
 def _unpriced_exchange(rec, now=None):
     if _price_source(rec) not in EXCHANGES:
         return False
@@ -759,13 +800,14 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
         self._quotes = self._singles = None
         self.exchange_until, self._paired = math.inf, None
+        self.donor_until, self.inputs = math.inf, 0
         self.from_full = False
         self.previous_only = False
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
@@ -903,9 +945,22 @@ class Read:
             return None
         return (False, 0, book), side, ratio(rec, side), _share(rec, side)
 
-    def add(self, rec, now=None):
+    def add(self, rec, now=None, *, shared=False):
         if rec.get("sleeper_listing_only"):
             return
+        now = time.time() if now is None else now
+        end = None
+        if shared:
+            end = _donor_until(rec, now)
+            if now >= end:
+                # A withdrawn newer quote must still suppress an older relay.
+                book, at, _ = _price_input(rec, now)
+                if book and not (_side(rec, "over") and _side(rec, "under")):
+                    self._single(rec["offer"]["line"], rec, book, at, False)
+                self._quote(rec["offer"]["line"], rec, book, at, False)
+                return False
+            self.donor_until = min(self.donor_until, end)
+            self.inputs += 1
         point = rec.get("point_estimate")
         if self.sport == "nfl" and isinstance(point, dict) and point.get("previous_clubs_only") is True:
             self.previous_only, self.period = True, False    # his average is withheld, so is a number read from his forecast
@@ -921,7 +976,6 @@ class Read:
         both = _side(rec, "over") and _side(rec, "under")
         if both:
             self.both.add(line)
-        now = time.time() if now is None else now
         book, at, current = _price_input(rec, now)
         if not both and book:
             self._single(line, rec, book, at, current)
@@ -950,13 +1004,19 @@ class Read:
             sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
             if line not in self.model or (sure and not self.model[line][1]):
                 self.model[line] = (_logit(p), sure)
-            if self.lead(rec, now):
+            if self.lead(rec, now, end):
                 self.model[line] = (_logit(p), True)
+        return True
 
-    def lead(self, rec, now=None):
+    def lead(self, rec, now=None, until=None):
         """one-1: the sports service leaves a book's own price out of the chance beside it, so one line had up to four chances. The row a line
         is read from: PrizePicks, then Underdog, then the other apps by name (an app's standard line before its goblin or demon)."""
         if not one_on() or not graded(rec):
+            return False
+        now = time.time() if now is None else now
+        if until is None:
+            until = _donor_until(rec, now)
+        if now >= until:
             return False
         line, app = rec["offer"]["line"], standard_line.app_of(rec)
         at, had = (standard_line.named(rec), _FIRST.get(app, 2), app), self.one.get(line)
@@ -964,7 +1024,8 @@ class Read:
             return False
         sc = rec["scout"]
         proof = _alternate_native(rec, now) if now is not None and self.sport in _ALT_STATS else None
-        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE), proof
+        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE), proof, until
+        self.donor_until = min(self.donor_until, until)
         return True
 
     def once(self, line, made):
@@ -1318,12 +1379,16 @@ def graded(rec):
             and not (isinstance(f, dict) and f.get("actionable") is False) and (rec.get("state") or {}).get("kind") != "held")
 
 
-def as_one(rec, one):
+def as_one(rec, one, now=None):
     """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
     sc = rec.get("scout") or {}
-    if not one or not graded(rec) or _soccer_decision(rec) or _binding_offer(rec) or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1])):
+    if (not one or (time.time() if now is None else now) >= one[3] or not graded(rec)
+            or _soccer_decision(rec) or _binding_offer(rec)
+            or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1]))):
         return rec
     new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
+    if math.isfinite(one[3]):
+        new["donor_until"] = min(one[3], sc.get("donor_until", math.inf))
     if rec.get("sport") == "cs2" or sc.get("no_stake") or new.get("no_stake"):
         # A line shares a chance and letter, but the exposure or price veto
         # belongs to this app. Never borrow another app's stake or veto.
@@ -2025,7 +2090,7 @@ def _proof_stamp(sport):
     flags = tuple(os.environ.get(k) for k in (
         "SCOUT_GEN_ALL_SPORTS", "SCOUT_GEN_BOARD_LETTERS", "SCOUT_GEN_SOURCE_HOLDS",
         "SCOUT_EVERY_TRACK", "SLIP_QUALITY_V2", "SLIP_BOOK_CHECK", "SLIP_SKIP_MARKETS",
-        "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_UNITS_ALL"))
+        "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_GRADE_VALUE", "SCOUT_UNITS_ALL"))
     import self_audit
     listings = clocks = None
     if sport in ("nba", "nfl"):
@@ -2070,7 +2135,8 @@ def _proof_fresh(hit):
     if switch and period_forecast.on(switch[0]) != switch[1]:
         return False
     proof = hit.get("funding")
-    if proof and time.time() >= min(proof.get("exchange_until", math.inf), proof.get("alternate_until", math.inf)):
+    if proof and time.time() >= min(proof.get("exchange_until", math.inf), proof.get("alternate_until", math.inf),
+                                    proof.get("donor_until", math.inf)):
         return False
     if not proof or "sport" not in proof:
         return True
@@ -2105,7 +2171,7 @@ def _stake_deadline(raw, rec, x, snap, now, lead, newer):
         if value is not None:
             stop = min(stop, deadline(value) - lead)
     for source in (raw, rec, o, x, event, raw["scout"], rec["scout"]):
-        for k in ("expires_at", "history_until", "inventory_until", "stake_until"):
+        for k in ("expires_at", "history_until", "inventory_until", "stake_until", "donor_until"):
             if source.get(k) is not None:
                 stop = min(stop, deadline(source[k]))
     if sport in ("nba", "nfl"):
@@ -2208,7 +2274,7 @@ def _offer_budget(rec, original, now=None, *, board=True):
     if key in ("price_old", "exchange_only"):
         rec = dict(rec, slip_ok=False)
     if not key:
-        return rec
+        return offer_sizing.funded(rec, original) if board else rec
     s, raw = rec.get("scout") or {}, original.get("scout") or {}
     # Keep the comparison's lack of a stake, or a more specific guard
     # applied during this read. None of these can authorize a board stake.
@@ -2222,7 +2288,7 @@ def _offer_budget(rec, original, now=None, *, board=True):
                               stake_reason=f"Board stake {s['units']:g}U. The sport model assigned 0U.")
                 funded.pop("no_stake", None)
                 funded["stake_until"] = until
-                return dict(rec, scout=funded)
+                return offer_sizing.funded(dict(rec, scout=funded), original, board=True)
         except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError, OSError):
             pass   # malformed or incomplete private evidence is no proof
     reason = raw.get("stake_reason")
@@ -2280,6 +2346,8 @@ def _obsolete_pick(rec):
 def _slip_bound(rec, original):
     if isinstance(original, dict) and _expired_exchange(original.get("scout")):
         return view(original)
+    if _expired_donor(original, time.time()):
+        return _without_donor(original)
     if _obsolete_pick(original):
         return dict(view(original), slip_ok=False)
     lock = _binding_offer(original)
@@ -2363,6 +2431,11 @@ def view(rec, read=None, now=None):
 def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
+    now = time.time() if now is None else now
+    if _expired_donor(rec, now):
+        return _without_donor(rec)
+    if read is not None and (now >= read.donor_until or (not read.inputs and now >= _donor_until(rec, now))):
+        read = None
     if read is not None and read.period is False and (rec.get("scout") or {}).get("period_forecast"):
         rec = dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})     # withdrawn: this row as before
     raw = rec
@@ -2377,8 +2450,21 @@ def _member_view(rec, read=None, now=None):
             return out
     else:
         if read is not None and isinstance(rec, dict):
-            rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None)
+            rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None, now)
         out = offer_sizing.apply(_supported_stake(_view(rec, read, now), raw), raw)
+        # A second read of an existing held estimate must not acquire an
+        # unrelated app's deadline simply because it joined this group.
+        if (read is not None and math.isfinite(read.donor_until)
+                and not ((raw.get("scout") or {}).get("source_hold") and raw["scout"] == out.get("scout"))
+                and (read.inputs > 1 or read.from_full
+                or (read.one and not graded(raw))) and (out.get("scout") or {}).get("ap") in ("model", "model+books", "form", "books")):
+            # Matching form on another app is not borrowed when this row
+            # supplies the very same estimate and games without that app.
+            if not (out["scout"]["ap"] == "form" and read.form and read.form == _form(raw)
+                    and not (read.from_full or read.books or read.own or read.model)
+                    and read.both == {raw["offer"]["line"]} and all(_side(raw, side) for side in SIDES)):
+                until = min(read.donor_until, out["scout"].get("donor_until", math.inf))
+                out = dict(out, scout=dict(out["scout"], donor_until=until))
     lines = getattr(read, "lines", None)
     if not isinstance(rec, dict):
         return out
@@ -2761,6 +2847,7 @@ def _parts(sport, people):
         if got:
             read.form, read.mid = (got[0], got[1], 1), ()
             read.from_full = True
+            read.donor_until = min(read.donor_until, full.donor_until)
 
 
 def _above(seen):
@@ -2804,7 +2891,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     if start is None:
         return body, {}, {}
     dec = json.JSONDecoder().raw_decode
-    known = {k: v for k, v in (base or {}).items() if not v.bare()}
+    known = {k: v for k, v in (base or {}).items() if not v.bare() and now < v.donor_until}
     reads, i, spans, people, pairs = {}, start, [], {}, []
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
     exchange_until = alternate_until = math.inf
@@ -2828,8 +2915,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
                     exchange_until = _poll_horizon(rec, now, exchange_until)
                 if k in known:
                     reads[k] = known[k]
-                    if rec["offer"]["line"] not in known[k].one:
-                        known[k].lead(rec)
+                    end = _donor_until(rec, now)
+                    eligible = now < end
+                    if eligible and rec["offer"]["line"] not in known[k].one:
+                        known[k].lead(rec, now, end)
                 else:
                     if k not in reads:
                         m, who = rec.get("market") or {}, person(rec, bindings)
@@ -2839,10 +2928,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
                             if who:
                                 people[who] = read
                         reads[k] = read
-                    reads[k].add(rec, now)
-                    if " + " in str((rec.get("player") or {}).get("name")):
+                    eligible = reads[k].add(rec, now, shared=True)
+                    if eligible and " + " in str((rec.get("player") or {}).get("name")):
                         pairs.append((k, rec))
-                if found is not None:
+                if eligible and found is not None:
                     found.setdefault(id(reads[k]), (reads[k], []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
@@ -2929,6 +3018,12 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             funding["pair_clocks"] = pair_clocks
     if funding is not None and math.isfinite(alternate_until):
         funding["alternate_until"] = alternate_until
+    if funding is not None:
+        # A single source displayed on its own needs no extra cache clock.
+        due = min((r.donor_until for k, r in reads.items() if r.inputs > 1 or r.from_full or k in known),
+                  default=math.inf)
+        if math.isfinite(due):
+            funding["donor_until"] = due
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
@@ -2984,7 +3079,7 @@ def _slip_bindings(recs):
     return bindings
 
 
-def _leads(sport, recs, bindings=None):
+def _leads(sport, recs, bindings=None, now=None, clocks=None):
     """one-1: {prop: Read} with only the row each line is read from, for rows picked before any board was graded."""
     if bindings is None:
         if not isinstance(recs, (list, tuple)):
@@ -2998,7 +3093,7 @@ def _leads(sport, recs, bindings=None):
                 if k not in out:
                     who = person(r, bindings)
                     out[k] = people.setdefault(who, Read(sport, k[2])) if who else Read(sport, k[2])
-                out[k].lead(r)
+                out[k].lead(r, now, clocks.get(id(r)) if clocks else None)
         except Exception:                                    # noqa: BLE001 - an odd row stands by itself
             STATS["errors"] += 1
     return out
@@ -3060,7 +3155,18 @@ def _comparison_rows(sport, recs, count):
 
 def _joined_views(sport, recs, bindings, targets):
     by, people, props = {}, {}, []
-    ones, board = _leads(sport, recs, bindings) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
+    now = time.time()
+    clocks, stale = {}, set()
+    for r in recs:
+        if isinstance(r, dict):
+            try:
+                clocks[id(r)] = _donor_until(r, now)
+                if now >= clocks[id(r)]:
+                    stale.add((prop_key(r), standard_line.app_of(r), (r.get("offer") or {}).get("line")))
+            except (TypeError, AttributeError, ValueError, OverflowError):
+                clocks[id(r)] = 0.
+    ones = _leads(sport, recs, bindings, now, clocks) if one_on() else {}
+    board = ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
         if isinstance(r, dict) and (r.get("sleeper_listing_only") or r.get("price_ladder_only")):
             continue
@@ -3078,7 +3184,8 @@ def _joined_views(sport, recs, bindings, targets):
                 if who:
                     people[who] = rows
             by[k] = rows
-        by[k].append(standard_line.entry(as_offered(r)))
+        if now < clocks.get(id(r), 0.):
+            by[k].append(standard_line.entry(as_offered(r)))
     known = {id(rows): standard_line.Lines(rows) for rows in props}
     by = {k: known[id(rows)] for k, rows in by.items()}
     out = []
@@ -3097,7 +3204,10 @@ def _joined_views(sport, recs, bindings, targets):
             k = prop_key(r)
             if one_on():                                     # the board's own answer first: a slip never prints another chance than the card
                 read, line = board.get(k), (r.get("offer") or {}).get("line")
-                r = as_one(r, (read.one.get(line) if read is not None else None) or ones[k].one.get(line) if k in ones else None)
+                saved = read.one.get(line) if read is not None and now < read.donor_until else None
+                if saved and (k, saved[0][2], line) in stale:
+                    saved = None
+                r = as_one(r, (saved or ones[k].one.get(line)) if k in ones else None, now)
             lines = by.get(k)
             if lines is not None and (lines.side(standard_line.entry(as_offered(r))) or _orphan(r, lines)):
                 r = _aside(r, lines)
@@ -3145,6 +3255,7 @@ def _make(key, body, cut=0, hold_rev=0):
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(), "lean_guard": offer_sizing.selection_enabled(),
+              "value_guard": offer_sizing.value_enabled(),
               "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if failures:
@@ -3225,7 +3336,7 @@ def cache_limits(sport, body, base=None, proof_until=None):
             continue
         if hit.get("failures"):
             due = min(due, time.time() + max(0., hit["retry_at"] - time.monotonic()))
-        for clock in ("exchange_until", "alternate_until"):
+        for clock in ("exchange_until", "alternate_until", "donor_until"):
             quote = (hit.get("funding") or {}).get(clock)
             if quote is not None:
                 due = min(due, quote)
@@ -3261,14 +3372,17 @@ def _joined(rows, base, sport, now):
                 continue
             k, rec = prop_key(rec), as_offered(rec)
             read = (base or {}).get(k)
-            if read is None:
+            if read is None or now >= read.donor_until:
                 if closed(rec, now):
                     continue
                 m = rec.get("market") or {}
                 read = own.get(k) or own.setdefault(k, Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or ""))
-                read.add(rec, now)
-            elif _num(rec["offer"].get("line")) and rec["offer"]["line"] not in read.one and not closed(rec, now):
-                read.lead(rec)
+                if not read.add(rec, now, shared=True):
+                    continue
+            elif closed(rec, now) or now >= _donor_until(rec, now):
+                continue
+            elif rec["offer"]["line"] not in read.one:
+                read.lead(rec, now)
             found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
@@ -3291,7 +3405,10 @@ def _tail(text, sport, base, now, funding=None):
             rec, j = dec(text, i)
             new = rec
             try:
-                new = view(rec, (base or {}).get(prop_key(rec)), now)
+                read = (base or {}).get(prop_key(rec))
+                new = view(rec, read, now)
+                if funding is not None and read is not None and now < read.donor_until < math.inf:
+                    funding["donor_until"] = min(funding.get("donor_until", math.inf), read.donor_until)
                 end = (new.get("scout") or {}).get("exchange_until")
                 if funding is not None and _num(end):
                     funding["exchange_until"] = min(funding.get("exchange_until", math.inf), end)
@@ -3323,7 +3440,7 @@ TAB_STD_S = 60                       # a tab whose own list stayed the same foll
 def _made(hit, body, key=None):
     """This kept answer is the one of `body` (or `body` is that finished answer itself). key: an app's tab also names the board's standard
     lines, so it is made again when those changed."""
-    if not hit or not _proof_fresh(hit) or hit.get("zero_unsupported", False) != _zero_unsupported() or hit.get("price_guard", False) != offer_sizing.enabled() or hit.get("lean_guard", False) != offer_sizing.selection_enabled() or not (
+    if not hit or not _proof_fresh(hit) or hit.get("zero_unsupported", False) != _zero_unsupported() or hit.get("price_guard", False) != offer_sizing.enabled() or hit.get("value_guard", False) != offer_sizing.value_enabled() or hit.get("lean_guard", False) != offer_sizing.selection_enabled() or not (
             hit["src"] is body or hit["body"] is body and hit.get("tail") is True):
         return False
     if hit.get("failures"):
@@ -3350,6 +3467,7 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0):
                 and (not hold_rev or hit.get("hold_rev") == hold_rev)
                 and hit.get("zero_unsupported", False) == _zero_unsupported()
                 and hit.get("price_guard", False) == offer_sizing.enabled()
+                and hit.get("value_guard", False) == offer_sizing.value_enabled()
                 and hit.get("lean_guard", False) == offer_sizing.selection_enabled()):
             # boards-1223: and only a copy whose board was current moments ago. After a quiet hour the first reader was handed the
             # board of an hour before.
@@ -3409,7 +3527,7 @@ def shown_side(sport, app, rid):
 def shown_row(sport, app, rid):
     """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side."""
     hit = _OUT.get((sport, None)) if enabled() else None
-    if hit:
+    if hit and time.time() < (hit.get("funding") or {}).get("donor_until", math.inf):
         key = str(app), str(rid)
         end = ((hit.get("funding") or {}).get("pair_clocks") or {}).get(key)
         if end is None or time.time() < end:
@@ -3475,9 +3593,9 @@ def member_row(sport, rec):
         if rec.get("price_ladder_only"):
             return view(rec, _read_of(sport, prop_key(rec)))
         if not base:                                         # no board graded yet: the row as it is, but no letter on a named side line
-            if _obsolete_pick(rec) or _binding_offer(rec) or _soccer_decision(rec) or _offer_zero(rec):
+            if _expired_donor(rec, time.time()) or _obsolete_pick(rec) or _binding_offer(rec) or _soccer_decision(rec) or _offer_zero(rec):
                 return view(rec)
-            return _aside(rec) if _by_name(rec) else _lean_budget(offer_sizing.apply(rec), rec)
+            return _aside(rec) if _by_name(rec) else _lean_budget(offer_sizing.funded(offer_sizing.apply(rec), rec), rec)
         return view(rec, _member_read(sport, rec, base)[0])
     except Exception:                                        # noqa: BLE001 - the line shows as it was
         STATS["errors"] += 1
@@ -3516,19 +3634,20 @@ def card_body(sport, book, rid, body):
     """A line's card with the same grade and stake the board shows for it (its own record, and the other apps' rows it lists)."""
     if not enabled() or not isinstance(body, (bytes, bytearray)):
         return body
-    key, made = (sport, str(book), str(rid)), (mark(sport), _zero_unsupported())
+    key, made = (sport, str(book), str(rid)), (mark(sport), _zero_unsupported(), offer_sizing.value_enabled())
     if sport in period_forecast.STATS and period_forecast.on(sport):
         made += (_period_source(sport),)
     kept = _CARDS.get(key)
-    if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
+    if kept and kept[0] is body and kept[1] == made and time.time() < kept[3]:
         return kept[2]
-    out = _card(sport, body)
+    deadlines = [time.time() + 60]
+    out = _card(sport, body, deadlines)
     if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out or b'"alternate_until":' in out or b'"exchange_until":' in out
             or (sport == "tennis" and b'"form_projection"' in body)
             or str(book).lower().split(":")[-1] in EXCHANGES):
         return out  # Standalone cards must follow both expiry and recovery.
     with _LOCK:
-        _CARDS[key] = (body, made, out, time.time())
+        _CARDS[key] = (body, made, out, min(deadlines))
         _CARDS.move_to_end(key)
         while len(_CARDS) > CARDS_KEEP:
             _CARDS.popitem(last=False)
@@ -3583,7 +3702,7 @@ def _cs2_payout_evidence(doc, rec):
     g["stake"] = {"units": s["units"], "rule": reason}
 
 
-def _card(sport, body):
+def _card(sport, body, deadlines=None):
     try:
         doc = json.loads(body)
         rec = doc.get("record") if isinstance(doc, dict) else None
@@ -3596,14 +3715,32 @@ def _card(sport, body):
             return json.dumps(doc, default=str, separators=(",", ":")).encode()
         base = _OUT.get((sport, None)) or {}
         read, period = _member_read(sport, rec, base)
-        if read is not None and read.expired_pair(rec, time.time()):
+        if read is not None and (time.time() >= read.donor_until or read.expired_pair(rec, time.time())):
             base = {}  # The secondary book list must not restore the expired grade.
         new = view(rec, read)
+        if deadlines is not None and _num(end := (new.get("scout") or {}).get("donor_until")):
+            deadlines.append(end)
         hit = new is not rec
+        if offer_sizing.value_enabled():
+            if doc.pop("grade_reference", None) is not None:
+                hit = True
+            if (price := offer_sizing.grade_reference(new)) is not None:
+                now = time.time()
+                end = _donor_until(new, now)
+                if now < end:
+                    doc["grade_reference"] = price
+                    if math.isfinite(end):
+                        price["until"] = end
+                        if deadlines is not None:
+                            deadlines.append(end)
+                    hit = True
         hold = (new.get("scout") or {}).get("hold")
         neutral = (isinstance(hold, dict) and hold.get("code") == "no_side") or _expired_exchange(rec.get("scout"))
-        locked_lean = (new.get("scout") or {}).get("no_stake") == "model_zero" and (
-            new["scout"].get("grade") in ("Lean", "LEAN") and new["scout"].get("units") == 0)
+        decision = new.get("scout") or {}
+        locked_size = decision.get("units") == 0 and (
+            (decision.get("no_stake") == "model_zero" and decision.get("grade") in ("Lean", "LEAN"))
+            or (offer_sizing.value_enabled() and (decision.get("sizing") or {}).get("version") == offer_sizing.VERSION))
+        hit = hit or locked_size
         if hit:
             doc["record"] = new
             s, f = new["scout"], doc.get("forecast")
@@ -3612,8 +3749,10 @@ def _card(sport, body):
             if neutral and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("side", "grade", "p_side", "p_over", "p_under", "p_push", "units",
                                                   "projection", "range80", "stake_reason") if k in f})
-            elif locked_lean and isinstance(f, dict):
+            elif locked_size and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("units", "stake_reason", "grade", "p_side") if k in f})
+                for k in ("featured", "stake_basis", "stake_until"):
+                    f.pop(k, None)
             elif (_soccer_decision(rec) or _binding_offer(rec) or _offer_zero(rec)) and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("grade", "p_side", "p_over", "p_under", "p_push", "units") if k in f})
             elif reread(sport) and isinstance(f, dict) and f.get("grade") and not s.get("ap"):     # ap-3: the card's own line reads as the board's
@@ -3621,7 +3760,7 @@ def _card(sport, body):
         for q in doc.get("books") or ():
             if not isinstance(q, dict) or "row_id" not in q:
                 continue
-            if ((neutral or locked_lean) and q.get("platform") == rec["offer"].get("platform")
+            if ((neutral or locked_size) and q.get("platform") == rec["offer"].get("platform")
                     and q["row_id"] == rec["offer"].get("offer_id")
                     and all(k not in q or q[k] == rec["offer"].get(k) for k in ("line", "revision"))):
                 sc = new["scout"]
@@ -3629,6 +3768,8 @@ def _card(sport, body):
                 q.update({k: sc.get("side") for k in ("scout_side", "side") if k in q})
                 if "units" in q:
                     q["units"] = 0.
+                for k in ("featured", "stake_basis", "stake_until"):
+                    q.pop(k, None)
                 hit = True
                 continue
             if not base and q.get("grade") and _by_name({"offer": q, "market": q}):
@@ -3694,7 +3835,7 @@ def receipt(sport, payload, rec=None):
         if (s.get("no_stake") in RESEARCH_ONLY_REASONS and s.get("side") == payload["scout_side"]
                 and not (_num(payload.get("units_model")) and payload["units_model"] > 0)):
             return dict(payload, units=0.0, stake_reason=s["stake_reason"])
-    if offer_sizing.enabled() and isinstance(rec, dict):
+    if (offer_sizing.enabled() or offer_sizing.value_enabled()) and isinstance(rec, dict):
         current = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
         if current.get("side") == payload["scout_side"] and current.get("sizing"):
             return dict(payload, displayed_p=current.get("p_side"), grade=current.get("grade"), units=0.,
@@ -3707,7 +3848,7 @@ def receipt(sport, payload, rec=None):
             return dict(payload, displayed_p=s.get("p_side"), grade=s.get("grade"), units=s.get("units") or 0.0,
                         units_model=s.get("units_model") or 0.0, stake_reason=s.get("stake_reason") or (s.get("hold") or {}).get("reason"),
                         **({"std": dict(s["std"], text=s["hold"]["short"])} if s.get("std") and s.get("hold") else {}))
-    if offer_sizing.enabled():
+    if offer_sizing.enabled() or offer_sizing.value_enabled():
         own = payload.get("units_model", payload.get("units"))
         units = payload.get("units")
         if not (_num(own) and own > 0 and _num(units) and units > 0):
