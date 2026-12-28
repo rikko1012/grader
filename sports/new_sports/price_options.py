@@ -314,7 +314,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                          "nhl_detail_reads", "history_read_errors", "nhl_reused_box", "nhl_reused_detail",
                          "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
                          "nhl_1p_no_score_packet", "nhl_1p_warm", "nhl_fact_hits", "nhl_1p_fact_hits",
-                         "nhl_facts_kept", "nhl_fact_errors",
+                         "nhl_facts_kept", "nhl_fact_errors", "nhl_unstamped_box", "nhl_unstamped_detail", "nhl_no_box_pin",
                          "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]

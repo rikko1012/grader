@@ -45,7 +45,8 @@ class Source:
     """One pinned history file. Index reads only: no page with a result is opened, nothing is decided by a name."""
 
     def __init__(self, view, cutoff):
-        self.stamp, self.alive, self.con = wire.digest(view[0]), view[2], view[3]
+        self.stamp = wire.digest(view[0]) if view[0] is not None else None
+        self.alive, self.con = view[2], view[3]
         self.cutoff = cutoff
         self.marks, self.done, self.known = {}, {}, {}
         self.settled = None
@@ -138,18 +139,36 @@ class Kept(Facts):
         self.again = {}                     # skaters read the ordinary way in this pass
         self.open, self.stale, self.carried = (None, None), 0, 0
         self.sound = False
+        self.snapshot = (getattr(history, "rate_snapshot", None)
+                         if directory.name == "nhl" and os.getenv("SPORTS_NHL_WINDOW_REUSE", "1") == "1"
+                         and os.getenv("SPORTS_NHL_LARGE_SLATE_1217", "1") == "1"
+                         and os.getenv("SPORTS_NHL_PP_PIN_1228", "1") == "1" else None)
         super().__init__(directory, history, at)
+        self.snapshot = None
         if not self.sound:
             self.ready.clear()
             self.spare.clear()
 
-    def _load(self):
-        view = self.read(self.db, self.at, pin=True)
-        if not view:
+    def _source(self, path):
+        # A collector commit during open can invalidate the physical stamp
+        # while the batch still has a complete WAL snapshot. Use the same
+        # transaction for per-player comparisons only. No relayed pages,
+        # file-level shortcut, second reader or segmented store.
+        before = path.stat() if self.snapshot else None
+        view = self.read(path, self.at, pin=True)
+        if view:
+            return Source(view, self.cutoff)
+        if before is None or not os.path.samestat(before, path.stat()):
             return
-        self.box = Source(view, self.cutoff)
-        view = self.read(self.split, self.at, pin=True) if self.split.is_file() else None
-        self.rink = Source(view, self.cutoff) if view else None
+        con = self.snapshot(path)
+        if con is not None and con.in_transaction:
+            return Source((None, {}, lambda: con.in_transaction, con), self.cutoff)
+
+    def _load(self):
+        self.box = self._source(self.db)
+        if not self.box:
+            return
+        self.rink = self._source(self.split) if self.split.is_file() else None
         self.pinned = self.box.alive, self.rink.alive if self.rink else (lambda: False)
         try:
             with self.path.open("rb") as f:
@@ -164,8 +183,9 @@ class Kept(Facts):
             return
         self.seen = wire.ts(seen)
         # A file nobody wrote holds the same rows, without one query. Most writes touch only the box file.
-        same_box = bool(stamps) and stamps[0] == self.box.stamp
-        same_rink = bool(stamps) and self.rink is not None and stamps[1] == self.rink.stamp
+        # Two missing stamps must never be treated as equal.
+        same_box = bool(stamps and stamps[0]) and stamps[0] == self.box.stamp
+        same_rink = bool(stamps and stamps[1]) and self.rink is not None and stamps[1] == self.rink.stamp
         for i, line in enumerate(self.lines):
             binding, pid, box, split, games, offers = _block(line)
             if not (same_box and same_rink) and time.monotonic() >= self.stop:

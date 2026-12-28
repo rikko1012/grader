@@ -995,6 +995,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics["nhl_1p_fact_hits"] = archived_games.first
                 if sport == "nhl" and archived_games.first_reads:
                     metrics.update(nhl_facts_changed=archived_games.stale, nhl_facts_waiting=len(archived_games.spare))
+                    for label, source in (("box", archived_games.box), ("detail", archived_games.rink)):
+                        if source is not None and source.stamp is None:
+                            metrics["nhl_unstamped_" + label] = 1
+                    if archived_games.box is None:
+                        metrics["nhl_no_box_pin"] = 1
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics[sport + "_fact_errors"] = 1
