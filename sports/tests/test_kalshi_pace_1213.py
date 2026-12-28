@@ -149,10 +149,11 @@ def test_pending_status_cannot_create_files(clock):
     assert not pace._path().exists()
 
 
+@pytest.mark.parametrize("old_host", ["external-api.kalshi.com", "api.elections.kalshi.com"])
 @pytest.mark.parametrize("new_first",[True,False])
-def test_one_throttle_through_public_api_migration(clock,new_first):
-    old = "https://api.elections.kalshi.com/trade-api/v2/events"
-    current = "https://external-api.kalshi.com/trade-api/v2/events"
+def test_one_throttle_through_public_api_migration(clock,new_first,old_host):
+    old = f"https://{old_host}/trade-api/v2/events"
+    current = "https://external-api-read.kalshi.com/trade-api/v2/events"
     assert prices.KALSHI+"/events" == current
     first,second=(current,old) if new_first else (old,current)
     clock.call(url=first)
@@ -167,15 +168,17 @@ def test_one_throttle_through_public_api_migration(clock,new_first):
     assert net.count_429("external-api.kalshi.com")==net.count_429("api.elections.kalshi.com")==1
     with sqlite3.connect(pace._path()) as db:
         rows=dict(db.execute("SELECT host,until FROM holds"))
-    assert rows["external-api.kalshi.com"]==rows["api.elections.kalshi.com"]==10187.
+    assert rows["external-api-read.kalshi.com"] == rows["external-api.kalshi.com"] == rows["api.elections.kalshi.com"] == 10187.
+    assert net.count_429("external-api-read.kalshi.com") == 1
 
 
-def test_preexisting_shared_host_cooldown_applies_to_new_endpoint(clock):
+@pytest.mark.parametrize("legacy", ["external-api.kalshi.com", "api.elections.kalshi.com"])
+def test_preexisting_shared_host_cooldown_applies_to_new_endpoint(clock, legacy):
     clock.call(url=URL)
     with sqlite3.connect(pace._path()) as db:
-        db.execute("INSERT INTO holds(host,until) VALUES('api.elections.kalshi.com',10255)")
+        db.execute("INSERT INTO holds(host,until) VALUES(?,10255)", (legacy,))
     with pytest.raises(net.HttpError) as e:
-        clock.call(url="https://external-api.kalshi.com/trade-api/v2/events")
+        clock.call(url="https://external-api-read.kalshi.com/trade-api/v2/events")
     assert e.value.held and e.value.not_before == 10255 and clock.sent==[10000.]
 
 

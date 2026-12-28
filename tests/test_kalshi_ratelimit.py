@@ -83,7 +83,10 @@ def test_source_waits_out_retry_after():
 
 
 def test_long_venue_hold_is_not_capped_and_host_is_canonical():
-    assert kalshi.API == "https://external-api.kalshi.com/trade-api/v2"
+    import book_providers
+    assert kalshi.API == "https://external-api-read.kalshi.com/trade-api/v2"
+    props = book_providers.providers()["kalshi_props"]["feed"]
+    assert props["markets_url"].startswith(kalshi.API + "/markets?")
     s = Session([Resp(429, {"Retry-After":"1450"})])
     with pytest.raises(kalshi.RateLimited) as e:
         kalshi.fetch_events(s)

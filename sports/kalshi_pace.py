@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from . import net
 
 HOST = net.KALSHI_HOST
-HOSTS = (HOST, net.KALSHI_PREVIOUS)
+HOSTS = net.KALSHI_HOSTS
 GAP = 2.0
 MAX_WAIT = 6.0
 TURN_S = 15.0
@@ -102,7 +102,8 @@ def _open():
 
 
 def _until(c):
-    row = c.execute("SELECT MAX(until) FROM holds WHERE host IN (?,?)", HOSTS).fetchone()
+    marks = ",".join("?" for _ in HOSTS)
+    row = c.execute(f"SELECT MAX(until) FROM holds WHERE host IN ({marks})", HOSTS).fetchone()
     return max((row[0] or 0) if row else 0, net.holds().get(HOST, 0))
 
 

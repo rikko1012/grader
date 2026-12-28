@@ -10,7 +10,7 @@ Docs used (checked 2026-12-15, docs.kalshi.com, trade-api v2):
   GET /markets/orderbooks?tickers=A&tickers=B -> {"orderbooks": [{"ticker": "A", "orderbook_fp": ...}, ...]}
       Batch the optional depth requests in groups of 32 under the same send and recovery limits.
       The public endpoint can be throttled independently of authenticated tiers.
-Host: external-api.kalshi.com/trade-api/v2 (public market data).
+Host: external-api-read.kalshi.com/trade-api/v2 (public market data).
 
 Market structure (verified live): one EVENT per match (KXCS2GAME-26OCT121300MEGUNK) with TWO markets,
 one per team ("<team> wins", yes_sub_title = team).  Each market is its own YES/NO contract:
@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-API = "https://external-api.kalshi.com/trade-api/v2"
+API = "https://external-api-read.kalshi.com/trade-api/v2"
 SERIES = "KXCS2GAME"                 # series winner.  KXCS2MAP = map winner (never used)
 HEADERS = {"User-Agent": "cs2-scout/1.0", "Accept": "application/json"}
 TIMEOUT = 10

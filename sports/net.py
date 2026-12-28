@@ -12,12 +12,15 @@ import requests
 from . import config
 
 # The two production aliases share one request budget across upgrades and rollback.
-KALSHI_HOST = "external-api.kalshi.com"
+# All scheduled public reads use one read endpoint. The old names are only
+# aliases for already persisted cooldowns, never a retry route.
+KALSHI_HOST = "external-api-read.kalshi.com"
 KALSHI_PREVIOUS = "api.elections.kalshi.com"
+KALSHI_HOSTS = (KALSHI_HOST, "external-api.kalshi.com", KALSHI_PREVIOUS)
 
 
 def _bucket(host):
-    return KALSHI_HOST if host == KALSHI_PREVIOUS else host
+    return KALSHI_HOST if host in KALSHI_HOSTS else host
 
 
 _GAPS = {"site.web.api.espn.com": 0.5, "site.api.espn.com": 0.5,      # ESPN: unofficial, so at most 2 / second
