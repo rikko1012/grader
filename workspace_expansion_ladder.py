@@ -1,7 +1,8 @@
 """Current, card-only PrizePicks lines for soccer and tennis.
 
 The member service accepts only the exact worker revision. Extra cards are
-outside the actionable index and receive no prediction or price.
+outside the actionable index. Verified regulation results can support a form
+estimate, never a standalone price or a slip allocation.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -117,6 +118,57 @@ def _anchors(sport, seen, rows, index, now, native_ids):
             continue
 
 
+def _soccer_point(rec, o, facts, games, now):
+    """Bind a worker result to a regulation-only fixture and this exact quote.
+
+    Do not apply cup extra-time rules to a ninety-minute average. Keep the
+    original games available on a bad or incomplete optional receipt.
+    """
+    try:
+        import history_point
+        import workspace_points
+        ident, event, rule = facts["identity"], facts["event"], facts["scope_rule"]
+        checked = _ts(facts["checked_at"])
+        if (o["sport"] != "soccer" or o["platform"] != APP or o["variant"] != "demon"
+                or o["scope"] != "full_game" or facts["scope"] != "regulation"
+                or facts["fixture_binding"] != expansion_context.binding(o)
+                or event["event_id"] != ident["event_id"] or event["status"] != "scheduled"
+                or _ts(event["start"]) != _ts(o["start"]) or not checked <= now < _ts(event["start"])
+                or rule["version"] != "sg-scope-1" or rule["extra_time"] != "none"
+                or rule["basis"] not in ("stage_draws", "same_stage_earlier_seasons", "first_leg")
+                or (rule["basis"] != "first_leg" and (type(rule["draws"]) is not int
+                    or type(rule["finals"]) is not int or not 2 <= rule["draws"] <= rule["finals"]))
+                or not 5 <= len(games) == len(facts["games"]) <= 20):
+            return
+        # A contradictory or late bench report is not evidence of a start.
+        if any(row.get("starter") == "no" and row.get("event_id") == ident["event_id"]
+               and row.get("player_id") == ident["player_id"] for row in facts.get("context_rows", ())):
+            return
+        prefix = "soccer:espn:" + ident["competition"] + ":"
+        samples = []
+        last = checked
+        for g in games:
+            start = _ts(g["date"])
+            if (not start < last or not start < _ts(g["known_at"]) <= checked
+                    or not g["event_id"].startswith(prefix) or g.get("starter") in ("no", False)
+                    or g["source"] not in ("espn", "fotmob")
+                    or type(g["value"]) not in (int, float) or not math.isfinite(g["value"]) or g["value"] < 0):
+                return
+            samples.append((g["event_id"], g["date"], g["value"]))
+            last = start
+        point = history_point.estimate(samples, event["event_id"], before=facts["checked_at"])
+        # A filtered or mismatched log cannot borrow an old fitted point.
+        if not point or point != facts.get("point"):
+            return
+        workspace_points.attach(rec, point)
+        if rec.get("point_estimate"):
+            rec["history"]["verified_regulation"] = True
+            rec["history_until"] = min(rec["inventory_until"], _ts(rec["event"]["lock_utc"]),
+                                       _ts(event["start"]), _ts(o["observed_at"]) + 300)
+    except _BAD:
+        return
+
+
 def _extra(view, fields, rungs, seen, doc, now, native_ids, selected=None):
     sport = doc["sport"]
     if fields.get("sport") != sport:
@@ -142,10 +194,16 @@ def _extra(view, fields, rungs, seen, doc, now, native_ids, selected=None):
     rec.update(price_ladder_only=True, view_only=True, research_only=True, slip_ok=False,
                ladder_size=len(ladder), inventory_until=_ts(ladder[0]["expires_at"]))
     reason = "The app lists this alternate. Its payout depends on the full entry."
+    games = view.member_games(research)
+    if ((rec["scout"].get("hold") or {}).get("code") == "av_not_starting"
+            or expansion_context.substitute(o, research, now)):
+        return
     rec["scout"].update(units=0.0, stake_reason=reason, hold=dict(short="Alternate line", reason=reason),
                         validation=dict(kind="research", label="Alternate line", detail=reason))
-    if not view.member_games(research):
+    if not games:
         rec["history"].update(l5=None, l10=None, l20=None, avg=None)
+    elif sport == "soccer":
+        _soccer_point(rec, o, research, games, now)
     item = dict(offer=o, research=research, rec=rec, forecast=None, events=[], ladder=ladder, rungs=rungs)
     return item
 

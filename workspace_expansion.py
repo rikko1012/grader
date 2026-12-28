@@ -1101,6 +1101,14 @@ def _board_samples(records, index, sources, now, cards=None):
             if shown is None:
                 shown = records.copy()
             shown[i] = dict(r, research_sample=sample)
+            if kind == "player":
+                import form_projection
+                import grade_every
+                if grade_every.enabled():
+                    shown[i] = form_projection.attach(shown[i], games, until, now)
+                    if "form_projection" in shown[i]:
+                        # Private card receipt. Never change the raw slip row.
+                        item["form_until"] = shown[i]["form_projection"]["until"]
             due = min(until, due)
         except (ValueError, KeyError, IndexError, AttributeError, TypeError, OverflowError, OSError):
             continue
@@ -1319,6 +1327,35 @@ def _build(srv, sport):
                 r['offer']['has_entry_link'] = True
             if view_only:
                 no_forecast(r, view_only)
+            elif (sport == 'soccer' and forecast and not bench and not special and not pending_point
+                  and (r['scout'].get('offer_fact') or {}).get('kind') == 'model_side_not_offered'):
+                # An omitted inverse can coexist with a released Over. Nothing
+                # from the inverse, historical tallies or payouts is a forecast.
+                try:
+                    import grade_every
+                    f, published = forecast, _soccer_stamp(doc['forecasts_at'])
+                    rule = research.get('scope_rule') or {}
+                    regular = research['identity']['competition'] in (
+                        'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1')
+                    if (o['platform'] == 'underdog' and set(o['sides']) == {'over'} and o['scope'] == 'full_game'
+                            and research['fixture_binding'] and research['fixture_binding'] == expansion_context.binding(o)
+                            and f['history_scope'] == research['scope'] == 'regulation'
+                            and f.get('settlement_scope') in (None, 'regulation')
+                            and (regular or (rule.get('version') == 'sg-scope-1' and rule.get('extra_time') == 'none'))
+                            and _soccer_stamp(research['event']['start']) == _soccer_stamp(o['start'])
+                            and 0 <= now - _soccer_stamp(research['checked_at']) < PUBLICATION_FRESH_S
+                            and _soccer_stamp(f['made_at']) <= published <= now
+                            and f['model_version'] in (reliability.COUNT, reliability.COMPONENTS)
+                            and f['side'] == 'over' and f['p_push'] == 0 and f['p_side'] == f['p_over'] == r['scout']['p_over']
+                            and not f.get('px_no_signal') and not f.get('population_model')
+                            and r['history']['l20']['n'] >= 5):
+                        end = min(_soccer_stamp(o['observed_at']) + 300, _soccer_stamp(r['event']['lock_utc']),
+                                  _soccer_stamp(o['start']), published + PUBLICATION_FRESH_S,
+                                  _soccer_stamp(research['checked_at']) + PUBLICATION_FRESH_S)
+                        checked = max(_soccer_stamp(o['observed_at']), _soccer_stamp(research['checked_at']), published)
+                        grade_every.bind_offered(r, f['sample'], checked, end)
+                except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+                    pass
             k = (o['platform'], r['offer']['offer_id'])
             item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
@@ -1730,6 +1767,14 @@ def line_doc(srv, sport, book, rid, snap=None):
         if sport == 'tennis':
             hist['research_note'] = ("Past tour matches for this player. The upcoming match and format "
                                      "are unverified, so these results do not feed a projection.")
+            if recovered and x.get("form_until") and now < x["form_until"] and not x.get("forecast"):
+                import form_projection
+                import grade_every
+                if grade_every.enabled():
+                    r = form_projection.attach(r, recovered, x["form_until"], now)
+                    if "form_projection" in r:
+                        hist["research_note"] = ("Recent form uses completed singles matches. "
+                                                 "The upcoming matchup and format are unverified.")
     if games and prior_method and r['scout'].get('projection') is not None:
         hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior_method}.'
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)

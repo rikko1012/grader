@@ -1,4 +1,4 @@
-"""Card-only counts from already loaded, completed singles scorecards.
+"""Card-only counts from completed singles scorecards and canonical serve boxes.
 
 No fixture link, history input, odds or forecast. Only a reviewed PrizePicks
 Total Games athlete and an alternate on the same current pair are eligible.
@@ -8,7 +8,8 @@ import json
 
 from . import expansion_context as context, tennis_player_log as log
 
-_STATS = frozenset(("games_won", "sets_played", "tie_breakers_played"))
+_BREAKS = "breakpoints_won"
+_STATS = frozenset(("games_won", "sets_played", "tie_breakers_played", _BREAKS))
 _BAD = (ValueError, KeyError, IndexError, AttributeError, TypeError, OSError, OverflowError)
 stamp = log._stamp
 
@@ -75,17 +76,58 @@ def _revision(o):
     return hashlib.sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _alternate(o):
+    return (o["stat"] in _STATS and o["label"] in log._LABELS[o["stat"]]
+            and (o["variant"] == "demon" or o["stat"] == _BREAKS and o["variant"] == "goblin")
+            and set(o["sides"]) == {"over"} and o["platform"] == "prizepicks")
+
+
+def _paired(o, anchor, block):
+    return (_alternate(o) and anchor["stat"] == "games_played" and log.athlete(anchor)
+            and not block.get("proof") and block.get("final_sets")
+            and context.binding(dict(anchor, stat=o["stat"])) == context.binding(o)
+            and o.get("match") == anchor.get("match") and o["offer_id"] != anchor["offer_id"])
+
+
+def break_player(o, facts, anchor, entry, now):
+    """Only a fresh, unresolved, reviewed Total Games sibling can request this stat."""
+    block = entry.get("athlete_log")
+    if (block and not block.get("serve_breaks") and o["stat"] == _BREAKS and _paired(o, anchor, block)
+            and _unlinked(entry, anchor, now) and _unlinked(facts, o, now)
+            and 0 <= now - stamp(o["observed_at"]) < 300 and anchor["observed_at"] == o["observed_at"]
+            and log.games(anchor, block, now)):
+        return block["athlete"]
+
+
+def serve_boxes(anchor, block, rows, now):
+    """Join only explicit theScore counts to the reviewed athlete's ESPN finals."""
+    boxes = {}
+    finals = {g["event_id"]: g for g in log.games(anchor, block, now)}
+    for row in rows:
+        eid = row["event_id"]
+        if eid not in block["final_sets"] or eid not in finals:
+            continue
+        g = finals[eid]
+        value = row["value"]
+        if (eid in boxes or row["source"] != "thescore" or row["date"] != g["date"]
+                or type(value) not in (int, float) or value not in range(sum(block["final_sets"][eid][1]) + 1)
+                or not stamp(g["date"]) < stamp(row["known_at"]) <= stamp(block["as_of"])):
+            return {}
+        boxes[eid] = [block["final_sets"][eid][0], g["date"], row["known_at"], value]
+    return boxes
+
+
 def _games(o, anchor, block, now):
-    if (o["stat"] not in _STATS or o["label"] not in log._LABELS[o["stat"]]
-            or o["variant"] != "demon" or set(o["sides"]) != {"over"} or o["platform"] != "prizepicks"
-            or anchor["stat"] != "games_played" or not log.athlete(anchor) or block.get("proof")
-            or context.binding(dict(anchor, stat=o["stat"])) != context.binding(o)
-            or o.get("match") != anchor.get("match") or o["offer_id"] == anchor["offer_id"]):
+    if not _paired(o, anchor, block):
         return []
     scores = block["final_sets"]
     if not isinstance(scores, dict) or not 0 < len(scores) <= 20:
         return []
+    boxes = block.get("serve_breaks") if o["stat"] == _BREAKS else None
+    if o["stat"] == _BREAKS and (not isinstance(boxes, dict) or not boxes or not boxes.keys() <= scores.keys()):
+        return []
     out = []
+    checked = 0
     for g in log.games(anchor, block, now):
         eid = g["event_id"]
         if eid not in scores:
@@ -98,9 +140,19 @@ def _games(o, anchor, block, now):
         counts = _scores(a, b, g["value"])
         if not counts:
             return []
+        checked += 1
         # This scorecard was checked at as_of. Never backdate that check.
-        out.append(dict(g, value=counts[o["stat"]], known_at=block["as_of"]))
-    return out if len(out) == len(scores) else []
+        if boxes is not None:
+            if eid not in boxes:
+                continue  # Scores alone never imply a break count, including zero.
+            other, date, known, value = boxes[eid]
+            if (other != rival or date != g["date"] or not stamp(date) < stamp(known) <= stamp(block["as_of"])
+                    or type(value) not in (int, float) or value not in range(counts["games_won"] + 1)):
+                return []
+            out.append(dict(g, value=value, source="thescore", known_at=block["as_of"]))
+        else:
+            out.append(dict(g, value=counts[o["stat"]], known_at=block["as_of"]))
+    return out if checked == len(scores) else []
 
 
 def attach(doc, index, cards, key, now):
@@ -165,7 +217,8 @@ def read(item, now):
         o, r = item["offer"], item["rec"]
         if (start <= now < end and revision == o["revision"] == r["offer"]["revision"]
                 and r.get("price_ladder_only") and r["event"]["status"] == "scheduled"
-                and binding == context.binding(o) and o["variant"] == "demon" and r.get("slip_ok") is False):
+                and binding == context.binding(o) and _alternate(o) and _revision(o) == revision
+                and r.get("slip_ok") is False):
             return games, end
     except _BAD:
         pass

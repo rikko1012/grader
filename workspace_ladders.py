@@ -79,9 +79,17 @@ def _entry(info, selected, now):
         w._apply_ruled_out(rec, {(event["id"],player["id"]):ruled})
     _terms(rec, len(choices))
     rec["inventory_until"] = int(expiry)
+    if (lg == "nba" and small and small.get("double_double_at") and len(choices) == 1 and kind == "demon"
+            and raw[8:11] == ["pp_a8a21b1a15eddda6", "Double-Double", "full_game"]
+            and cut == .5 and mask == 1 and 5 <= len(games) <= 20
+            and all(type(x[2]) is int and x[2] in (0, 1) for x in games)
+            and 0 <= now - small["double_double_at"] < 2400):
+        import grade_every
+        end = min(rec["inventory_until"], small["double_double_at"] + 2400)
+        grade_every.bind_offered(rec, len(games), max(at, small["double_double_at"]), end)
     blobs = (w._dump(rec), w._dump(games), source)
     proof = None
-    if small and games:
+    if small and small.get("fantasy_parts") and games:
         from history_point import fantasy
         proof = fantasy.capture(lg, APP, raw, small, rec, blobs, now, w._team)
     return blobs, proof
@@ -215,11 +223,14 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             kind, first = ladders.representative(rows)
             base = standard or first
             history_proof = proof
+            milestone_at = None
             if lg == "nba" and not standard and kind == "demon" and len(rows) == 1:
                 from history_point import nba_forms
                 if base[8] in nba_forms.MILESTONES:
                     item = nba_forms.lookup(proof, base, now, milestone=True)
                     history_proof = {"series": {offer_stats.binding(lg, base): item}}
+                    if item and base[8] == "pp_a8a21b1a15eddda6":
+                        milestone_at = proof["at"]
             if collisions is not None and not standard:
                 if periods.accepts(base) and periods.unique(base, collisions):
                     token = offer_stats.binding(lg, base)
@@ -275,8 +286,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             choices.sort(key=lambda x: (x[3], x[2], x[0]))
             hit = None if base[14] else ruled.get((event["id"], player["id"]))
             public = [main, standard[11], bool(standard[12]), bool(standard[13])] if main else None
-            data = [lg, at, expires, ident, event, player, exposed, hit,
-                    _limited_proof(lg, proof, base), public, choices]
+            small = {"double_double_at": milestone_at} if milestone_at is not None else _limited_proof(lg, proof, base)
+            data = [lg, at, expires, ident, event, player, exposed, hit, small, public, choices]
             blob = w._dump(data)
             # No copying arbitrary member docs per line. A group is one immutable
             # byte string shared by every id referring to this exact athlete.

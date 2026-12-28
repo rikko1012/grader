@@ -122,11 +122,12 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     total = sum(sizes.values())
     if total <= limit:
         return players
-    # Drop optional set scores before any existing athlete sample or research key.
-    if any(isinstance(p.get('athlete_log'), dict) and 'final_sets' in p['athlete_log'] for p in players.values()):
-        trimmed = {k: (dict(p, athlete_log={a:b for a,b in p['athlete_log'].items() if a != 'final_sets'})
-                       if isinstance(p.get('athlete_log'), dict) else p) for k,p in players.items()}
-        return fit(trimmed, starts, limit=limit, priority=priority)
+    # Drop optional serve boxes before set scores, then ordinary samples.
+    for field in ('serve_breaks', 'final_sets'):
+        if any(isinstance(p.get('athlete_log'), dict) and field in p['athlete_log'] for p in players.values()):
+            trimmed = {k: (dict(p, athlete_log={a:b for a,b in p['athlete_log'].items() if a != field})
+                           if isinstance(p.get('athlete_log'), dict) else p) for k,p in players.items()}
+            return fit(trimmed, starts, limit=limit, priority=priority)
     # Enrichment cannot evict a saved research key, grade input or sibling market.
     if any('athlete_log' in p for p in players.values()):
         base = {k: {a:b for a,b in p.items() if a != 'athlete_log'} for k,p in players.items()}
@@ -652,6 +653,37 @@ def _finish_tennis_logs(waiting, players, members, protected, checked, catalogs,
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
             continue
     return filled
+
+
+def _finish_tennis_breaks(unique, players, members, protected, checked, deadline, ramps=None):
+    """After regular research, add only matching local singles serve boxes."""
+    from offer_contracts import tennis_score_log as score
+    from . import expansion_history as history, expansion_ingest as ingest
+    until = min(deadline - .25, time.monotonic() + .25)
+    for k, o in unique.items():
+        if time.monotonic() >= until:
+            break
+        if o.get("stat") != "breakpoints_won" or k in members or k in protected:
+            continue
+        try:
+            sibling = key(dict(o, stat="games_played"))
+            anchor = members.get(sibling)
+            entry = players.get(sibling) or {}
+            if not anchor or sibling in protected:
+                continue
+            now = score.stamp(now_utc())
+            pid = score.break_player(o, players.get(k, {}), anchor, entry, now)
+            if not pid or (ramps is not None and ingest.incomplete(ramps, pid[:3])):
+                continue
+            block = entry["athlete_log"]
+            path = checked(pid[:3])
+            rows = history.history_games(str(path), history._file_signature(path), pid,
+                                         "breakpoints_won", "full_game", block["as_of"])
+            boxes = score.serve_boxes(anchor, block, rows, now)
+            if boxes and time.monotonic() < until:
+                players[sibling] = dict(entry, athlete_log=dict(block, serve_breaks=boxes))
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+            continue
 
 
 def _athlete_log_count(live, members, players, now):
@@ -1274,6 +1306,7 @@ def _publish(sport, budget_s=20, results_at=None):
             pass  # a damaged optional player index must not block research publication
     if sport == 'tennis':
         finished_logs = _finish_tennis_logs(deferred_logs, players, members, protected, checked, catalogs, ramps, deadline)
+        _finish_tennis_breaks(unique, players, members, protected, checked, deadline, ramps)
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)

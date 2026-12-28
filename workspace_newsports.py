@@ -824,6 +824,27 @@ def _record(row, sport, shared=None):
     return rec
 
 
+def _offered_college(row, rec, now, built):
+    """The worker's joined, offered-side probability only. Keep its no-pick policy."""
+    try:
+        import grade_every
+        o, f, j, policy = row["offer"], row["forecast"], row["join"], row["policy"]
+        if (not row.get("inferred_roster") and o["platform"] == "underdog" and o["scope"] == "full_game"
+                and row["identity"]["source"] == "espn" and row["identity"]["proof_sha256"]
+                and _ts(row["identity"]["checked_at"]) <= _ts(j["evaluated_at"])
+                and set(o["sides"]) == {"over"} and f["version"] == "ns-base-3"
+                and not policy.get("slip_ok") and not policy.get("stake_units") and not policy.get("letter")
+                and _ts(f["forecast_at"]) <= _ts(j["forecast_confirmed_at"]) <= now
+                and _ts(o["observed_at"]) == _ts(j["quote_observed_at"]) <= _ts(j["evaluated_at"]) <= now
+                and j["quote_fresh"] is True and f["p_push"] == 0
+                and policy["chances"]["over"] == f["p_over"] == rec["scout"]["p_over"]
+                and rec["history"]["l20"]["n"] >= 5):
+            at = max(built, _ts(j["evaluated_at"]), _ts(j["forecast_confirmed_at"]), _ts(j["source_checked_at"]))
+            grade_every.bind_offered(rec, f["sample"], at, min(built + SNAPSHOT_MAX_AGE_S, _tab_deadline(row)))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+        pass
+
+
 def _tab_deadline(row):
     """Last instant this already-validated offer can keep its sport in the picker."""
     offer = row["offer"]
@@ -896,7 +917,7 @@ def _price_rows(doc, sport, index, now):
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
                 continue
             try:
-                rec = _ladder_record(row, sport, len(opts[1]))
+                rec = _ladder_record(row, sport, len(opts[1]), now=now)
                 room -= len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
             except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
                 continue
@@ -907,7 +928,7 @@ def _price_rows(doc, sport, index, now):
             yield rec, _tab_deadline(row)
 
 
-def _ladder_record(row, sport, count):
+def _ladder_record(row, sport, count, *, now=None):
     import workspace_ladders
     rec = _bare_record(row, sport)
     rec["market"]["line_type"] = row["offer"]["variant"]
@@ -919,6 +940,22 @@ def _ladder_record(row, sport, count):
     if "period_until" in row:
         rec["history_until"] = row["period_until"]
         rec["history"]["listed_ids"] = [row["offer"]["event_id"], row["offer"]["player_id"]]
+        # _bare_record counted only nhl_period.checked, identity-bound 1P
+        # games. Compute the same point as history-p1 without altering the
+        # sealed receipt. A renewed price cannot move its analysis clock.
+        if sport == "nhl" and row["offer"]["scope"] == "first_period" and rec["history"].get("l20"):
+            import history_point
+            import workspace_points
+            checked = row["quote"]["evaluated_at"]
+            at = _ts(checked)
+            period_end = at + prices.ANALYSIS_LIFE
+            tick = time.time() if now is None else now
+            log = row["research_log"]
+            if (log["verified_splits"] is True and rec["history"]["l20"]["n"] == len(log["games"])
+                    and row["period_until"] == period_end and at <= tick < min(period_end, until)):
+                point = history_point.estimate(((g[0], g[1], g[3]) for g in log["games"]),
+                                               log["event_id"], before=checked)
+                workspace_points.attach(rec, point)
     workspace_ladders._terms(rec, count)
     return rec
 
@@ -1174,6 +1211,8 @@ def _build(srv, sport):
             continue
         try:
             rec = _record(row, sport, shared)
+            if sport in ("cfb", "cbb") and (rec["scout"].get("offer_fact") or {}).get("kind") == "model_side_not_offered":
+                _offered_college(row, rec, now, built)
         except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
             left["malformed"] = left.get("malformed", 0) + 1
             continue

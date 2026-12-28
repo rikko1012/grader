@@ -48,7 +48,7 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime, timezone
 
 import standard_line
 import offer_sizing
@@ -924,10 +924,10 @@ class Read:
             sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
             if line not in self.model or (sure and not self.model[line][1]):
                 self.model[line] = (_logit(p), sure)
-            if self.lead(rec):
+            if self.lead(rec, now):
                 self.model[line] = (_logit(p), True)
 
-    def lead(self, rec):
+    def lead(self, rec, now=None):
         """one-1: the sports service leaves a book's own price out of the chance beside it, so one line had up to four chances. The row a line
         is read from: PrizePicks, then Underdog, then the other apps by name (an app's standard line before its goblin or demon)."""
         if not one_on() or not graded(rec):
@@ -937,7 +937,8 @@ class Read:
         if had and had[0] <= at:
             return False
         sc = rec["scout"]
-        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE)      # a tuple, equal texts once: 2.5 MB on the largest board (13,890 rows)
+        proof = _alternate_native(rec, now) if now is not None and self.sport in _ALT_STATS else None
+        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE), proof
         return True
 
     def once(self, line, made):
@@ -1346,13 +1347,223 @@ _DROP = ("hold", "chance_withheld", "reliability", "uncalibrated", "no_stake", "
          "line_chance", "featured", "rotation_split", "model_grade")
 
 
+# Only these provider stat contracts have a history-p1 series on the *same*
+# alternate offer. No fantasy, team, combo, translated scorer or period proxy.
+_ALT_STATS = {
+    "nba": {"points", "rebounds", "assists", "steals", "blocks", "stocks", "threes"},
+    "nfl": {"rush_rec_td", "pass_td", "pass_int", "rush_att", "rec", "rec_yds", "rush_yds",
+            "longest_completion", "longest_reception", "sacks", "tackles"},
+    "nhl": {"goals", "points", "shots_on_goal", "assists"},
+    "soccer": {"assists", "fouls", "goals", "goals_assists", "shots", "shots_on_target", "tackles", "saves"},
+    "cbb": {"points", "rebounds", "assists", "steals", "turnovers", "ra", "pa", "threes"},
+    "cfb": {"pp_anytime_td", "rec_td", "rush_td", "pass_td", "pass_int", "rush_att", "rec",
+            "rec_yds", "rush_yds", "pass_yds", "rush_rec_yds", "pass_cmp", "field_goals",
+            "extra_points", "longest_completion", "longest_reception", "longest_rush"},
+}
+
+
+def _alternate_native(rec, now):
+    """Retain only a dated sport model's exact identity and expiration, never an ap-1 estimate."""
+    sc, o = rec["scout"], rec["offer"]
+    if (sc.get("ap") or sc.get("ga") or sc.get("letter_held") or sc.get("uncalibrated")
+            or not sc.get("model_version") or not sc.get("read_rev") or not sc.get("forecast_at")
+            or rec.get("stale") or rec.get("price_pending") or rec.get("price_ladder_only")
+            or o.get("revision_kind") != "exact" or not o.get("revision")):
+        return
+    ev = rec.get("event") or {}
+    start, lock, made = map(_epoch, (ev.get("start_utc"), ev.get("lock_utc"), sc["forecast_at"]))
+    _, seen, current = _price_input(rec, now)
+    if (not current or not seen or not made or not start or not lock or not made <= now < min(start, lock)
+            or ev.get("status") != "scheduled" or (rec.get("state") or {}).get("kind") != "ok"):
+        return
+    due = min(start, lock, seen + 1800)
+    for end in (rec.get("history_until"), rec.get("inventory_until"), rec.get("expires_at"), o.get("expires_at")):
+        if end is not None:
+            end = end if _num(end) else _epoch(end)
+            if not end or end <= now:
+                return
+            due = min(due, end)
+    market = rec["market"]
+    return (ev.get("id"), rec["player"].get("id"), start, rec["sport"],
+            market.get("stat"), market.get("period")), due
+
+
+def _alternate_sample(rec, now):
+    """Recheck the compact, validated worker receipt. No sibling's history or price."""
+    sport, o, e = rec["sport"], rec["offer"], rec["event"]
+    p, m, h = rec["player"], rec["market"], rec["history"]
+    point, s = rec["point_estimate"], rec["scout"]
+    stat, period, line = m["stat"], m["period"], o["line"]
+    soccer = sport == "soccer"
+    if soccer or period == "first_period":
+        if not _num(rec.get("history_until")):
+            return
+        if soccer:
+            if period != "full_game" or h["scope"] != "regulation" or h.get("verified_regulation") is not True:
+                return
+        elif (sport != "nhl" or not o.get("expires_at") or not _side(rec, "over") or _side(rec, "under")
+              or p.get("role") not in ("F", "D") or len(h["listed_ids"]) != 2
+              or not all(re.fullmatch(r"nhl:prizepicks:[1-9]\d*", v) for v in h["listed_ids"])):
+            return
+    if (stat not in _ALT_STATS.get(sport, ()) or m["line_type"] not in ("goblin", "demon")
+            or _fantasy(stat, m.get("stat_label")) or o["platform"] != "prizepicks"
+            or rec.get("stale") or rec.get("price_pending") or rec.get("forecast_pending")
+            or rec.get("view_only") is not True or rec.get("research_only") is not True
+            or rec.get("slip_ok") is not False or rec["state"]["kind"] != "ok"
+            or e["status"] != "scheduled" or e["id_kind"] != "canonical"
+            or o["revision_kind"] != "exact" or not o["offer_id"] or not o["revision"]
+            or protected(s) or s.get("offer_fact") or s.get("uncalibrated") or s.get("no_stake")
+            or h.get("prior_only") or h.get("nhl_position_reference") or point.get("previous_clubs_only")
+            or point["model"] != "history-p1" or not _num(point["projection"])
+            or not _num(line) or (not soccer and period != h["scope"]) or period not in (
+                ("full_game", "q1", "first_half") if sport in ("nba", "nfl") else
+                ("full_game", "first_period") if sport == "nhl" else
+                ("full_game", "first_half") if sport == "cfb" else ("full_game",))):
+        return
+    eid, pid = e["id"], p["id"]
+    major = sport in ("nba", "nfl")
+    prefix = sport + (":nhl:" if sport == "nhl" else ":espn:")
+    if soccer:
+        prefix += re.escape(e["competition"]) + r":[1-9]\d*:"
+    if (not re.fullmatch(prefix + r"[1-9]\d*", eid)
+            or not re.fullmatch(_SOURCES[sport] + r"[1-9]\d*", pid)
+            or p["key"] != (pid.replace(":", "") if major else pid)
+            or rec["key"] != f'{eid}|{p["key"]}|{stat}|{period}|{line:g}'
+            or not p["name"] or " + " in p["name"] or len(set(e["teams"])) != 2
+            or {p["team"], p["opponent"]} != set(e["teams"])
+            or s["read_rev"] != ("history-only" if soccer else "line-only" if major else "no-forecast")):
+        return
+    start, lock, seen = (_epoch(v) for v in (e["start_utc"], e["lock_utc"], o["seen_at"]))
+    if not (seen and start and lock and seen <= now < min(start, lock) and _price_clock(o, now)[1]):
+        return
+    until = min(start, lock, seen + 1800, rec["inventory_until"])
+    for expiry in (rec.get("history_until"), rec.get("expires_at"), o.get("expires_at")):
+        if expiry is not None:
+            cutoff = expiry if _num(expiry) else _epoch(expiry)
+            if not cutoff:
+                return
+            until = min(until, cutoff)
+    if (not now < until or date.fromisoformat(point["through"]) >= datetime.fromtimestamp(now, timezone.utc).date()
+            or type(point["n"]) is not int or not 5 <= point["n"] <= 20):
+        return
+    # These windows overlap. Only the largest is counted, the smaller ones
+    # detect mismatched refreshes and impossible push counts.
+    prev = (0, 0, 0)
+    for length in (5, 10, 20):
+        row = h[f"l{length}"]
+        counts = tuple(row[k] for k in ("over", "under", "push"))
+        if (type(row["n"]) is not int or row["n"] != min(length, point["n"])
+                or any(type(x) is not int or x < y for x, y in zip(counts, prev))
+                or sum(counts) != row["n"]):
+            return
+        prev = counts
+    over, under, pushes = prev
+    if pushes and line != int(line) and stat != "sacks":
+        return
+    if over + under < 5:
+        return
+    return over, under, pushes, point["projection"], until
+
+
+def _alternate_read(rec, now):
+    if not rec.get("point_estimate"):
+        return
+    try:
+        return _alternate_sample(rec, now)
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError, OSError):
+        return
+
+
+def _offered_binding(r, n, at, until):
+    """Fingerprint a validated response copy. The joined forecast stays untouched."""
+    import hashlib
+    sc, h = r["scout"], r["history"]
+    fields = [r["sport"], r["key"], r["event"], r["player"], r["market"], r["offer"],
+              sc.get("read_rev"), sc.get("model_version"), sc.get("forecast_at"), sc.get("p_over"),
+              h.get("scope"), h.get("l20"), r.get("inventory_until"), n, at, until]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def bind_offered(r, n, at, until):
+    """Called only by the exact native join or the inspected 0/1 milestone log."""
+    try:
+        if (enabled() and type(n) is int and n >= 5 and _num(at) and _num(until) and at < until
+                and _side(r, "over") and not _side(r, "under")):
+            r["offered_proof"] = [n, at, until, _offered_binding(r, n, at, until)]
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        pass  # A malformed optional observation must not remove a price.
+
+
+def _offered_estimate(r, now):
+    """Only the offered Over. Do not release, complement or grade an unavailable inverse."""
+    try:
+        n, at, until, stamp = r["offered_proof"]
+        s, o, e, p, m = r["scout"], r["offer"], r["event"], r["player"], r["market"]
+        sport, h = r["sport"], r["history"]
+        if (type(n) is not int or n < 5 or not _num(at) or not _num(until) or not at <= now < until
+                or closed(r, now) or e["status"] != "scheduled" or e["id_kind"] != "canonical"
+                or r["state"]["kind"] != "ok" or r.get("stale") or r.get("price_pending") or r.get("forecast_pending")
+                or not o["offer_id"] or not o["revision"] or o["revision_kind"] != "exact"
+                or o["over"]["offered"] is not True or o["under"]["offered"] is not False
+                or not _epoch(o["seen_at"]) <= at < min(_epoch(e["start_utc"]), _epoch(e["lock_utc"]))
+                or until > min(_epoch(e["start_utc"]), _epoch(e["lock_utc"]), _epoch(o["seen_at"]) + 300)
+                or not _price_clock(o, now)[1] or not _num(o["line"]) or m["period"] != "full_game"
+                or r.get("slip_ok") is not False or r.get("research_only") is not True or s.get("units")
+                or any(s.get(k) for k in ("chance_withheld", "reliability", "rotation_split", "uncalibrated", "letter_held"))
+                or not re.fullmatch(_SOURCES[sport] + r"[1-9]\d*", p["id"])
+                or not e["id"].startswith(sport + ":espn:") or not p.get("team") or not p.get("opponent")
+                or len(set(e["teams"])) != 2 or set(e["teams"]) != {p["team"], p["opponent"]}
+                or _offered_binding(r, n, at, until) != stamp):
+            return
+        if sport == "nba":
+            x = h["l20"]
+            if (o["platform"] != "prizepicks" or m["stat"] != "pp_a8a21b1a15eddda6" or m["stat_label"] != "Double-Double"
+                    or m["line_type"] != "demon" or o["line"] != .5 or r.get("ladder_size") != 1
+                    or not r.get("price_ladder_only") or not r.get("view_only") or protected(s)
+                    or until > r["inventory_until"] or h["scope"] != "full_game" or n != x["n"] or n > 20
+                    or x["push"] != 0 or x["over"] + x["under"] != n or x["over"] == x["under"]
+                    or any(type(x[k]) is not int or x[k] < 0 for k in ("over", "under", "push"))):
+                return
+            # Expected value of the binary event. There is no count projection.
+            prob, kind = (x["over"] + 4) / (n + 8), "binary"
+        else:
+            f = s["offer_fact"]
+            prob, kind = s["p_over"], "model"
+            if (sport not in ("cfb", "cbb", "soccer") or m["line_type"] != "standard" or o["platform"] != "underdog"
+                    or not _num(prob) or not 0 < prob < .5 or s["p_push"] != 0 or not s["read_rev"]
+                    or not _epoch(s["forecast_at"]) <= at or not _num(s["projection"])
+                    or f["kind"] != "model_side_not_offered" or f["actionable"] is not False or f["model_side"] != "under"
+                    or s.get("ap") not in (None, "source_hold") or s.get("side") not in (None, "over")
+                    or (s.get("p_side") is not None and s["p_side"] != prob)
+                    or (protected(s) and not (sport == "soccer" and f.get("chance_withheld") is True
+                        and s.get("source_hold") == "chance_withheld" and s.get("p_under") is None))):
+                return
+        prob = round(prob, 6)
+        if 0 < prob < 1 and prob != .5:
+            estimate = dict(kind=kind, side="over", p=prob, model_grade=letter(sport, prob, 1.), until=until, n=n)
+            return dict(r, scout=dict(s, offered_estimate=estimate, alternate_until=until))
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
+        return
+
+
 def _special_view(rec, read, now):
     """A real PP rung without a standalone payout. Never inject a fixed
     Goblin/Demon prior into a forecast or influence the standard prop.
-    The observed history remains a separate count, not a predictive chance.
+    A research probability needs a separate, exact observation model.
     """
     t = time.time() if now is None else now
-    if closed(rec, t) or rec.get("inventory_until", 0) <= t:
+    if (rec.get("scout") or {}).get("alternate_until") is not None:
+        clean = dict(rec["scout"], side=None, grade=None, units=0., p_side=None,
+                     p_over=None, p_under=None, p_push=None, projection=None)
+        for key in ("ap", "model_grade", "chance_basis", "alternate_until"):
+            clean.pop(key, None)
+        clean["validation"] = dict(kind="research", label="Alternate line", detail=clean.get("stake_reason"))
+        rec = dict(rec, scout=clean)
+    if "history_until" in rec and (not _num(rec["history_until"]) or rec["history_until"] <= t):
+        rec = dict(rec)
+        rec.pop("point_estimate", None)
+        return rec
+    if closed(rec, t) or not _num(rec.get("inventory_until")) or rec["inventory_until"] <= t:
         return rec
     sc, line = rec["scout"], rec["offer"]["line"]
     new = dict(sc, grade=None, units=0., units_model=0.)
@@ -1367,20 +1578,60 @@ def _special_view(rec, read, now):
            if at else "Price depends on the full entry. No standard line is available for this prop.")
     new.update(std=ref, hold={"short":label,"label":label,"code":"std_line","reason":why},
                validation={"kind":"research","label":label,"detail":why})
-    po = None
-    if read and line in read.one and line in read.model:
+    if rec.get("sport") == "nba" and rec["market"]["stat"] == "pp_a8a21b1a15eddda6":
+        return dict(rec, scout=new)
+    sample = _alternate_read(rec, t)
+    po, how = None, None
+    matched = read and line in read.one and line in read.model
+    if matched and isinstance(read, Read) and rec["sport"] in _ALT_STATS:
+        # person() may also group by name or by a ten-minute time bucket.
+        # A native grade requires the exact event, player and start instead.
+        proof = read.one[line][2]
+        matched = (proof and proof[0] == (rec["event"]["id"], rec["player"]["id"], _epoch(rec["event"]["start_utc"]),
+                                           rec["sport"], rec["market"]["stat"], rec["market"]["period"]) and t < proof[1])
+        if matched and sample:
+            sample = (*sample[:4], min(sample[4], proof[1]))
+    if matched:
         # Use only an already graded model result on the exact number.
-        po = _sig(read.model[line][0])
+        po, how = soft(rec, _sig(read.model[line][0]), line in getattr(read, "both", ()), read), "model"
+    elif sample:
+        # Posterior predictive chance conditional on a decision. Symmetric
+        # pseudocounts cannot pick a side. Eight pseudo-games overstated
+        # rare hockey results (especially first-period goals). In a Dec 21
+        # date split, lighter shrinkage reduced game-averaged Brier loss
+        # in both windows (1P 215/19 games, full 339/23). This retrospective
+        # check uses current lines and repeats athletes, not live calibration.
+        over, under = sample[:2]
+        weight = 4
+        if rec["sport"] == "nhl":
+            weight = 1 if rec["market"]["period"] == "first_period" else 2
+        po, how = (over + weight) / (over + under + 2 * weight), "history"
     elif read and (line in read.books or line in read.own):
         price = read.price(line)
         if price and price[2] == line and price[1] >= 2:
-            po = _sig(WEIGHTS.get(rec["sport"], WEIGHT)[0] * price[0])
-    if _num(po) and 0 < po < 1:
+            po, how = _sig(WEIGHTS.get(rec["sport"], WEIGHT)[0] * price[0]), "books"
+    if sample:
+        over, under, pushes, projection, until = sample
+        if how == "history":
+            detail = (f"History estimate from {over + under} decided games at this line, adjusted toward even. "
+                      "Pushes are excluded. No matchup adjustment.")
+            new["p_push"] = round(pushes / (over + under + pushes), 6)
+        else:
+            detail = "Sport model at this exact line. The projection shows recent player form."
+        new.update(projection=projection, alternate_until=until, chance_basis="excl_push",
+                   validation=dict(kind="alternate_" + how, label="Recent form" if how == "history" else "Model estimate",
+                                   detail=detail))
+        if round(po, 6) == .5 or (how == "history" and projection == line):
+            new.update(side=None, grade=None, p_side=None, p_over=None, p_under=None, p_push=None)
+            return dict(rec, scout=new, research_only=True, slip_ok=False, view_only=True)
+    if _num(po) and 0 < po < 1 and round(po, 6) != .5:
         side = sides[0] if len(sides) == 1 else ("over" if po >= .5 else "under")
         new.update(p_over=round(po,6) if "over" in sides else None,
                    p_under=round(1-po,6) if "under" in sides else None,
                    p_side=round(po if side=="over" else 1-po,6), side=side,
-                   ap="model" if line in read.one else "books")
+                   ap=how)
+        if sample:
+            new["model_grade"] = letter(rec["sport"], new["p_side"], 1.)
     return dict(rec, scout=new, research_only=True, slip_ok=False, view_only=True)
 
 
@@ -1734,7 +1985,7 @@ def _proof_fresh(hit):
     if switch and period_forecast.on(switch[0]) != switch[1]:
         return False
     proof = hit.get("funding")
-    if proof and time.time() >= proof.get("exchange_until", math.inf):
+    if proof and time.time() >= min(proof.get("exchange_until", math.inf), proof.get("alternate_until", math.inf)):
         return False
     if not proof or "sport" not in proof:
         return True
@@ -1937,7 +2188,8 @@ def _lean_budget(rec, original):
 
 def _obsolete_pick(rec):
     s = (rec.get("scout") or {}) if isinstance(rec, dict) else {}
-    return s.get("ap") == "usual" and (s.get("side") in SIDES or s.get("p_side") is not None)
+    return ((s.get("ap") == "usual" and (s.get("side") in SIDES or s.get("p_side") is not None))
+            or (s.get("ga") == MARK and s.get("ap") and s.get("p_side") == .5))
 
 
 def _slip_bound(rec, original):
@@ -1956,6 +2208,18 @@ def view(rec, read=None, now=None):
     if isinstance(rec, dict) and rec.get("cs2_research_only"):
         import cs2_research_listings
         return cs2_research_listings.display(rec)
+    if isinstance(rec, dict) and rec.get("sport") == "tennis" and "form_projection" in rec:
+        import form_projection
+        return form_projection.display(rec, now)
+    if isinstance(rec, dict) and ("offered_proof" in rec or (rec.get("scout") or {}).get("offered_estimate")):
+        # Apply all native restrictions first. No evidence field can change the
+        # pick, its price, eligibility, or the terms on a saved forecast.
+        raw = dict(rec)
+        proof = raw.pop("offered_proof", None)
+        if raw["scout"].get("offered_estimate"):
+            raw["scout"] = {k:v for k,v in raw["scout"].items() if k not in ("offered_estimate", "alternate_until")}
+        out = view(raw, read, now)
+        return _offered_estimate(dict(out, offered_proof=proof), time.time() if now is None else now) or out
     lock = _binding_offer(rec)
     if lock == "unavailable" and not _soccer_decision(rec):
         return _restricted_view(rec, "unavailable")
@@ -2048,14 +2312,20 @@ def _aside(rec, lines=None, given=None):
     return dict(rec, scout=new)
 
 
-def _no_pick(rec, read):
+def _no_pick(rec, read, *, even=False, evidence=""):
     """A prior or a projection right on the line has no player-specific direction."""
     sc = rec.get("scout") or {}
-    mid = read.centre()
+    if even and not read.period:
+        mid = sc.get("projection") if _num(sc.get("projection")) else read.form[0] if read.form else None
+    else:
+        mid = read.centre()
     if mid is None and sc.get("ap") == "usual" and sc.get("projection") == rec["offer"]["line"]:
         mid = sc["projection"]  # already converted to the line's scale on the first pass
     reason = "missing_history"
-    if mid is not None:
+    if even:
+        detail = (evidence + " Neither side is favored at this line.").strip()
+        reason = "grade_only"
+    elif mid is not None:
         detail = ("The full-game estimate scales to this period’s line." if read.from_full
                   else "The projection matches the line. Neither side is favored.")
         reason = "grade_only"
@@ -2105,6 +2375,8 @@ def _view(rec, read=None, now=None):
             and rec.get("research_only") and rec.get("slip_ok") is False
             and (sc.get("validation") or {}).get("kind") == "every_prop"):
         return real
+    if sc.get("ga") == MARK and sc.get("ap") and sc.get("p_side") == .5:
+        return _no_pick(real, read or Read(sport, rec["market"]["stat"]), even=True)
     if graded(rec):
         was = sc
         sc = _counted(rec, sc, read)
@@ -2129,7 +2401,11 @@ def _view(rec, read=None, now=None):
         if rec is not real:                                  # a line without an offered side of its own: the page prints its stake too
             out["extra"] = dict(real["extra"], graded=real["extra"].get("graded") or VERSION)
         return out
-    if read is None:
+    # A standalone card may receive just the other app's displayed pick
+    # from lead(), with no model or centre. Rebuild this record's own
+    # research view locally. Never use the sibling's side as an observation.
+    if read is None or (protected(sc) and read.one and read.bare() and read.period is None
+                        and not read._singles and _form(rec) is not None):
         m = rec.get("market") or {}
         read = Read(sport, m.get("stat"), m.get("stat_label") or "")
         read.add(rec, now)
@@ -2146,6 +2422,9 @@ def _view(rec, read=None, now=None):
     po, how, x = chance(rec, read, now) if solitary else read.once(line, lambda: chance(rec, read, now))
     if po is None:
         return _no_pick(real, read)
+    if round(po, 6) == .5:
+        evidence = _basis(how, x, rec, None, po, None) if how in ("books", "model+books") else ""
+        return _no_pick(real, read, even=True, evidence=evidence)
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
     r = ratio(rec, side)
@@ -2391,7 +2670,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     known = {k: v for k, v in (base or {}).items() if not v.bare()}
     reads, i, spans, people, pairs = {}, start, [], {}, []
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
-    exchange_until = math.inf
+    exchange_until = alternate_until = math.inf
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
     while i < n and text[i] != "]":
@@ -2481,6 +2760,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         changed += 1
         parts += (b",", dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
+        if funding is not None and _num(s.get("alternate_until")):
+            alternate_until = min(alternate_until, s["alternate_until"])
         if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):
             from gen_sports import MAX_AGE_S
             if not funding:
@@ -2504,6 +2785,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             funding["poll_until"] = horizon
     if funding is not None and math.isfinite(exchange_until):
         funding["exchange_until"] = exchange_until
+    if funding is not None and math.isfinite(alternate_until):
+        funding["alternate_until"] = alternate_until
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
@@ -2568,7 +2851,7 @@ def _leads(sport, recs, bindings=None):
     out, people = {}, {}
     for r in recs:
         try:
-            if _num((r.get("offer") or {}).get("line")) and graded(r):
+            if not r.get("price_ladder_only") and _num((r.get("offer") or {}).get("line")) and graded(r):
                 k = prop_key(r)
                 if k not in out:
                     who = person(r, bindings)
@@ -2637,7 +2920,7 @@ def _joined_views(sport, recs, bindings, targets):
     by, people, props = {}, {}, []
     ones, board = _leads(sport, recs, bindings) if one_on() else {}, ((_OUT.get((sport, None)) or {}).get("reads") or {}) if one_on() else {}
     for r in recs if standard_line.on() else ():
-        if isinstance(r, dict) and r.get("sleeper_listing_only"):
+        if isinstance(r, dict) and (r.get("sleeper_listing_only") or r.get("price_ladder_only")):
             continue
         k = prop_key(r)
         if k not in by:
@@ -2659,6 +2942,9 @@ def _joined_views(sport, recs, bindings, targets):
     out = []
     for r in targets:
         original = r
+        if isinstance(r, dict) and r.get("price_ladder_only"):
+            out.append(member_row(sport, r))
+            continue
         if isinstance(r, dict) and r.get("sleeper_listing_only"):
             out.append(_listed_quote(r))
             continue
@@ -2797,10 +3083,11 @@ def cache_limits(sport, body, base=None, proof_until=None):
             continue
         if hit.get("failures"):
             due = min(due, time.time() + max(0., hit["retry_at"] - time.monotonic()))
-        quote = (hit.get("funding") or {}).get("exchange_until")
-        if quote is not None:
-            due = min(due, quote)
-            proof_until = quote if proof_until is None else min(proof_until, quote)
+        for clock in ("exchange_until", "alternate_until"):
+            quote = (hit.get("funding") or {}).get(clock)
+            if quote is not None:
+                due = min(due, quote)
+                proof_until = quote if proof_until is None else min(proof_until, quote)
     return due, proof_until
 
 
@@ -2828,7 +3115,7 @@ def _joined(rows, base, sport, now):
     found, own = {}, {}
     for rec in rows:
         try:
-            if rec.get("sleeper_listing_only"):
+            if rec.get("sleeper_listing_only") or rec.get("price_ladder_only"):
                 continue
             k, rec = prop_key(rec), as_offered(rec)
             read = (base or {}).get(k)
@@ -3028,6 +3315,8 @@ def member_row(sport, rec):
     if not enabled() or not isinstance(rec, dict):
         return rec
     try:
+        if sport == "tennis" and "form_projection" in rec:
+            return view(rec)
         if rec.get("price_ladder_only"):
             return view(rec, _read_of(sport, prop_key(rec)))
         if not base:                                         # no board graded yet: the row as it is, but no letter on a named side line
@@ -3079,7 +3368,8 @@ def card_body(sport, book, rid, body):
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
     out = _card(sport, body)
-    if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out
+    if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out or b'"alternate_until":' in out
+            or (sport == "tennis" and b'"form_projection"' in body)
             or str(book).lower().split(":")[-1] in EXCHANGES):
         return out  # Standalone cards must follow both expiry and recovery.
     with _LOCK:
@@ -3146,6 +3436,9 @@ def _card(sport, body):
             return body
         if sport == "cs2" and rec.get("cs2_research_only"):
             return body  # Separate factual card. No model, companion grade or price lookup.
+        if sport == "tennis" and "form_projection" in rec:
+            doc["record"] = view(rec)
+            return json.dumps(doc, default=str, separators=(",", ":")).encode()
         base = _OUT.get((sport, None)) or {}
         read, period = _member_read(sport, rec, base)
         new = view(rec, read)
