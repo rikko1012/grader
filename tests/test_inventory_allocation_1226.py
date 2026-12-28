@@ -24,12 +24,17 @@ def test_history_restoration_is_not_a_stake(sport, app, count):
     for rec in (b, g.view(r), g.view(b)):
         s=rec["scout"]
         assert s["units"] == s["units_model"] == 0
-        assert s.get("p_side") and s["grade"]
-        assert s["validation"]["label"] == "Research grade"
+        if count:
+            assert s.get("p_side") and s["grade"]
+            assert s["validation"]["label"] == "Research grade"
+        else:
+            assert s["side"] is s["grade"] is s["p_side"] is None
+            assert s["hold"]["code"] == "no_side"
+            assert s["validation"]["label"] == "Research only"
         assert s["no_stake"] == ("unmatched_forecast" if count else "missing_history")
         assert rec["slip_ok"] is False and rec["research_only"] is True
         assert "unsupported_stakes" not in findings(rec)
-        assert every_track._personal_only(rec)
+        assert every_track._personal_only(rec) is bool(count)  # no suggested side to track with no data
         assert "0U" in s["stake_reason"] and "0.5U" not in s["stake_reason"]
     assert r == before
     assert b["history"] == r["history"] and b["offer"] == r["offer"]

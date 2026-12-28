@@ -469,14 +469,23 @@ def test_a_listed_line_leaves_the_pool_with_its_list(nba, monkeypatch, legacy_in
     assert recs
 
 
-@pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(line=8.5), "grade"), (dict(shift=600), "settle"), (dict(logs=False), "grade")])
+@pytest.mark.parametrize("kw, why", [(dict(u=False), "side"), (dict(line=8.5), "grade"), (dict(shift=600), "settle"), (dict(logs=False), "held")])
 def test_a_listed_line_without_both_sides_a_letter_or_a_result_stays_out(nba, kw, why, legacy_inventory_policy):
     """shift: a game Grader cannot match to its own; logs False: no game log, so no letter either."""
     put(nba, rows(4, p=.52))
     recs = newest(nba, **kw)
     if why == "settle":
         assert all(r["scout"]["grade"] in sq.NEWER_GRADES and r["scout"]["units"] > 0 for r in recs)         # the letter alone is not enough
+    if why == "held":
+        assert len(recs) == 4
+        for r in recs:
+            s = r["scout"]
+            assert all(s.get(k) is None for k in ("side", "p_side", "p_over", "p_under", "grade"))
+            assert s["units"] == 0 and s["hold"]["code"] == "no_side"
+            assert r["research_only"] and not r["slip_ok"]
     legs, books = pool()
+    if why == "held":
+        assert books["prizepicks"]["why"] == {"grade": 4, "held": 4}
     assert not legs and books["prizepicks"]["source"] == 8 and books["prizepicks"]["why"].get(why, 0) == (8 if why == "grade" else 4), books
 
 

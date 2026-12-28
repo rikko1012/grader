@@ -83,7 +83,7 @@ def test_busy_flag_recovers_from_os_refusal(monkeypatch):
 
 
 def test_new_sizing_policy_does_not_serve_old_grades(monkeypatch):
-    src=body(row())
+    src=body(row(scout={"projection": 15.0}))
     before=g.board_body("nba",src)
     monkeypatch.setenv("SCOUT_PRICE_GUARD","1")
     after=g.board_body("nba",src)
