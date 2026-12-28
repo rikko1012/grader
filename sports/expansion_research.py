@@ -738,6 +738,15 @@ def _publish(sport, budget_s=20, results_at=None):
         from . import soccer_ladder_history
         front = soccer_ladder_history.candidates(boards.root(sport), board, previous, bindings,
                                                  parse_utc(now_utc()).timestamp())
+        # A temporarily parked standard market retains the full sheet. Never
+        # replace it with the smaller, display-only evidence of an alternate.
+        front = {k: o for k, o in front.items() if not (previous.get(k) or {}).get("_member_start")}
+        prior_front = prior.get("ladder_players")
+        if front and isinstance(prior_front, dict):
+            previous = dict(previous)
+            for k in front:
+                if k not in previous and isinstance(prior_front.get(k), dict):
+                    previous[k] = prior_front[k]
         for k, offer in front.items():
             bindings[k] = expansion_context.binding(offer)
             unique[k] = offer
@@ -904,7 +913,9 @@ def _publish(sport, budget_s=20, results_at=None):
 
     for k in sorted(unique, key=next_market):
         old = previous.get(k)
-        if (old is not None and _fresh(old, now_ts)
+        # Try to refresh short alternate evidence with one pass to spare.
+        # A missed pass never advances its existing checked_at or expiration.
+        if (old is not None and _fresh(old, now_ts, RECHECK_S // 2 if k in front else None)
                 and not tennis_schedule.time_changed(unique[k], old)):
             sig = entry_sig(old.get('identity'), bool(old.get('doubles')))
             if sig is not None and old_sigs.get(k) == sig:
@@ -950,6 +961,12 @@ def _publish(sport, budget_s=20, results_at=None):
     for g in queues:
         new_members[g].update(k for k in queues[g] if k in recovered)
     warm, warm_until = [], 0
+    # An already-read visible alternate otherwise sits behind the stale full
+    # sheets of every other market even after its 10-minute deadline. Give
+    # it a bounded share of the alternate window only after first reads.
+    due_front = [k for k in sorted(front, key=next_market, reverse=True)
+                 if k in previous and k not in players]
+    front_spent = 0.
     while queues[False] or queues[True]:
         member_window = time.monotonic() < member_deadline
         waiting = new_members if member_window else unseen
@@ -967,6 +984,14 @@ def _publish(sport, budget_s=20, results_at=None):
                 peer = warm.pop()
                 g = model_of(unique[peer]) is not None
                 if peer in new_members[g]:
+                    group, position = g, queues[g].index(peer)
+                    break
+        if (due_front and not recovering and not member_window
+                and front_spent < budget_s * .2 and not (unseen[False] or unseen[True])):
+            while due_front:
+                peer = due_front.pop()
+                g = model_of(unique[peer]) is not None
+                if peer in queues[g]:
                     group, position = g, queues[g].index(peer)
                     break
         k = queues[group].pop(position)
@@ -1198,7 +1223,10 @@ def _publish(sport, budget_s=20, results_at=None):
                 # or another league/player can never reuse its fact block.
                 page_sig = history._file_signature(path)
                 fk = (comp, page_sig, identity['player_id'], scope, before, frozenset(drop))
-                if fk not in fact_cache:
+                # An alternate is served with its own checked games and context.
+                # Building up to 40 other stat summaries here cannot enrich
+                # that wire format and can exhaust the whole history turn.
+                if k not in front and fk not in fact_cache:
                     if sport == 'soccer' or batch_tennis:
                         stats = read_stats(str(path), page_sig,
                                                        identity['player_id'], before)
@@ -1225,7 +1253,7 @@ def _publish(sport, budget_s=20, results_at=None):
                         entry['stats'], entry['stats_complete'] = facts, False
                     else:
                         fact_cache[fk] = facts
-                if fk in fact_cache:
+                if k not in front and fk in fact_cache:
                     entry['stats'] = fact_cache[fk]
                     if _coverage_on():
                         entry['stats_complete'] = True
@@ -1270,7 +1298,10 @@ def _publish(sport, budget_s=20, results_at=None):
                     if ((other in new_members[True] or other in new_members[False])
                             and resolve(unique[other]) == identity):
                         warm.append(other)
-        spent[group] += time.monotonic() - started
+        elapsed = time.monotonic() - started
+        spent[group] += elapsed
+        if k in front:
+            front_spent += elapsed
     if sport == 'tennis':
         # Invalidate the old publication even if this pass runs out of time
         # before it can read the new fixture. Never modify the forecast log.
@@ -1279,6 +1310,10 @@ def _publish(sport, budget_s=20, results_at=None):
                 if k not in players:
                     players[k] = dict(identity=None, games=[], scope=unique[k]["scope"], checked_at=now_utc())
                 players[k]["draw_withdrawn"] = True
+    # Keep these keys out of event, grading, calibration and lineup inputs.
+    front_records = {k: players.pop(k) for k in front if k in players}
+    for k, entry in front_records.items():
+        entry["fixture_binding"] = bindings[k]
     try:
         events = _events(sport, players, matches)
     except (OSError, ValueError, KeyError, TypeError):
@@ -1335,8 +1370,9 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == "soccer" and half_logs:
         from . import soccer_starter_log
         soccer_starter_log.append(doc, players, unique, half_logs, parse_utc(now_utc()).timestamp(), READ_LIMIT)
+    published_front = soccer_ladder_history.store(doc, front_records, READ_LIMIT) if front_records else {}
     history.atomic_json(boards.root(sport) / 'research.json', doc)
-    history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
+    history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players or k in published_front})
     out = {'offers': len(board['offers']), 'markets': len(players),
            'with_history': sum(bool(x['games']) for x in players.values()), 'at': doc['at']}
     # Do not let previously computed rows hide a deadline miss. Report
@@ -1358,11 +1394,11 @@ def _publish(sport, budget_s=20, results_at=None):
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if sport == 'soccer':
         if front:
-            retained = players.keys() & front.keys()
-            out.update(ladder_candidates=len(front), ladder_published=len(retained),
-                       ladder_linked=sum(bool(players[k].get("identity")) for k in retained),
-                       ladder_with_history=sum(bool(players[k].get("games")) for k in retained),
-                       ladder_missing=len(front) - len(retained))
+            out.update(ladder_candidates=len(front), ladder_published=len(published_front),
+                       ladder_linked=sum(bool(q.get("identity")) for q in published_front.values()),
+                       ladder_with_history=sum(bool(q.get("games")) for q in published_front.values()),
+                       ladder_missing=len(front) - len(published_front),
+                       ladder_read_ms=round(front_spent * 1000))
         out.update(relinked_candidates=len(recovered),
                    relinked=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if 'players_z1' in doc:

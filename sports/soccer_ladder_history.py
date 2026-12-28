@@ -74,6 +74,26 @@ def candidates(directory, board, previous, bindings, instant):
         return {}
 
 
+def store(doc, records, limit):
+    """Spend leftover publication bytes only. Main readers never see a partial stat sheet."""
+    if not records:
+        return {}
+    try:
+        available = limit - len(json.dumps(doc, separators=(",", ":"))) - len(',"ladder_players":{}')
+        available = min(MAX_BYTES, available)
+        kept = {}
+        for k in sorted(records, key=lambda x: (not records[x].get("games"), x)):
+            size = len(json.dumps({k: records[k]}, separators=(",", ":"), allow_nan=False)) - 2 + bool(kept)
+            if size <= available:
+                available -= size
+                kept[k] = records[k]
+        if kept:
+            doc["ladder_players"] = kept
+        return kept
+    except _BAD:
+        return {}
+
+
 def append(extra, room, page, data, instant):
     """Attach only bounded, same-publication logs. Never evict a price to fit a log."""
     from . import expansion_research as research
@@ -92,7 +112,7 @@ def append(extra, room, page, data, instant):
         chunks = []
         for k, fields in missing[:ladder.MAX_EXTRAS["soccer"]]:
             try:
-                q = doc["players"].get(k)
+                q = doc.get("ladder_players", {}).get(k) or doc["players"].get(k)
                 if (not q or q.get("error") or not q.get("identity") or q.get("scope") != "regulation"
                         or not 0 <= instant - parse_utc(q["checked_at"]).timestamp() < MAX_AGE
                         or not q.get("fixture_binding") or q["fixture_binding"] != expansion_context.binding(fields)
