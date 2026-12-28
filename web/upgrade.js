@@ -606,16 +606,87 @@
   // 1P evidence ends independently of the line. Apply the same cutoff to a
   // late response, the board in memory and an open card, without fetching.
   let nextHistory = Infinity, historyTimer;
+  const formSports = new Set();
+  function armHistory(end, t) {
+    if (end < nextHistory) {
+      nextHistory = end;
+      clearTimeout(historyTimer);
+      historyTimer = setTimeout(retireHistory, Math.max(1, Math.min(2147483600, Math.ceil(end - t))));
+    }
+  }
+  // A player log, a quote and a regular forecast have independent lifetimes.
+  // Never renew a form band just because a cached line was re-read.
+  function formExpiry(r, doc, t = serverNow()) {
+    const s = r?.scout;
+    if (!s || s.alternate_until == null && !["alternate_history","alternate_model","player_form"].includes(s.validation?.kind)) return false;
+    const end = Math.min(isNum(s.alternate_until) ? s.alternate_until * 1000 : 0,
+      r.history_until == null ? Infinity : r.history_until * 1000,
+      r.inventory_until == null ? Infinity : r.inventory_until * 1000,
+      Date.parse(r.event.start_utc), Date.parse(r.event.lock_utc || r.event.start_utc),
+      r.offer.expires_at == null ? Infinity : Date.parse(r.offer.expires_at));
+    if (Number.isFinite(end) && Date.parse(r.offer.seen_at) <= t && t < end) {
+      formSports.add(r.sport);
+      armHistory(end, t);
+      return false;
+    }
+    if (s.offered_estimate) {
+      // Its independent native hold survives the extra estimate.
+      delete s.offered_estimate;
+      delete s.alternate_until;
+      delete r.offered_proof;
+      return true;
+    }
+    const player = s.validation?.kind === "player_form";
+    const reason = "Check the latest player log for this line.";
+    r.scout = {read_rev:s.read_rev, grade:null, side:null, p_side:null, p_over:null, p_under:null,
+      projection:null, p_push:null, units:0, units_model:0, stake_reason:reason,
+      hold:{short:player ? "Player log" : "Alternate line", reason},
+      validation:{kind:"history", label:"Player log", detail:reason}};
+    delete r.point_estimate;
+    delete r.research_sample;
+    delete r.form_projection;
+    if (doc && player) {
+      doc.history = {scope:r.history.scope, series:[], tally:null, avg:null};
+      if (doc.context?.rows) doc.context.rows = doc.context.rows.filter(x => x.group !== "Game log");
+    }
+    return true;
+  }
+  function offeredRead(r) {
+    const s = r?.scout, v = s?.offered_estimate;
+    if (!v || !isNum(s.alternate_until) || s.alternate_until !== v.until || formExpiry(r) ||
+        !r.research_only || r.slip_ok !== false || r.extra || s.units || s.units_model > 0 ||
+        s.reliability || s.rotation_split || s.chance_withheld || s.uncalibrated ||
+        v.side !== "over" || r.offer.over?.offered !== true || r.offer.under?.offered !== false ||
+        !Number.isInteger(v.n) || v.n < 5 || !isNum(v.p) || !(v.p > 0 && v.p < 1) || v.p === .5 ||
+        !["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].includes(v.model_grade)) return null;
+    if (v.kind === "binary") {
+      return r.sport === "nba" && r.market.stat_label === "Double-Double" && r.offer.line === .5 &&
+        r.price_ladder_only && r.view_only && r.offer.platform === "prizepicks" &&
+        r.history?.l20?.n === v.n && r.history.l20.push === 0 ? v : null;
+    }
+    return v.kind === "model" && v.p < .5 && v.model_grade === "D" && isNum(s.p_over) && Math.abs(s.p_over - v.p) <= .000000500001 &&
+      s.offer_fact?.kind === "model_side_not_offered" && s.offer_fact.actionable === false &&
+      s.offer_fact.model_side === "under" && r.offer.platform === "underdog" &&
+      isNum(s.projection) && s.p_push === 0 ? v : null;
+  }
+  function formBand(r) {
+    const s = r?.scout;
+    if (!s || !["alternate_history","alternate_model","player_form"].includes(s.validation?.kind)
+        || formExpiry(r) || !r.research_only || !r.view_only || r.slip_ok !== false || r.extra || s.grade
+        || s.units !== 0 || s.units_model !== 0 || s.chance_withheld || s.offer_fact || s.rotation_split
+        || !(r.price_ladder_only || r.sport === "tennis" && s.validation.kind === "player_form")
+        || !["over","under"].includes(s.side) || r.offer[s.side]?.offered !== true
+        || !isNum(s.p_side) || s.p_side <= 0 || s.p_side >= 1 || s.p_side === .5
+        || s.p_side !== s["p_"+s.side] || !isNum(s.projection)
+        || !["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].includes(s.model_grade)) return "";
+    return s.model_grade;
+  }
   function periodHistory(r, doc, t = serverNow()) {
     if (r?.history_until == null || r.sport !== "nhl" || !r.price_ladder_only ||
         r.offer.platform !== "prizepicks" || r.market.period !== "first_period") return false;
     const end = r.history_until * 1000;
     if (Number.isFinite(end) && t < end) {
-      if (end < nextHistory) {
-        nextHistory = end;
-        clearTimeout(historyTimer);
-        historyTimer = setTimeout(retireHistory, Math.max(1, Math.ceil(end - t)));
-      }
+      armHistory(end, t);
       return false;
     }
     const {scope, scope_label, listed_ids} = r.history, old = r.key;
@@ -640,8 +711,19 @@
       return;
     }
     nextHistory = Infinity;
+    const sports = [...formSports];
+    formSports.clear();
     for (const [k, x] of Object.entries(R.lines)) {
-      if (periodHistory(x.doc?.record, x.doc, t)) delete R.lines[k];
+      const lost = formExpiry(x.doc?.record, x.doc, t);
+      if (periodHistory(x.doc?.record, x.doc, t) || lost) delete R.lines[k];
+    }
+    formExpiry(P.doc?.record, P.doc, t);
+    formExpiry(P.rec, null, t);
+    for (const sport of sports) {
+      const active = R.boards[sport];
+      for (const board of [active, active?.first]) if (board?.recs) {
+        for (const r of board.recs.values()) if (r.scout?.alternate_until != null) formExpiry(r, null, t);
+      }
     }
     periodHistory(P.doc?.record, P.doc, t);
     const b = R.boards.nhl;
@@ -660,8 +742,8 @@
       }
     }
     periodHistory(P.rec, null, t);
-    if (P.rec?.sport === "nhl" && $("u-drawer")?.open) paintDrawer();
-    HUB?.historyTick?.();
+    if ((P.rec?.sport === "nhl" || sports.includes(P.rec?.sport)) && $("u-drawer")?.open) paintDrawer();
+    HUB?.historyTick?.(sports);
   }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && nextHistory <= serverNow()) { clearTimeout(historyTimer); retireHistory(); }
@@ -677,6 +759,7 @@
           !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
         invalid++; return;
       }
+      if (r.scout.alternate_until != null) formExpiry(r);
       if (r.history_until != null && periodHistory(r) && doc.coverage) {
         doc.coverage.with_history--; doc.coverage.pending_history++;
       }
@@ -799,7 +882,10 @@
       s.p_side>0&&s.p_side<1&&s.p_side===s['p_'+d]&&layerLeg(r));
   }
   function verdictText(rec, side) {
-    const s = rec.scout, sd = side || s.side;
+    const offered = offeredRead(rec);
+    if (offered && (!side || side === offered.side)) return "Over only (" + offered.model_grade + ", 0U)";
+    const band = formBand(rec), s = rec.scout, sd = side || s.side;
+    if (band && s.side === sd) return (s.ap === "history" ? "Form " : "Model ") + band + " " + cap(sd) + " (0U)";
     if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
     if (s.personal_side && sd === s.personal_side && personalSide(rec)) return "Model estimate " + cap(sd);
@@ -2651,6 +2737,7 @@
   function paintDrawer() {
     const box = $("u-drawer"), rec = P.rec;
     if (!box.open || !rec) return;
+    formExpiry(P.doc?.record, P.doc);
     if (P.doc?.record?.history_until != null) periodHistory(P.doc.record, P.doc);
     const side = P.side, body = P.tab === "genie" ? genieHtml(rec) : P.tab === "history" ? chartHtml(rec, side, true) + mapsHtml() : P.tab === "books" ? booksHtml(rec) : P.tab === "context" ? contextHtml(rec)
       : tilesHtml(rec, side) + chartHtml(rec, side, false) + forecastHtml(rec, side) + sidesHtml(rec, side);
@@ -2678,7 +2765,7 @@
   const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
     Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
   const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold"];
-  const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
+  const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && a.scout.alternate_until === b.scout.alternate_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
   function researchDoc(rec, alone) {
@@ -2688,7 +2775,8 @@
   const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
     rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line,
     // A warm board can have the same price and forecast as the cold response.
-    rec.sport === "dota" && !!rec.history?.l5?.n, ...(rec.history_until == null ? [] : [rec.history_until])]);
+    rec.sport === "dota" && !!rec.history?.l5?.n, ...(rec.history_until == null ? [] : [rec.history_until]),
+    ...(rec.scout.alternate_until == null ? [] : ["form", rec.scout.alternate_until])]);
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < (had.early && cardsReady() ? BOARD_KEEP : 15000) && researchKey(had.doc.record) === k
@@ -2715,6 +2803,8 @@
     const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}${rec.cs2_research_only ? "&facts=1" : ""}`);
     // A refresh may return a different revision. Never chart/add it as the selected offer.
     const now = doc.record, on = cardsReady();
+    formExpiry(now, doc);
+    formExpiry(rec);
     if (now?.history_until != null) periodHistory(now, doc);
     if (rec.history_until != null && serverNow() >= rec.history_until * 1000) { retireHistory(); periodHistory(rec); }
     /* a tap that was handed an early copy which is not what its row says: the copy goes and the card is read, once, as always */
@@ -3448,7 +3538,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

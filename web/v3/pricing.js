@@ -295,16 +295,19 @@
       positive(Number(filters.minEv)) ? Number(filters.minEv) : -Infinity);
     function current(l) {
       const t = timestamp(l.seen_at);
-      if (!finite(t) || t > now || now - t >= lifetime * 1000) {
+      const end = Math.min(t + lifetime * 1000, l.expires_at == null ? Infinity : timestamp(l.expires_at));
+      if (!finite(t) || t > now || !(now < end)) {
         why.add('Quotes are missing a valid time or have expired.'); return false;
       }
-      next = Math.min(next, t + lifetime * 1000 + 1);
+      next = Math.min(next, end);
       if (!filters.alt && l.line_type === 'alternate') { why.add('Alternate lines are off.'); return false; }
       if (!rowPrefs(prefs, baseOf(l.book)).use) { why.add('A book is switched off in My books.'); return false; }
       return true;
     }
     function upcoming(m) {
-      const t = Math.min(timestamp(m.start_utc), timestamp(m.lock_utc || m.start_utc));
+      const t = Math.min(timestamp(m.start_utc), timestamp(m.lock_utc || m.start_utc),
+        m.expires_at == null ? Infinity : timestamp(m.expires_at),
+        m.consensus_until == null ? Infinity : timestamp(m.consensus_until));
       if (!finite(t) || t <= now) { why.add('A start time is missing or the market has locked.'); return false; }
       next = Math.min(next, t);
       return true;
@@ -366,7 +369,7 @@
             const cfg = rowPrefs(prefs, b.base);
             const ttl = earliest(src.source_max_age_s, 600) * 1000;
             if (cfg.role !== 'off' && positive(Number(cfg.weight))) {
-              if (q.age > ttl) why.add('A comparison price is older than the source limit.');
+              if (q.age >= ttl) why.add('A comparison price is older than the source limit.');
               else if (q.metrics.vig > maxVig + 1e-12) why.add('A source exceeds the vig limit.');
               else if (prefs.minWidth !== '' && q.metrics.width < Number(prefs.minWidth)) why.add('A source is below the minimum width.');
               else if (prefs.maxWidth !== '' && q.metrics.width > Number(prefs.maxWidth)) why.add('A source exceeds the width limit.');
@@ -375,7 +378,7 @@
                 if (!cache.has(key)) cache.set(key, noVig(q.over, q.under, prefs.method));
                 q.fair = cache.get(key); q.weight = Number(cfg.weight);
                 if (!q.fair) why.add('The selected method cannot price that book.');
-                next = Math.min(next, timestamp(q.seen_at) + ttl + 1);
+                next = Math.min(next, timestamp(q.seen_at) + ttl);
               }
             }
           }

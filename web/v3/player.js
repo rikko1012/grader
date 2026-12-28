@@ -1475,7 +1475,7 @@
         var fin = isFinite(parseFloat(b.textContent));
         var dotaEst = (r.sport === 'dota' || r.dota_estimate) && !(r.scout && r.scout.side);   /* dota-grades-on-1211: a lettered Dota row reads as graded */
         if (L3 && !dotaEst) {
-          lab('v3p-cl', baseline ? 'Tennis baseline' : (r.sport === 'cbb' || r.sport === 'nhl') && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
+          lab('v3p-cl', (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Recent form' : baseline ? 'Tennis baseline' : (r.sport === 'cbb' || r.sport === 'nhl') && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
           lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else if (L2 && !dotaEst) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', baseline ? 'Tennis baseline' : 'Grader chance (model estimate)', b, true);
@@ -1489,7 +1489,7 @@
           if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
-      lab('v3p-gl', baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
+      lab('v3p-gl', (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
       lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
       /* The compact held-letter grade includes its own units. On this layout
@@ -1508,6 +1508,7 @@
       /* os-3: a line with no pick (scout.offer_fact not actionable) tags the model's own side "Model", never "Grader" on the side the app offers */
       var nf = r.scout && r.scout.offer_fact && r.scout.offer_fact.actionable === false ? r.scout.offer_fact : null;
       var gs = nf ? nf.model_side : r.scout && r.scout.side, gw = nf ? 'Model' : 'Grader';
+      if (r.scout && r.scout.alternate_until) gs = null;
       if (baseline || (!nf && r.sport === 'cbb' && r.scout && r.scout.rotation_split)) gs = null;
       if (r.scout && r.scout.reliability && r.scout.chance_withheld) gs = null;
       var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (gs === sd ? gw : '');

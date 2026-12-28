@@ -8,6 +8,7 @@ tr.pg-card:not(#_#_#_#_#_){--pc-bg:#15191f;--pc-hair:rgba(255,255,255,.085);--pc
 tr.pg-card.pc-is-a:not(#_#_#_#_#_){--pc-chip:#41cd8c;--pc-on-chip:#04170e}
 tr.pg-card.pc-is-b:not(#_#_#_#_#_){--pc-chip:#5fadf8;--pc-on-chip:#04111f}
 tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc-on-chip:#1c1303}
+tr.pg-card.pc-is-d:not(#_#_#_#_#_){--pc-chip:#ef898e;--pc-on-chip:#230a0e}
 /* who, and which bet */
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-player{display:flex!important;align-items:flex-start!important;gap:10px!important;min-width:0!important}
 tr.pg-card:not(#_#_#_#_#_)>td.h-c-player>.u-face{float:none!important;flex:0 0 40px!important;box-sizing:border-box!important;width:40px!important;min-width:40px!important;height:40px!important;margin:0!important;display:grid!important;place-items:center!important;border:0!important;border-radius:50%!important;background-image:none!important;background-color:var(--pc-disc)!important;color:var(--pc-soft)!important;box-shadow:inset 0 0 0 1px var(--pc-hair)!important;text-shadow:none!important}
@@ -169,6 +170,7 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_){--pc-bg:#fff;--pc-hair:rgba(14
 html[data-theme=light] tr.pg-card.pc-is-a:not(#_#_#_#_#_){--pc-chip:#12875a;--pc-on-chip:#fff}
 html[data-theme=light] tr.pg-card.pc-is-b:not(#_#_#_#_#_){--pc-chip:#1d6bcb;--pc-on-chip:#fff}
 html[data-theme=light] tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc-on-chip:#1c1303}
+html[data-theme=light] tr.pg-card.pc-is-d:not(#_#_#_#_#_){--pc-chip:#b73343;--pc-on-chip:#fff}
 html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-star[aria-pressed=true]{color:#c08509!important}
 html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!important}
 
@@ -355,6 +357,7 @@ html[data-ui-v3] .u-toast .u-toast-undo{float:none;flex:none;margin:0 0 0 auto}
   html:not([data-theme]) tr.pg-card.pc-is-a:not(#_#_#_#_#_){--pc-chip:#12875a;--pc-on-chip:#fff}
   html:not([data-theme]) tr.pg-card.pc-is-b:not(#_#_#_#_#_){--pc-chip:#1d6bcb;--pc-on-chip:#fff}
   html:not([data-theme]) tr.pg-card.pc-is-c:not(#_#_#_#_#_){--pc-chip:#e2b453;--pc-on-chip:#1c1303}
+  html:not([data-theme]) tr.pg-card.pc-is-d:not(#_#_#_#_#_){--pc-chip:#b73343;--pc-on-chip:#fff}
   html:not([data-theme]) tr.pg-card:not(#_#_#_#_#_) .h-star[aria-pressed=true]{color:#c08509!important}
   html:not([data-theme]) tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!important}
   html[data-ui-v3]:not([data-theme]) body.sc-v3-shell{background:#f6f7f9!important}
