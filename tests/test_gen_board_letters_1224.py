@@ -701,8 +701,13 @@ def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, k
         if not dated:
             # A standalone research estimate does not have a dated 0U decision.
             r["scout"].pop("model_version", None)
+        # _http_snap ships a warm log. Explicitly simulate the cold card
+        # while keeping the same price and the original decision.
         if have_history:
             r["history"] = {"l10":{"n":10, "over":7, "under":3, "push":0}, "avg":7.0}
+        else:
+            r["history"] = {"l5": None, "l10": None, "l20": None, "avg": None}
+        assert bool(r["history"]["l10"]) is have_history
         r["scout"].update(side=None, grade=None, model_grade=None, p_side=None, p_over=.85, p_under=.15, projection=7.0, units=None, offer_fact=None)
         r["offer"]["under"] = dict(r["offer"]["over"])
         r.update(slip_ok=False, research_only=True)
@@ -724,8 +729,9 @@ def test_dota_only_where_the_apps_rule_is_known(show, env, every, monkeypatch, k
         l = dict(dota.wire(r, shown["side"]), shown_p=shown["p_side"], shown_grade=shown["grade"], shown_units=shown["units"])
         got = workspace_api._check_one(server, l, None, {}, now, {"dota": True}, automated=True, generated=True)
         if dated or not have_history:
-            assert shown["units"] == 0 and shown["no_stake"] == ("model_zero" if dated else "missing_history")
-            assert row is None and why == "grade" and not got["ok"]
+            assert shown["units"] == 0 and shown["no_stake"] == ("model_zero" if dated and have_history else "missing_history")
+            assert row is None and why == ("no_stake" if dated and not have_history else "grade")
+            assert not got["ok"]
             continue
         assert (row is not None, got["ok"]) == (known, known), (why, got["problems"])
         assert known or why == "settle"
