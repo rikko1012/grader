@@ -85,6 +85,9 @@ def test_board_quick_filters_press_the_hub_filters(browser, env, monkeypatch, si
     monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")          # as live: the hub's Starts within 1h / Line moved filters exist
     c, p = v3_page(browser, env, monkeypatch, "board", size, "dark")
     try:
+        if size is PHONE:
+            p.locator(".pg-board-tools").click()
+            assert p.locator(".pg-board-tools").get_attribute("aria-expanded") == "true"
         p.wait_for_selector('#hub-quick9 button', timeout=30000)
         moved = p.locator('#hub-quick9 [data-id="movedOnly"]')
         assert moved.count() == 1 and moved.get_attribute('aria-pressed') == 'false'

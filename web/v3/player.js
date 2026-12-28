@@ -3664,6 +3664,7 @@
     if (L3) letters(box, id);
     if (L3 && part('slide')) setTimeout(function () { chartFit(box); }, 60);
     if (L3 && part('folding')) foldRow(box, head);
+    if (revealShortcut) revealShortcut();
   }
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
      to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */
@@ -3828,30 +3829,50 @@
     }, {passive: true});
     schedule();
   });
-  /* edge-1224: the books of a board row open the card at its Lines block (it opened at the top, a screen above them). The block, and what
-     stands over it, arrive with the detail: the place is kept until that has settled, or until a finger, a wheel or a key is there first. */
-  var byBooks = '';
+  /* The two board shortcuts point at controls lower in the card. Reveal one on the finished paint only,
+     then leave the scroll to the reader and the usual same-card line and tab handling. */
+  var byShortcut = '', revealShortcut = null;
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('#hub-rows [data-hub]');
     if (!t) return;
-    if (byBooks && last.id === byBooks) last.top = 0;          /* the same card opened by its name: at its top, not where its books were */
-    byBooks = '';
-    if (t.getAttribute('data-hub') !== 'books') return;
-    byBooks = t.getAttribute('data-id');
-    var id = t.getAttribute('data-id'), end = Date.now() + 8000, at = null, since = 0, own = ['touchstart', 'pointerdown', 'wheel', 'keydown', 'popstate'];
-    function stop() { end = 0; own.forEach(function (k) { window.removeEventListener(k, stop, true); }); }
+    if (byShortcut && last.id === byShortcut) last.top = 0;   /* the same card opened by its name starts at the top */
+    byShortcut = '';
+    var action = t.getAttribute('data-hub'), id = t.getAttribute('data-id'), box = document.getElementById('hub-detail');
+    if (!id || !box || (action !== 'books' && action !== 'ask-card')) return;
+    byShortcut = id;
+    var tab = action === 'books' ? 'lines' : 'ask', own = ['touchstart', 'pointerdown', 'wheel', 'keydown', 'popstate', 'click', 'change'];
+    var timer = setTimeout(stop, 20000), waitingAt = null;
+    function moved() { if (box.scrollTop !== waitingAt) stop(); }
+    function stop() {
+      clearTimeout(timer); revealShortcut = null;
+      own.forEach(function (k) { window.removeEventListener(k, stop, true); });
+      box.removeEventListener('scroll', moved);
+    }
     own.forEach(function (k) { window.addEventListener(k, stop, {capture: true, passive: true}); });
-    (function keep() {
-      if (Date.now() > end) { stop(); return; }
-      var box = document.getElementById('hub-detail'), y = box && box.dataset.id === id && box.getClientRects().length ? spot(box, '.v3p-lines') : Infinity;
-      if (isFinite(y)) {
-        var head = box.querySelector(':scope > .h-card-head'), over = head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
-        var to = Math.min(Math.max(0, Math.round(y - over - 8)), box.scrollHeight - box.clientHeight);
-        if (Math.abs(box.scrollTop - to) > 1) box.scrollTop = to;
-        if (to !== at) { at = to; since = Date.now(); } else if (Date.now() - since > 1500 && box.__v3pPainted) { stop(); return; }
+    revealShortcut = function () {
+      if (box.dataset.id !== id || box.dataset.tab !== tab || (L3 && box.dataset.v3tab !== tab) || box.__appClosing || !box.getClientRects().length) return stop();
+      var lines = tab === 'lines' && box.querySelector(':scope > .v3p-lines');
+      if (lines && lines.querySelector('.bl[aria-busy="true"]')) {
+        /* The first paint can itself move the selected row. Ignore its queued scroll,
+           but give any later scroll priority over the books arriving. */
+        waitingAt = box.scrollTop;
+        box.addEventListener('scroll', moved, {passive: true});
+        return;
       }
-      setTimeout(keep, 40);
-    })();
+      stop();
+      var target = lines && lines.querySelector('button.bl-row') || box.querySelector(tab === 'ask' ? '#hub-ask-q' : '#hub-card-body .h-line-shop [data-hub="detail-line"]');
+      if (!target || !target.getClientRects().length) return;
+      var pane = target.closest('.v3p-lines,.h-line-shop,#hub-ask'), bounds = box.getBoundingClientRect(), item = target.getBoundingClientRect();
+      var head = box.querySelector(':scope > .h-card-head'), over = head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
+      var dock = box.querySelector(':scope > .v3p-dock'), bottom = dock && dock.offsetHeight ? Math.min(bounds.bottom, dock.getBoundingClientRect().top) : bounds.bottom;
+      if (item.top >= bounds.top + over && item.bottom <= bottom) return;
+      if (PHONE3 && PHONE3.matches && box.parentElement.querySelector(':scope > .v3p-foldbar')) over = Math.max(over, FOLD_H);
+      var tabs = box.querySelector(':scope > .v3p-tabs3');
+      if (pane !== lines && tabs && getComputedStyle(tabs).position === 'sticky') over += tabs.offsetHeight;
+      var shift = Math.max(pane.getBoundingClientRect().top - bounds.top - over - 8, item.bottom - bottom + 8);
+      box.scrollTop += Math.round(shift);
+      last.top = box.scrollTop;
+    };
   }, true);
 
   /* test hook: the pooled maths the page shows, for the browser tests' all-pairs check (no data of its own) */

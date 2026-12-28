@@ -428,15 +428,79 @@ def test_the_books_open_the_card_at_its_lines(phone, env, kind):  # noqa: F811
     p.wait_for_function("document.querySelector('#hub-detail').hasAttribute('data-v3tab')")
     p.wait_for_timeout(2500)                                                                   # the detail and what it moves have come
     place = p.evaluate("""() => { const box = document.querySelector('#hub-detail'), r = box.querySelector(':scope>.v3p-lines').getBoundingClientRect(), h = box.querySelector(':scope>.h-card-head'), b = box.getBoundingClientRect();
-      const top = getComputedStyle(h).position === 'sticky' ? h.getBoundingClientRect().bottom : b.top; return {gap: Math.round(r.top - top), end: box.scrollTop >= box.scrollHeight - box.clientHeight - 2, seen: r.top < innerHeight - 120}; }""")
+      const fold = document.querySelector('#hub-card > .v3p-foldbar.is-on');
+      const top = Math.max(fold?.getBoundingClientRect().bottom || 0, getComputedStyle(h).position === 'sticky' ? h.getBoundingClientRect().bottom : b.top);
+      return {gap: Math.round(r.top - top), end: box.scrollTop >= box.scrollHeight - box.clientHeight - 2, seen: r.top < innerHeight - 120}; }""")
     shot(p, f"books-tap-{kind[2]}")
     assert place["seen"] and -2 <= place["gap"] and (place["gap"] <= 20 or place["end"]), place
     p.evaluate("document.querySelector('#hub-detail').scrollTop = 0")
     p.go_back()
     state(p, card=False, tab="board")
     assert abs(p.evaluate("document.querySelector('#hub-center').scrollTop") - y) < 3
+    # Books is at the foot of a row. At the verified Back position the name can be above the screen.
+    p.locator(f'#hub-rows>tr[data-record="{at}"] .h-player').scroll_into_view_if_needed()
     tap(p, f'#hub-rows>tr[data-record="{at}"] .h-player', wait=1500)                            # the player still opens the card at its top
     assert p.evaluate("document.querySelector('#hub-detail').scrollTop") == 0 and not p.errors
+
+
+@pytest.mark.parametrize("kind", PHONES)
+def test_board_genie_reveals_the_question_without_opening_the_keyboard(phone, kind, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    p = phone(kind, mock=False)
+    row = p.locator(CARD + " .h-ask-btn").first.get_attribute("data-id")
+    tap(p, CARD + " .h-ask-btn", wait=0)
+    p.wait_for_selector('#hub-detail[data-v3tab="ask"] #hub-ask-q')
+    p.wait_for_timeout(600)
+    assert p.locator("#hub-detail").get_attribute("data-id") == row
+    assert p.locator("#hub-ask-q").evaluate("""n => {
+      const r = n.getBoundingClientRect(), x = r.left + r.width / 2;
+      return document.activeElement !== n && [r.top + 5, r.bottom - 5].every(y => document.elementFromPoint(x, y) === n);
+    }""")
+    shot(p, f"ask-tap-{kind[2]}")
+    p.go_back()
+    state(p, card=False, tab="board")
+    tap(p, f'#hub-rows .h-player[data-id="{row}"]')
+    p.wait_for_selector('#hub-detail[data-v3tab="results"] .v3p-tabs3')
+    assert p.locator("#hub-detail").evaluate("n => n.scrollTop") == 0 and not p.errors
+
+
+@pytest.mark.parametrize("books", ["off", "unavailable"])
+def test_board_books_without_the_extra_feed_reveals_the_rows_and_keeps_a_line_switch(phone, books, monkeypatch):
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0" if books == "off" else "1")
+    p = phone((APP, 390, 778), mock=False)
+    if books == "unavailable":
+        p.route("**/api/upgrade/card-lines*", lambda r: r.fulfill(status=404, json={"error": "unavailable"}))
+    tap(p, CARD + " .h-compare", wait=0)
+    lines = '#hub-detail[data-v3tab="lines"] .h-line-shop [data-hub="detail-line"]'
+    other = lines + '[aria-pressed="false"]'
+    p.wait_for_selector(other)
+    p.wait_for_selector("#hub-detail > .v3p-lines", state="detached")
+    p.wait_for_timeout(400)
+    target = p.locator(other).first.get_attribute("data-id")
+    y = p.locator(other).first.bounding_box()["y"]
+    tap(p, other)  # a real hit, with no automatic scroll into view
+    chosen = p.locator(lines + f'[aria-pressed="true"][data-id="{target}"]')
+    chosen.wait_for()
+    p.wait_for_timeout(650)
+    assert p.locator("#hub-detail").get_attribute("data-id") == target
+    assert abs(chosen.bounding_box()["y"] - y) < 3 and not p.errors
+
+
+def test_scrolling_while_the_books_are_read_cancels_the_shortcut(phone, monkeypatch):
+    monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "1")
+    p = phone(mock=False)
+    held = []
+    p.route("**/api/upgrade/card-lines*", lambda r: held.append(r))
+    tap(p, CARD + " .h-compare")
+    p.wait_for_selector('#hub-detail .v3p-lines .bl[aria-busy="true"]')
+    detail = p.locator("#hub-detail")
+    detail.evaluate("n => n.scrollTop = 120")
+    p.wait_for_timeout(120)
+    assert detail.evaluate("n => n.scrollTop") == 120
+    held[0].continue_()
+    p.wait_for_selector("#hub-detail .v3p-lines button.bl-row")
+    p.wait_for_timeout(600)
+    assert detail.evaluate("n => n.scrollTop") == 120 and not p.errors
 
 
 # ---------------------------------------------------------------- 5. the search over open tools
