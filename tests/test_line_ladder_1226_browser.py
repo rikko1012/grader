@@ -47,6 +47,8 @@ def open_prices(phone, monkeypatch, width, normal=True, change=None):
         p.route(re.compile(r"/api/upgrade/(?:line|board)[?]"), serve)
     p = phone(w=width, h=844, theme="light" if width == 320 else "dark", path="/#/board?sport=nba", setup=setup, wait=None)
     try:
+        if not normal:
+            p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7500)
         p.locator(ROW+" .h-player").first.click(timeout=25000)
     except Exception:
         print(p.errors[:3], p.asked[-10:], p.locator("body").inner_text()[:500])
@@ -118,3 +120,24 @@ def test_wrong_app_expired_or_without_offer_id_cannot_be_selected(phone, monkeyp
     assert prices.locator(".v3p-ladder__rung").count() == 2
     assert "30.5" in prices.inner_text() and "43.6" not in prices.inner_text()
     assert not p.errors
+
+
+def test_compare_shows_actual_over_choices_for_an_under_pick_without_changing_the_pick(phone, monkeypatch):
+    def under(r, first):
+        for row in (r, first["record"]):
+            row["scout"].update(side="under", p_side=.58, p_under=.58, p_over=.42)
+        first["price_ladder"] = [x for x in first["price_ladder"] if x["over"]]
+        for x in first["price_ladder"]:
+            x["under"] = False
+
+    p = open_prices(phone, monkeypatch, 390, change=under)
+    box = p.locator("#hub-detail")
+    original = box.get_attribute("data-id")
+    prices = box.locator(".v3p-ladder")
+    prices.locator("summary").tap()
+    assert prices.locator('[data-ladder-side=over]').get_attribute("aria-pressed") == "true"
+    assert "Goblin" in prices.inner_text() and "Demon" in prices.inner_text()
+    prices.locator("[data-ladder-side=under]").tap()
+    assert prices.locator('[data-ladder-side=under]').get_attribute("aria-pressed") == "true"
+    assert prices.locator(".v3p-ladder__rung").count() == 1
+    assert box.get_attribute("data-id") == original and not p.errors

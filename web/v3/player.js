@@ -2233,7 +2233,14 @@
     var choice = ladderChoice && ladderChoice.id === id ? ladderChoice : null;
     var picked = entries.find(function (v) { return v.offer_id === o.offer_id; });
     var which = choice && choice.side || (side === 'under' ? 'under' : 'over');
-    if (!entries.some(function(v) { return v[which]; })) which = which === 'over' ? 'under' : 'over';
+    // The standard pick can be Under while every alternate is Over only.
+    // Start the comparison on the side with options. Keep the member's
+    // explicit tab choice, the card's pick and the actual side prices intact.
+    var other = which === 'over' ? 'under' : 'over';
+    if (!entries.some(function(v) { return v[which]; }) ||
+        (!choice && standard && app === 'prizepicks' &&
+         !entries.some(function(v) { return v.line_type !== 'standard' && v[which]; }) &&
+         entries.some(function(v) { return v.line_type !== 'standard' && v[other]; }))) which = other;
     var rows = entries.filter(function(v) { return v[which]; });
     var history = doc.history || {}, source = history.scope || (r.history || {}).scope;
     var games = source && source !== r.market.period ? [] : series(doc).slice(0,10);
