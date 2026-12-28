@@ -15,7 +15,7 @@ MAX_OBSERVATIONS = 16_384
 MAX_TEXT = 8 * 1024 * 1024
 
 
-def prime(con, players, cutoff, deadline, window=None):
+def prime(con, players, cutoff, deadline, window=None, primary=False):
     if con is None or not con.in_transaction or not cutoff or time.monotonic() >= deadline:
         return {}
     if not 24 <= len(players) <= MAX_PLAYERS or any(not p.startswith("nhl:") for p in players):
@@ -33,18 +33,24 @@ def prime(con, players, cutoff, deadline, window=None):
                 ready[p] = rows
         want = [p for p in players if p not in ready]
         if len(want) >= 24 and time.monotonic() < deadline:
-            if (48 <= len(want) <= len(players) <= 64 and getattr(window, "wide", False)
-                    and getattr(window, "sport", None) == "nhl" and len(set(players)) == len(players)
-                    and os.getenv("SPORTS_NHL_QUIET_BATCH_1228", "1") == "1"):
-                # Two disjoint contiguous groups on the original read transaction.
-                # If the tail times out, only complete earlier groups survive.
-                room = [MAX_OBSERVATIONS, MAX_TEXT]
+            quiet = (48 <= len(want) <= len(players) <= 64
+                     and os.getenv("SPORTS_NHL_QUIET_BATCH_1228", "1") == "1")
+            cold = (primary and len(want) >= 96
+                    and os.getenv("SPORTS_NHL_COLD_BATCH_1228", "1") == "1")
+            if ((quiet or cold) and getattr(window, "wide", False)
+                    and getattr(window, "sport", None) == "nhl" and len(set(players)) == len(players)):
+                # Keep complete prefixes when a cold 128-player read times out.
+                # The large query still ranks before loading payloads and uses
+                # its original one-row overflow sentinel across all groups.
+                room = [MAX_OBSERVATIONS + int(cold), MAX_TEXT]
                 mid = len(want) // 2
-                for group in (want[:mid], want[mid:]):
+                groups = ((want[i:i+32] for i in range(0, len(want), 32)) if cold
+                          else (want[:mid], want[mid:]))
+                for group in groups:
                     if time.monotonic() >= deadline or not con.in_transaction or min(room) <= 0:
                         break
                     try:
-                        batch = _read(con, group, cutoff, deadline, window, room=room)
+                        batch = _read(con, group, cutoff, deadline, window, room=room, ranked=cold)
                     except sqlite3.Error as exc:
                         if ((getattr(exc, "sqlite_errorcode", 0) or 0) & 255) != sqlite3.SQLITE_INTERRUPT:
                             raise
@@ -154,7 +160,7 @@ def pp_batch(window, players, cutoff, deadline):
         con.set_progress_handler(None, 0)
 
 
-def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None):
+def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None, ranked=False):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
     # Unfiltered source rows can be re-ranked at a later cutoff without ever
@@ -163,7 +169,7 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
     sport = getattr(window, "sport", "nhl")
     if sport not in ("cfb", "nhl") or any(not pid.startswith(sport + ":") for pid in players):
         return {}
-    # A short slate has a single budget across both groups. A full LIMIT
+    # A grouped slate has a single budget across all groups. A full LIMIT
     # can hide another revision. Fall back without trusting that group.
     limit, text_cap = room if room is not None else (MAX_OBSERVATIONS + 1, MAX_TEXT)
     params = (sport, *players, *((cutoff,) if filter_time else ()), limit)
@@ -176,7 +182,7 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
     # Take the payload on that visit. A second random pass can exhaust the
     # 240 ms deadline. Still bound all text and never cache one-shot rows.
     slim = sport == "nhl" and getattr(window, "wide", False) and (
-        len(players) > 64 or (not retain and len(players) > 10))
+        ranked or len(players) > 64 or (not retain and len(players) > 10))
     column = "rowid" if slim else "payload"
     sql = f"""SELECT rowid,player,event,scope,start,observed,revision,{column}
               FROM observations WHERE rowid IN (
@@ -205,6 +211,8 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
                 imported[rev] = stamp
     if slim:
         needed.clear()
+        if room is not None:
+            return _ranked(con, recent, imported, players, cutoff, window, deadline, room=room)
         if retain:
             return _ranked(con, recent, imported, players, cutoff, window, deadline)
         return _ranked(con, recent, imported, players, cutoff, window, deadline, retain=False)
@@ -234,7 +242,7 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
     return out
 
 
-def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=True):
+def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=True, room=None):
     # Do not decode a full season of boxes only to discard all but 40.
     # Keep all revisions if a later cutoff could change the ranking.
     wanted, chosen, trimmed = set(), {}, {}
@@ -258,21 +266,34 @@ def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=
                    WHERE rowid IN (SELECT value FROM json_each(?)) ORDER BY rowid"""
         for rid, text in con.execute(query, (json.dumps(tuple(wanted)),)):
             nbytes += len(text)
-            if nbytes > MAX_TEXT:
+            if nbytes > (room[1] if room is not None else MAX_TEXT):
                 return {}
             payload[rid] = text
         if payload.keys() != wanted or not con.in_transaction:
             return {}
+    if room is not None:
+        room[1] -= nbytes
     out = {}
     for player in players:
         if time.monotonic() >= deadline:
             return {}
         values = [(*r[:6], payload[r[4]], r[7]) for r in chosen.pop(player)]
-        if retain:
+        if room is not None:
+            # Reuse the metadata slots until the whole group has ranked.
+            # A timeout before then must leave no part of this group behind.
+            chosen[player] = values
+        elif retain:
             window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
         elif hasattr(window, "mark_complete"):
             window.mark_complete(player, values, cutoff)
         out[player] = select(values, cutoff)
+    if room is not None:
+        if not con.in_transaction or time.monotonic() >= deadline:
+            return {}
+        for player, values in chosen.items():
+            if time.monotonic() >= deadline:
+                break
+            window.cache(player, values, cutoff, before_trim=trimmed.get(player, 0))
     return out
 
 

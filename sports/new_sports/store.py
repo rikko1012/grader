@@ -160,7 +160,10 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 con = snapshot(path, as_of)
                 active = windows.get(path)
                 cutoff = _instant(as_of)
-                cached[path] = (as_of, nhl_window.prime(con, group, cutoff, deadline, active))
+                # Only the primary member pass sets up this same-build handoff.
+                # An optional price pass must not schedule another cold batch.
+                primary = split_path is not None and split_at == as_of
+                cached[path] = (as_of, nhl_window.prime(con, group, cutoff, deadline, active, primary))
                 if active is not None and active.wide:
                     # A later player in this same slate is just as important
                     # as an early one. Only one bulk result stays in memory.
