@@ -908,7 +908,15 @@ private final class ListLog:@unchecked Sendable {
     }
     /// Measured, not only by order: records that all say "no plan" add no wait for a new buyer. One that never answers adds a second at most.
     func testANewBuyersSheetComesWithoutAnAddedWait() async throws {
-        listsAreEmpty()
+        // The list and status responses are deliberately empty here. Keep the
+        // list log but never ask StoreKit four extra questions for each empty
+        // answer. Those diagnostic reads compete with the records we time.
+        SubscriptionAccess.entitlement={_ in
+            let question=ListLog.shared.asked()
+            ListLog.shared.heard(question,"empty")
+            return nil
+        }
+        SubscriptionAccess.statuses={_ in []}
         var without=[Double](),none=[Double](),real=[Double](),silent=[Double]()
         for _ in 0..<5 {
             without.append(try await sheetDelay{_ in []})          // nothing to wait for
@@ -1551,8 +1559,13 @@ private final class ListLog:@unchecked Sendable {
         try await until("the way out"){self.access.unlocked}
         XCTAssertTrue(access.busy && access.needsRestore && session.showPlans)
         await access.buy()
+        // Only the sale is unanswered. Restore gets a completed, empty entitlement list.
+        // testRestoreEndsWithoutAnAnswerFromApple covers a silent list.
+        let entitlement=SubscriptionAccess.entitlement
+        SubscriptionAccess.entitlement=Self.noted{_ in nil}
         SubscriptionAccess.syncPurchases={}
         await access.restore()
+        SubscriptionAccess.entitlement=entitlement
         XCTAssertEqual(access.issue,.missing)
         XCTAssertTrue(access.needsRestore && access.unlocked)
         await access.buy()
@@ -2356,45 +2369,56 @@ private final class ListLog:@unchecked Sendable {
         session.showPlans=false
         session.signedOut=true
         access.cancel()
-        var emptyOnce=false,handed=Date()
-        // On a new phone the test store can take minutes for its first answer (iOS 18.6: 60 s were not enough for the first four cases of a run).
-        // That is waited for once, and the file is handed in again meanwhile.
-        try await until("no plan left over from the case before",seconds:Self.answered ? 60:300){
-            if !Self.answered,Date().timeIntervalSince(handed)>30 {
-                handed=Date()
-                if let again=try? SKTestSession(contentsOf:file) {
-                    again.resetToDefaultState();again.clearTransactions();again.disableDialogs=true
-                    self.store=again
-                }
-            }
+        // A previously responsive test store can stall again between cases, particularly on iOS 18.
+        // Never attach an observer until the current session has answered cleanly twice.
+        let budget:Double=Self.answered ? Swift.max(60,Self.patience):300
+        let readSeconds=Self.patience>100 ? 18:6
+        var cleanReads=0,handed=Date()
+        let reload:@MainActor () -> Void = {
+            handed=Date()
+            guard let again=try? SKTestSession(contentsOf:file) else{return}
+            again.resetToDefaultState();again.clearTransactions();again.disableDialogs=true
+            self.store=again
+            cleanReads=0
+            print("PURCHASE SETUP reloaded local test store",self.name)
+        }
+        let clean:@MainActor () async -> Bool = {
+            // Give the second observation a chance before replacing the session.
+            if cleanReads==0,Date().timeIntervalSince(handed)>30 {reload()}
             let list=SubscriptionAccess.listed
-            let left:Bool?=await within(6){await list(nil) != nil}
-            // A timeout is not evidence of an empty entitlement list. A prior
-            // approval must not satisfy the pending step in another case.
-            guard let left else{emptyOnce=false;return false}
-            // The purchase list and unfinished queue can clear at different times.
-            // Require both to be empty across two reads before installing the next observer.
-            let drained=await Self.drainTestOrders()
-            if left || !drained || !self.store.allTransactions().isEmpty {
-                emptyOnce=false
+            let left:Bool?=await within(readSeconds){await list(nil) != nil}
+            guard !self.over else{return false}
+            // Silence is not evidence of an empty list. A prior approval must
+            // not satisfy the pending step in another case.
+            guard let left else{
+                cleanReads=0
+                print("PURCHASE SETUP entitlement read timed out",self.name)
+                return false
+            }
+            let drained=await Self.drainTestOrders(readSeconds:readSeconds)
+            guard !self.over else{return false}
+            let local = !self.store.allTransactions().isEmpty
+            if left || !drained || local {
+                cleanReads=0
+                print("PURCHASE SETUP retry",self.name,"entitled",left,"queue confirmed empty",drained,"local records",local)
                 self.store.clearTransactions()
                 return false
             }
-            if emptyOnce{Self.answered=true;return true}
-            emptyOnce=true
-            return false
+            cleanReads+=1
+            return cleanReads==2
         }
-        session.signedOut=false
-        launchAgain()
-        // The first case of a phone can start before the test store has taken over from the App Store: its file is handed in again then.
+        try await until("no plan left over from the case before",seconds:budget,clean)
+        // A price lookup can require a replacement test store as well. The
+        // two empty reads of the previous store cannot certify that one.
         var since=Date()
         try await until("the two test plans at their prices",seconds:120){
-            if Date().timeIntervalSince(since)>15 {
+            if cleanReads==2,Date().timeIntervalSince(since)>15 {
                 since=Date()
-                if let again=try? SKTestSession(contentsOf:file) {
-                    again.resetToDefaultState();again.clearTransactions();again.disableDialogs=true
-                    self.store=again
-                }
+                reload()
+            }
+            if cleanReads<2 {
+                guard await clean() else{return false}
+                since=Date()
             }
             // until() cannot poll the clock while its callback is suspended.
             // Bound each store read so the existing reinitialization can run.
@@ -2402,6 +2426,10 @@ private final class ListLog:@unchecked Sendable {
             let plans:[Product]=await within(18){try? await Product.products(for:ids)} ?? []
             return plans.count==2 && plans.allSatisfy{$0.displayName=="Test plan"}
         }
+        try going()
+        Self.answered=true
+        session.signedOut=false
+        launchAgain()
         let quote:[String:String]?=await within(18){try? await SubscriptionAccess.prices()}
         let prices=try XCTUnwrap(quote,"The local store did not return the plan prices")
         XCTAssertEqual(prices,["monthly":"$19.99","yearly":"$199.99"])
@@ -2449,8 +2477,8 @@ private final class ListLog:@unchecked Sendable {
     // within() can return while Apple's enumeration is still running. It must never
     // finish a future test's sale. Collect a finite batch first, with no side effects.
     // Returning true requires an observed empty list. Setup checks again after a drain.
-    private static func drainTestOrders() async -> Bool {
-        let batch:[StoreKit.Transaction]?=await within(6){
+    private static func drainTestOrders(readSeconds:Int=6) async -> Bool {
+        let batch:[StoreKit.Transaction]?=await within(readSeconds){
             var records=[StoreKit.Transaction]()
             for await item in StoreKit.Transaction.unfinished {
                 guard case .verified(let record)=item else{return nil}
