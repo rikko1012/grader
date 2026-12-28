@@ -410,6 +410,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     memo = {}
     split_pairs = []
     position_candidates = []
+    unlinked_forwards = []
     position_stop = end
     attached = 0
     # Keep only references to already-loaded boxes. Never read another store
@@ -549,6 +550,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases), as_of, end)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
+    siblings = None
+    if (sport == "nhl" and split_ready and not nhl_prices and room > 512
+            and getattr(pending_hockey, "position_links", None)):
+        from . import nhl_position
+        siblings = nhl_position.Siblings(ordered, pending_hockey, history, path, split_db, as_of, end)
     finish_end = wait_end
     hockey_rows = 0
     progress_scale = 2
@@ -771,10 +777,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         if (proof.get("source") != "nhl" or proof.get("role") not in roles.get(o.get("role"), ())
                                 or not proof.get("team_id") or not proof.get("opponent_id")
                                 or proof["team_id"] == proof["opponent_id"]):
-                            if (getattr(pending_hockey, "position_links", None) and not nhl_prices
+                            if (getattr(pending_hockey, "position_links", None) is not None and not nhl_prices
                                     and o.get("platform") == "underdog" and o["scope"] == "first_period"
-                                    and o["stat"] == "shots_on_goal" and len(position_candidates) < 16):
-                                position_candidates.append((row, proof))
+                                    and o["stat"] == "shots_on_goal"):
+                                candidates = position_candidates if row.get("link") else unlinked_forwards
+                                if len(candidates) < 16:
+                                    candidates.append((row, proof))
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
                             continue
@@ -801,6 +809,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 boxes, facts = split_pairs[1:3] if warm else (prior_games(pid), split_games(pid))
                 card = {"games": splits.games(sport, o, proof, boxes, facts, as_of,
                                                _pairs=split_pairs, pp_research=period)}
+                if siblings and siblings.wanted and card["games"] and process_time() - cpu_start < 10.9:
+                    siblings.observe(row, proof, split_pairs, pending_end)
                 del boxes, facts
             elif final:
                 from . import final_values
@@ -948,7 +958,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             and process_time() - cpu_start < 10.9 and room > 512):
         from . import nhl_position
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, history,
-                           path, split_db, as_of, position_stop)
+                           path, split_db, as_of, position_stop, siblings)
+    if (unlinked_forwards and time.monotonic() < position_stop - .1
+            and process_time() - cpu_start < 10.9 and room > 512):
+        pending_hockey.forward_peers(ordered, unlinked_forwards, events, players, as_of, position_stop)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage

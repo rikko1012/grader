@@ -934,8 +934,8 @@ def _nhl_references(checked, now):
     out = []
     for row, why in checked:
         if not why:
-            if "_nhl_reference" in row or "period_until" in row:
-                row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until")}
+            if "_nhl_reference" in row or "period_until" in row or "_peer_stamp" in row:
+                row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until", "_peer_stamp")}
             if "nhl_position_form" in row and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1":
                 try:
                     main = anchors.get(row["nhl_position_form"][1][0])
@@ -949,10 +949,95 @@ def _nhl_references(checked, now):
     return out
 
 
+def _nhl_peer_conflicts(doc, checked, pairs):
+    """Check pre-deduplication receipts. Keep references for at most 16 pairs."""
+    wanted = set()
+    for left, right, _ in pairs:
+        for row in (left["row"], right):
+            o = row["offer"]
+            wanted.add((o["platform"], o["offer_id"]))
+            wanted.add((o["platform"], o["event_id"], o["player_id"]))
+    seen, conflicts = {}, set()
+
+    def remember(key, raw):
+        if key in wanted and seen.setdefault(key, raw) != raw:
+            conflicts.add(key)
+
+    for row, _ in checked:
+        o = row.get("offer") if isinstance(row, dict) else None
+        if not isinstance(o, dict) or o.get("platform") != prices.UD:
+            continue
+        if isinstance(o.get("offer_id"), str):
+            remember((prices.UD, o["offer_id"]), row)
+        if isinstance(o.get("event_id"), str) and isinstance(o.get("player_id"), str):
+            remember((prices.UD, o["event_id"], o["player_id"]), row)
+    # Other game periods and stats for this PP athlete never count as a
+    # conflict, unless the same provider offer ID labels two different rows.
+    pos = prices.OFFER.index
+    for raw in prices.groups("nhl", doc["research_prices"][prices.PP]["other"]):
+        o = raw[0]
+        oid, event, player = o[pos("offer_id")], o[pos("event_id")], o[pos("player_id")]
+        if isinstance(oid, str):
+            remember((prices.PP, oid), raw)
+        if (o[pos("stat")] == "shots_on_goal" and o[pos("scope")] == "first_period"
+                and isinstance(event, str) and isinstance(player, str)):
+            remember((prices.PP, event, player), raw)
+    return conflicts
+
+
+def _match_nhl_forwards(index, now, doc, checked):
+    """A provider-only 1P quote can show facts only from the same accepted snapshot."""
+    from offer_contracts import nhl_peer
+    feed = doc["feeds"].get(prices.UD)
+    if not isinstance(feed, dict) or feed.get("state") != "ok":
+        return
+    seen = _ts(feed.get("at"))
+    if seen is None or not 0 <= now - seen < prices.LIFE:
+        return
+    targets, corroborated = {}, {}
+    for (book, _), item in index.items():
+        row, o = item["row"], item["offer"]
+        if book == prices.UD and "nhl_peer" in row:
+            identity = nhl_peer.read(row, now)
+            if identity and _ts(o["observed_at"]) == seen:
+                k = identity[0]
+                # Distinct IDs from one provider cannot share an official peer.
+                targets[k] = None if k in targets else item
+                if len(targets) > 16:
+                    return
+        elif book == prices.PP and "period_until" in row and o["stat"] == "shots_on_goal":
+            link = row.get("link") or {}
+            k = (link.get("event_id"), link.get("player_id"))
+            if all(isinstance(v, str) for v in k):
+                corroborated[k] = None if k in corroborated else row
+    pairs = []
+    for k, item in targets.items():
+        if not item:
+            continue
+        other = corroborated.get(k)
+        verified = other and nhl_peer.checked(item["row"], other, now)
+        if verified:
+            pairs.append((item, other, verified))
+    if not pairs:
+        return
+    conflicts = _nhl_peer_conflicts(doc, checked, pairs)
+    for item, other, (log, stop, stamp) in pairs:
+        if any((o["platform"], o["offer_id"]) in conflicts or
+               (o["platform"], o["event_id"], o["player_id"]) in conflicts
+               for o in (item["offer"], other["offer"])):
+            continue
+        current = dict(item["row"], _nhl_reference=log, period_until=stop, _peer_stamp=stamp)
+        # Only the facts and their expiry change. No player link, model or price crosses apps.
+        view = _bare_record(current, "nhl")
+        if view["history"].get("nhl_position_reference"):
+            item["row"] = current
+            item["rec"].update(history=view["history"], history_until=stop)
+
+
 def _without_period(row):
     if "_nhl_reference" in row:
         # Keep the independently verified full-game identity as before.
-        return {k: v for k, v in row.items() if k not in ("_nhl_reference", "nhl_position_form", "period_until")}
+        return {k: v for k, v in row.items() if k not in ("_nhl_reference", "nhl_position_form", "period_until", "_peer_stamp", "nhl_peer")}
     return {k: v for k, v in row.items() if k not in ("research_log", "link", "period_until")}
 
 
@@ -1105,6 +1190,9 @@ def _build(srv, sport):
         records.append(rec)
         shown[prices.PP] = shown.get(prices.PP, 0) + 1
         open_until = max(open_until, until)
+    if (sport == "nhl" and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1"
+            and any(not why and "nhl_peer" in row for row, why in checked)):
+        _match_nhl_forwards(index, now, doc, checked)
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -1228,7 +1316,7 @@ def price_state(snap, book, rid):
         key = (("prices", x["price_data"][0], len(current)),)
     if now < row.get("period_until", 0):
         if row.get("_nhl_reference"):
-            key += (("position", row["nhl_position_form"][0]),)
+            key += (("position", row.get("_peer_stamp") or row["nhl_position_form"][0]),)
         elif x.get("price_data"):
             key += (("period", row["research_log"]["nhl_1p"][0]),)
     return key

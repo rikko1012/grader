@@ -46,6 +46,7 @@ class Pending:
         self.done = []
         self.position_links = None
         self.position_forms = []
+        self.peers = []
         self.n = 0
         self.remaining = .08
 
@@ -143,8 +144,50 @@ class Pending:
             if len(self.done) > before:
                 metrics["nhl_pending_warm"] = len(self.done) - before
 
+    def forward_peers(self, rows, candidates, events, players, at, end):
+        """UD sometimes posts only 1P. Save a bounded identity receipt, never another game log."""
+        if self.remaining <= 0 or self.position_links is None:
+            return
+        from offer_contracts import nhl_peer
+        from .nhl_position import _revision
+        start = time.monotonic()
+        deadline = min(end, start + self.remaining)
+        try:
+            counts = defaultdict(int)
+            for source in rows:
+                other = source["offer"]
+                if other["platform"] == "underdog":
+                    counts[other["event_id"], other["player_id"]] += 1
+            for row, proof in candidates[:16]:
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    o = row["offer"]
+                    if counts[o["event_id"], o["player_id"]] != 1 or not _revision(o):
+                        continue
+                    # A duplicate ID or namesake remains ambiguous even if one row is stale.
+                    name = identity.key(o["player"])
+                    player, = [p for p in players if p["id"] == proof["player_id"] or
+                               (p["team_id"] == proof["team_id"] and identity.key(p["name"]) == name)]
+                    event, = [e for e in events if e["id"] == proof["event_id"]]
+                    if (player["id"] != proof["player_id"] or player["role"] != proof["role"] or player.get("roster_basis")
+                            or player["team_id"] != proof["team_id"] or not name
+                            or identity.key(player["name"]) != name
+                            or event["status"] != "scheduled" or event["source"] != "nhl"
+                            or event["start"] != o["start"]):
+                        continue
+                    packet = nhl_peer.packet(row, proof, at)
+                    if packet and time.monotonic() < deadline:
+                        self.peers.append((row, packet))
+                except _ERRORS:
+                    continue
+        except _ERRORS:
+            pass
+        finally:
+            self.remaining -= time.monotonic() - start
+
     def publish(self, doc, max_rows, max_bytes):
-        if not self.position_forms and (not self.done or len(doc["rows"]) >= max_rows):
+        if not self.position_forms and not self.peers and (not self.done or len(doc["rows"]) >= max_rows):
             return
         # Size rows individually. Do not make another board-sized string and
         # UTF-8 copy merely to add optional history on an already full slate.
@@ -183,14 +226,17 @@ class Pending:
             for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
                 counts[key] = counts.get(key, 0) + len(kept)
         # References come last. A price or a pending log always wins a tight byte budget.
-        for row, packet in self.position_forms:
+        packets = [("nhl_position_form", row, data) for row, data in self.position_forms]
+        if (doc.get("research_prices") or {}).get("prizepicks"):
+            packets.extend(("nhl_peer", row, data) for row, data in self.peers)
+        for field, row, packet in packets:
             if time.monotonic() >= stop or free < 256:
                 break
             if row["row_id"] not in seen or ("underdog", row["offer"]["event_id"]) in locked:
                 continue
-            size = len(member._canon({"nhl_position_form": packet}))
+            size = len(member._canon({field: packet}))
             if size <= free:
                 free -= size
-                row["nhl_position_form"] = packet
+                row[field] = packet
                 counts = doc["counts"]
-                counts["nhl_position_forms"] = counts.get("nhl_position_forms", 0) + 1
+                counts[field + "s"] = counts.get(field + "s", 0) + 1

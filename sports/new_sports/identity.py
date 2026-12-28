@@ -248,6 +248,7 @@ def player_keys(player, *, espn):
 
 
 _GENERATION = frozenset(('jr', 'sr', 'ii', 'iii', 'iv', 'v'))
+_CFB_LISTED = frozenset(key(n.rsplit(' ', 1)[0]) for n in _CFB_PLAYERS.values())
 
 
 def _suffix_on():
@@ -260,14 +261,14 @@ def _generation_twin(offer, player):
     December 23, 14 of its 22 players without results stood on the same board with the suffix, from PrizePicks, in the same game. The
     caller has already proved the event, both teams and the start. The same position and the whole remaining name must agree here, and
     every roster player who fits is counted, so a father's namesake or a "Jr." beside a "III" stays ambiguous."""
-    if (offer.get('sport') != 'cfb' or offer.get('platform') != 'underdog' or not _suffix_on()
+    if (offer.get('sport') != 'cfb' or offer.get('platform') != 'underdog'
             or not str(player.get('id') or '').startswith('cfb:espn:')):
         return False
-    if key(offer.get('player')) in {key(n.rsplit(' ', 1)[0]) for n in _CFB_PLAYERS.values()}:
-        return False                    # a listed player is his listed ESPN id and nobody else
     parts = str(player.get('name') or '').split()
     if len(parts) < 3 or parts[-1].rstrip('.').lower() not in _GENERATION:
         return False
+    if not _suffix_on() or key(offer.get('player')) in _CFB_LISTED:
+        return False                    # a listed player is his listed ESPN id and nobody else
     role = key(offer.get('role'))
     return bool(role) and role == key(player.get('role')) and key(offer.get('player')) == key(' '.join(parts[:-1]))
 
@@ -295,12 +296,16 @@ class _Catalog:
         for player in players:
             self.by_team.setdefault((player.get("sport"),player.get("team_id")), []).append(player)
 
-    def nhl_names(self, player):
+    def roster_names(self, player, *, espn):
         # Use the roster row itself. A provider ID can appear on two rows
         # with different aliases. Book-specific additions stay local to an offer.
         row = id(player)
         if row not in self.person_aliases:
-            self.person_aliases[row] = frozenset(player_keys(player, espn=False))
+            # College slates can span dozens of rosters. Keep only a few teams
+            # of normalized names. Each offer still checks the source and age.
+            if espn and len(self.person_aliases) >= 512:
+                self.person_aliases.clear()
+            self.person_aliases[row] = frozenset(player_keys(player, espn=espn))
         return set(self.person_aliases[row])
 
     def candidates(self, tags):
@@ -322,6 +327,8 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
             (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') in ('nhl', 'cbb', 'cfb') else ())
     if offer.get("sport") == 'cbb' and offer.get('platform') == 'underdog':
         person += (repr(offer.get("cbb_number")),)
+    if offer.get("sport") == 'cfb' and offer.get('platform') == 'underdog':
+        person += (_suffix_on(),)
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
              id(events), id(players))
     if token not in memo:
@@ -451,8 +458,12 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
                 if p.get('roster_basis') and (offer.get('platform')!='prizepicks' or
                         p['roster_basis'][1:]!=[offer.get('event_id'),offer.get('start')]):continue
-                names = (catalog.nhl_names(p) if catalog and sport == 'nhl'
-                         else player_keys(p, espn=e.get('source') == 'espn'))
+                if catalog and sport == 'nhl':
+                    names = catalog.roster_names(p, espn=False)
+                elif catalog and sport == 'cfb' and e.get('source') == 'espn':
+                    names = catalog.roster_names(p, espn=True)
+                else:
+                    names = player_keys(p, espn=e.get('source') == 'espn')
                 # The Lightning's own profile uses "Jeff Viel", while its NHL
                 # roster lists Jeffrey Viel. Bind only this pair of IDs on
                 # Tampa's verified roster. Keep the normal ambiguity check.

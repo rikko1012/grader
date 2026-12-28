@@ -971,7 +971,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        metrics=counts, **nhl_reuse,
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
-                                          (pending_hockey.n or pending_hockey.position_links) else {}),
+                                          (pending_hockey.n or pending_hockey.position_links is not None) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
@@ -1051,7 +1051,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **nhl_reuse)
-    if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms)
+    if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
             and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
         try:
             pending_hockey.publish(doc, max_rows, max_bytes)

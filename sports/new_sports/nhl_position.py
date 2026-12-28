@@ -26,6 +26,15 @@ def _revision(o):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() == o["revision"]
 
 
+def _candidate(row, role, at):
+    o = row["offer"]
+    return (role in BOOK.values() and o["role"] in BOOK and BOOK[o["role"]] != role
+            and o["platform"] == "underdog" and o["stat"] == "shots_on_goal" and o["scope"] == "first_period"
+            and o["label"] == "1st Period Shots on Goal" and o["variant"] == "standard"
+            and o["line"] == .5 and set(o["sides"]) == {"over"} and "forecast" not in row and not row.get("source_lock")
+            and row["quote"]["fresh"] and not row["quote"].get("missing_reason") and row["quote"]["evaluated_at"] == at)
+
+
 def _target(row, proof, anchor, players, events, at):
     o = row["offer"]
     main, prior = anchor
@@ -34,15 +43,11 @@ def _target(row, proof, anchor, players, events, at):
     stamp = identity.instant(at)
     if (not prior["resolved"] or not proof["resolved"] or proof["source"] != "nhl"
             or proof["checked_at"] != at or proof["sport"] != "nhl" or o["sport"] != "nhl"
-            or proof["role"] not in BOOK.values() or o["role"] not in BOOK or BOOK[o["role"]] == proof["role"]
+            or not _candidate(row, proof["role"], at)
             or any(proof[k] != prior[k] for k in SOURCE)
             or not proof["team_id"] or not proof["opponent_id"] or proof["team_id"] == proof["opponent_id"]
             or not all(re.fullmatch("nhl:nhl:[1-9][0-9]{0,19}", v) for v in (pid, eid))
             or row.get("link") != {"event_id": eid, "player_id": pid}
-            or o["platform"] != "underdog" or o["stat"] != "shots_on_goal" or o["scope"] != "first_period"
-            or o["label"] != "1st Period Shots on Goal" or o["variant"] != "standard"
-            or o["line"] != .5 or set(o["sides"]) != {"over"} or "forecast" in row or row.get("source_lock")
-            or not row["quote"]["fresh"] or row["quote"].get("missing_reason") or row["quote"]["evaluated_at"] != at
             or other["scope"] != "full_game" or other["label"] != "Shots on Goal"
             or o["offer_id"] == other["offer_id"] or not _revision(o) or not _revision(other)
             or any(o[k] != other[k] for k in FIELDS)
@@ -73,12 +78,90 @@ def _target(row, proof, anchor, players, events, at):
             and not player.get("roster_basis") and event["source"] == "nhl")
 
 
-def stage(rows, candidates, pending, players, events, history, path, split_path, at, end):
+def _period(offer, proof, boxes, detail, at, pairs=None):
+    games = splits.games("nhl", offer, proof, boxes, detail, at, _pairs=pairs)
+    if games and all(g["context"].get("position") in BOOK.values() for g in games):
+        return [[g["event_id"], g["start"], g["opponent"], g["value"]] for g in games[:20]]
+
+
+class Siblings:
+    """One build. Keep only period counts, never raw pages or another market's values."""
+
+    def __init__(self, rows, pending, history, path, split_path, at, end):
+        self.wanted, self.ready = {}, {}
+        self.views = getattr(history, "nhl_fact_source", None)
+        self.paths, self.at, self.pending = (path, split_path), at, pending
+        start = time.monotonic()
+        stop = min(end - .1, start + pending.remaining)
+        if not self.views or start >= stop:
+            return
+        try:
+            # Scheduling hints only. A normal exact-position player must not
+            # consume a slot. stage() still checks both complete identities.
+            roles = {(p["event_id"], p["player_id"]): p["role"] for p in pending.position_links.values()}
+            for i, row in enumerate(rows):
+                if i % 32 == 0 and time.monotonic() >= stop:
+                    break
+                o = row["offer"]
+                if o.get("scope") != "first_period" or not row.get("link"):
+                    continue
+                link = row["link"]
+                role = roles.get((link.get("event_id"), link.get("player_id")))
+                if _candidate(row, role, at):
+                    self.wanted.setdefault((o["event_id"], o["player_id"]), row)
+                    if len(self.wanted) >= 16:
+                        break
+        except FAIL:
+            self.wanted.clear()
+        finally:
+            pending.remaining -= time.monotonic() - start
+
+    def observe(self, sibling, proof, pairs, deadline):
+        """Re-evaluate shots while the ordinary split reader still has this skater."""
+        start = time.monotonic()
+        stop = min(deadline - .1, start + self.pending.remaining)
+        if start >= stop:
+            return
+        try:
+            other = sibling["offer"]
+            key = other["event_id"], other["player_id"]
+            row = self.wanted.get(key)
+            if not row or other["scope"] != "full_game" or sibling.get("source_lock"):
+                return
+            o = row["offer"]
+            if (any(o[k] != other[k] for k in FIELDS if k != "stat")
+                    or sibling.get("link") != row["link"] or proof["role"] not in BOOK.values()
+                    or proof["checked_at"] != self.at or proof["source"] != "nhl"
+                    or pairs[0] != ("nhl", proof["player_id"], proof["event_id"], self.at,
+                                     o["start"], proof["source_start"])):
+                return
+            # No pin=True, no new query. Both windows must still be the
+            # same live transactions when stage() consumes these counts.
+            sources = [self.views(path, self.at) for path in self.paths]
+            if not all(sources):
+                return
+            live = tuple(source[2] for source in sources)
+            if not all(check() for check in live):
+                return
+            self.wanted.pop(key)
+            data = _period(o, proof, pairs[1], pairs[2], self.at, pairs)
+            if data and len(json.dumps(data)) <= 4096 and time.monotonic() < stop:
+                self.ready[key] = row, proof, live, data
+        except FAIL:
+            pass
+        finally:
+            self.pending.remaining -= time.monotonic() - start
+
+
+def stage(rows, candidates, pending, players, events, history, path, split_path, at, end, siblings=None):
     peek = getattr(history, "warm_nhl", None)
     if not peek or not candidates or time.monotonic() >= end:
         return
     from offer_contracts import nhl_position
-    stop = min(end, time.monotonic() + min(.08, pending.remaining))
+    start = time.monotonic()
+    stop = min(end, start + min(.08, pending.remaining))
+    if start >= stop:
+        return
     identities = pending.position_links
     anchors = {}
     for row in rows:
@@ -94,17 +177,21 @@ def stage(rows, candidates, pending, players, events, history, path, split_path,
             anchor = anchors.get((o["event_id"], o["player_id"]))
             if not anchor or not _target(row, proof, anchor, players, events, at):
                 continue
-            pid = proof["player_id"]
-            boxes = peek(path, pid, as_of=at)
-            detail = peek(split_path, pid, as_of=at, period=True) if boxes else None
-            if not detail:
+            saved = siblings.ready.get((o["event_id"], o["player_id"])) if siblings else None
+            if saved:
+                target, resolved, live, data = saved
+                if target is not row or resolved != proof or not all(check() for check in live):
+                    continue
+            else:
+                pid = proof["player_id"]
+                boxes = peek(path, pid, as_of=at)
+                detail = peek(split_path, pid, as_of=at, period=True) if boxes else None
+                data = _period(o, proof, boxes, detail, at) if detail else None
+            if not data:
                 continue
-            games = splits.games("nhl", o, proof, boxes, detail, at)
-            if not games or any(g["context"].get("position") not in BOOK.values() for g in games):
-                continue
-            data = [[g["event_id"], g["start"], g["opponent"], g["value"]] for g in games[:20]]
             packet = nhl_position.packet(row, anchor[0], data, proof["role"], at)
             if packet and time.monotonic() < stop:
                 pending.position_forms.append((row, packet))
         except FAIL:
             continue
+    pending.remaining -= time.monotonic() - start
