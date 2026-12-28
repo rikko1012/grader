@@ -370,7 +370,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if sport == "cfb" and cfb_calendar is not None:
         cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
     if not events or (not players and not (sport == "nhl" and nhl_prices)):
-        return 0
+        # The FCS packet has its own group-81 event and both rosters.
+        # A quiet group-80 date must not suppress that independent proof.
+        if not fcs_teams or not split_ready or time.monotonic() >= end:
+            return 0
+        fcs = cfb_spare.prices(directory, rows, events, as_of)
+        if not fcs:
+            return 0
+        rows = [r for r in rows if id(r) in fcs]
+        large_cfb = False  # Never overwrite the regular slate's game cache.
     if sport == "cod":
         from . import cod_slots, cod_extra
         scores = cod_extra.read_scores(directory)
@@ -400,7 +408,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if lock:
             k = (o["platform"], o["event_id"])
             locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
-    if not players:
+    if not players and not fcs:
         # The calendar can close expired prices without proving any skater.
         for row in rows:
             o = row["offer"]

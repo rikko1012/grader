@@ -326,3 +326,40 @@ def test_provider_roster_deadline_precedes_local_receipt(tmp_path,monkeypatch):
         at = NOW+timedelta(seconds=spare.MAX_AGE-130+i)
         batch = rows(pp(monkeypatch,at),at)
         assert bool(spare.prices(tmp_path/"cfb",batch,[],at.isoformat())) == (i < 0)
+
+
+@pytest.mark.parametrize("case", ["empty", "no_roster", "expired_offer", "expired_proof", "no_splits", "primary"])
+def test_fcs_proof_does_not_require_an_unrelated_regular_catalog(tmp_path, monkeypatch, case):
+    board = pp(monkeypatch)
+    execute(tmp_path, board)
+    folder = tmp_path/"cfb"
+    (folder/"history.db").touch()
+    if case != "no_splits":
+        (folder/"splits").mkdir()
+        (folder/"splits/history.db").touch()
+    if case == "no_roster":
+        events = discover.entities.schedule(dict(events=[game()]),"cfb",NOW.isoformat())
+        discover.save(folder/"calendar"/"2027-01-02.json",dict(observed_at=NOW.isoformat(),events=events))
+    at = NOW + timedelta(seconds={"expired_offer":wire.LIFE, "expired_proof":spare.MAX_AGE}.get(case,0))
+    if case == "expired_proof":
+        board = pp(monkeypatch,at)
+    main, tail, calls = rows(captured()), rows(board,at), []
+
+    def read(path,sport,pid,limit,*,as_of):
+        calls.append(pid)
+        fact = _base("cfb",pid.split(":")[-1],{"rec_td":1})
+        if path.parent.name == "splits":
+            fact = splits._detail(fact,{splits.ANYTIME:1},ASOF)
+            fact["context"]["pp_td_proof"] = "espn.scorer.1"
+        return [fact]
+
+    count = mr._attach(folder,"cfb",main+tail,at.isoformat(),100000,3.,read,cfb_prices=case!="primary")
+    assert not any("research_log" in r for r in main)
+    if case in ("empty","no_roster"):
+        assert count == 2 and len(calls) == 4
+        for i, row in enumerate(tail):
+            log = row["research_log"]
+            assert log["event_id"] == EVENT and log["player_id"] == f"cfb:espn:{501+i}"
+            assert log["verified_splits"] and not log.get("point") and "forecast" not in row
+    else:
+        assert not count and not calls and not any("research_log" in r for r in tail)
