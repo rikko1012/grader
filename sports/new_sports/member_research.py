@@ -518,11 +518,20 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
     archived_games = None
+    cfb_write_at = None
     if (large_cfb and cfb_prices and rows[0].get("_ladder_key") and hasattr(history, "cfb_fact_source")
             and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1" and time.monotonic() < end):
         from . import cfb_pp_facts, nhl_pp_facts
         try:
             archived_games = cfb_pp_facts.Games(directory, history, as_of, end)
+            if (archived_games.main and end - started >= 1.0
+                    and len(archived_games.ready) * 10 < len(ordered) * 9):
+                # A cold pass that runs all the way to the read deadline
+                # can never save its verified prefix. Leave at most 3% of
+                # this optional turn for closing both windows and writing.
+                # Don't shorten a warm or nearly complete slate.
+                # Games.save still enforces the original hard deadline.
+                cfb_write_at = end - min(.075, (end - started) * .03)
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics["cfb_fact_errors"] = 1
@@ -716,10 +725,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if finishing:
                 field = "nhl_finish_checked" if large_nhl else "cfb_wait_rechecked"
                 metrics[field] = metrics.get(field, 0) + 1
-        if (tick >= cutoff and not waiting) or room < 200:
+        save_prefix = (cfb_write_at is not None and cfb_write_at <= tick < end and offset * 10 < len(ordered) * 9
+                       and attached > archived_games.hits and bool(archived_games.main[1]))
+        if (tick >= cutoff and not waiting) or room < 200 or save_prefix:
             if warm:
                 continue
             if metrics is not None:
+                if save_prefix:
+                    metrics["cfb_fact_reserve_ms"] = int(1000 * (end - tick))
                 remaining = sum("forecast" not in r and id(r) not in staged for r in ordered[offset:])
                 if remaining:
                     metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining

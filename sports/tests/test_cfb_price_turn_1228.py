@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timedelta
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
@@ -162,6 +163,53 @@ def test_disk_failure_keeps_fresh_logs(slate, monkeypatch):
     monkeypatch.setattr(facts, "_publish", lambda *a: (_ for _ in ()).throw(OSError("read only")))
     counts, rows = publish(slate)
     assert counts["cfb_pp_fact_errors"] == 1 and all("research_log" in r for r in rows)
+
+
+@pytest.mark.parametrize("state", ("cold", "slow_flush", "nearly_done", "short", "disabled"))
+def test_cold_price_turn_saves_verified_prefix_inside_original_budget(slate, monkeypatch, state):
+    clock = [0.]
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    for module in (member_research, facts, price_options):
+        monkeypatch.setattr(module, "time", timer)
+    resolve, flush, publish_games = member_research.identity.resolve, nhl_sources.Window.flush, facts._publish
+    writes = []
+
+    def timed(*args, **kwargs):
+        clock[0] += {"nearly_done": .00745, "short": .002}.get(state, .010)
+        return resolve(*args, **kwargs)
+
+    def finish(window):
+        if state == "slow_flush":
+            clock[0] += .10
+        return flush(window)
+
+    def write(*args):
+        writes.append(clock[0])
+        return publish_games(*args)
+
+    monkeypatch.setattr(member_research.identity, "resolve", timed)
+    monkeypatch.setattr(nhl_sources.Window, "flush", finish)
+    monkeypatch.setattr(facts, "_publish", write)
+    if state == "disabled":
+        monkeypatch.setenv("SPORTS_CFB_PP_FACTS_1228", "0")
+    counts, rows = publish(slate, budget=.5 if state == "short" else 3)
+    assert counts["cfb_pp_logs"] == 3
+    assert all(r.get("research_log") for r in rows)
+    if state in ("cold", "slow_flush"):
+        assert 64 <= counts["cfb_pp_fact_reserve_ms"] <= 75
+        assert 105 <= counts["cfb_pp_time_deferred"] <= 108
+    else:
+        assert "cfb_pp_fact_reserve_ms" not in counts
+    if state in ("slow_flush", "short", "disabled"):
+        assert not counts.get("cfb_pp_facts_kept") and writes == []
+        return
+    if state == "nearly_done":
+        assert not counts.get("cfb_pp_time_deferred")
+    assert counts["cfb_pp_facts_kept"] == 3 and len(writes) == 1 and writes[0] < 3
+    monkeypatch.setattr(member_research.identity, "resolve", resolve)
+    current, after = publish(slate, seconds=90)
+    assert current["cfb_pp_fact_hits"] == 3
+    assert [r["research_log"] for r in rows] == [r["research_log"] for r in after]
 
 
 @pytest.mark.parametrize("scope", ("main", "detail"))

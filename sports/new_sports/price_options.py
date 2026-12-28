@@ -305,7 +305,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if college is not None:
             for name in ("history_time_deferred", "history_size_deferred", "cfb_elapsed_ms", "cfb_box_reads",
                          "cfb_detail_reads", "history_read_errors", "split_read_errors", "cfb_fact_hits",
-                         "cfb_facts_kept", "cfb_fact_errors", "cfb_cpu_ms"):
+                         "cfb_facts_kept", "cfb_fact_errors", "cfb_fact_reserve_ms", "cfb_cpu_ms"):
                 if name in metrics:
                     key = "split_read_errors" if name == "split_read_errors" else name.split("_", 1)[1]
                     college["cfb_pp_" + key] = metrics[name]
