@@ -396,12 +396,13 @@ def test_joint_read_never_exceeds_existing_recovery_budget(clk, monkeypatch):
         with pytest.raises(net.HttpError):
             clk.call(429, "5")
         clk.t += 5
-    for _ in range(4):
+    # The two rejected dispatches already spent half this rolling minute.
+    for _ in range(2):
         clk.call()
     monkeypatch.setattr(net, "get_json", lambda *a, **kw: clk.call())
     with pytest.raises(net.HttpError) as exc:
         window.player_batch({"KXNBAPTS-26OCT23NYKBOS": "KXNBAPTS"})
-    assert exc.value.held and len(clk.sent) == 6
+    assert exc.value.held and exc.value.not_before == clk.sent[0] + 60 and len(clk.sent) == 4
     with pytest.raises(ValueError):
         window.player_batch({str(i): "KXNBAPTS" for i in range(21)})
-    assert len(clk.sent) == 6
+    assert len(clk.sent) == 4

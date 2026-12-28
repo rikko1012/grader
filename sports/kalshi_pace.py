@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 
 from . import net
 
@@ -18,6 +19,7 @@ GAP = 2.0
 MAX_WAIT = 6.0
 TURN_S = 15.0
 TURN_GAP_S = 60.0
+_expansion = ContextVar("kalshi_expansion", default=None)
 _TURN = """CREATE TABLE IF NOT EXISTS kalshi_player_turn (
     id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT NOT NULL, started REAL NOT NULL, expires REAL NOT NULL)"""
 TABLE = """CREATE TABLE IF NOT EXISTS kalshi_gate (
@@ -39,6 +41,16 @@ def player_window():
 
 def _owner():
     return f"{os.getpid()}:{threading.get_ident()}"
+
+
+@contextmanager
+def expansion_read(sport):
+    """Identify a soccer/tennis research read at the shared dispatch gate."""
+    token = _expansion.set(sport)
+    try:
+        yield
+    finally:
+        _expansion.reset(token)
 
 
 @contextmanager
@@ -131,6 +143,25 @@ def recovering(c, now, last, streak, *, spacing=False):
     return bool(row and type(row[0]) in (int, float) and now < row[0] <= last + 1800)
 
 
+def _archive():
+    return os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("SCOUT_HISTORY_PACE_1214") == "1"
+
+
+def expansion_recovering():
+    """Read-only rotation hint. The gate rechecks every actual send."""
+    if not player_window() or _archive() or os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") != "1":
+        return False
+    try:
+        path = _path()
+        if path.is_file():
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.025)) as c:
+                last, streak = c.execute("SELECT last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
+                return recovering(c, time.time(), last, streak)
+    except (OSError, ValueError, TypeError, sqlite3.Error):
+        pass  # Unknown timing keeps the ordinary order, never permission to send.
+    return False
+
+
 def _window(c, now, sent=False):
     """After repeated limits, share four sends per minute across all workers.
 
@@ -142,16 +173,37 @@ def _window(c, now, sent=False):
     if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") != "1":
         return 0
     last, streak = c.execute("SELECT last_limit, streak FROM kalshi_gate WHERE id=1").fetchone()
-    archive = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("SCOUT_HISTORY_PACE_1214") == "1"
-    if not archive and not recovering(c, now, last, streak):
+    archive = _archive()
+    capped = archive or recovering(c, now, last, streak)
+    if not (capped or sent):
         return 0
     c.execute("CREATE TABLE IF NOT EXISTS kalshi_recent(at REAL PRIMARY KEY)")
-    c.execute("DELETE FROM kalshi_recent WHERE at <= ?", (now - 60.,))
-    n, first = c.execute("SELECT COUNT(*), MIN(at) FROM kalshi_recent").fetchone()
-    if n >= 4:
-        return first + 60.
+    stop = 0
+    if capped:
+        row = c.execute("SELECT at FROM kalshi_recent ORDER BY at DESC LIMIT 1 OFFSET 3").fetchone()
+        if row:
+            stop = row[0] + 60.
+
+    # In live recovery allow one dispatch each for soccer and tennis, leaving
+    # room for player/game reads. No such split on isolated history workers.
+    sport = _expansion.get()
+    optional = sport in ("soccer", "tennis") and not archive and player_window()
+    if optional:
+        c.execute("CREATE TABLE IF NOT EXISTS kalshi_expansion_recent(sport TEXT PRIMARY KEY, at REAL NOT NULL)")
+        if capped:
+            row = c.execute("SELECT at FROM kalshi_expansion_recent WHERE sport=?", (sport,)).fetchone()
+            if row:
+                stop = max(stop, row[0] + 60.)
+    if stop > now:
+        return stop
     if sent:
+        # Count the requests that triggered recovery too. Only the last four
+        # actual dispatches matter, even after a faster healthy minute.
         c.execute("INSERT INTO kalshi_recent(at) VALUES (?)", (now,))
+        c.execute("DELETE FROM kalshi_recent WHERE at <= ? OR at NOT IN "
+                  "(SELECT at FROM kalshi_recent ORDER BY at DESC LIMIT 4)", (now - 60.,))
+        if optional:
+            c.execute("INSERT OR REPLACE INTO kalshi_expansion_recent(sport,at) VALUES(?,?)", (sport, now))
     return 0
 
 
@@ -180,8 +232,11 @@ def before(url):
             stop = max(_until(c), _peer_turn(c, now))
             # A process suspended past its ticket must not send alongside
             # the next caller when it wakes. A missed turn is not an HTTP error.
-            last_sent = c.execute("SELECT sent_at FROM kalshi_gate WHERE id=1").fetchone()[0]
+            last_sent, last, streak = c.execute("SELECT sent_at,last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
             if last_sent and last_sent <= now + 30:
+                # A short Retry-After can expire during the original slot wait.
+                if gap < 5 and recovering(c, now, last, streak, spacing=True):
+                    gap = 5
                 stop = max(stop, last_sent + gap)
             if stop <= now:
                 stop = max(stop, _window(c, now, sent=True))

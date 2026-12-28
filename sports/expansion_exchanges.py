@@ -17,7 +17,7 @@ import json
 import re
 import sqlite3
 
-from . import net
+from . import kalshi_pace, net
 from .contracts import now_utc, parse_utc
 from .kalshi import API as KALSHI, MAX_SPREAD, event_date
 
@@ -309,6 +309,14 @@ def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False
         eligible = [j for j in jobs if not upcoming.isdisjoint(comps_of(j[2]))]
         result['skipped_no_fixture'] = len(jobs) - len(eligible)
         jobs = eligible
+    if sport == 'soccer' and recent and state and jobs and kalshi_pace.expansion_recovering():
+        # With one Kalshi read per recovery minute, an offered league could
+        # take every turn. Prioritize oldest attempts, using offered leagues
+        # to break ties. Leave every Polymarket job in its original position.
+        slots = [i for i, job in enumerate(jobs) if job[0] == 'kalshi']
+        ordered = sorted((jobs[i] for i in slots), key=lambda j: state.get(f'kalshi:{j[1]}', ''))
+        for i, job in zip(slots, ordered):
+            jobs[i] = job
     skip_kalshi = False
     try:
         for venue, key, comp in jobs:
@@ -319,8 +327,9 @@ def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False
             checked = now_utc()
             try:
                 if venue == 'kalshi':
-                    body = get(f'{KALSHI}/events', {'series_ticker': key, 'status': 'open',
-                                                     'with_nested_markets': 'true', 'limit': 200})
+                    with kalshi_pace.expansion_read(sport):
+                        body = get(f'{KALSHI}/events', {'series_ticker': key, 'status': 'open',
+                                                         'with_nested_markets': 'true', 'limit': 200})
                     if not isinstance(body, dict) or not isinstance(body.get("events"), list):
                         raise ValueError("unexpected Kalshi answer")
                     for ev in body["events"]:
