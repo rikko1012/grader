@@ -212,8 +212,18 @@ def _profile(row, facts, fc, offer, version):
         and {s.side for s in offer.sides if s.offered is True} == {"over", "under"},
         "offer",
     )
-    pattern = re.escape(f"offer:{platform}:{offer.offer_id}") + r":r[1-9]\d*:" + offer.content_hash()[:10]
-    _need(re.fullmatch(pattern, rid), "offer_hash")
+    # Only the revision varies within an exact ID. Do not compile a new
+    # regular expression for every distinct immutable offer.
+    prefix = f"offer:{platform}:{offer.offer_id}:r"
+    suffix = ":" + offer.content_hash()[:10]
+    _need(
+        isinstance(rid, str)
+        and len(rid) > len(prefix) + len(suffix)
+        and rid.startswith(prefix)
+        and rid.endswith(suffix)
+        and re.fullmatch(r"[1-9]\d*", rid[len(prefix) : -len(suffix)]),
+        "offer_hash",
+    )
     _need(
         _instant(offer.observed_at) <= _instant(offer.known_at) <= at
         and _instant(fc.observed_at)
@@ -539,6 +549,8 @@ class Reliability:
         self.heap = []
         self.scanned = 0
         self.rejected = Counter()
+        self.progress = dict(offers=0, price_vetoes=0, forecast_candidates=0, display_ids=0,
+                             forecasts=0, settlements=0, verified=0, batches=0)
 
     def add(self, row):
         if not self.enabled or row.get("model") != MODEL_VERSION or row.get("status") != "settled":
@@ -593,20 +605,48 @@ class Reliability:
         # the later settlement may refer to a different line for the same provider key.
         ids = [r["as_shown"]["record_id"] for r in rows.values()]
         self.stage = "offers"
-        offers = dict(_records(con, ids, "offer", deadline, self))
-        count = 0
-        all_ids = list(rows)
-        for i in range(0, len(rows), 128):
+        offers = {}
+        for rid, offer in _records(con, ids, "offer", deadline, self):
+            offers[rid] = offer
+            self.progress["offers"] += 1
+        _clock(deadline)
+        self.stage = "prices"
+        # Selection and the one-per-platform tie break have already finished.
+        # Keep one player's proofs together in the build-local history LRU.
+        all_ids = []
+        for pos, (fid, r) in enumerate(rows.items()):
+            if pos % 128 == 0:
+                _clock(deadline)
+            snapshot = r["as_shown"]
+            offer = offers.get(snapshot["record_id"])
+            # Reject-only shortcut after selection. An ineligible original price
+            # cannot be repaired by reading its forecast or a later quote.
+            if offer and offer.platform == snapshot["platform"]:
+                try:
+                    _terms(offer)
+                except _Unverified as exc:
+                    self.rejected[str(exc)] += 1
+                    self.progress["price_vetoes"] += 1
+                    continue
+                except (AttributeError, TypeError, OverflowError):
+                    pass  # Leave malformed records to the full checks below.
+            all_ids.append(fid)
+        all_ids.sort(key=lambda fid: (rows[fid]["player_id"], rows[fid]["event_id"]))
+        self.progress["forecast_candidates"] = len(all_ids)
+        for i in range(0, len(all_ids), 128):
             _clock(deadline)
             fids = all_ids[i : i + 128]
             self.stage = "displays"
             shown_rows = shown.as_shown_many(fids)
+            self.progress["display_ids"] += len(fids)
+            _clock(deadline)
             self.stage = "forecasts"
             for fid, fc in _records(con, fids, "forecast", deadline, self):
+                self.progress["forecasts"] += 1
                 _clock(deadline)
-                count += 1
                 row = rows[fid]
                 try:
+                    self.stage = "proof"
                     facts = shown_rows.get(fid)
                     _need(facts and facts["league"] == self.league, "missing_display")
                     p, display, fallback = _proof(row, facts, models)
@@ -614,6 +654,7 @@ class Reliability:
                     _need(offer, "missing_offer")
                     version = models[row["stat"]]
                     terms = _profile(row, facts, fc, offer, version)
+                    _clock(deadline)
                     self.stage = "roster"
                     start = team(
                         offer,
@@ -621,8 +662,11 @@ class Reliability:
                         _instant(facts["shown_at"]),
                         _instant(facts["written_at"]),
                     )
+                    _clock(deadline)
                     self.stage = "outcome"
+                    self.progress["settlements"] += 1
                     through = _settled(con, row, offer, start, self.at)
+                    self.progress["verified"] += 1
                     band = next(label for lo, hi, label in self.bands if lo <= p < hi)
                     dims = (
                         row["model"],
@@ -641,8 +685,12 @@ class Reliability:
                     self.rejected[str(exc)] += 1
                 except (TypeError, KeyError, ValueError, OverflowError, AttributeError, StopIteration):
                     self.rejected["invalid"] += 1
-        if count < len(rows):
-            self.rejected["missing_forecast"] += len(rows) - count
+                _clock(deadline)
+                self.stage = "forecasts"
+            self.progress["batches"] += 1
+        if self.progress["forecasts"] < len(all_ids):
+            self.rejected["missing_forecast"] += len(all_ids) - self.progress["forecasts"]
+        self.stage = "summary"
 
     def result(self, con, *, until=None):
         if not self.enabled or not self.scanned:
@@ -657,7 +705,11 @@ class Reliability:
             if until is not None and SECONDS > 0 and os.getenv("SPORTS_AB_RESUME_1215", "1") == "1":
                 # Only the warm scheduled build may use idle headroom. Keep the
                 # original six-second window on cold starts and one-off reads.
-                deadline = max(deadline, min(until, start + 60))
+                # A nearly full NBA sample can take longer than a minute to
+                # verify on disk. Borrow only from this league's existing
+                # idle window. Other jobs, cold reads and row caps stay fixed.
+                limit = 120 if self.league == "nba" and self.scanned > MAX_PROPS // 2 else 60
+                deadline = max(deadline, min(until, start + limit))
             cells = _summaries(self._units(con, deadline))
             _clock(deadline)
         except (
@@ -691,6 +743,7 @@ class Reliability:
         }
         if failure:
             audit["failure"] = failure
+            audit["progress"] = dict(self.progress, elapsed_ms=round((time.monotonic() - start) * 1000))
         return {
             "auto_build": {
                 "version": VERSION,

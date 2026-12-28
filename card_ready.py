@@ -24,6 +24,7 @@ Nothing is recorded: no view, no open, no pick. Contract: cs2_scout_ops/logs/car
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -64,7 +65,7 @@ _LOCK = threading.Lock()
 _WANT = OrderedDict()       # (sport, book, id) -> {"asked", "due", "tries", "seed"}; least recently asked first
 _POP = {}                   # sport -> {(sport, book, id): asks}
 _OPENED = {}                # sport -> last time its board open put the most asked cards in the queue
-_SIGS = {}                  # sport -> (publication, {(book, id): (row hash, row hash with clocks, start)})
+_SIGS = {}                  # sport -> (publication, {(book, id, listing): (period source, row signature)})
 _WAKE = threading.Event()
 _PLAN = [0.0, []]           # when it was worked out, the cards due then (first one last)
 _THREAD = [None]
@@ -277,20 +278,30 @@ def signature(sport, book, rid, now=None):
     if here is None:
         return None
     s, slot = here
-    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), _graded(sport).get("at"), s.get("history_until"))
+    grade = _graded(sport)
+    cut = (s.get("gen"), s.get("at"), self_audit.gen(), units_all.key(), grade.get("at"), s.get("history_until"))
     kept = _SIGS.get(slot)
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
     k = (book, rid) + _listed(sport, book, rid)
-    if k in kept[1]:
-        return kept[1][k]
+    # A quarter or half can borrow the other app's period input. The
+    # primary publication may not move when that input is withdrawn.
+    period = None
+    if grade and sport in ("nba", "nfl"):
+        import grade_every
+        scope = ((s.get("index") or {}).get((book, rid)) or {}).get("scope")
+        if rid.startswith("i-") or scope in grade_every.period_forecast.PERIODS:
+            period = grade_every._period_source(sport, grade) if grade_every.period_forecast.on(sport) else False
+    cached = kept[1].get(k)
+    if cached is not None and cached[0] == period:
+        return cached[1]
     got = _read_row(sport, book, rid, s)
     if got is None:
         return None
     rec, others, more = got
     event = rec.get("event") or {}
     out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3], k[2:4]), _hash(rec, others, k[4:]), _epoch(event.get("lock_utc") or event.get("start_utc")))
-    kept[1][k] = out
+    kept[1][k] = period, out
     return out
 
 
@@ -419,17 +430,35 @@ def _is_now(srv, api, sport, book, rid, doc):
         return False
     import grade_every
     face = lambda r: ([(r.get("offer") or {}).get(k) for k in ("line", "revision", "over", "under")], [(r.get("scout") or {}).get(k) for k in _SCOUT])
-    marks = _graded(sport).get("rows") or {}
+    # Match the single-card path. Once this prop's source ends,
+    # the cached board's companion rows must not veto a fresh native read.
+    base, original = _graded(sport), _rec(x)
+    read, period = grade_every._member_read(sport, original, base) if base else (None, False)
+    marks = base.get("rows") or {}
+    if read is not None and (time.time() >= read.donor_until or read.expired_pair(original, time.time())):
+        marks = {}
+
+    import workspace_listings
+    here = workspace_listings.confirm(sport, book, rid, {"record": grade_every.member_row(sport, original), "books": [{"row_id": rid}]})
+    # Mirror the single card's exact period binding. A moved or withdrawn
+    # alias leaves an untouched raw price on a nonmatching companion.
+    refs = {(q.get("platform"), q.get("row_id")): (q.get("revision"), q.get("line"))
+            for q in doc.get("books") or []} if period else {}
 
     def side(bk, i):                                  # another app's line as the card lists it: its own letter, else the one ap-1 gave its row
         r = _rec(s["index"][(bk, i)])
         sc, mark = r["scout"], marks.get((str(bk), str(i)))          # mark: (grade, chance, side), grade_every's own form
+        if period:
+            if (bk, i) == (book, rid):
+                mark = None
+                if refs.get((bk, i)) == (original["offer"].get("revision"), original["offer"].get("line")):
+                    sc = here["record"]["scout"]
+            elif read is None or (read.period_inputs.get((bk, i)) or ())[:2] != refs.get((bk, i)):
+                mark = None
         p, g = (mark[1], mark[0]) if mark and (not sc["grade"] or grade_every.reread(sport)) else (sc.get("p_side"), sc.get("grade"))
         return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], p, g]
     now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
-    import workspace_listings
-    here = workspace_listings.confirm(sport, book, rid, {"record": grade_every.member_row(sport, _rec(x)), "books": [{"row_id": rid}]})
     own = here["books"][0]
     if rid in now and "over" in own:                  # the payout the app shows now, as the card prints it
         now[rid][1:3] = own["over"], own["under"]
@@ -561,6 +590,15 @@ def prepare(srv, key, settle=False):
             return "later"
     odds = _odds_here(srv, api, sport)
     until = sig[2] if sig and sig[2] and sig[2] > at else None
+    # The batch bypasses grade_every.card_body. A stable publication and
+    # unchanged row hash cannot extend any of the finished card's evidence.
+    sc = rec.get("scout") or {}
+    for cutoff in (sc.get("donor_until"), sc.get("exchange_until"), sc.get("alternate_until"),
+                   sc.get("stake_until"), (doc.get("grade_reference") or {}).get("until")):
+        if cutoff is not None:
+            if type(cutoff) not in (int, float) or not math.isfinite(cutoff) or cutoff <= time.time():
+                return "later"
+            until = min(until if until is not None else math.inf, cutoff)
     if sport == "nhl" and rec.get("price_ladder_only") and rec.get("offer", {}).get("expires_at"):
         until = min(until or float("inf"), rec["inventory_until"], rec.get("history_until", float("inf")))
     import workspace_market_edge

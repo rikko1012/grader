@@ -20,6 +20,13 @@ Each slip: {"source", "id", "at", "book", "entry_type", "member" (12-char hash o
 "legs": [{"sport", "nick", "team", "prop", "scope", "line", "side", "p", "grade", "match", "result", "actual", "awp", "role_src"}],
 "result": "won" | "lost" | "refund" | "pending"}. awp / role_src = the player's AWP reading NOW (role(nick, team)); the logs do not
 keep the role at build time except the batches source.
+
+For autobuild and hub, "result" is a compatibility label for generated drafts.
+"pending" includes open legs and completed drafts without enough terms to
+classify (see "result_basis"). Read "legs_complete" and "leg_counts" for
+progress. "all_hit_result" is "all_hit", "any_miss", "push_or_void" or
+"pending". A miss is known even before other legs finish. "payout_status"
+is always "not_recorded". No draft label describes an actual return.
 """
 import hashlib
 import json
@@ -234,6 +241,36 @@ def _settle_other(slips, settlers):
                 l["result"], l["actual"] = a["result"], a.get("actual")
 
 
+def _draft_result(book, entry_type, results):
+    """Report auto-build leg observations. No accepted ticket or return is recorded."""
+    counts = {name: results.count(name) for name in ("hit", "miss", "push", "void")}
+    counts["pending"] = len(results) - sum(counts.values())  # includes unrecognized results
+    complete = bool(results) and counts["pending"] == 0
+    changed = counts["push"] or counts["void"]
+
+    # One miss rules out every leg hitting. It does not determine a Flex
+    # payout or close the other legs. Never collapse a push/void to a refund.
+    all_hit = ("any_miss" if counts["miss"] else "pending" if not complete
+               else "push_or_void" if changed else "all_hit")
+    result = "pending"
+    if not complete:
+        basis = "legs_pending"
+    elif changed:
+        basis = "push_or_void"
+    elif len(results) < 2:
+        basis = "entry_terms_unknown"
+    elif all_hit == "all_hit":
+        result, basis = "won", "all_hit"
+    elif entry_type == "flex":
+        basis = "flex_terms_unknown"
+    elif (book, entry_type) in (("prizepicks", "power"), ("underdog", "standard")):
+        result, basis = "lost", "all_or_nothing_miss"
+    else:
+        basis = "entry_terms_unknown"
+    return {"result": result, "result_basis": basis, "payout_status": "not_recorded",
+            "leg_counts": counts, "legs_complete": complete, "all_hit_result": all_hit}
+
+
 def _settle(slips, role, settlers=None):
     """Each CS2 leg's result from the pick log (exact match slug; an hltv:<id> event id also tries hltv-<id>), every other leg's from
     its sport's reader when its settle ref was logged (_settle_other), and the slip's."""
@@ -272,6 +309,9 @@ def _settle(slips, role, settlers=None):
                         memo[k] = (None, None)
                 l["awp_now"], l["role_src"] = memo[k]
         rs = [l["result"] for l in s["legs"]]
+        if s.get("source") in ("autobuild", "hub"):
+            s.update(_draft_result(s.get("book"), s.get("entry_type"), rs))
+            continue
         s["result"] = ("lost" if "miss" in rs else "pending" if any(x is None for x in rs)
                        else "refund" if sum(x == "hit" for x in rs) < 2 else "won")
     return slips

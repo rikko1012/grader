@@ -208,7 +208,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const at = full.record.history_until * 1000;
 let tick = at - 1, timer, visible, classic = 0, hub = 0, board = 0;
 const P = {doc: clone(full), rec: clone(full.record)}, R = {boards:{}, lines:{k:{doc:clone(full)}}};
-const H = {section:"board", detail:"nhl", detailDoc:clone(full)};
+const H = {section:"board", detail:"nhl", detailDoc:clone(full)}, T = {legs:[]};
 const document = {addEventListener:(e, f) => {visible=f}}, serverNow=()=>tick, $=()=>({open:true});
 const setTimeout = (f, delay) => {timer=f; assert(delay > 0);}, clearTimeout=()=>{};
 const own = () => true, PLATFORMS = {}, paintDrawer = ()=>classic++, paintBoard = ()=>board++;
