@@ -113,6 +113,9 @@ def _entry(info, selected, now):
         w._apply_ruled_out(rec, {(event["id"],player["id"]):ruled})
     _terms(rec, len(choices))
     rec["inventory_until"] = int(expiry)
+    if small and small.get("nfl_period_form") and not ruled:
+        from history_point import nfl_period_form
+        nfl_period_form.bind(rec, small["nfl_period_form"], now, w._ts, w.FRESH)
     if small and small.get("kicks_until") and rec.get("point_estimate"):
         end = min(rec["inventory_until"], small["kicks_until"])
         if now < end:
@@ -282,6 +285,14 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                         if target and base[8] == "field_goals":
                             kicks_until = proof["at"] + periods.AGE
             exposed = w._history(lg, base, history_proof, now, APP)
+            period_form = None
+            if (lg == "nfl" and not standard and kind == "demon" and len(rows) == 1
+                    and base[7] == "RB" and not exposed[0] and isinstance(proof, dict) and proof.get("nfl_period_forms")):
+                from history_point import nfl_period_form
+                target = events.get((base[1], tuple(sorted(w._team(lg, t) for t in base[5:7]))))
+                period_form = nfl_period_form.checked(proof, base, target, now, w._team, w._ts)
+                if period_form:
+                    exposed = period_form[0], [], None
             item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
             if not item:
                 blocked["closed"] += len(rows)
@@ -330,6 +341,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             hit = None if base[14] else ruled.get((event["id"], player["id"]))
             public = [main, standard[11], bool(standard[12]), bool(standard[13])] if main else None
             small = {"milestone_at": milestone_at} if milestone_at is not None else _limited_proof(lg, proof, base)
+            if period_form and not hit:
+                small = {"nfl_period_form": period_form}
             if kicks_until and not hit:
                 form = _kick_form(base, exposed, proof, event, now)
                 if form:

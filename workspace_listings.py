@@ -318,6 +318,13 @@ def _record(lg, app, at, r, events, proof, now, names=None, *,
     if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
         event = {**event, "lock_utc": _iso(lock)}
     pid, series, point = verified if verified is not None else _history(lg, r, proof, now, app)
+    period_form = None
+    if (lg == "nfl" and app == "prizepicks" and role == "QB" and not pid and not series
+            and not combo and isinstance(proof, dict) and proof.get("nfl_period_forms") and 0 <= now - at < FRESH):
+        from history_point import nfl_period_form
+        period_form = nfl_period_form.checked(proof, r, event, now, _team, _ts)
+        if period_form:
+            pid = period_form[0]
     bound = pid is not None
     pid = pid or lg + ":" + app + ":" + aid
     pkey = core._norm(pid)
@@ -422,6 +429,8 @@ def _record(lg, app, at, r, events, proof, now, names=None, *,
     }
     if point:
         workspace_points.attach(rec, point)
+    if period_form:
+        nfl_period_form.bind(rec, period_form, now, _ts, FRESH)
     return rid, rec, series
 
 
@@ -471,6 +480,7 @@ def _apply_ruled_out(rec, ruled):
     sc["validation"] = dict(sc["validation"], label=short, detail=reason)
     rec.pop("point_estimate", None)       # no form projection for a player ruled out of this game
     rec.pop("pair_form", None)
+    rec.pop("nfl_period_form", None)
 
 
 def _base_id(app, key):

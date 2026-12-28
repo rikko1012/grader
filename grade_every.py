@@ -2245,6 +2245,14 @@ def _slip_bound(rec, original):
 
 
 def view(rec, read=None, now=None):
+    if isinstance(rec, dict) and rec.get("sport") == "nfl" and "nfl_period_form" in rec:
+        from history_point import nfl_period_form
+        raw = dict(rec)
+        proof = raw.pop("nfl_period_form")
+        raw.pop("point_estimate", None)
+        raw.pop("history_until", None)
+        raw["scout"] = {k: v for k, v in raw["scout"].items() if k != "alternate_until"}
+        return nfl_period_form.display(view(raw, read, now), proof, time.time() if now is None else now)
     if isinstance(rec, dict) and rec.get("cs2_research_only"):
         import cs2_research_listings
         return cs2_research_listings.display(rec)

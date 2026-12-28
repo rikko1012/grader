@@ -629,9 +629,10 @@
       armHistory(end, t);
       return false;
     }
-    if (r.sport === "soccer" && r.soccer_form) {
-      // Expire just the recent-form number. The original zero-game hold stays in place.
+    if ((r.sport === "soccer" && r.soccer_form) || (r.sport === "nfl" && r.nfl_period_form)) {
+      // Remove just the recent-form number and preserve the original hold.
       delete r.soccer_form;
+      delete r.nfl_period_form;
       delete r.point_estimate;
       delete r.history_until;
       delete s.alternate_until;
