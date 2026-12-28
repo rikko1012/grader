@@ -64,7 +64,7 @@ BODY_TTL = 60
 CHICAGO = "America/Chicago"
 RULE = ("Up to one standard PrizePicks line per sport each day. We check for a saved grade and a positive stake. "
         "Unrestricted picks come first, then the estimated chance of an outright win. CS2 uses settled results for the same "
-        "stat and map count. We exclude estimates of 95% or more. Picks stay fixed once posted.")
+        "stat, side and map count. We exclude estimates of 95% or more. Picks stay fixed once posted.")
 _CLASSIC_RULE = ("The highest graded PrizePicks estimate below 95% with a positive stake. Picks stay fixed once posted.")
 _SCAN = {}  # Most recent worker observations for today and tomorrow. Member reads never fetch a board.
 
@@ -430,7 +430,7 @@ def _rank_details(rec, table):
         if not (_num(prior) and 0 < prior < 1):
             prior = p
         if group:
-            adjusted, band = sq.ranked_chance("cs2", m.get("stat"), sc["side"], prior, 0, False, group)
+            adjusted, band = sq.ranked_chance("cs2", m.get("stat"), sc["side"], prior, 0, False, group, exact_anchor=p)
             return adjusted * (1 - push), band
         return p * (1 - push), None
     if rec["sport"] in ("soccer", "tennis", "dota"):
@@ -469,8 +469,18 @@ def ranked(sport, items, now, day, table=None):
     out = []
     for key, rec in items:
         try:
-            if exclusion(sport, rec, now, day) is None:
-                out.append((key, rec))
+            if exclusion(sport, rec, now, day) is not None:
+                continue
+            if evidence_on() and offer_sizing.selection_enabled():
+                # The offer check already vets the original forecast. The
+                # adjusted ranking must also clear the same price on a
+                # decided result, even when only one candidate remains.
+                ref = offer_sizing.reference(rec, rec["scout"]["side"])
+                win, _ = _rank_details(rec, table)
+                mass = 1 - (rec["scout"].get("p_push") or 0.0)
+                if not ref or not _num(win) or win > mass + 1e-6 or win <= mass * (ref[0] + 5e-7):
+                    continue
+            out.append((key, rec))
         except (KeyError, TypeError, AttributeError, ValueError):
             continue
     out.sort(key=lambda kr: _tie(kr[1], table) + (str(kr[1]["offer"].get("offer_id")),))     # exclusion() guarantees a parsed start

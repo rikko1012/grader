@@ -313,7 +313,7 @@ def sport_bands_from_results(doc):
     return out
 
 
-def ranked_chance(sport, stat, side, p, p_push, research, table):
+def ranked_chance(sport, stat, side, p, p_push, research, table, *, exact_anchor=None):
     """(chance to hit used for ranking, band record or None). p is the published unconditional chance of the side.
     The band's settled hit rate, shrunk by k picks toward its stat's line at this chance; no record at all = the published chance.
     NBA / NFL (sb-1, 2026-11-17): the league's settled chance band from the sports Results file, shrunk by k picks toward the
@@ -336,7 +336,14 @@ def ranked_chance(sport, stat, side, p, p_push, research, table):
     t = table or {}
     line = (t.get("lines") or {}).get(f"{sport}|{stat}")
     cell = (t.get("cells") or {}).get(f"{sport}|{stat}|{side}|{i}") if i is not None else None
-    base = line["a"] + line["b"] * (cond - 0.5) if line else cond
+    base = line["a"] + line["b"] * (cond - 0.5) if line and exact_anchor is None else cond
+    # Raw probability defines the training bucket. For a scoped CS2
+    # selection use its own published forecast as prior, never the trend
+    # across both sides. No matching cell means no adjustment at all.
+    if exact_anchor is not None:
+        base = exact_anchor
+        if not cell:
+            return base * (1 - push), None
     if not cell:
         return min(0.99, max(0.01, base)) * (1 - push), None
     q = (cell["n"] * cell["observed"] + t["k"] * base) / (cell["n"] + t["k"])
@@ -722,10 +729,11 @@ def make_leg(rec, table):
         p_rank = p / decided
     import os
     decided_cs2 = cs2_decided(rec) and os.environ.get("SCOUT_CS2_DECIDED_RANK", "1") != "0"
-    if decided_cs2 and table and "cs2_periods" in table:
-        table = table["cs2_periods"].get(m["period"])
+    if decided_cs2 and not board:
+        table = ((table or {}).get("cs2_periods") or {}).get(m["period"])
     push = 0.0 if dota or typed or decided_cs2 or newer else sc.get("p_push")
-    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research or board, table)
+    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research or board, table,
+                            exact_anchor=p if decided_cs2 and not board else None)
     if research and not newer and part_on("rank"):
         import slip_rank_c1
         q_mono = slip_rank_c1.rank_p(rec["sport"], p_rank, 0.0, table)
@@ -740,7 +748,14 @@ def make_leg(rec, table):
     selection = {}
     if rec["sport"] in ("nba", "nfl") and rec.get("_ab_profile"):
         import auto_build_evidence
-        selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, q, PRIOR_K)
+        # Exact stat/side evidence gets an independent prior. Otherwise the
+        # same outcomes vote twice, once via all league markets and again
+        # via their exact cell. Keep q for slip math and its own safety floor.
+        import offer_sizing
+        anchor = q
+        if typed and offer_sizing.selection_enabled():
+            anchor = (0.5 + (p_rank - 0.5) * RESEARCH_WEIGHT) * decided
+        selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, anchor, PRIOR_K)
     if newer:                                       # its place counts what the side pays: 60% at 0.8x is not a 60% pick
         r = (offer.get(side) or {}).get("payout")
         if _num(r) and 0 < r < 1:
