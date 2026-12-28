@@ -1131,7 +1131,9 @@ def _clock_records(index, built):
     due = stop
     stamps = {}
     for item in index.values():
-        end = min(stop, _tab_deadline(item["row"]))
+        # The server independently retires the snapshot at stop. A pinned
+        # ladder keeps its actual offer lifetime even when a log ends first.
+        end = _tab_deadline(item["row"])
         offer = item["rec"]["offer"]
         if offer.get("expires_at"):
             end = min(end, _ts(offer["expires_at"]) or 0)
@@ -1174,7 +1176,7 @@ def _retire_quotes(srv, sport):
             coverage.pop("period_prices")
         left = dict(s["left"], expired=s["left"].get("expired", 0) + removed)
         body = _board_bytes(sport, records, feeds, coverage)
-        due = min((i["until"] for i in index.values()), default=limit)
+        due = min(limit, min((i["until"] for i in index.values()), default=limit))
         # Never advance good_until: the next real read must be unconditional.
         fresh = dict(s, body=body, index=index, feeds=feeds, props=props, coverage=coverage,
                      rows=len(index), left=left, price_due=due, etag=None,

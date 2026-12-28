@@ -95,7 +95,7 @@ def test_quote_only_and_alternate_end_independently(ns, monkeypatch):
     snap = wn.snapshot(server, "nhl")
     assert snap["price_due"] == now + 40
     assert snap["index"][(PP, other)]["until"] == now + 40
-    assert snap["index"][(PP, rid)]["until"] == snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S
+    assert snap["index"][(PP, rid)]["until"] == now + 200
     monkeypatch.setattr(wn, "time", SimpleNamespace(time=lambda: now + 40))
     new = wn.snapshot(server, "nhl")
     assert list(new["index"]) == [(PP, rid)] and not new["coverage"]["with_history"]
