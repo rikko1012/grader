@@ -101,9 +101,14 @@ def test_one_member_goes_and_the_other_stays(full):
             counts[k] = len(before[k] - after[k])
         else:                                           # a spool: same length, the other member's lines where they were
             assert len(after[k]) == len(before[k])
-            for a, b in zip(before[k].split(b"\n"), after[k].split(b"\n")):
+            expected = []
+            for a in before[k].splitlines(keepends=True):
                 mine = picks.member_hash(sub("ann")).encode() in a or log.member_hash(sub("ann")).encode() in a
-                assert b == (b" " * len(a) if mine else a)
+                # The writer keeps the complete native line ending, including CR on Windows.
+                end = b"\r\n" if a.endswith(b"\r\n") else b"\n"
+                assert a.endswith(end)
+                expected.append(b" " * (len(a) - len(end)) + end if mine else a)
+            assert after[k] == b"".join(expected)
     assert {k: n for k, n in counts.items() if n} == {("picks.db", "picks"): 1, ("picks.db", "settlements"): 1, ("slips.db", "events"): 2,
                                                        ("assistant.db", "runs"): 2, ("assistant.db", "events"): 2, ("assistant.db", "quota"): 2}
     for ids in (picks.member_hash(sub("ann")), log.member_hash(sub("ann"))):
@@ -114,6 +119,17 @@ def test_one_member_goes_and_the_other_stays(full):
     with pytest.raises(sqlite3.Error, match="immutable"):
         con.execute("DELETE FROM picks")
     con.close()
+
+
+@pytest.mark.parametrize("end", [b"\n", b"\r\n"])
+def test_spool_preserves_separators_and_every_other_byte(tmp_path, end):
+    path = tmp_path / "local.jsonl"
+    old = b'{"member":"first","at":"2026-01-01","note":"\xc3\xbc"}'
+    other = b'{"member":"second","at":"2026-01-01"}'
+    newer = b'{"member":"first","at":"2026-02-01"}'
+    path.write_bytes(end.join([other, old, newer, b""]))
+    md._blank(tmp_path, "first", "at", "2026-02-01")
+    assert path.read_bytes() == end.join([other, b" " * len(old), newer, b""])
 
 
 def test_again_and_after_a_crash_in_the_middle(full, monkeypatch):
