@@ -358,7 +358,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # supplies a separate hard stop shared across both sports.
     wait_end = (min(form_deadline, started + min(seconds, 17.0))
                 if form_deadline is not None and (cold or large_cfb) else end)
-    events, players = discover.load(directory, as_of)
+    scorer_tail = set()
+    if sport == "cfb" and cfb_prices and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
+        events, players = discover.load(directory, as_of, scorer_tail)
+    else:
+        events, players = discover.load(directory, as_of)
     if sport == "cfb" and cfb_calendar is not None:
         cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
     if not events or (not players and not (sport == "nhl" and nhl_prices)):
@@ -500,6 +504,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         o = row["offer"]
         # Period pricing is optional even within the separate PP batch.
         late = sport == "nhl" and bool(row.get("price_ladder_only")) and o.get("scope") == "first_period"
+        # Only a newly discovered, alternate-only scorer fixture waits
+        # behind established rows. Never rotate the existing queue.
+        if (scorer_tail and o.get("platform") == "prizepicks" and o.get("stat") == "pp_anytime_td"
+                and o.get("scope") == "full_game"):
+            late = (o.get("event_id"), o.get("start")) in scorer_tail
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
     archived_games = None
@@ -592,7 +601,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # Underdog's period IDs can be absent from the full-game link
         # table. Resolve those skaters before the two bulk reads. These are
         # read hints only. The ordinary join below still verifies every row.
-        if (large_nhl and not nhl_prices and split_ready and usual_end - time.monotonic() >= 1
+        # When the evening games lock the remaining board can contain
+        # mostly day-ahead 1P lines with no full-game anchor. The disk
+        # reader still batches 24+ verified skaters in the same snapshot.
+        small_period = (not large_nhl and len(ordered) < 400 and not nhl_prices and split_ready
+                        and os.getenv("SPORTS_NHL_SMALL_PERIOD_1228", "1") == "1"
+                        and sum("forecast" not in r and r["offer"].get("scope") == "first_period"
+                                and r["offer"].get("platform") == "underdog"
+                                and r["offer"].get("stat") == "shots_on_goal"
+                                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24)
+        if ((large_nhl or small_period) and not nhl_prices and split_ready and usual_end - time.monotonic() >= 1
                 and os.getenv("SPORTS_NHL_PERIOD_HINTS_1227", "1") == "1"):
             hinted = set()
             for row in ordered:
@@ -607,6 +625,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 try:
                     resolved = identity.resolve(o, events, players, now=as_of, memo=memo)
                     pid = resolved.get("player_id")
+                    if small_period and (o.get("platform") != "underdog" or o.get("stat") != "shots_on_goal"
+                                         or resolved.get("role") != {"C":"C","LW":"L","RW":"R","D":"D"}.get(o.get("role"))):
+                        continue
                     if (resolved["resolved"] and isinstance(pid, str) and pid.startswith("nhl:nhl:")
                             and pid not in hinted and all(resolved.get(k) == v for k, v in link.items())):
                         hinted.add(pid)

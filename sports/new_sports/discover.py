@@ -71,6 +71,202 @@ def _calendar_state(dates,offset,extra,done,at,fresh):
     return result
 
 
+def _cfb_scorer_events(board, raw, slate, primary, at, hints=None):
+    """Find alternate-only fixtures on the scoreboard we already fetched.
+
+    Require a live, sealed Anytime TD quote on each side. These hints never
+    resolve players or supply a game log. Only ESPN events enter the calendar.
+    """
+    from collections import Counter
+    from offer_contracts import new_sports_prices as wire, pp_final
+    try:
+        block = board["research_prices"]
+        seen, now = board["built_at"], wire.ts(at)
+        if (not wire.enabled(wire.PP) or type(board["inventory_v"]) is not int or board["inventory_v"] != 1
+                or (board["sport"], board["platform"]) != ("cfb", wire.PP)
+                or (block["sport"], block["platform"], block["seen"]) != ("cfb", wire.PP, seen)
+                or not 0 <= now - wire.ts(seen) < wire.LIFE
+                or not isinstance(board["offers"], list) or type(board["inventory_rows"]) is not int
+                or board["inventory_rows"] != len(board["offers"])
+                or type(board["received"]) is not int or board["received"] <= len(board["offers"])
+                or not isinstance(block["other"], list) or len(block["other"]) > wire.MAX_GROUPS + wire.MAX_PERIOD_GROUPS):
+            return []
+        regular = {o["event_id"] for o in board["offers"]}
+        active = {str(t["id"]) for e in primary for t in e["teams"]}
+        # schedule() already filtered non-pregame and incomplete competitions.
+        # A second copy in any state invalidates the optional ID, even if its
+        # clubs differ, and must not conflict with a regular event on load().
+        counts = Counter("cfb:espn:" + str(c.get("id")) for e in raw["events"] for c in e.get("competitions", ()))
+        candidates = [e for e in slate if e["status"] == "scheduled" and e["source"] == "espn"
+                      and pp_final.source_id("cfb", e["id"]) and counts[e["id"]] == 1 and wire.ts(e["start"]) > now
+                      and all(str(t["id"]).isascii() and str(t["id"]).isdecimal() for t in e["teams"])
+                      and not active.intersection(str(t["id"]) for t in e["teams"])]
+        if not candidates:
+            return []
+        groups = list(wire.groups("cfb", block["other"]))
+        # Every listed full-game price consumes one original projection. The
+        # separately merged first-half tab has its own received count.
+        extra_prices = sum(len(prices[1]) for compact, prices, _ in groups
+                           if compact[wire.OFFER.index("scope")] == "full_game")
+        if board["received"] < len(board["offers"]) + extra_prices:
+            return []
+        ids = Counter(item[0][wire.OFFER.index("offer_id")] for item in groups)
+        ids.update(o.get("offer_id") for o in board["offers"])
+        pairs, excluded = {}, set()
+        for item in groups:
+            compact, prices, analysis = item
+            eid = compact[wire.OFFER.index("event_id")]
+            if (eid in regular or compact[wire.OFFER.index("stat")] != pp_final.ANY
+                    or compact[wire.OFFER.index("scope")] != "full_game"):
+                continue
+            result = wire.extra("cfb", seen, item, now)
+            if not result or analysis is not None:
+                excluded.add(eid)
+                continue
+            o = result[0]["offer"]
+            if (not pp_final.eligible(o) or ids[o["offer_id"]] != 1 or not o["offer_id"].isdecimal()
+                    or o["match"] != " @ ".join(o["teams"]) or not key(o["team_name"]) or not key(o["opponent_name"])
+                    or any(line <= 0 or sides != 1 for _, line, sides in prices[1])):
+                excluded.add(eid)
+                continue
+            start, pair, names = pairs.setdefault(eid, (wire.ts(o["start"]), o["teams"], {}))
+            labels = key(o["team_name"]), key(o["opponent_name"])
+            if start != wire.ts(o["start"]) or pair != o["teams"] or names.setdefault(o["team"], labels) != labels:
+                excluded.add(eid)
+
+        owners = {}
+        for event in slate:
+            for team in event["teams"]:
+                for label in team_keys(event, team):
+                    owners.setdefault(label, set()).add(str(team["id"]))
+
+        def club(event, team, tag, nickname, full):
+            # A different scoreboard abbreviation is possible. A tag assigned
+            # to a different club on this slate is an explicit contradiction.
+            ids = {str(team["id"])}
+            return (nickname != full and {nickname, full} <= team_keys(event, team) and owners.get(full) == ids
+                    and owners.get(key(tag), ids) == ids)
+
+        found = []
+        for eid, (start, pair, names) in pairs.items():
+            if eid in excluded or len(names) != 2:
+                continue
+            a, b = pair
+            # The opposing quotes give each club's full name. Match both
+            # names, including the mascot, without guessing at tag variants.
+            matches = []
+            for e in candidates:
+                if wire.ts(e["start"]) != start:
+                    continue
+                x, y = e["teams"]
+                if str(x["id"]) == str(y["id"]):
+                    continue
+                if any(club(e, left, a, names[a][0], names[b][1]) and club(e, right, b, names[b][0], names[a][1])
+                       for left, right in ((x, y), (y, x))):
+                    matches.append(e)
+            if len(matches) == 1:
+                found.append(matches[0])
+                if hints is not None:
+                    hints[matches[0]["id"]] = eid
+        used = Counter(t["id"] for e in found for t in e["teams"])
+        return [e for e in found if all(used[t["id"]] == 1 for t in e["teams"])]
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError, OSError):
+        return []
+
+
+def _cfb_stamp(path):
+    try:
+        s = path.stat()
+        return s.st_ino, s.st_size, s.st_mtime_ns
+    except OSError:
+        return None
+
+
+def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, base, spare):
+    """Best effort, after the primary calendar and cursor are durable.
+
+    Stage both rosters before publishing a game. A failed attempt spends a
+    slot, never the collector's extra retry. Keep source-wide blocks intact.
+    """
+    from offer_contracts import new_sports_prices as wire, pp_final
+    root = calendar.parent.parent
+    original = _cfb_stamp(calendar)
+
+    def current(event):
+        tick = datetime.now(timezone.utc).timestamp()
+        return (stamp == _cfb_stamp(root / "offers.json") and tick < wire.ts(event["start"])
+                and 0 <= tick - wire.ts(board["built_at"]) < wire.LIFE)
+
+    def valid(doc, team):
+        people = doc.get("players")
+        return (people and doc.get("requested_limit") == 500 and doc.get("team") == team
+                and len({p["id"] for p in people}) == len(people)
+                and all(p["team_id"] == team["id"] and p["sport"] == "cfb" and pp_final.source_id("cfb", p["id"])
+                        and p["observed_at"] == doc["observed_at"] and isinstance(p["name"], str)
+                        and p["name"].strip() for p in people))
+
+    ready, hints = [], {}
+    for event in _cfb_scorer_events(board, raw, slate, events, at, hints):
+        if not current(event):
+            continue
+        try:
+            missing = []
+            for team in event["teams"]:
+                path = root / "rosters" / (team["id"] + ".json")
+                now = datetime.now(timezone.utc)
+                doc, seen = _recent(path, "players", now)
+                if not seen or (now - seen).total_seconds() >= 3600 or not valid(doc, team):
+                    missing.append((path, team))
+            if len(missing) > spare:
+                continue
+            staged = []
+            for path, team in missing:
+                if not current(event):
+                    break
+                spare -= 1
+                retry = getattr(client, "retry_slot", False)
+                if retry:
+                    client.retry_slot = False
+                try:
+                    body = json.loads(client.get(f'{base}/teams/{team["id"]}/roster?limit=500'))
+                finally:
+                    if retry:
+                        client.retry_slot = retry
+                seen = datetime.now(timezone.utc).isoformat()
+                doc = dict(observed_at=seen, team=team, requested_limit=500,
+                           players=entities.roster(body, "cfb", team["id"], seen))
+                if not valid(doc, team):
+                    break
+                staged.append((path, doc))
+            else:
+                ready.append((event, staged))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, RuntimeError) as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) in (403, 429):
+                raise
+
+    added, fetched = [], 0
+    try:
+        for event, staged in ready:
+            if not current(event):
+                continue
+            for path, doc in staged:
+                save(path, doc)
+                fetched += 1
+            added.append(event)
+        # A withdrawal, quote expiry or newer primary capture during these
+        # reads leaves the original file and primary rotation untouched.
+        added = [e for e in added if current(e)]
+        if added and original and _cfb_stamp(calendar) == original:
+            # This affects only the order of optional PP reads. Keep it
+            # outside official event, team, player and offer records.
+            save(calendar, {"observed_at": at, "events": events + added,
+                            "scorer_tail": {e["id"]: hints[e["id"]] for e in added}})
+            return len(added), fetched
+    except (OSError, TypeError, ValueError):
+        pass
+    return 0, fetched
+
+
 def batch(sport,day,root,max_details=4,client=None):
     if sport in ('cod','valorant'):
         from .esports_discover import batch as esports_batch
@@ -79,7 +275,15 @@ def batch(sport,day,root,max_details=4,client=None):
     directory=Path(root)/sport
     offer_files=[p for p in (directory/'offers.json',directory/'underdog-offers.json') if p.exists()]
     if not offer_files:return {'sport':sport,'cycle_complete':True,'reason':'awaiting_offers'}
-    offers=[o for p in offer_files for o in json.loads(p.read_text()).get('offers',[])]
+    offers, pp, stamp = [], None, None
+    for p in offer_files:
+        if sport == "cfb" and p.name == "offers.json" and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
+            stamp = _cfb_stamp(p)
+        data = json.loads(p.read_text())
+        offers.extend(data.get("offers", []))
+        if stamp and p.name == "offers.json":
+            pp = data
+        del data
     if not offers:return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
     client=client or Client(max_details+2)
     now=datetime.now(timezone.utc)
@@ -106,14 +310,14 @@ def batch(sport,day,root,max_details=4,client=None):
     at=datetime.now(timezone.utc).isoformat()
     expected='events' if sport in ESPN else 'games' if sport=='nhl' else 'dates'
     if not isinstance(raw.get(expected),list):raise ValueError('source schedule schema missing')
-    events=entities.schedule(raw,sport,at)
+    slate=entities.schedule(raw,sport,at)
     # Capture only events represented in the actual prop feed. An entire college
     # slate can contain hundreds of teams with no offered player at all.
     def relevant(e):
         aliases={v for t in e['teams'] for v in team_keys(e, t)}
         return any(abs((instant(e['start'])-instant(o['start'])).total_seconds())<=900 and
                    offer_team_keys(o)&aliases for o in offers)
-    events=[e for e in events if relevant(e)]
+    events=[e for e in slate if relevant(e)]
     for event in events:facts.append(directory,sport,'event',event['id'],event,at)
     from forecast_feedback import event_clock
     event_clock.record("schedule",root,sport,events)
@@ -183,7 +387,14 @@ def batch(sport,day,root,max_details=4,client=None):
     save(state_path,_calendar_state(dates,offset,extra,done,at,fresh) if priority else
          {'date_index':(offset+1)%len(dates) if fresh else offset,'date':str(date),
           'done_teams':[] if fresh else sorted(done),'checked_at':at})
-    return {'sport':sport,'cycle_complete':fresh,'events':len(events),'rosters_fetched':completed,'date':str(date),
+
+    # Price-only teams may use spare slots on this existing turn only.
+    added = 0
+    if fresh and pp and stamp == _cfb_stamp(directory / "offers.json"):
+        added, fetched = _cfb_scorer_rosters(pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'),
+                                             client, base, max_details-completed)
+        completed += fetched
+    return {'sport':sport,'cycle_complete':fresh,'events':len(events)+added,'rosters_fetched':completed,'date':str(date),
             **({'needs_calendar_followup':True} if followup else {})}
 
 
@@ -208,7 +419,7 @@ def _latest(index, key, row, stamp):
         index[key] = (stamp, None)
 
 
-def load(directory,now):
+def load(directory,now,scorer_tail=None):
     """Only bounded recent catalog snapshots; no member request fetches sources."""
     directory=Path(directory);at=datetime.fromisoformat(now.replace('Z','+00:00'))
     if directory.name in ('cod','valorant'):
@@ -218,6 +429,7 @@ def load(directory,now):
     source = "espn" if sport in ESPN else sport
     prefix = f"{sport}:{source}:"
     events={};players={}
+    tails = {}
     for p in sorted((directory/'calendar').glob('*.json'))[-16:]:
         data, stamp = _recent(p, "events", at)
         for e in data.get("events", ()):
@@ -235,7 +447,20 @@ def load(directory,now):
             # An official reschedule can cross midnight or the year boundary.
             # The capture clock wins over the date on the filename.
             _latest(events, e["id"], e if valid else None, stamp)
+            if valid and scorer_tail is not None and sport == "cfb":
+                hints = data.get("scorer_tail")
+                book = hints.get(e["id"]) if isinstance(hints, dict) else None
+                if not (isinstance(book, str) and book.startswith("cfb:prizepicks:") and len(book) <= 160):
+                    book = None
+                pair = e["id"], stamp
+                # An ordinary copy at the same clock retains its original priority.
+                tails[pair] = book if tails.get(pair, book) == book else None
     live = [e for _, e in events.values() if e is not None]
+    if scorer_tail is not None:
+        for e in live:
+            book = tails.get((e["id"], events[e["id"]][0]))
+            if book:
+                scorer_tail.add((book, e["start"]))
     team_ids={str(t['id']) for e in live for t in e['teams']}
     for tid in sorted(team_ids):
         p=directory/'rosters'/(tid+'.json')
