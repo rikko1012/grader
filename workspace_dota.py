@@ -592,7 +592,8 @@ def _ud_saved(records, board_at, now):
     stamp = dota_history.alias_stamp()
     with _UD_LOCK:
         busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
-        due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
+        previous = _UD_HIST['key']
+        due = previous != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
         changed = _UD_HIST.get('alias_stamp') != stamp
         start = (due or changed) and not busy and now - _UD_HIST['failed'] >= dota_underdog.REFRESH
         if start:
@@ -600,6 +601,14 @@ def _ud_saved(records, board_at, now):
             _UD_HIST['busy'] = now
             gen = _UD_HIST['gen']
         saved = _UD_HIST['saved']
+    if previous and saved and previous[1] != key[1]:
+        # An in-memory receipt can change while PrizePicks is loading. A
+        # replacement player must not inherit an old nickname's DLTV entry.
+        missing = {dota_history.alias_key(k) for r in records
+                   if (dota_history.norm_name(r['player']['name']), r['player'].get('id')) not in previous[1]
+                   and (k := dota_history.platform_key(r))}
+        if missing:
+            saved = {**saved, **dict.fromkeys(missing)}
     if changed and saved:
         # A revoked ID may be the reason the journal changed. Keep the
         # previous snapshot immutable for the worker's comparison, but do
@@ -612,6 +621,29 @@ def _ud_saved(records, board_at, now):
         threading.Thread(target=_ud_hist_read, args=(names, key, gen, stamp, changed and bool(saved), due), daemon=True,
                          name='dota-underdog-history').start()
     return saved, busy or start
+
+
+def _ud_first_history():
+    """Give the existing history worker the duration of the first PrizePicks read.
+
+    Use the restored receipt only to queue identities. _ud_part reads current
+    prices and checks deadlines, identities and the alias journal again.
+    """
+    import dota_underdog
+    with _UD_LOCK:
+        if _UD_HIST['key'] or _UD_HIST['busy'] or _UD_HIST['saved'] or _UD_HIST['failed']:
+            return
+    now = time.time()
+    b = dota_underdog.board(now, refresh=False)
+    feed, usable = dota_underdog.feed(b, now)
+    if not usable or feed['state'] != 'ok' or feed.get('error') or not b['body']:
+        return
+    fantasy = card_data_enabled()
+    players = [{'player': {'name': r['player'], 'id': 'ud-' + r['player_id']}}
+               for r in dota_underdog.parse(b['body'], now)
+               if r['stat'] in dota_underdog.HISTORY_STATS or (fantasy and ud_esports.dota_scope(r['stat'], r['period']))]
+    if players:
+        _ud_saved(players, b['at'], now)
 
 
 def _ud_link_ids(body, rows):
@@ -788,6 +820,7 @@ def _build_both():
         import dota_restart
         if dota_restart.enabled():
             cold = dota_underdog.begin_cold()
+            _ud_first_history()
     except Exception:
         pass  # Never suppress PrizePicks or its independent history read.
     try:
