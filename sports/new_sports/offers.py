@@ -123,7 +123,7 @@ def _physical_terms(sport, prop, included, conflicts, start, *, required, durati
         return False
 
 
-def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
+def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels=None):
     """league: the number the rows are listed under when PrizePicks moved this sport (pp_slate.moved); else the known one."""
     now=utc(observed_at);want=str(league or PP_LEAGUES.get(sport))
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
@@ -235,6 +235,8 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False):
             # A team can be on the schedule without a single listed player.
             # Preserve refusals when the player labels already conflict.
             label = college_fixture.opponent_label(row, ref("game"), ref("new_player"), inc, unique, utc)
+            if not label and partial and sport == "cfb" and half_labels:
+                label = half_labels.get((row["event_id"], row["player_id"], stat, start, row["team"], opponent))
             if label:
                 row["opponent_name"] = label
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()

@@ -206,6 +206,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     period_count = 0
     remember = (sport == "nhl" and directory is not None and
                 os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1")
+    if sport == "cfb" and directory is not None and len(block["other"]) >= 400:
+        from . import cfb_window
+        remember = cfb_window.enabled() and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1"
 
     def renew_periods():
         # Reserve all current prices and full-game histories first. An exact
@@ -301,7 +304,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
         if college is not None:
             for name in ("history_time_deferred", "history_size_deferred", "cfb_elapsed_ms", "cfb_box_reads",
-                         "cfb_detail_reads", "history_read_errors", "split_read_errors"):
+                         "cfb_detail_reads", "history_read_errors", "split_read_errors", "cfb_fact_hits",
+                         "cfb_facts_kept", "cfb_fact_errors", "cfb_cpu_ms"):
                 if name in metrics:
                     key = "split_read_errors" if name == "split_read_errors" else name.split("_", 1)[1]
                     college["cfb_pp_" + key] = metrics[name]
@@ -390,6 +394,11 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     and block.get("other") == [] and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
                 from . import nhl_pp_facts
                 nhl_pp_facts.retire(directory)
+            if (app == wire.PP and doc["sport"] == "cfb" and app in sources and directory is not None
+                    and isinstance(block.get("other"), list) and len(block["other"]) < 400
+                    and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1"):
+                from . import cfb_pp_facts
+                cfb_pp_facts.retire(directory)
             if app == wire.PP and doc["sport"] in wire.PERIOD_SCOPE and wire.periods_on():
                 report = wire.period_counts(block.get("period"))
                 if report and available > 384:

@@ -231,6 +231,18 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         # segmented stores snapshot returns None and history() reads the union.
         read.rate_snapshot = lambda path: snapshot(Path(path), None)
         read.prime_nhl = prime_nhl
+        if reuse_cfb:
+            def cfb_fact_source(path, as_of):
+                """Enable terminal-game checks only in the optional CFB price pass."""
+                path = Path(path)
+                con = snapshot(path, as_of)
+                active = windows.get(path)
+                if (con is not None and con.in_transaction and active is not None and active.wide
+                        and active.sport == "cfb" and active.sample == 40):
+                    if active.complete_at is None:
+                        active.complete_at = {}
+                    return active.stamp, active.complete_at, lambda: con.in_transaction
+            read.cfb_fact_source = cfb_fact_source
         if reuse_nhl:
             def collect_nhl_splits(path, as_of):
                 nonlocal split_path, split_at, split_room

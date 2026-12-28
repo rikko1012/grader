@@ -283,6 +283,7 @@ class _Catalog:
         self.events, self.players = events, players
         self.owners, self.by_tag, self.by_team, self.keys = {}, {}, {}, {}
         self.person_aliases = {}
+        self.cfb_names, self.cfb_slots = {}, 0
         for pos, event in enumerate(events):
             teams = event.get("teams") or []
             for team in teams:
@@ -311,6 +312,32 @@ class _Catalog:
     def candidates(self, tags):
         indices = {i for tag in tags for i in self.by_tag.get(tag, ())}
         return (self.events[i] for i in sorted(indices))
+
+    def cfb_prices(self, team, name):
+        """Shortlist exact roster names for PP, retaining collisions in source order."""
+        roster = self.by_team.get(("cfb", team), ())
+        if len(roster) > 512:
+            return roster
+        if team not in self.cfb_names:
+            names, count = {}, 0
+            for row in roster:
+                if row.get("event_id") or row.get("roster_basis"):
+                    return roster
+                # Match the plain path on malformed input. Keep the original
+                # clock checks at use even for a player in this index.
+                instant(row["observed_at"])
+                for alias in self.roster_names(row, espn=True):
+                    names.setdefault(alias, []).append(row)
+                    count += 1
+                    if count > 512:
+                        return roster
+            if self.cfb_slots + count > 512:
+                self.cfb_names.clear()
+                self.cfb_slots = 0
+            if count:
+                self.cfb_names[team] = names
+                self.cfb_slots += count
+        return self.cfb_names.get(team, {}).get(name, ())
 
 
 def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,memo=None):
@@ -450,7 +477,13 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if not named and (
                         not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]):continue
             elif not opponent or opponent not in sets[other]:continue
-            for p in (catalog.by_team.get((sport,team["id"]), ()) if catalog else players):
+            roster = catalog.by_team.get((sport,team["id"]), ()) if catalog else players
+            if (catalog and sport == "cfb" and e.get("source") == "espn"
+                    and offer.get("platform") == "prizepicks" and not college):
+                # A registered private spelling or UD suffix rule needs the
+                # whole roster. Ordinary PP names can only match exact aliases.
+                roster = catalog.cfb_prices(team["id"], offered_name)
+            for p in roster:
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
                 if ud_nj and not str(p.get('id') or '').startswith('nhl:nhl:'):continue
                 if (delayed or p.get('event_id')) and p.get('event_id')!=e['id']:continue

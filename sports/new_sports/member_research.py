@@ -324,12 +324,12 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         try:
             kept = prepared[0].save(rows)
             if metrics is not None:
-                metrics["nhl_facts_kept"] = kept
-                if prepared[0].first_reads:
+                metrics[sport + "_facts_kept"] = kept
+                if sport == "nhl" and prepared[0].first_reads:
                     metrics["nhl_facts_carried"] = prepared[0].carried
         except nhl_pp_facts.BAD:
             if metrics is not None:
-                metrics["nhl_fact_errors"] = 1
+                metrics[sport + "_fact_errors"] = 1
     return result
 
 
@@ -513,6 +513,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
     archived_games = None
+    if (large_cfb and cfb_prices and rows[0].get("_ladder_key") and hasattr(history, "cfb_fact_source")
+            and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1" and time.monotonic() < end):
+        from . import cfb_pp_facts, nhl_pp_facts
+        try:
+            archived_games = cfb_pp_facts.Games(directory, history, as_of, end)
+        except nhl_pp_facts.BAD:
+            if metrics is not None:
+                metrics["cfb_fact_errors"] = 1
     if (sport == "nhl" and nhl_prices and rows and hasattr(history, "nhl_fact_source")
             and rows[0].get("_ladder_key") and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
         from . import nhl_pp_facts, nhl_pp_keep
@@ -533,7 +541,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
-    if archived_games and archived_games.ready:
+    if sport == "nhl" and archived_games and archived_games.ready:
         # Current full-game quotes always go first. Within each market,
         # finish verified in-memory games before the cold optional tail.
         # With the kept games, a cold full-game line no longer delays a first-period line that needs no read at all.
@@ -952,12 +960,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             archived_games.detach()
             prepared.append(archived_games)
             if metrics is not None:
-                metrics.update(nhl_fact_hits=archived_games.hits, nhl_1p_fact_hits=archived_games.first)
-                if archived_games.first_reads:
+                metrics[sport + "_fact_hits"] = archived_games.hits
+                if sport == "nhl":
+                    metrics["nhl_1p_fact_hits"] = archived_games.first
+                if sport == "nhl" and archived_games.first_reads:
                     metrics.update(nhl_facts_changed=archived_games.stale, nhl_facts_waiting=len(archived_games.spare))
         except nhl_pp_facts.BAD:
             if metrics is not None:
-                metrics["nhl_fact_errors"] = 1
+                metrics[sport + "_fact_errors"] = 1
     if large_nhl and metrics is not None:
         metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
@@ -965,6 +975,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         metrics["nhl_detail_reads"] = sum(read.cache_info().misses for read in detail_reads)
     if sport == "cfb" and cfb_prices and metrics is not None:
         metrics["cfb_elapsed_ms"] = int(1000 * (time.monotonic() - started))
+        metrics["cfb_cpu_ms"] = int(1000 * (process_time() - cpu_start))
         metrics["cfb_box_reads"] = sum(read.cache_info().misses for read in box_reads)
         metrics["cfb_detail_reads"] = sum(read.cache_info().misses for read in detail_reads)
     if locks:

@@ -125,7 +125,15 @@ def merge(parsed, sport, snap, standard, parser):
         if (len(ids) != len(body["data"]) or len(ids) != listed[1]
                 or any(str(r["id"]) in ids for r in standard["data"])):
             return result
-        separate = parser(body, sport, snap.observed, league=lid, period_tab=True)
+        labels = {}
+        if sport == "cfb":
+            from . import college_fixture
+            try:
+                labels = college_fixture.cfb_half_labels(parsed["offers"], standard, body, snap.observed)
+            except BAD:
+                pass  # Missing identity support must never remove a quote.
+        separate = parser(body, sport, snap.observed, league=lid, period_tab=True,
+                          **({"half_labels": labels} if labels else {}))
         block = separate.get("research_prices") or {}
         if separate["offers"] or block.get("main"):
             return result
