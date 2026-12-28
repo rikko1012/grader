@@ -176,10 +176,19 @@ def _verified_reference(rec, side):
             return None
         if (_d(o.get("over")).get("payout") is None) != (_d(o.get("under")).get("payout") is None):
             return None
+        # The native esports connector can send a second decimal quote
+        # beside a fully priced pick'em pair. It is not the entry payout.
+        paired_price = (book == "underdog" and payout.get("basis") == expected
+                        and payout.get("modifier") == "standard" and be is not None
+                        and all(_number(_d(payout.get("multiplier")).get(k))
+                                and payout["multiplier"][k] == 1 for k in ("over", "under")))
         for k in ("over", "under"):
             leg = _d(o.get(k))
             mult = leg.get("payout")
-            if (leg.get("ask") is not None or leg.get("price") is not None or (mult is None and book == "underdog")
+            stated = _d(payout.get("multiplier")).get(k)
+            if (leg.get("ask") is not None or (leg.get("price") is not None and not paired_price)
+                    or (stated is not None and (not _number(stated) or stated != 1))
+                    or (mult is None and book == "underdog")
                     or (mult is not None and (not _number(mult) or abs(mult - 1) > 1e-9))):
                 return None
     return ref

@@ -67,6 +67,19 @@ def test_cost_or_authority_cannot_be_inferred(book, case):
     assert sz.funded(r, r)["scout"]["units"] == 0
 
 
+def test_native_cs2_pickem_reference_uses_the_verified_pair_beside_decimal_quotes():
+    r = quote(sport="cs2",app="underdog",p=.615)
+    for side in ("over","under"):
+        r["offer"][side].update(payout=1.,price=1.9)
+    r["payout"] = dict(basis="ud_std2",modifier="standard",multiplier=dict(over=1.,under=1.),
+                       break_even=dict(over=.5345,under=.5345))
+    assert sz.grade_reference(r)["be"] == pytest.approx(3.5**-.5)
+    assert sz.funded(r,r)["scout"]["units"] == .5
+    r["payout"]["multiplier"]["under"] = 1.18
+    assert sz.grade_reference(r) is None
+    assert sz.funded(r,r)["scout"]["units"] == 0
+
+
 @pytest.mark.parametrize("why", ["negative", "unknown", "assumed", "sibling", "missing_pair", "zero", "modified", "not_offered", "conflict"])
 def test_independent_board_funding_also_requires_exact_terms(why, monkeypatch):
     r, cache, _ = opened_index(monkeypatch)
