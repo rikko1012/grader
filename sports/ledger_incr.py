@@ -146,7 +146,8 @@ def rules_key():
     """Everything besides the event's own records that a ledger row depends on: the row code and the rule flags it
     reads (os-2 PrizePicks one-sided drop: SPORTS_PP_ONESIDED + SPORTS_PP_ONESIDED_FROM)."""
     from . import grade_rules
-    return "|".join((VERSION, _row_code(), "pp1s=" + str(grade_rules.pp_onesided_on()),
+    from .model import astra
+    return "|".join((VERSION, _row_code(), "astra=" + astra.flags_key(), "pp1s=" + str(grade_rules.pp_onesided_on()),
                      "pp1s_from=" + str(grade_rules._from("SPORTS_PP_ONESIDED_FROM"))))
 
 
@@ -479,6 +480,8 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             c.con.execute("BEGIN IMMEDIATE")
             c.set_meta("assemble_s", round(time.time() - t, 2))
             c.set_meta("published_at", snapshots.now_utc())
+            if (out[lg].get("astra") or {}).get("status", "ok") != "ok":
+                fp = ""  # Retry failed diagnostics with the next ledger, even without a new settlement.
             c.set_meta("assembled_fp", fp)              # sched-sweep-1212: what the unchanged skip compares
             c.set_meta("published_sha", sha or "")
             c.con.execute("COMMIT")

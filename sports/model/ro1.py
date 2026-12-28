@@ -950,6 +950,10 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
         else:
             missing.append("teammates_out")
             role["teammates_out_share"] = None
+    if league == "nfl":
+        from . import espn_features
+        if espn_features.enabled():
+            role["astra_espn"] = espn_features.from_snapshot(inputs, player_id, box_team, as_of, start_at, ev_rows)
     reads = {"injury_list_last_change_at": list_last, "game_injury_last_change_at": ev_last.get("game_injury"),
              "lineup_last_change_at": ev_last.get("lineup")}
     return inputs, sorted(set(missing)), unverified, role, reads

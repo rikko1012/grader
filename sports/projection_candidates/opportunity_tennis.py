@@ -67,12 +67,16 @@ def _court(match, cutoff):
 
 
 def _stats(player, load, columns, surface, catalog, cutoff, event):
+    from ..model import tennis_bridge
+    strict = tennis_bridge.enabled()
     ledger = {}
     for stat in columns:
         data = load(player, stat, "full_game")
         keys = Counter(r["event_id"] for r in data)
         for r in data:
             e = r["event_id"]
+            if strict and not tennis_bridge.count_source(r):
+                continue
             val = r.get("value")
             if (e == event or keys[e] != 1 or not r.get("source") or not op.number(val) or val < 0
                     or int(val) != val or not op.ts(r["date"]) < op.ts(r["known_at"]) <= cutoff
@@ -189,6 +193,9 @@ def projection(f, sim, *, distribution=None):
         distribution["ys"] = y
     proof = dict(scope_protocol=ALL_PROTOCOL, conditions="all observed surfaces") if (
         sim["surface"] == ALL_LABEL) else {}
+    from ..model import tennis_bridge
+    if tennis_bridge.enabled():
+        proof["astra"] = tennis_bridge.from_simulation(sim, key, f.get("line"), selected)
     return op.estimate(float(y.mean()), **proof, sampling_se=round(float(y.std())/math.sqrt(DRAWS), 5),
                        basis=level, surface=sim["surface"], best_of=sim["fmt"], draws=DRAWS,
                        own_serve=round(sim["rates"][selected].serve_point_win, 5),

@@ -1025,9 +1025,21 @@ def record_of(lg, doc, m, q, view):
         withhold_record(rec)
     if rec["scout"].get("ga"):
         ga_guard_record(rec)
-    if not sc and not wh and held is None and not signal.get("b") and not q.get("f") and v.get("point"):
+    # A source deadline can only shorten this exact offer's usable life.
+    ttl = q.get("source_ttl")
+    if type(ttl) is int and ttl > 0 and (seen_at := _ts(q.get("t"))):
+        end = seen_at + timedelta(seconds=ttl)
+        if (lock := _ts(ev.get("start_utc"))):
+            end = min(lock, end)
+        rec["offer"]["expires_at"] = end.isoformat().replace("+00:00", "Z")
+    point = v.get("point") or q.get("astra_point")
+    if not sc and not wh and held is None and not signal.get("b") and not q.get("f") and point:
         import workspace_points
-        workspace_points.attach(rec, v["point"])
+        workspace_points.attach(rec, point)
+        if q.get("astra_point") and rec.get("point_estimate") and m.get("cap") == "research_only":
+            rec.update(research_only=True, slip_ok=False, manual_track=True, astra_research=True)
+            rec["scout"].update(units=0, units_model=0, no_stake="model_zero",
+                                stake_reason="Research estimate only. Stake 0U.")
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.
@@ -1194,6 +1206,14 @@ def price_age_hub(lg, q, now):
     the epoch second this still-fresh quote crosses the limit or None). Only a non-pick'em quote with a Grader view and no
     hold yet; the hold is Sports' own shape ({"b", "t", "v"}, hs on NBA). q itself is never changed."""
     x = q.get("x")
+    ttl = q.get("source_ttl")
+    if type(ttl) is int and ttl > 0 and not (isinstance(x, dict) and x.get("b")):
+        seen = _ts(q.get("t"))
+        if not seen or not 0 <= (now - seen).total_seconds() < ttl:
+            return dict(q, x={"b": PRICE_AGE_CODE, "v": "astra-price-1", "wh": 1,
+                              "t": "This price needs a current source check."}), None
+        if str(q.get("p") or "").split(":", 1)[0] in PICKEM:
+            return q, seen.timestamp() + ttl
     if not isinstance(x, dict) or x.get("b") or str(q.get("p") or "").split(":", 1)[0] in PICKEM or not q.get("p"):
         return q, None
     t, lim = _ts(q.get("t")), price_max_age_s()

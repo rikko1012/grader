@@ -121,6 +121,12 @@ def project(f, facts, match, catalog, load, before, *, distribution=None):
     if len(rows) < 3 or sum(x[3] for x in rows) < 90:
         return op.skip("insufficient_matched_minutes", appearances=len(rows), **audit)
     status = lineup(facts, before)
+    from ..model import soccer_bridge
+    if soccer_bridge.enabled():
+        # This worker has no frozen fit. Record participation independently
+        # of the existing minutes mixture without asserting a fitted price.
+        audit["astra"] = soccer_bridge.participation(
+            confirmed_starter={"start": True, "bench": False}.get(status))
     weights = [0.5 ** (i / 6) for i in range(len(rows))]
     w_minutes = sum(x[3] * w for x, w in zip(rows, weights))
     typical = w_minutes / sum(weights)

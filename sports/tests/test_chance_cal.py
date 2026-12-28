@@ -166,7 +166,7 @@ def _row(quotes, league="nba", stat="points"):
 
 def _q(rid="r1", fid="f1", line=24.5):
     return {"platform": "underdog", "record_id": rid, "line": line, "forecast_id": fid, "variant": "standard",
-            "last_seen_at": "T", "source_updated_at": None, "gradable": True, "sides": []}
+            "last_seen_at": "2026-11-05T11:59:00Z", "source_updated_at": None, "gradable": True, "sides": []}
 
 
 def test_pc1_supersedes_cal_mi_and_off_switch_restores_it(monkeypatch):
@@ -217,7 +217,7 @@ def test_sub_threshold_rows_stay_lean_not_no_bet():
     _write(_obj(nba=("platt", [0.0, 0.1], "contain-rule")))
     fcs = {"f1": _fc("f1", 0.70, 0.30, 27.0)}
     q = _q()
-    snapshots.guard_row("nba", _row([q]), fcs, {"lines": {"24.5": [6, 4, 0, 10, 3, 2, 0, 5]}, "played": 30}, "T")
+    snapshots.guard_row("nba", _row([q]), fcs, {"lines": {"24.5": [6, 4, 0, 10, 3, 2, 0, 5]}, "played": 30}, "2026-11-05T12:00:00Z")
     assert q["cal"]["po"] < grade_policy.BE_LOW
     assert q["x"]["ln"] == "over" and q["x"]["gr"] == "Lean"
     assert grade_policy.apply(q["cal"]["po"], q["cal"]["pu"], ("over", "under"), "forward-validated",

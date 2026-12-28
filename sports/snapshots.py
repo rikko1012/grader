@@ -54,7 +54,7 @@ from offer_contracts.projection_hold import initial_reason
 from . import std_lines
 from .names import team_abbr
 from . import started_games
-from .model import sm3_residual
+from .model import sm3_residual, astra
 from .contracts import (ContractError, Event, Membership, SourceId, StatObservation, from_dict, now_utc, parse_utc,
                         utc)
 
@@ -1463,6 +1463,8 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
                 r["sm3"] = sm3
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
                             counts=ue_counts)
+            if history and not av and not stale_hold and r.get("capability") == "research_only":
+                astra.attach_research(league, r, vrows.get(r["key"]), now)
             std_lines.stamp(league, r["quotes"] + r["kalshi"] + r["alternates"], compact_quote)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
@@ -1631,6 +1633,11 @@ def compact_quote(q):
     out = {"r": q["record_id"], "p": q["platform"], "l": q["line"], "v": q["variant"],
            "o": [1 if o.get("offered") else 0, 1 if u.get("offered") else 0], "t": q["last_seen_at"],
            "su": q["source_updated_at"], "g": 1 if q["gradable"] else 0, "f": q.get("forecast_id")}
+    limit = astra.price_limit(q["platform"])
+    if limit is not None:
+        out["source_ttl"] = limit
+    if q.get("astra_point"):
+        out["astra_point"] = q["astra_point"]
     if o.get("multiplier") is not None or u.get("multiplier") is not None:
         out["m"] = [o.get("multiplier"), u.get("multiplier")]
     if o.get("bid") is not None or o.get("ask") is not None:
@@ -2319,10 +2326,16 @@ def write_results_from_rows(con, league, rows, now=None, base=None, timings=None
     for r in obj["rows"]:                              # N7: the player's record name, never the lowercase key
         r["player"] = names.get(r.get("player_id"))
     _write(root / "results.json", obj)
+    extra = {}
+    if astra.reporting():
+        try:
+            extra["astra"] = astra.record_ledger(root, league, obj)
+        except Exception as exc:  # Settlement must survive a locked or unavailable diagnostics DB.
+            extra["astra"] = {"status": "failed", "error": type(exc).__name__}
     if timings is not None:
         timings["summary_s"] = round(t1 - t, 2)
         timings["names_write_s"] = round(time.time() - t1, 2)
-    return {"rows": obj["total_rows"], "settled_by_model": {k: v["settled"] for k, v in obj["summary"].items()}}
+    return {**extra, "rows": obj["total_rows"], "settled_by_model": {k: v["settled"] for k, v in obj["summary"].items()}}
 
 
 # The ledger STREAMED (2026-11-08 review): results_from_rows needs every ledger row of the season (~2 MB per game held,
@@ -2611,6 +2624,7 @@ def results_view(con, league, setts, now, base_meta, rows_only=False):
     for s in setts:
         by_offer[(s.platform, s.offer_id)].append(s)
     links, fcs = settled_forecast_links(con, setts)
+    with_versions = astra.reporting()
     os_cache = {}
     for (plat, oid), ss in by_offer.items():
         for s in ss[:1]:
@@ -2653,6 +2667,9 @@ def results_view(con, league, setts, now, base_meta, rows_only=False):
                              "settled_at": max((x.settled_at or "") for x in ss) or None,
                              "payouts": [{"side": x.side, "stake": x.stake, "payout": x.payout} for x in ss
                                          if x.stake is not None and x.payout is not None]})
+                if with_versions:
+                    rows[-1].update(artifact_version=getattr(fc, "artifact_version", None),
+                                    calibration_version=getattr(fc, "calibration_version", None))
     if rows_only:
         return rows
     return results_from_rows(rows, base_meta)

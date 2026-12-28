@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 
+from .model import astra
 from .model.grade_policy import STATES as _gp_states
 from .model.grade_policy import VERSION as GRADE_POLICY
 from .model.grade_policy import band as _band
@@ -1149,7 +1150,12 @@ def price_age_s(seen, now):
 def price_age_hold(league, x, platform, seen, now):
     """po-1204 -> (x, code): x replaced by the price-age hold (code PRICE_AGE_CODE) when this non-pick'em quote's price is
     older than price_max_age_s() at `now` and nothing holds it yet; else (x, None) unchanged. Switch off: always unchanged."""
-    if not isinstance(x, dict) or x.get("b") or not platform or is_pickem(platform) or not price_age_hold_on():
+    if not isinstance(x, dict) or x.get("b") or not platform:
+        return x, None
+    if astra.overdue(platform, seen, now):
+        return ({"b": PRICE_AGE_CODE, "t": "This price needs a current source check.",
+                 "v": "astra-price-1", "wh": 1}, PRICE_AGE_CODE)
+    if is_pickem(platform) or not price_age_hold_on():
         return x, None
     a = price_age_s(seen, now)
     if a is not None and a <= price_max_age_s():
@@ -1159,6 +1165,16 @@ def price_age_hold(league, x, platform, seen, now):
 
 # ------------------------------------------------------------------------------- cal-mi-1 (REGISTER A8) displayed chance
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
+
+
+def _with_cap(league, stat, po, pu, pp, ca):
+    try:                                                # T1.1/T7.1 (SPORTS_CHANCE_CAP, default OFF): containment cap
+        from .model import chance_cap
+        if chance_cap.enabled():
+            return chance_cap.apply_to_view(league, stat, po, pu, pp, ca)
+    except Exception:                                   # noqa: BLE001 - never break a snapshot
+        pass
+    return ca
 
 
 def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
@@ -1175,7 +1191,7 @@ def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
         from .model import chance_cal
         ca = chance_cal.adjust(league, stat, po, pu, pp)
         if ca:
-            return ca
+            return _with_cap(league, stat, po, pu, pp, ca)
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
     ps3 = None
@@ -1189,19 +1205,20 @@ def calibrated(league, stat, po, pu, pp, model, mkc, line=None, sm3=None):
         from .model import cal
         ca = cal.adjust(league, stat, po, pu, pp, mkc, ps3=ps3)
         if ca:
-            return ca
+            return _with_cap(league, stat, po, pu, pp, ca)
         if cal.input_problem(po, pu, pp) and cal.market_on(league, stat):
             return None                                 # cf-1: a cal-mi ON market with broken inputs is not re-routed
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
     ca = cal_tier_view(league, stat, po, pu, pp)          # cal-tier-1220: where no cal-mi market chance is shown
     if ca:
-        return ca
+        return _with_cap(league, stat, po, pu, pp, ca)
     try:                                                # ac-2 (NBA_ASSISTS_CAL2, default OFF): NBA assists only, while
         from .model import ac2                          # cal-mi-1 is OFF for it (cal-mi wins whenever it passes)
-        return ac2.adjust(league, stat, po, pu, pp)
+        ca = ac2.adjust(league, stat, po, pu, pp)
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
-        return None
+        ca = None
+    return _with_cap(league, stat, po, pu, pp, ca)
 
 
 def cal_tier_view(league, stat, po, pu, pp):
