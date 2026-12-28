@@ -694,6 +694,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         elif counts.get("quote_stale", 0) > before:
             seen = _instant(o["observed_at"])
             aged[p] = max(aged.get(p, seen), seen)
+    cfb_pages = None
+    if (sport == "cfb" and (offers or price_sources) and env.get("SCOUT_RESEARCH_1220") != "0"
+            and env.get("SPORTS_CFB_CALENDAR_PIN_1228", "1") == "1"):
+        from . import discover
+        cfb_pages = discover.pin_cfb(root / sport, now)
     # ns-sweep-1212: a fresh offer file whose every quote is older than QUOTE_MAX_AGE_S is a stale feed (since its newest
     # quote), never 'ok' with nothing on the board
     for p, t in aged.items():
@@ -961,15 +966,17 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         rotation.clear()
     cfb_calendar, map_logs, box_logs = [], {}, {}
     # This dict never leaves a single build. Only the two research calls can share it.
-    nhl_reuse = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
+    research_scope = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
+    if cfb_pages:
+        research_scope["cfb_pages"] = cfb_pages
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       metrics=counts, **nhl_reuse,
+                                       metrics=counts, **research_scope,
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
                                           (pending_hockey.n or pending_hockey.position_links is not None) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
@@ -1050,7 +1057,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         from . import price_options
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
-                             seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **nhl_reuse)
+                             seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
     if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
             and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
         try:

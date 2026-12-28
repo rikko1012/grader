@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import time
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from . import entities,facts,player_images
@@ -398,15 +399,85 @@ def batch(sport,day,root,max_details=4,client=None):
             **({'needs_calendar_followup':True} if followup else {})}
 
 
-def _recent(path, field, at):
+# One member build may cross a schedule refresh. Only remember calendar bytes
+# read by this call, never a prior board, forecast, price, game log or roster.
+def pin_cfb(directory, at):
+    if directory.name != 'cfb':
+        return {}
+    pages, room = {}, 256 * 1024
+    deadline = time.monotonic() + .100
+    try:
+        paths = sorted((directory / "calendar").glob("*.json"))[-16:]
+    except OSError:
+        return {}
+    for path in reversed(paths):
+        limit = min(65536, room)
+        if not limit or time.monotonic() >= deadline:
+            break
+        try:
+            with path.open("rb") as f:
+                raw = f.read(limit + 1)
+            if 0 < len(raw) <= limit:
+                pages[path] = (at, raw)
+                room -= len(raw)
+        except OSError:
+            continue
+    return pages
+
+
+def _same_cfb_day(path, at, updated, stamp, pinned):
+    """Later data may veto the original page but cannot supply facts."""
+    cutoff, raw = pinned[path]
+    read_at = datetime.now(timezone.utc)
+    if at != cutoff or not at < stamp <= read_at or (read_at - at).total_seconds() > 60:
+        return
+    earlier = json.loads(raw)
+    seen = instant(earlier["observed_at"])
+    if seen > at or (read_at - seen).total_seconds() > 21600:
+        return
+
+    def fixtures(page, when):
+        rows = page["events"]
+        if not isinstance(rows, list) or not 0 < len(rows) <= 64:
+            raise ValueError("invalid schedule")
+        out = {}
+        for row in rows:
+            if (row["sport"] != "cfb" or row["source"] != "espn" or row["status"] != "scheduled"
+                    or instant(row["observed_at"]) != when or instant(row["start"]) <= read_at
+                    or not row["id"].startswith("cfb:espn:") or row["id"] in out):
+                raise ValueError("changed event")
+            # Only the earlier context (including weather) may reach the board.
+            out[row["id"]] = {k:v for k,v in row.items() if k not in ("observed_at", "context")}
+        return out
+
+    if (fixtures(earlier, seen) == fixtures(updated, stamp)
+            and earlier.get("scorer_tail") == updated.get("scorer_tail")):
+        return earlier, seen
+
+
+def _recent(path, field, at, pinned=None, conflicts=None):
     """A partial local file cannot make a different team's catalog unavailable."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        data = json.loads(raw.decode("utf-8"))
         stamp = instant(data["observed_at"])
         if isinstance(data[field], list) and 0 <= (at - stamp).total_seconds() <= 21600:
+            if pinned and path in pinned and raw != pinned[path][1]:
+                pinned.pop(path, None)
             return data, stamp
-    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        if conflicts is not None and stamp > at:
+            # A second date may already report this same game as rescheduled.
+            for row in data[field]:
+                if isinstance(row, dict) and isinstance(row.get("id"), str):
+                    conflicts[row["id"]] = conflicts.get(row["id"], 0) + 1
+        if pinned and path in pinned and field == "events" and stamp > at:
+            old = _same_cfb_day(path, at, data, stamp, pinned)
+            if old:
+                return old
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         pass
+    if pinned:
+        pinned.pop(path, None)  # Do not restore after a withdrawal or failed read.
     return {}, None
 
 
@@ -419,7 +490,7 @@ def _latest(index, key, row, stamp):
         index[key] = (stamp, None)
 
 
-def load(directory,now,scorer_tail=None):
+def load(directory,now,scorer_tail=None,*,cfb_pages=None):
     """Only bounded recent catalog snapshots; no member request fetches sources."""
     directory=Path(directory);at=datetime.fromisoformat(now.replace('Z','+00:00'))
     if directory.name in ('cod','valorant'):
@@ -430,8 +501,14 @@ def load(directory,now,scorer_tail=None):
     prefix = f"{sport}:{source}:"
     events={};players={}
     tails = {}
-    for p in sorted((directory/'calendar').glob('*.json'))[-16:]:
-        data, stamp = _recent(p, "events", at)
+    paths = sorted((directory/'calendar').glob('*.json'))[-16:]
+    pages = cfb_pages if sport == "cfb" else None
+    if pages:
+        for missing in pages.keys() - set(paths):
+            pages.pop(missing)
+    conflicts = {} if pages else None
+    for p in paths:
+        data, stamp = _recent(p, "events", at, pages, conflicts)
         for e in data.get("events", ()):
             if not isinstance(e, dict) or not str(e.get("id") or "").startswith(prefix):
                 continue
@@ -455,7 +532,8 @@ def load(directory,now,scorer_tail=None):
                 pair = e["id"], stamp
                 # An ordinary copy at the same clock retains its original priority.
                 tails[pair] = book if tails.get(pair, book) == book else None
-    live = [e for _, e in events.values() if e is not None]
+    live = [e for _, e in events.values() if e is not None
+            and (not conflicts or conflicts.get(e["id"], 0) < 2)]
     if scorer_tail is not None:
         for e in live:
             book = tails.get((e["id"], events[e["id"]][0]))
