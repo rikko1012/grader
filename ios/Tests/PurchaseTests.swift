@@ -265,6 +265,41 @@ private final class ListLog:@unchecked Sendable {
     var words:String {lock.withLock{"\(answers.count) \(Array(answers.suffix(20)))"}}
 }
 
+/// Time only the three StoreKit reads the real purchase already makes.
+/// A read can finish after the sale callback. Each round owns a separate log.
+private final class SheetRecordTimes:@unchecked Sendable {
+    private let lock=NSLock()
+    private let origin=ProcessInfo.processInfo.systemUptime
+    private var samples=[Int:(start:TimeInterval,end:TimeInterval?)]()
+    private func elapsed()->TimeInterval {ProcessInfo.processInfo.systemUptime-origin}
+    func timed(_ records:[SubscriptionAccess.Record])->[SubscriptionAccess.Record] {
+        records.enumerated().map{index,read in
+            let measured:SubscriptionAccess.Record={[self] in
+                let start=elapsed()
+                lock.withLock{samples[index]=(start,nil)}
+                let answer=await read()
+                let end=elapsed()
+                lock.withLock{samples[index]=(start,end)}
+                return answer
+            }
+            return measured
+        }
+    }
+    func summary()->String {
+        // SubscriptionAccess.kept enumerates latest(for:) in plan order, then unfinished.
+        let labels=AccessPlan.allCases.map{$0.rawValue}+["unfinished"]
+        let snapshot=lock.withLock{samples}
+        let now=elapsed()
+        func ms(_ value:TimeInterval)->Int {Int((value*1000).rounded())}
+        return labels.enumerated().map{index,label in
+            guard let read=snapshot[index] else{return "\(label)=not-started"}
+            let start="\(label) start_ms=\(ms(read.start))"
+            guard let end=read.end else{return "\(start) pending_ms>=\(ms(now-read.start))"}
+            return "\(start) duration_ms=\(ms(end-read.start)) end_ms=\(ms(end))"
+        }.joined(separator:" | ")
+    }
+}
+
 @MainActor final class PurchaseTests:XCTestCase {
     private struct TooSlow:Error {let what:String}
     private static let monthly=AccessPlan.monthly.product,yearly=AccessPlan.yearly.product
@@ -918,10 +953,14 @@ private final class ListLog:@unchecked Sendable {
         }
         SubscriptionAccess.statuses={_ in []}
         var without=[Double](),none=[Double](),real=[Double](),silent=[Double]()
+        let kept=SubscriptionAccess.kept
+        var traces=[SheetRecordTimes]()
         for _ in 0..<5 {
             without.append(try await sheetDelay{_ in []})          // nothing to wait for
             none.append(try await sheetDelay{_ in [{nil},{nil},{nil}]})
-            real.append(try await sheetDelay(SubscriptionAccess.kept))
+            let trace=SheetRecordTimes()
+            real.append(try await sheetDelay{passed in trace.timed(kept(passed))})
+            traces.append(trace)
             silent.append(try await sheetDelay{_ in [{
                 try? await Task.sleep(for:.seconds(3600))
                 return nil
@@ -931,6 +970,9 @@ private final class ListLog:@unchecked Sendable {
         let usual=middle(without)
         func list(_ all:[Double])->String {all.map{String(format:"%.3f",$0)}.joined(separator:" ")}
         print("PURCHASE WAIT iOS \(UIDevice.current.systemVersion) tap to sheet: no records \(list(without)) | all say none \(list(none)) | Apple's own \(list(real)) | silent \(list(silent))")
+        for (i,trace) in traces.enumerated() {
+            print("PURCHASE READ round=\(i+1) sale_ms=\(Int((real[i]*1000).rounded())) | \(trace.summary())")
+        }
         // A wait by mistake would be the whole second. The older simulators are too slow for a finer limit.
         XCTAssertLessThan(middle(none)-usual,Self.patience>100 ? 0.3:0.1,"all have answered: nothing to wait for")
         XCTAssertLessThan(middle(real)-usual,0.5,"Apple's own records of somebody without a plan")

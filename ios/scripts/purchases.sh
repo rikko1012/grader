@@ -122,7 +122,33 @@ for ios in $wanted; do
     -test-timeouts-enabled YES -maximum-test-execution-time-allowance 600 >"$out/ios-$ios-warm.log" 2>&1
   ended=$?
   echo "Warm-up purchase on iOS $ios ended with $ended"
-  if [[ "$ended" == 124 ]]; then
+  if [[ "$wanted" == 18.6 ]]; then
+    # On this runtime a failed XCTest preparation can return 65 before a single
+    # warm-up test starts. Even a completed first purchase can leave later
+    # entitlement queries silent. Restart the same, already migrated phone once.
+    note "iOS $ios: first uncounted warm-up ended with $ended, restarting the simulator"
+    limit 5 xcrun simctl shutdown "$id"
+    stopped=$?
+    boot
+    restarted=$?
+    note "iOS $ios: simulator shutdown $stopped, restart $restarted"
+    # Time the empty store before the sale and restore, in a fresh process.
+    # The full run below still measures all 128 cases including these three.
+    if [[ "$restarted" == 0 ]]; then
+      limit 10 xcodebuild test-without-building -xctestrun "$plan" -destination "platform=iOS Simulator,id=$id" \
+        -only-testing:PropGraderTests/PurchaseTests/testANewBuyersSheetComesWithoutAnAddedWait \
+        -only-testing:PropGraderTests/PurchaseTests/testBuyMonthlyFromThePage \
+        -only-testing:PropGraderTests/PurchaseTests/testRestoreWithoutAPlanSaysSo \
+        -test-timeouts-enabled YES -maximum-test-execution-time-allowance 480 >"$out/ios-$ios-ready.log" 2>&1
+      ready=$?
+      note "iOS $ios: uncounted timing, purchase and restore checks ended with $ready"
+      if [[ "$ready" != 0 ]]; then
+        echo "::warning::iOS $ios StoreKit readiness check failed. See ios-$ios-ready.log. Running all measured cases."
+      fi
+    else
+      echo "::warning::iOS $ios restart was not confirmed. Running all measured cases."
+    fi
+  elif [[ "$ended" == 124 ]]; then
     note "iOS $ios: the warm-up purchase was cut off after $warm_most min, phone started anew"
     limit 5 xcrun simctl shutdown "$id"
     boot
