@@ -947,6 +947,98 @@ def _body_board_at(body):
     return m.group(1).decode("ascii", "replace") if m else None
 
 
+def _line_read_check(g, targets, snap, read, out):
+    """NFL hot cards without a native forecast. Verify their own output,
+    then inspect only eligibility on their exact source. A source ladder
+    never stands in for a target ladder, price or native forecast."""
+    index = snap["index"]
+    first = index[targets[0]]
+    fid = first.get("lf")
+    if not isinstance(fid, str) or not fid or any(index[k].get("lf") != fid for k in targets):
+        return "line_read_source_conflict"
+    if len(targets) > 2:
+        return "line_read_too_many"
+    fields = ("e", "pid", "st", "scope", "model", "at")
+    binding = tuple(first.get(k) for k in fields)
+    if not all(binding) or binding[3:5] != ("full_game", "sm-1") or "|".join(binding[:4]) != g["prop"]:
+        return "line_read_identity"
+
+    def same(x):
+        return tuple(x.get(k) for k in fields) == binding
+
+    sources = [key for _, key, absent in sorted(g["options"])
+               if not absent and index[key].get("fid") == fid and same(index[key])]
+    if not sources:
+        return "line_read_no_source"
+    source = sources[0]
+    line = index[source].get("l")
+    if not _num(line) or any(index[k].get("l") != line for k in sources):
+        return "line_read_source_line"
+    at = snap.get("at")
+    if not _num(at):
+        at = _t(snap.get("as_of") or snap.get("board_at")).timestamp()
+    if _t(first["at"]).timestamp() > at:
+        return "line_read_clock"
+
+    for key in [*targets, source]:
+        x = index[key]
+        if not same(x) or key != (x.get("p"), x.get("rid")):
+            return "line_read_identity"
+        code, doc = read(key)
+        rec = doc.get("record") or {}
+        pinned = x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        if code != 200 or rec != pinned or rkey(rec) != key or pkey(rec) != g["prop"] or rec.get("sport") != "nfl":
+            return "line_read_card_mismatch"
+        o, s = rec["offer"], rec["scout"]
+        if (not x.get("rev") or o.get("revision") != x["rev"] or o.get("revision_kind") != "exact"
+                or not _num(x.get("l")) or o.get("line") != x["l"] or not x.get("read_rev")
+                or s.get("read_rev") != x["read_rev"] or s.get("model_version") != x["model"]
+                or s.get("forecast_at") != x["at"]):
+            return "line_read_revision"
+        card = doc.get("sports_card")
+        if key != source:
+            if (x.get("fid") is not None or x["l"] == line or x.get("wh") or s.get("chance_withheld")
+                    or _num(s.get("units")) and s["units"] > 0 or rec.get("slip_ok") is True
+                    or not any(p >= P_MIN - 1e-12 for _, _, p in printed(rec))
+                    or any(not _num(x.get(k)) or not 0 <= x[k] <= 1 or x[k] != s.get(field)
+                           for k, field in (("po", "p_over"), ("pu", "p_under"), ("pp", "p_push")))
+                    or abs(x["po"] + x["pu"] + x["pp"] - 1) > .0002):
+                return "line_read_probability"
+            ttl = 300 if key[0].split(":")[-1] in ("kalshi", "polymarket", "novig") else FRESH_S
+            if (not o.get("seen_at") or not 0 <= at - _t(o["seen_at"]).timestamp() < ttl
+                    or ("expires_at" in o and _t(o["expires_at"]).timestamp() <= at)):
+                return "line_read_price_stale"
+            if not isinstance(card, dict):
+                return "line_read_missing_card"
+            if doc.get("forecast") is not None or card.get("forecast") is not None:
+                return "line_read_unexpected_card"
+            if card.get("detail") is not None:
+                detail = card["detail"]
+                if isinstance(detail, dict) and (detail.get("bins") or detail.get("ladder")):
+                    out["ladder_leak"] += 1
+                return "line_read_unexpected_ladder"
+            continue
+
+        # workspace_sports.line_doc names the pinned forecast separately
+        # from the cached player file. Both must identify the same version.
+        meta = doc.get("forecast") or {}
+        fc, detail = (card or {}).get("forecast") or {}, (card or {}).get("detail") or {}
+        if (meta.get("id") != fid or meta.get("logged_at") != x["at"] or meta.get("model_version") != x["model"]
+                or fc.get("at") != x["at"] or fc.get("model") != x["model"] or fc.get("line") != line
+                or not isinstance(detail.get("ladder"), list)):
+            return "line_read_forecast_mismatch"
+        reasons = fc.get("reasons")
+        if not isinstance(reasons, list) or any(not isinstance(r, str) for r in reasons):
+            return "line_read_missing_reasons"
+        if "outside_validated_population" in reasons:
+            out["outside_validated_population"] += 1
+            if len(out["examples"]) < 30:
+                out["examples"].append({"key": list(targets[0]), "reason": "outside_validated_population"})
+        elif len(reasons) >= 12:                       # workspace_sports._fc truncates at 12
+            return "line_read_reasons_truncated"
+    return None
+
+
 def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
     """One representative per prop. Read pre-audit cards against their pinned snapshot.
     Never infer a clean card from a timeout, missing file or quota. No member-facing mutation."""
@@ -1011,11 +1103,16 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
         return None
 
     # Give each target one attempt before retries. No unbounded reads on a long alternate ladder.
-    pending = []
+    pending, borrowed = [], []
+    out["line_read_checked"] = 0
     for g in targets:
         options = [key for rank, key, absent in sorted(g["options"]) if not absent and (not g["hot"] or not rank[0])]
         if not options:
             if g["hot"]:
+                hot = [key for rank, key, _ in g["options"] if not rank[0]]
+                if hot and any(index.get(key, {}).get("lf") for key in hot):
+                    borrowed.append((g, hot))
+                    continue
                 out["failed"] += 1
                 out["misses"]["hot_no_forecast"] = out["misses"].get("hot_no_forecast", 0) + 1
             else:
@@ -1045,6 +1142,39 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
                     out["failed"] -= 1
             if PAUSE_S:
                 time.sleep(0.1)
+    # Native checks and retries keep their full priority. Never add to the
+    # existing card/time budgets, or count a partly checked group as read.
+    class NoBudget(Exception):
+        pass
+
+    def read_link(key):
+        if out["attempts"] >= limit or time.monotonic() >= deadline or not enabled():
+            raise NoBudget
+        out["attempts"] += 1
+        try:
+            return reader(*key, snap=snap)
+        finally:
+            if PAUSE_S:
+                time.sleep(0.1)
+
+    for g, hot in borrowed:
+        try:
+            if out["attempts"] + min(3, len(hot) + 1) > limit:
+                raise NoBudget
+            miss = _line_read_check(g, hot, snap, read_link, out)
+            if time.monotonic() >= deadline or not enabled():
+                raise NoBudget
+        except NoBudget:
+            miss = "line_read_budget"
+        except Exception:
+            miss = "line_read_error"
+        if miss:
+            out["misses"][miss] = out["misses"].get(miss, 0) + 1
+            if miss != "line_read_budget":
+                out["failed"] += 1
+        else:
+            out["read"] += 1
+            out["line_read_checked"] += 1
     out["unread"] = len(targets) - out["read"] - out["no_ladder"]
     out["skipped"] = out["unread"] - out["failed"]
     return out
