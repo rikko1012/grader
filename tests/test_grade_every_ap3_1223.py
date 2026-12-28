@@ -251,6 +251,14 @@ def test_the_order_of_lines_can_raise_a_one_sided_pick_and_has_its_own_way_back(
     assert (s["side"], s["grade"], s["units"], s["p_side"]) == ("over", "D", .1, pytest.approx(.445919, abs=1e-6))
 
 
+def assert_unpriced(r, sport, side):
+    shown = read(g.board_body(sport, body(r, sport=sport)))["o1"]
+    sc = shown["scout"]
+    assert sc["side"] == side and g.RANK.index(sc["grade"]) >= g.RANK.index("A")
+    assert sc["units"] == 0 and sc["no_stake"] == "price_old" and shown["slip_ok"] is False
+    g.reset()
+
+
 @pytest.mark.parametrize("sport", ["cbb", "nhl", "cfb"])
 @pytest.mark.parametrize("app", ["prizepicks", "underdog", "sleeper", "dabble", "fanduel", "polymarket", "draftkings"])
 @pytest.mark.parametrize("stat", ["points", "never_seen_stat"])
@@ -263,12 +271,16 @@ def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(s
                 r = row(1, sport=sport, app=app, stat=stat, player=player, over=over, under=under, scout=own(.68, "A", side))
                 if not r["offer"][side]["offered"]:
                     continue
-                if app == "polymarket" and (over is None or under is None):
-                    # A one-sided quote needs its own receipt for stake eligibility.
-                    untimed = scout(r, sport=sport)["o1"]
-                    assert untimed["side"] == side and untimed["units"] == 0
-                    g.reset()
+                if app == "polymarket":
+                    # The model's side survives a missing or expired receipt.
+                    # Neither a single nor a pair can fund it on those terms.
+                    assert_unpriced(r, sport, side)
+                    r["offer"].update(seen_at=NOW-300, revision="old")
+                    assert_unpriced(r, sport, side)
                     r["offer"].update(seen_at=NOW-1, revision="live")
+                    if over == .6:
+                        assert_unpriced(r, sport, side)  # 60 cents is an ask, never a decimal payout.
+                        r["offer"]["over"].update(price=None, ask=.6)
                 s = scout(r, sport=sport)["o1"]
                 assert s["side"] == side and g.RANK.index(s["grade"]) >= g.RANK.index("A") and s["units"] > 0
                 assert s["p_side"] == s["p_" + side] and s["p_over"] + s["p_under"] == pytest.approx(1, abs=2e-6)
