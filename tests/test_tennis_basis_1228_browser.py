@@ -54,8 +54,17 @@ def open_row(phone, monkeypatch, width, *, model=False, clock=False):
 @pytest.mark.parametrize("width", [320, 390, 1300])
 def test_baseline_is_named_before_and_after_a_side_tap(phone, expansion, monkeypatch, width):  # noqa: F811
     p, block, _ = open_row(phone, monkeypatch, width)
-    block.locator(".pc-stake b, .sc-stake b").filter(has_text="0U").first.wait_for(timeout=6000)
-    text = block.inner_text()
+    # A second board paint can replace the row between wait_for() and
+    # inner_text(). Inspect the visible badge and its row in the same frame.
+    text = p.wait_for_function("""selector => {
+        const tr = [...document.querySelectorAll(selector)].find(row =>
+            row.innerText.includes('Alexander Zverev'));
+        if (!tr) return false;
+        const zero = [...tr.querySelectorAll('.pc-stake b, .sc-stake b')].some(
+            b => b.getClientRects().length && getComputedStyle(b).visibility === 'visible'
+                 && b.innerText.trim() === '0U');
+        return zero && tr.innerText;
+    }""", arg=ROW, timeout=6000).json_value()
     assert "Baseline" in text and "51.0%" in text and "0U" in text
     if width < 1000:
         assert "Player only" in text and "22.9" in text

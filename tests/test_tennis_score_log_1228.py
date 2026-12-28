@@ -157,3 +157,23 @@ def test_independent_cutoff_on_held_card_and_size_pressure(data):
     status, doc = card()
     assert status == 200 and not doc["history"]["series"]
     assert not alternates(build())
+
+
+@pytest.mark.parametrize("which", ["standard", "demon"])
+def test_cached_card_rechecks_both_earlier_reads_and_publication_time(data, which):
+    doc, saved, primary, q, current, worker_read, build = data
+    worker_read()
+    target = next(o for o in doc["offers"] if o["stat"] == "games_won")
+    original = current[0]
+    earlier = datetime.fromtimestamp(original - 1199, tz=datetime.fromisoformat(
+        primary["observed_at"].replace("Z","+00:00")).tzinfo).isoformat()
+    doc["research"][view._key(primary if which == "standard" else target)]["checked_at"] = earlier
+    row = next(r for r in alternates(build()) if r["market"]["stat"] == "games_won")
+    def games():
+        return view.line_doc(None, "tennis", "prizepicks", row["offer"]["offer_id"])[1]["history"]["series"]
+    assert games()
+    assert row["research_sample"]["until"] == int((original + 1) * 1000)
+    current[0] = original - 1
+    assert not games()
+    current[0] = original + 1
+    assert not games()

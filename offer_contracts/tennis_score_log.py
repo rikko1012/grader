@@ -140,16 +140,21 @@ def attach(doc, index, cards, key, now):
                       stamp(a["rec"]["event"]["lock_utc"]), stamp(block["as_of"]) + 1200)
             if not now < end or stamp(block["as_of"]) > stamp(doc["research_at"]):
                 continue
+            start = max(checked, stamp(doc["research_at"]))
             for quote in (primary, o):
                 raw = revisions.get(quote["offer_id"])
+                facts = doc["research"].get(key(quote), {})
                 if (not raw or not _revision(raw) == raw["revision"] == quote["revision"] == _revision(quote)
                         or stamp(raw["observed_at"]) != checked or stamp(quote["observed_at"]) != checked
-                        or not _unlinked(doc["research"].get(key(quote), {}), quote, now)):
+                        or not _unlinked(facts, quote, now)):
                     break
+                # A delayed player-log read cannot extend either original review.
+                start = max(start, stamp(facts["checked_at"]))
+                end = min(end, stamp(facts["checked_at"]) + 1200)
             else:
                 games = _games(o, primary, block, now)
                 if games:
-                    item["score_log"] = (games, checked, end, o["revision"], context.binding(o))
+                    item["score_log"] = (games, start, end, o["revision"], context.binding(o))
     except _BAD:
         return
 
