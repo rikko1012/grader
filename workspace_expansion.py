@@ -1356,6 +1356,13 @@ def _build(srv, sport):
                         grade_every.bind_offered(r, f['sample'], checked, end)
                 except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
                     pass
+            if (sport == 'soccer' and forecast and forecast.get('sample') == 0 and research.get('point')
+                    and not (bench or view_only or pending_point or special or schedule) and not quote_only):
+                import grade_every
+                if grade_every.enabled():
+                    import soccer_form
+                    soccer_form.bind(r, o, research, forecast, member_games(research), doc.get('forecasts_at'),
+                                     now, PUBLICATION_FRESH_S)
             k = (o['platform'], r['offer']['offer_id'])
             item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}

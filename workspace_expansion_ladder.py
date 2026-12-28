@@ -118,7 +118,7 @@ def _anchors(sport, seen, rows, index, now, native_ids):
             continue
 
 
-def _soccer_point(rec, o, facts, games, now):
+def _regulation_point(o, facts, games, now, *, standard=False):
     """Bind a worker result to a regulation-only fixture and this exact quote.
 
     Do not apply cup extra-time rules to a ninety-minute average. Keep the
@@ -126,10 +126,9 @@ def _soccer_point(rec, o, facts, games, now):
     """
     try:
         import history_point
-        import workspace_points
         ident, event, rule = facts["identity"], facts["event"], facts["scope_rule"]
         checked = _ts(facts["checked_at"])
-        if (o["sport"] != "soccer" or o["platform"] != APP or o["variant"] != "demon"
+        if (o["sport"] != "soccer" or o["platform"] != APP or o["variant"] != ("standard" if standard else "demon")
                 or o["scope"] != "full_game" or facts["scope"] != "regulation"
                 or facts["fixture_binding"] != expansion_context.binding(o)
                 or event["event_id"] != ident["event_id"] or event["status"] != "scheduled"
@@ -152,7 +151,8 @@ def _soccer_point(rec, o, facts, games, now):
             if (not start < last or not start < _ts(g["known_at"]) <= checked
                     or not g["event_id"].startswith(prefix) or g.get("starter") in ("no", False)
                     or g["source"] not in ("espn", "fotmob")
-                    or type(g["value"]) not in (int, float) or not math.isfinite(g["value"]) or g["value"] < 0):
+                    or type(g["value"]) not in (int, float) or not math.isfinite(g["value"])
+                    or (g["value"] < 0 and not (standard and o["stat"] in ("fantasy_outfield", "fantasy_goalie")))):
                 return
             samples.append((g["event_id"], g["date"], g["value"]))
             last = start
@@ -160,11 +160,22 @@ def _soccer_point(rec, o, facts, games, now):
         # A filtered or mismatched log cannot borrow an old fitted point.
         if not point or point != facts.get("point"):
             return
+        return point
+    except _BAD:
+        return
+
+
+def _soccer_point(rec, o, facts, games, now):
+    try:
+        import workspace_points
+        point = _regulation_point(o, facts, games, now)
+        if not point:
+            return
         workspace_points.attach(rec, point)
         if rec.get("point_estimate"):
             rec["history"]["verified_regulation"] = True
             rec["history_until"] = min(rec["inventory_until"], _ts(rec["event"]["lock_utc"]),
-                                       _ts(event["start"]), _ts(o["observed_at"]) + 300)
+                                       _ts(facts["event"]["start"]), _ts(o["observed_at"]) + 300)
     except _BAD:
         return
 

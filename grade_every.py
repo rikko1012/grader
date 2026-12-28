@@ -1198,12 +1198,33 @@ def _together(n, what="book price"):
     return f"Our model and {n} {what}{'s' if n != 1 else ''} on this prop, weighed together." if n else "Our model's chance at this line."
 
 
+def _nhl_missing_log(rec):
+    """Only a description of this listing. Never infer that the player has no games."""
+    return (rec.get("sport") == "nhl" and (rec.get("offer") or {}).get("platform") == "underdog"
+            and (rec.get("scout") or {}).get("read_rev") == "no-forecast"
+            and rec.get("research_only") is True and not rec.get("slip_ok")
+            and not (rec.get("history") or {}).get("l10")
+            and not (rec.get("history") or {}).get("nhl_position_reference")
+            and not rec.get("research_sample"))
+
+
 def _basis(how, x, rec, side, p, one):
     app = (rec.get("offer") or {}).get("platform_label") or "This app"
     n = x.get("n") or 0
     own_payout = one and (not x.get("source") or x["source"] == _price_source(rec))
     payout_app = _PAYOUT_APPS.get(x.get("source")) if one and not own_payout else None
-    if how == "model+books":
+    if how in ("model", "form", "payout") and _nhl_missing_log(rec):
+        text = "Game history is unavailable for this listing. "
+        if how == "model":
+            text += "The estimate uses a model forecast for a related line."
+        elif how == "form":
+            text += "The estimate uses recent form from a related listing."
+        elif x.get("modifier_pair"):
+            text += "The estimate uses Underdog’s two payout modifiers. No independent book price confirms the line."
+        else:
+            source = "this line’s payout" if own_payout else f"{payout_app}’s payout" if payout_app else "a one-sided payout"
+            text += f"The estimate uses {source}."
+    elif how == "model+books":
         text = _together(x["books"], "book price" if x.get("book") else "two-way price")      # an app's own payouts are not a book's price
         if not _on("SCOUT_PRICES_SAID"):
             text = f"Our model and {x['books']} book price{'s' if x['books'] != 1 else ''} at this line, averaged."
@@ -1405,7 +1426,15 @@ def _alternate_sample(rec, now):
               or p.get("role") not in ("F", "D") or len(h["listed_ids"]) != 2
               or not all(re.fullmatch(r"nhl:prizepicks:[1-9]\d*", v) for v in h["listed_ids"])):
             return
-    if (stat not in _ALT_STATS.get(sport, ()) or m["line_type"] not in ("goblin", "demon")
+    supported = stat in _ALT_STATS.get(sport, ())
+    if sport == "nba" and stat in ("turnovers", "ra"):
+        # Exact full-game PP stats from the same player's box, including
+        # rebounds + assists from one game. Never infer a period or sibling.
+        supported = (period == "full_game" and rec.get("inventory_only") is True
+                     and rec.get("price_ladder_only") is True
+                     and m["stat_label"] == ("Turnovers" if stat == "turnovers" else "Rebs+Asts")
+                     and o["over"]["offered"] is True and o["under"]["offered"] is False)
+    if (not supported or m["line_type"] not in ("goblin", "demon")
             or _fantasy(stat, m.get("stat_label")) or o["platform"] != "prizepicks"
             or rec.get("stale") or rec.get("price_pending") or rec.get("forecast_pending")
             or rec.get("view_only") is not True or rec.get("research_only") is not True
@@ -1578,6 +1607,11 @@ def _special_view(rec, read, now):
            if at else "Price depends on the full entry. No standard line is available for this prop.")
     new.update(std=ref, hold={"short":label,"label":label,"code":"std_line","reason":why},
                validation={"kind":"research","label":label,"detail":why})
+    # A checked kicker log supplies a short recent-form point only.
+    if (rec.get("sport") == "nfl" and rec["market"]["stat"] == "field_goals"
+            and rec["market"]["period"] == "first_half" and rec.get("point_estimate")
+            and _num(rec.get("history_until"))):
+        new["alternate_until"] = min(rec["history_until"], rec["inventory_until"])
     if rec.get("sport") == "nba" and rec["market"]["stat"] == "pp_a8a21b1a15eddda6":
         return dict(rec, scout=new)
     sample = _alternate_read(rec, t)
@@ -2210,6 +2244,15 @@ def view(rec, read=None, now=None):
     if isinstance(rec, dict) and rec.get("cs2_research_only"):
         import cs2_research_listings
         return cs2_research_listings.display(rec)
+    if isinstance(rec, dict) and rec.get("sport") == "soccer" and "soccer_form" in rec:
+        import soccer_form
+        raw = dict(rec)
+        proof = raw.pop("soccer_form")
+        raw.pop("point_estimate", None)
+        raw.pop("history_until", None)
+        raw["scout"] = {k: v for k, v in raw["scout"].items() if k != "alternate_until"}
+        out = view(raw, read, now)
+        return soccer_form.display(out, proof, time.time() if now is None else now)
     if isinstance(rec, dict) and rec.get("sport") == "tennis" and "form_projection" in rec:
         import form_projection
         return form_projection.display(rec, now)
@@ -2459,6 +2502,8 @@ def _view(rec, read=None, now=None):
     new.update(side=side, p_side=round(p, 6), p_over=round(po, 6), p_under=round(1 - po, 6), p_push=0.0, grade=name, units=u,
                units_model=0.0, hold=None, ga=MARK, ap=how, stake_reason=_stake_text(name, u),
                validation={"kind": "every_prop", "label": "Model grade", "detail": text})
+    if how in ("model", "form", "payout") and _nhl_missing_log(rec):
+        new["validation"]["label"] = "Research grade"
     if protected(sc):
         new["source_hold"] = sc.get("reliability") or "chance_withheld"
         new["validation"].update(label="Research grade", detail=text + " The sport model withheld its probability. This separate estimate is excluded from automatic picks.")

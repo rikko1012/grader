@@ -629,6 +629,14 @@
       armHistory(end, t);
       return false;
     }
+    if (r.sport === "soccer" && r.soccer_form) {
+      // Expire just the recent-form number. The original zero-game hold stays in place.
+      delete r.soccer_form;
+      delete r.point_estimate;
+      delete r.history_until;
+      delete s.alternate_until;
+      return true;
+    }
     if (s.offered_estimate) {
       // Its independent native hold survives the extra estimate.
       delete s.offered_estimate;

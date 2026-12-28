@@ -2684,6 +2684,19 @@
     var mc = marketChance(r, doc, side);
     if (mc) out += '<div class="v3p-mkt3"><b class="sc-num">' + esc(mc.v) + '</b><span>Book-implied chance' + (side ? ' of ' + esc(cap1(side)) : '') + '</span><small>' + esc((mc.full || mc.src) + ' · a market price, not the Grader’s estimate') + '</small></div>';
     var say = part('why') ? whyText(r, doc, side) : '';
+    // A held first issue can have an independent, time-limited log.
+    // Keep its weighted mean out of the chance, selected side and model gap.
+    var hist = r.point_estimate, sc = r.scout || {}, recent = '';
+    if (!num(proj) && !sc.side && !sc.grade && sc.units === 0 && r.research_only && r.slip_ok === false &&
+        (r.sport === 'soccer' && r.soccer_form && sc.source_hold && sc.ap === 'usual' ||
+         r.sport === 'nfl' && r.price_ladder_only && r.market.stat === 'field_goals' && r.market.period === 'first_half') &&
+        hist && hist.model === 'history-p1' && num(hist.projection) && Number.isInteger(hist.n) && hist.n >= 3 && hist.n <= 20 &&
+        num(sc.alternate_until) && num(r.history_until) && ladderTime() < 1000 * Math.min(sc.alternate_until, r.history_until)) {
+      recent = '<p class="v3p-cmp3__t v3p-cmp3__why" data-form-mean>Recent form <b class="sc-num">' +
+        esc(hist.projection.toFixed(Math.abs(hist.projection) < 10 ? 2 : 1)) + '</b> from ' + hist.n +
+        (r.sport === 'soccer' ? ' matches' : ' first halves') + '</p>';
+    }
+    if (!out && recent) return recent + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');
     if (!out) return say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '';      /* no figures to fold: the last games alone */
     var sumr = [num(proj) ? '<b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected' : '', mc ? 'book-implied <b class="sc-num">' + esc(mc.v) + '</b>' : ''].filter(Boolean).join(' · ');
     if (num(proj) && ln != null && !mc) {
@@ -2693,7 +2706,7 @@
     var wide = say && whyText(r, doc, side, num(proj) && ln != null);
     if (say) sumr = esc(say);
     if (wide) out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(wide) + '</p>' + out;
-    return '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
+    return recent + '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
   /* cl-8: the per-game layer of layout 3. Every sport gets research made of that game's own measures: a profile strip (CS2 sides and

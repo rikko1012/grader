@@ -89,6 +89,7 @@ def render(phone, monkeypatch, r, detail, now, width):
                 res = call.fetch()
                 me = res.json()
                 me["sports"] = {"tennis":True,"cfb":True,"nba":True,"soccer":True}
+                me["sports"][r["sport"]] = True
                 me["features"]["new_sports"]={"cfb":"CFB"}
                 return call.fulfill(response=res,json=me)
             if url.path in ("/api/upgrade/board-first","/api/upgrade/lines"):

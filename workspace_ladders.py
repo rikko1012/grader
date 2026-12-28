@@ -53,6 +53,40 @@ def _terms(rec, count):
         sc["validation"].update(label="Listed line", detail="No matching game log for this market and period.")
 
 
+def _kick_form(row, exposed, proof, event, now):
+    """Use only observed first-half makes. Require the newest appearances
+    to agree by date and opponent so a half with no kick cannot disappear
+    from the middle of the form sample. Never use full-game values.
+    """
+    from history_point import VERSION, weighted
+    import workspace_listings as w
+    try:
+        pid, games, point = exposed
+        eid = event["id"].removeprefix("nfl:espn:")
+        if (point or not pid or not games or row[7:11] != ["K", "field_goals", "FG Made", "first_half"]
+                or event["id_kind"] != "canonical" or not event["id"].startswith("nfl:espn:")
+                or not eid.isascii() or not eid.isdigit() or eid.startswith("0") or event["status"] != "scheduled"
+                or len(event["teams"]) != 2 or {w._team("nfl", c) for c in event["teams"]} !=
+                   {w._team("nfl", c) for c in row[5:7]}
+                or w._ts(event["start_utc"]) != row[1] or not now < w._ts(event["lock_utc"]) <= row[1]):
+            return
+        calendar = list(row)
+        calendar[10] = "full_game"
+        player, dates, _ = proof["series"][offer_stats.binding("nfl", calendar)]
+        if (pid != "nfl:player:espn:" + player or player.startswith("0") or not isinstance(dates, list)
+                or not 3 <= len(dates) <= 20 or min(len(games), 5) != min(len(dates), 5)):
+            return
+        sample = games[:5]
+        if (sample[0][0] >= w._iso(proof["at"])[:10] or
+                any(not opp or date != d[0] or opp != w._team("nfl", d[1])
+                    for (date, opp, _), d in zip(sample, dates))):
+            return
+        return dict(model=VERSION, projection=round(weighted([x[2] for x in sample]), 2),
+                    n=len(sample), through=sample[0][0])
+    except (KeyError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
+        return
+
+
 def _entry(info, selected, now):
     """Build the card for the exact current revision of this choice."""
     import workspace_listings as w
@@ -79,6 +113,12 @@ def _entry(info, selected, now):
         w._apply_ruled_out(rec, {(event["id"],player["id"]):ruled})
     _terms(rec, len(choices))
     rec["inventory_until"] = int(expiry)
+    if small and small.get("kicks_until") and rec.get("point_estimate"):
+        end = min(rec["inventory_until"], small["kicks_until"])
+        if now < end:
+            rec["history_until"] = rec["scout"]["alternate_until"] = end
+        else:
+            rec.pop("point_estimate", None)
     if (lg == "nba" and small and small.get("double_double_at") and len(choices) == 1 and kind == "demon"
             and raw[8:11] == ["pp_a8a21b1a15eddda6", "Double-Double", "full_game"]
             and cut == .5 and mask == 1 and 5 <= len(games) <= 20
@@ -223,7 +263,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             kind, first = ladders.representative(rows)
             base = standard or first
             history_proof = proof
-            milestone_at = None
+            milestone_at = kicks_until = None
             if lg == "nba" and not standard and kind == "demon" and len(rows) == 1:
                 from history_point import nba_forms
                 if base[8] in nba_forms.MILESTONES:
@@ -238,6 +278,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                     entry = periods.lookup(base, proof, now, target, w._team)
                     if entry and token not in proof.get("series", {}):
                         history_proof = {"series": {token: entry}}
+                        if target and base[8] == "field_goals":
+                            kicks_until = proof["at"] + periods.AGE
             exposed = w._history(lg, base, history_proof, now, APP)
             item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
             if not item:
@@ -287,6 +329,11 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
             hit = None if base[14] else ruled.get((event["id"], player["id"]))
             public = [main, standard[11], bool(standard[12]), bool(standard[13])] if main else None
             small = {"double_double_at": milestone_at} if milestone_at is not None else _limited_proof(lg, proof, base)
+            if kicks_until and not hit:
+                form = _kick_form(base, exposed, proof, event, now)
+                if form:
+                    exposed = exposed[0], exposed[1], form
+                    small = {"kicks_until": kicks_until}
             data = [lg, at, expires, ident, event, player, exposed, hit, small, public, choices]
             blob = w._dump(data)
             # No copying arbitrary member docs per line. A group is one immutable

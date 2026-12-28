@@ -188,9 +188,14 @@ def test_cs2_selection_never_moves(site):
            [r["id"] for r in ron if r.get("grade") in allowed and units_all.staked(r)]                    # posts' filter
     assert server.team_exposure([{"nick": r["nick"], "kills": r} for r in roff if r.get("team_name") == "Echo"]) == \
            server.team_exposure([{"nick": r["nick"], "kills": r} for r in ron if r.get("team_name") == "Echo"])
-    # Auto-build: a letter the model holds at 0 stays out on 'stake' with its floor stake shown (including the same-match cap)
-    assert [slip_quality.exclusion(workspace_api.record_of(dict(on[k])), t0, research_ok=True) for k in ("ud:gatecap", "ud:gate", "ud:t7")] == \
-           ["stake", "stake", "stake"]
+    # A same-match veto binds on the member record before the legacy floor.
+    # Preserve the two plain stake exclusions and assert the explicit veto in both modes.
+    for board in (off, on):
+        capped = workspace_api.record_of(dict(board["ud:t7"]))
+        assert capped["scout"]["units"] == 0 and capped["scout"]["no_stake"] == "model_zero"
+        assert slip_quality.exclusion(capped, t0, research_ok=True) == "no_stake"
+    assert [slip_quality.exclusion(workspace_api.record_of(dict(on[k])), t0, research_ok=True)
+            for k in ("ud:gatecap", "ud:gate")] == ["stake", "stake"]
     for a, b in zip(roff, ron):
         ra, rb = workspace_api.record_of(dict(a)), workspace_api.record_of(dict(b))
         assert slip_quality.exclusion(ra, t0, research_ok=True) == slip_quality.exclusion(rb, t0, research_ok=True), a["id"]
