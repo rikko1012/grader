@@ -40,7 +40,13 @@ def batch(sport,day,root,max_details=4,client=None):
     directory=Path(root)/sport;at=datetime.now(timezone.utc).isoformat()
     events,_=discover.load(directory,at)
     teams={str(t['id']):(t,e.get('context',{})) for e in events for t in e['teams']}
-    if not teams:return {'sport':sport,'cycle_complete':True,'reason':'awaiting_verified_teams'}
+    if not teams:
+        if sport == "cfb":
+            from . import cfb_priority
+            spare = cfb_priority.idle(root, max_details, client, lambda: datetime.now(timezone.utc))
+            if spare is not None:
+                return spare
+        return {'sport':sport,'cycle_complete':True,'reason':'awaiting_verified_teams'}
     state_path=directory/'priority-history.json'
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
     tid=min(teams,key=lambda t:state.get(t,{}).get('checked_at',''))
