@@ -2377,12 +2377,26 @@ export function mount(C) {
         '<p>Recent games count more for each player. The sum shows past form only. No grade or stake.</p></section>');
   }
   window.GraderPairForm=Object.freeze({read:pairedForm,detail:pairedBreakdown});
-  function historyProjection(r) {
+  function historyProjection(r, boardValue=false) {
     const duo=pairedForm(r);
     if(duo&&r.sport==='nfl'&&r.scout?.ap==='usual')return '<span class="h-history-projection" title="Sum of two weighted averages from verified games. No stake.">'+esc(duo.projection.toFixed(2))+'<small>History only</small></span>';
     if(duo)return '<span class="h-history-projection" title="Sum of two player form estimates. No grade.">'+esc(duo.projection.toFixed(2))+'<small>Form total</small></span>';
     const p=r.point_estimate;
-    if(!p||r.scout?.chance_withheld||r.scout?.side||num(r.scout?.projection)||r.dota_estimate||!num(p.projection))return '';
+    if(!p||r.scout?.chance_withheld||num(r.scout?.projection)||r.dota_estimate||!num(p.projection))return '';
+    if(r.scout?.side){
+      // A separate exact-line probability can arrive after the verified
+      // history estimate. Show form in the board's number column only.
+      // Keep scoutCell and the decision panel on the original standard-line hold.
+      const s=r.scout, o=r.offer, e=r.event;
+      if(!boardValue||!r.price_ladder_only||!r.research_only||!r.view_only||r.slip_ok!==false||
+         s.hold?.code!=='std_line'||s.grade||s.units!==0||s.units_model!==0||!['books','model'].includes(s.ap)||
+         o?.platform!=='prizepicks'||!o[s.side]?.offered||!['goblin','demon'].includes(r.market?.line_type)||
+         p.model!=='history-p1'||!Number.isInteger(p.n)||p.n<3||p.n>20||r.state?.kind!=='ok'||r.stale||r.price_pending||
+         e?.status!=='scheduled'||!num(r.inventory_until))return '';
+      const now=C.serverNow();
+      if(!(now<r.inventory_until*1000&&now<Date.parse(e.start_utc)&&now<Date.parse(e.lock_utc||e.start_utc))||
+         (r.history_until!=null&&!(num(r.history_until)&&now<r.history_until*1000)))return '';
+    }
     const prior=p.previous_clubs_only===true;
     const qbWork=r.sport==='cfb'&&p.model==='cfb-usage-form-1';
     return '<span class="h-history-projection" title="'+(qbWork?'QB workload projection':prior?'Previous teams only':'Recent form projection')+', '+esc(p.n)+' results. No grade.">'+
@@ -2638,7 +2652,7 @@ export function mount(C) {
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'+(['nba','nfl'].includes(r.sport)?' h-nba-nfl'+(String(r.player.name||'').length>24?' h-long-name':''):'')}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button>${H.research?.desktopTile?.(r)||''}</td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
       <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!r.comparison_only&&!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${rowAge(r)}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
-      <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):historyProjection(r)||'—'}</td>
+      <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):historyProjection(r,true)||'—'}</td>
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${r.comparison_only?quoteSides(r):stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
@@ -2831,7 +2845,7 @@ export function mount(C) {
       return word.slice(0,at)+'<wbr>'+word.slice(at);
     }):name;
     /* the projection, or the row's own form estimate for a line with no graded projection */
-    const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null, est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r))?.slice(1):null;
+    const v=num(s.projection)?s.projection:num(r.dota_estimate?.projection)?r.dota_estimate.projection:null, est=v==null?/title="([^"]*)">([\d.]+)<small>([^<]*)/.exec(historyProjection(r,true))?.slice(1):null;
     const {edge,books}=cardEdge(r), past=cardPast(r), facts=cardFacts(r,f,sub);
     const sample=!num(f?.avg)&&researchWindows(r);
     const avgLabel=sample?.l10?.n===1?'Last game':'L'+sample?.l10?.n+' avg';
