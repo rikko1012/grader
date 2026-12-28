@@ -48,7 +48,9 @@ def _quote(r, now):
             or m["period"] != "full_game" or m["stat_label"] not in singles._LABELS[m["stat"]]
             or o["revision_kind"] != "exact" or not o["revision"] or not o["offer_id"]
             or not _number(line) or not seen <= now < expires
-            or r["key"] != f'{e["id"]}|{p["id"]}|{m["stat"]}|full_game|{line:g}'):
+            # workspace_expansion serializes str(o["line"]), including the
+            # decimal of a whole-number float. Keep the exact receipt spelling.
+            or r["key"] != f'{e["id"]}|{p["id"]}|{m["stat"]}|full_game|{line}'):
         return
     sides = [s for s in ("over", "under") if o[s]["offered"] is True]
     if r.get("price_ladder_only"):

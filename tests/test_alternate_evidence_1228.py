@@ -27,6 +27,21 @@ def rung():
     return r
 
 
+@pytest.mark.parametrize("line", [3, 3.0, 3.5])
+def test_alternate_requires_the_producers_exact_line_text(line):
+    r = rung()
+    r["offer"]["line"] = line
+    base = r["key"].rsplit("|", 1)[0] + "|"
+    r["key"] = base + str(line)
+    assert g._alternate_read(r, NOW)[:3] == (7, 13, 0)
+    assert not g.view(r)["slip_ok"] and not g.view(r)["scout"]["units"]
+    changed = deepcopy(r)
+    changed["offer"]["line"] = line + .000001
+    assert g._alternate_read(changed, NOW) is None
+    for spelling in ("3.000", "3.500", "3e0", "3.000001", "3.499999"):
+        assert g._alternate_read(dict(r, key=base + spelling), NOW) is None
+
+
 def card(doc):
     return json.loads(g.card_body("nhl", "prizepicks", "o1", doc))["record"]
 

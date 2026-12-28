@@ -1477,12 +1477,17 @@ def _alternate_sample(rec, now):
     eid, pid = e["id"], p["id"]
     major = sport in ("nba", "nfl")
     prefix = sport + (":nhl:" if sport == "nhl" else ":espn:")
+    # Producers serialize str(line). Legacy whole totals can omit ".0".
+    # Do not round a nearby price to the same key with the :g format.
+    market_key = f'{eid}|{p["key"]}|{stat}|{period}|'
+    if rec["key"] != market_key + str(line):
+        if type(line) is not float or not line.is_integer() or rec["key"] != market_key + str(int(line)):
+            return
     if soccer:
         prefix += re.escape(e["competition"]) + r":[1-9]\d*:"
     if (not re.fullmatch(prefix + r"[1-9]\d*", eid)
             or not re.fullmatch(_SOURCES[sport] + r"[1-9]\d*", pid)
             or p["key"] != (pid.replace(":", "") if major else pid)
-            or rec["key"] != f'{eid}|{p["key"]}|{stat}|{period}|{line:g}'
             or not p["name"] or " + " in p["name"] or len(set(e["teams"])) != 2
             or {p["team"], p["opponent"]} != set(e["teams"])
             or s["read_rev"] != ("history-only" if soccer else "line-only" if major else "no-forecast")):

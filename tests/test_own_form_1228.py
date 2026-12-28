@@ -81,6 +81,27 @@ def test_changes_void_the_receipt(singles, monkeypatch, key, field, change):
     assert out["scout"]["p_side"] is None and "form_projection" not in out and not out.get("slip_ok")
 
 
+@pytest.mark.parametrize("units", ["0", "1"])
+@pytest.mark.parametrize("line", [23, 23.0, 22.5])
+def test_tennis_exact_key_tracks_the_wire_and_preserves_pushes(singles, monkeypatch, units, line):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", units)
+    singles[0]["line"] = line
+    document(singles, monkeypatch)
+    row, card, _ = copies()
+    assert row["key"].split("|")[-1] == str(line)
+    sc = row["scout"]
+    assert sc["projection"] == round(history_point.weighted([23,25,26,12,28,19,27,30]),2)
+    assert sc["p_push"] == (1/8 if line == 23 else 0)
+    assert sc["side"] == "over" and sc["p_side"] == (.6 if line == 23 else .625)
+    assert sc == card["record"]["scout"] and sc["units"] == sc["units_model"] == 0
+    assert not row["slip_ok"] and not card["forecast"]
+    # A key from another publication or a formatted near-match is never a receipt.
+    for suffix in ("23.00", "23.00001", "2.3e1", "23.5"):
+        moved = deepcopy(row)
+        moved["key"] = row["key"].rsplit("|",1)[0] + "|" + suffix
+        assert grades.view(moved)["scout"]["projection"] is None
+
+
 def test_ties_and_known_nondecision_rules(singles, monkeypatch):
     doc = document(singles, monkeypatch, values=(24,25,23,18,22,14))
     row, _, _ = copies()
