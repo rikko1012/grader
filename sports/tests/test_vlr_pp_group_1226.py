@@ -108,7 +108,7 @@ def test_import_tie_new_revision_and_club_are_checked_again(folder):
     assert logs(AS_OF)[1]["research_log"]["games"][0][3] == 90
 
 
-@pytest.mark.parametrize("case", ["complete", "overflow", "no_index", "disabled", "unpinned"])
+@pytest.mark.parametrize("case", ["complete", "overflow", "no_index", "disabled", "unpinned", "segmented"])
 def test_group_requires_complete_source_and_identical_last_200(folder, monkeypatch, case):
     _, players, _, maps = data()
     people = [(p["id"], "FUT") for p in players[1:4]]
@@ -116,6 +116,11 @@ def test_group_requires_complete_source_and_identical_last_200(folder, monkeypat
     store.append(path, maps[:5] + [dict(row, event_id=f"valorant:vlr:{702000 + i}")
                                    for i in range(52 if case == "overflow" else 41)
                                    for row in maps[5:20]])
+    if case == "segmented":
+        original = {p: store.history(path, "valorant", p, 200, as_of=AS_OF) for p, _ in people}
+        result = source_archive.rotate(folder, "history", now=instant(AS_OF) + timedelta(days=450),
+                                       max_rows=71, reserve_bytes=0)
+        assert result["status"] == "archived"
     if case == "no_index":
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("DROP INDEX revision_latest")
@@ -130,6 +135,8 @@ def test_group_requires_complete_source_and_identical_last_200(folder, monkeypat
         for pid, _ in people:
             expected = store.history(path, "valorant", pid, 200, as_of=AS_OF)
             assert len(expected) == 200
+            if case == "segmented":
+                assert expected == original[pid]
             if pid in ready:
                 assert store._unpack(ready[pid]) == expected
             assert read(path, "valorant", pid, 200, as_of=AS_OF) == expected

@@ -106,12 +106,19 @@ class Read:
             # Only the quote being audited can prove its fixture link.
             # A suspended or repeated copy of the ID must not supply it.
             if (self.book == PP and not isinstance(terms, str) and rid not in self.pending[lg]
-                    and a.get("event_type") == "team_with_duration"
+                    and (a.get("event_type") == "team_with_duration" or (
+                        lg == "nfl" and a.get("event_type") == "combo" and terms[0] == "standard"
+                        and a.get("projection_type") == "Single Stat"
+                        and a.get("stat_type") == a.get("stat_display_name") == "FG Made (Combo)"
+                        and a.get("is_live") is False and a.get("in_game") is False
+                        and a.get("is_promo") is False and a.get("end_time") is None
+                        and isinstance(a.get("description"), str) and 0 < len(a["description"]) <= 40))
                     and isinstance(a.get("game_id"), str) and a["game_id"].startswith(lg.upper() + "_game_")
                     and 9 < len(a["game_id"]) <= 90 and len(self.period_ids[lg]) < 4096):
                 league = r["relationships"]["league"]["data"]
                 if league["type"] == "league" and league.get("id"):
-                    self.period_ids[lg][rid] = a["game_id"], _name(str(league["id"]))
+                    combo = a["description"] if a["event_type"] == "combo" else None
+                    self.period_ids[lg][rid] = a["game_id"], _name(str(league["id"])), combo
             if (self.book == PP and lg == "nba" and not isinstance(terms, str)
                     and rid not in self.pending[lg] and 0 < terms[-1] - self.at <= 600
                     and a.get("is_live") is False and a.get("in_game") is False
@@ -253,10 +260,20 @@ class Read:
                     or not game[2] or not game[3] or game[2] == game[3]):
                 continue
             scheduled = listed.timestamp(game[0])
-            if not scheduled or not (scheduled <= self.at < terms[-1] == scheduled + 600):
+            if not scheduled or not (scheduled <= self.at < terms[-1]):
+                continue
+            diff = terms[-1] - scheduled
+            if diff == 60:
+                # The one-minute slip is not a general grace period. Only
+                # verified singles with this exact opposing club may close.
+                if (player[3] is not False or player[1] not in game[2:4]
+                        or not self.obs.minute_tip(rid, fixture, ("new_player", terms[2]), scope,
+                            game[3] if player[1] == game[2] else game[2], game[0], quote)):
+                    continue
+            elif diff != 600:
                 continue
             if (datetime.fromisoformat(quote.replace("Z", "+00:00"))
-                    - datetime.fromisoformat(game[0].replace("Z", "+00:00"))).total_seconds() != 600:
+                    - datetime.fromisoformat(game[0].replace("Z", "+00:00"))).total_seconds() != diff:
                 continue
             del self.pending["nba"][rid]
             self.counts["nba"]["expected"] -= 1
@@ -271,7 +288,7 @@ class Read:
         if self.book == PP and lg == "nba" and self.early_locks:
             self._locked_nba()
         if self.book == PP and self.live_games:
-            for rid, (external, league) in self.period_ids[lg].items():
+            for rid, (external, league, combo) in self.period_ids[lg].items():
                 terms = self.pending[lg].get(rid)
                 if not terms or self.live_games.get(terms[1]) != external:
                     continue
@@ -286,6 +303,18 @@ class Read:
                 if (not match or match[1].lower() != lg or not match[2] or listed.PARTS[match[2]] != scope
                         or not player or player[4] != tab):
                     continue
+                if combo is not None:
+                    # The second-half pair has a later quote clock. Require
+                    # both team orders and the same live, single-game fixture.
+                    if (not game or game[4] or tab != "NFL2H" or scope != "second_half"
+                            or player[2] != "K" or player[3] is not True or not isinstance(player[0], str)):
+                        continue
+                    away, home = game[2:4]
+                    names = player[0].split(" + ")
+                    if (not away or not home or away == home or player[1] != f"{away}/{home}"
+                            or combo != f"{home}/{away} 2nd Half" or len(names) != 2
+                            or not all(names) or names[0].casefold() == names[1].casefold()):
+                        continue
                 if game and game[1] in ("in-progress", "halftime"):
                     # Count this once as inactive. A leaked live row would
                     # now be unexpected and continue to raise the alarm.

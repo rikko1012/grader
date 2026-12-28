@@ -207,6 +207,10 @@ class Observer:
         self.nba_period_clocks = {}
         self.nba_early_proofs = None
         self.nba_early = os.getenv('SPORTS_PP_EARLY_NBA_1227', '1') == '1'
+        self.nba_minute = os.getenv("SPORTS_PP_NBA_MINUTE_1228", "1") == "1"
+        self.minute_quotes = {}
+        self.minute_players = set()
+        self.minute_repeats = None
         self.nba_single_ids = set()
         self.nba_flagged_clocks = {}
         self.punter_refs = {}
@@ -297,6 +301,18 @@ class Observer:
                 sides,
                 a.get('is_live') is False and a.get('in_game') is False and a.get('end_time') is None,
             )
+            # PHI/LAC carried a one-minute difference across every individual
+            # market, including fantasy and first-half. Retain only identifiers
+            # and the native opponent label, bounded like the other proof sets.
+            if (self.nba_minute and a.get("league_ppid") == "NBA" and offer[-1]
+                    and a.get("is_promo") is False and a.get("event_type") in ("team", "team_with_duration")
+                    and (a.get("projection_type") == "Single Stat"
+                         or a.get("projection_type") == offer[5] == offer[6] == "Fantasy Score")
+                    and isinstance(a.get("description"), str) and 0 < len(a["description"]) <= 48
+                    and isinstance(a.get("game_id"), str) and 9 < len(a["game_id"]) <= 90
+                    and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))
+                    and len(self.minute_quotes) < 12000):
+                self.minute_quotes[offer[0]] = (a["game_id"], a["event_type"], a["description"])
             # Only the individual, pregame NBA clock exception needs these
             # additional small proof fields. Standard full games use nba_clocks.
             if (self.nba_early and a.get("league_ppid") == "NBA" and offer[-1]
@@ -351,6 +367,10 @@ class Observer:
             if name in ("league", "duration"):
                 value = a["name"]
             elif name == "new_player":
+                if (self.nba_minute and a.get("combo") is False and a.get("league") in ("NBA", "NBA1Q", "NBA1H")
+                        and re.fullmatch(r"NBA_player_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
+                        and len(self.minute_players) < 4096):
+                    self.minute_players.add(pair)
                 if (a.get("position") == "K" and a.get("league") in ("NFL", "NFL1Q")
                         and a.get("name") and (a.get("display_name") or a["name"]) == a["name"]
                         and re.fullmatch(r"(?:CMBO_group|NFL_player)_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
@@ -445,6 +465,27 @@ class Observer:
                     expiry,
                 )
             )
+
+    def minute_tip(self, key, game, person, scope, opponent, begins, quote):
+        """Only shorten the lock. Validate both game IDs and the precise period."""
+        if not self.nba_minute or person not in self.minute_players or not self.nba_clocks.get(game):
+            return False
+        suffix = {"full_game": "", "q1": " 1Q", "first_half": " 1st Half"}.get(scope)
+        if suffix is None or not isinstance(opponent, str):
+            return False
+        event = "team_with_duration" if suffix else "team"
+        if self.minute_quotes.get(key) != (self.nba_clocks[game], event, opponent + suffix):
+            return False
+        if self.minute_repeats is None:
+            seen = Counter(q[0] for q in self.buffer)
+            seen.update(q[0] for _, q in self.ladder_buffer or ())
+            self.minute_repeats = {k for k, count in seen.items() if count > 1}
+        if key in self.minute_repeats:
+            return False
+        start = datetime.fromisoformat(begins.replace("Z", "+00:00"))
+        end = datetime.fromisoformat(quote.replace("Z", "+00:00"))
+        return (start.tzinfo is not None and end.tzinfo is not None and not start.microsecond
+                and not end.microsecond and (end - start).total_seconds() == 60)
 
     def _nba_early_ok(self, t, at, scope, opp, ladder, stat, label):
         """An NBA prop can close ten minutes BEFORE the delayed game clock.
@@ -552,6 +593,10 @@ class Observer:
             halves.add(key)
             start = scheduled
         elif created_ok and lg == "nba" and scheduled and start == scheduled + 600:
+            start = scheduled
+        elif (created_ok and lg == "nba" and scheduled and start == scheduled + 60
+              and combo is False and team in (away, home) and self.minute_tip(
+                  key, game, person, scope, home if team == away else away, begins, t[8])):
             start = scheduled
         elif (self.nba_early and created_ok and lg == "nba" and scheduled and start == scheduled - 600
               and start > at and scope in ("full_game", "q1") and combo is False and team in (away, home)

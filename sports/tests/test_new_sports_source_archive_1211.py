@@ -419,6 +419,8 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         # history_snapshot gives no view, nothing kept is used (real rotation in test_nhl_pp_keep_1227).
         "sports/new_sports/nhl_pp_keep.py",
         "sports/new_sports/nhl_window.py",      # batch-local tie-break/order, segmented stores use store.history (test_nhl_window_1213)
+        "sports/new_sports/nhl_rate_batch.py",  # one rate_snapshot transaction, archive falls back (test_nhl_rate_batch_1227)
+        "sports/new_sports/vlr_pp.py",          # only on an unsegmented VLR window, reranks per player (test_vlr_pp_window_1226)
         "sports/new_sports/forecast.py",        # same (population_rows)
         "sports/new_sports/role_league.py",        # revision tie-break across verified segments, resume by player only
         "sports/new_sports/cfb_role.py",           # latest revision tie-break across source_archive.view, tested below

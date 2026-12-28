@@ -73,7 +73,7 @@ def test_corrections_imports_late_receipts_and_distinct_scopes_match_sql(tmp_pat
         assert compare_at(read, db, keys)[p, when(45)][1]["stats"]["shots_on_goal"] == 23
 
 
-@pytest.mark.parametrize("fallback", ["off", "size", "rows", "archive", "sql", "none"])
+@pytest.mark.parametrize("fallback", ["off", "size", "rows", "archive", "segmented", "sql", "none"])
 def test_exact_offer_seals_and_fallbacks(monkeypatch, tmp_path, fallback):
     db = tmp_path/"history.db"
     store.append(db, list(observations(PLAYERS)))
@@ -94,6 +94,10 @@ def test_exact_offer_seals_and_fallbacks(monkeypatch, tmp_path, fallback):
         monkeypatch.setattr(nhl_rate_batch, "MAX_ROWS", 5)
     if fallback == "archive":
         monkeypatch.setattr(source_archive, "FORCE_COPY", True)
+    if fallback == "segmented":
+        result = source_archive.rotate(db.parent, "history", now=NOW + timedelta(days=450),
+                                       max_rows=71, reserve_bytes=0)
+        assert result["status"] == "archived"
     if fallback == "sql":
         with closing(sqlite3.connect(db)) as con, con:
             con.execute("DROP INDEX revision_latest")
