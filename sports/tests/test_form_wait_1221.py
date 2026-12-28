@@ -78,15 +78,16 @@ def test_run_shares_one_early_deadline_between_sports(tmp_path, monkeypatch, swi
     for sport in ('cfb', 'nhl'):
         (tmp_path/sport).mkdir()
 
+    build = member.build
+
     def build_empty(root, sport, **kw):
         collected.append(kw['form_deadline'])
-        return {'rows': [], 'counts': {}, 'built_at': NOW}
+        return build(root, sport, **kw)
 
     monkeypatch.setattr(member, 'build', build_empty)
-    monkeypatch.setattr(member, 'read_snapshot', lambda *a, **kw: {})
     env = {'SCOUT_NEWSPORT_MEMBER_SNAPSHOT': '1', 'SCOUT_FORM_WAIT_1221': switch}
     now = member.time.monotonic()
-    assert member.run(tmp_path, sports=['cfb', 'nhl'], env=env)['status'] == 'ok'
+    assert member.run(tmp_path, sports=['cfb', 'nhl'], env=env, now=NOW)['status'] == 'ok'
     assert len(collected) == 2 and collected[0] == collected[1]
     if switch == '1':
         assert now + 42 <= collected[0] <= member.time.monotonic() + 42

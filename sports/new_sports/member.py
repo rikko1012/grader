@@ -168,6 +168,11 @@ def _canon(x):
     return json.dumps(x, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
+def _size(x):
+    """Same bytes as _canon(x).encode(). Key order cannot affect the ASCII length."""
+    return len(json.dumps(x, ensure_ascii=True, separators=(",", ":"), allow_nan=False))
+
+
 def _default_root():
     from ..config import DATA_DIR
     return DATA_DIR / "new_sports"
@@ -266,12 +271,20 @@ def _offer_ok(sport, platform, o, now, counts):
     return True
 
 
-def _receipts_for(con, sport, platform, offer_id):
-    """The newest receipts of this offer, ANY status: a refusal written after an ok forecast of the same quote is the current
-    state of that quote (the ok one is history), so it must be seen here."""
+def _receipt_cursor(con, sport, platform, offer_id):
+    """Stream one bounded, indexed read. A newer refusal takes precedence over an older success.
+
+    Most joins stop on the first row. Avoid fetching all the older, often multi-page
+    game histories when we already have the answer for this quote.
+    """
     return con.execute("SELECT id, payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=?"
                        " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
-                       (sport, platform, str(offer_id), RECEIPTS_PER_OFFER)).fetchall()
+                       (sport, platform, str(offer_id), RECEIPTS_PER_OFFER))
+
+
+def _receipts_for(con, sport, platform, offer_id):
+    """Audit and replay callers need the entire ordered list, including refusals."""
+    return _receipt_cursor(con, sport, platform, offer_id).fetchall()
 
 
 def quote_matches(offer, r):
@@ -319,7 +332,7 @@ def has_ok_receipt(con, sport, platform, offer_id):
         return False
     rows = con.execute("SELECT payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND version=? AND status='ok'"
                        " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
-                       (sport, platform, str(offer_id), forecast.VERSION, OK_RECEIPTS_READ)).fetchall()
+                       (sport, platform, str(offer_id), forecast.VERSION, OK_RECEIPTS_READ))
     for (payload,) in rows:
         try:
             r = json.loads(payload)
@@ -625,35 +638,38 @@ def _bare_row(sport, rid, o, now, *, pending=False):
 
 def fit_rows(doc, max_rows, max_bytes):
     """Apply identical resource bounds after a build or an inventory change.
-    Keep joins ahead of pending lines. Never mutate a previously served row."""
+    Keep joins ahead of pending lines. Never mutate a previously served row.
+    Return the exact size for reuse only when the measured document still fits."""
     counts, rows = doc["counts"], doc["rows"]
     if len(rows) > max_rows:
         counts["over_row_cap"] = len(rows) - max_rows
         rows.sort(key=lambda row: "forecast" not in row)
         del rows[max_rows:]
-    size = len(_canon(doc).encode())
+    size = _size(doc)
+    measured = size if size <= max_bytes else None
     if size > max_bytes:
         # Reconciled quotes can carry optional refusal detail. Never evict a line for it.
         for i, row in enumerate(rows):
             if "history_requirement" in row.get("quote", {}):
                 q = dict(row["quote"])
-                size -= len(_canon({"history_requirement": q.pop("history_requirement")}).encode()) - 1
+                size -= _size({"history_requirement": q.pop("history_requirement")}) - 1
                 rows[i] = dict(row, quote=q)
     if size > max_bytes:
         rows.sort(key=lambda row: "forecast" not in row)
         # Only remove the actual overflow, not ten percent of the board
         # each time a single row would have brought it under the cap.
         while rows and size + 128 > max_bytes:
-            size -= len(_canon(rows.pop()).encode()) + 1
+            size -= _size(rows.pop()) + 1
             counts["over_byte_cap"] = counts.get("over_byte_cap", 0) + 1
     rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
+    return measured
 
 
 def add_weather(doc, data, max_bytes):
     """Optional CFB calendar context always comes after inventory, joins and restored logs."""
     if data:
-        size = len(_canon(data).encode())
-        if size <= 32_768 and size + 128 + len(_canon(doc).encode()) <= max_bytes:
+        size = _size(data)
+        if size <= 32_768 and size + 128 + _size(doc) <= max_bytes:
             doc["research_weather"] = data
 
 
@@ -813,7 +829,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 unjoined()
                 continue
             chosen, why = None, "no_forecast"
-            for fid, payload in _receipts_for(con, sport, platform, o["offer_id"]):
+            for fid, payload in _receipt_cursor(con, sport, platform, o["offer_id"]):
                 try:
                     r = json.loads(payload)
                 except ValueError:
@@ -951,29 +967,41 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
            "source": {"last_success": _iso(datetime.fromtimestamp(src, timezone.utc)) if src is not None else None,
                       "age_s": round(src_age, 1) if src_age is not None else None, "max_age_s": SOURCE_MAX_AGE_S},
            "counts": counts, "rows": rows}
-    fit_rows(doc, max_rows, max_bytes)
+    measured = fit_rows(doc, max_rows, max_bytes)
+    previous_counts = _size(counts)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+
+    def free_bytes():
+        # Between fitting and the first optional extension only counts can
+        # change. Consume that measurement once, then size the full board
+        # again after any extension (including a partial or failed one).
+        nonlocal measured
+        if measured is None:
+            return max_bytes - _size(doc)
+        size, measured = measured, None
+        return max_bytes - size - (_size(counts) - previous_counts)
+
     # mw-1220 (mlb-wnba-1220): MLB / WNBA mw-1 shown chance on walk-forward-passed markets, no letter on those rows
     # (sports/new_sports/mlbwnba.py, SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Reads the
     # tables file only (refit runs after publication, below in main). Optional: never blocks the board.
     if sport in ("mlb", "wnba") and rows:
         try:
             from . import mlbwnba
-            mlbwnba.attach(root, sport, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256,
+            mlbwnba.attach(root, sport, doc, now, env, free_bytes() - 256,
                            max(0.0, budget_s - (clock() - t0)), counts, clock)
         except Exception as exc:
             counts["mw1_unavailable"] = type(exc).__name__
     # /mw-1220
     if sport == "cfb" and rows:                         # cfb-role-1: passing and rushing from the games he started
         try:
-            cfb_role.attach(root, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256, budget_s - (clock() - t0) - 1)
+            cfb_role.attach(root, doc, now, env, free_bytes() - 256, budget_s - (clock() - t0) - 1)
         except Exception as exc:                        # optional: ns-base-3's rows stand
             counts["cfb_role_unavailable"] = type(exc).__name__
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
-                                max_bytes - len(_canon(doc).encode()) - 256, budget_s - (clock() - t0))
+                                free_bytes() - 256, budget_s - (clock() - t0))
         except Exception as exc:
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
@@ -988,7 +1016,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
-                                       max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
+                                       free_bytes() - 128, budget_s - (clock() - t0),
                                        metrics=counts, **research_scope,
                                        **({"pending_cbb": pending_cbb} if pending_cbb and
                                           (pending_cbb.wait or pending_cbb.joined) else {}),
@@ -1009,14 +1037,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 else:
                     from . import vlr_later as prior_maps
                 later = prior_maps.attach(root / sport, rows, _iso(now),
-                    max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock()-t0))
+                    max_bytes - _size(doc) - 128, budget_s - (clock()-t0))
                 if later:
                     counts["research_logs"]=n+later
                     counts["previous_map_logs"]=later
                 if sport=="valorant":
                     from . import vlr_history
                     past=vlr_history.attach(root / sport,rows,_iso(now),
-                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock()-t0))
+                        max_bytes - _size(doc) - 128, budget_s - (clock()-t0))
                     if past:
                         counts["research_logs"]=n+later+past
                         counts["prior_players"]=past
@@ -1031,7 +1059,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     if rate_rows and src_ok and budget_s - (clock() - t0) > .25:
         try:
             member_rate.attach(root / sport / "history.db", doc, rate_rows,
-                               max_bytes - len(_canon(doc).encode()) - 512, budget_s - (clock() - t0))
+                               max_bytes - _size(doc) - 512, budget_s - (clock() - t0))
         except Exception as exc:  # Never suppress the base publication or a research log.
             counts["workload_unavailable"] = type(exc).__name__
     if cfb_calendar and budget_s - (clock() - t0) > .25:
@@ -1055,7 +1083,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     if gaps and budget_s - (clock() - t0) > .25:
         # The receipt and current game log must still be the same player in the same fixture.
         # Allocate these optional details last so no offer or research log is displaced.
-        room = max_bytes - len(_canon(doc).encode()) - 128
+        room = max_bytes - _size(doc) - 128
         for row in rows:
             if row["row_id"] not in gaps or "forecast" in row:
                 continue
@@ -1064,7 +1092,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                    for x in (row.get("link") or {}, row.get("research_log") or {})):
                 continue
             extra = {"history_requirement": gap}
-            room -= len(_canon(extra).encode())
+            room -= _size(extra)
             if room < 0:
                 break
             row["quote"].update(extra)
@@ -1655,14 +1683,23 @@ def main(argv=None):
         # Optional exact-period research follows the normal member publication.
         # It can neither block a primary read nor change the job result.
         try:
-            from .. import pp_slate, listed_research
-            result=listed_research.run(a.root or pp_slate.location().parent)
-            if result:
-                print(json.dumps({"period_research": result},sort_keys=True))
+            from . import mlbwnba
+            # The scheduler starts its clock before this module loads. Reserve
+            # 10 s for that startup, final writes and exit. Reuse the refit's
+            # shortened timeout calculation without changing its 20 s reserve.
+            listed_end = mlbwnba.job_deadline(started) + mlbwnba.JOB_KILL_MARGIN_S - 10.0
+            if time.monotonic() < listed_end:
+                from .. import pp_slate, listed_research
+                directory = a.root or pp_slate.location().parent
+                seconds = min(11.0, listed_end - time.monotonic())
+                if seconds >= 2.0:  # Leave an existing complete cache alone on very late passes.
+                    result = listed_research.run(directory, None, seconds)
+                    if result:
+                        print(json.dumps({"period_research": result}, sort_keys=True))
         except Exception as exc:
             print(json.dumps({"period_research":type(exc).__name__}))
         # mw-1220 (mlb-wnba-1220) refit: MLB / WNBA mw-1 tables (sports/new_sports/mlbwnba.py refit), after the boards are
-        # written and after the unguarded listed_research step (its own 11 s budget); only for a sport whose member switch is
+        # written and after the listed_research step (at most 11 s); only for a sport whose member switch is
         # on and whose board has rows, only when the file is > 6 h old, and only when 1.25x the last measured refit fits
         # before mlbwnba.job_deadline (scheduler kill - 20 s). Never changes a board.
         if report.get("status") == "ok":
