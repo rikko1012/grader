@@ -78,6 +78,7 @@ def _metrics(s):
         "passes": passes,
         "possession": _value(s, "possessionPct", share=True),
         "sot": shots if _shots(total, shots) else None,
+        "shots": total if _shots(total, shots) else None,
     }
 
 
@@ -232,7 +233,10 @@ def _football_data(row, catalog, cutoff):
         s = stats[side]
         if not _shots(s.get("shots"), s.get("shots_on_target")):
             return None
-        teams[key] = {"sot": s["shots_on_target"]}
+        # A tolerated time difference in the historical SOT join is not
+        # proof of the exact kickoff for the new attempts comparison.
+        teams[key] = {"sot": s["shots_on_target"],
+                      "shots": s["shots"] if op.ts(row["start"]) == start else None}
     pids = [p["id"] for p in game.get("players", []) if not p.get("identity_source")]
     players = {
         key: sorted(
