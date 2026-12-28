@@ -9,7 +9,7 @@ import pytest
 from sports import archive, settlement, snapshots, store
 from sports import auto_build_results as ab
 from sports import results_public as rp
-from sports.contracts import Event, Membership, Team
+from sports.contracts import Event, Membership, SideQuote, Team
 from sports.model import shown
 from sports.tests import helpers as h
 
@@ -21,6 +21,11 @@ START = "2026-12-06T01:00:00Z"
 FINAL = "2026-12-06T05:00:00Z"
 NOW = "2026-12-07T08:00:00Z"
 CAL = "cal-mi-1:624212f1c8bab7e9"
+
+
+def _prices(a, b):
+    return tuple(SideQuote(side, True, "payout_multiplier", multiplier=amount)
+                 for side, amount in (("over", a), ("under", b)))
 
 
 def _seed(
@@ -43,6 +48,7 @@ def _seed(
     member_changes=None,
     settlement_changes=None,
     later_event=None,
+    book=None,
 ):
     pid = f"{lg}:player:espn:{player}"
     eid = f"{lg}:espn:{event}"
@@ -66,7 +72,7 @@ def _seed(
     )
     store.put(con, scheduled)
     stat, part = ("points", "pts") if lg == "nba" else ("rec_yds", "rec_yds")
-    book = "prizepicks" if lg == "nba" else "underdog"
+    book = book or ("prizepicks" if lg == "nba" else "underdog")
     offer = h.offer(
         platform=book,
         oid=oid,
@@ -76,7 +82,8 @@ def _seed(
         player_id=pid,
         stat=stat,
         line=line,
-        variant="standard" if lg == "nba" else "balanced",
+        variant="standard" if book == "prizepicks" else "balanced",
+        sides=_prices(1., 1.) if book == "underdog" else None,
         observed_at=OFFER,
         listed_start_utc=START,
     )
@@ -155,7 +162,7 @@ def test_exact_shape_and_event_balancing():
         _seed(con, player=3, oid="three", chance=0.72, fallback=True)
         _seed(con, event=2, player=4, oid="four", value=70, chance=0.66, fallback=True)
         out = _build(con)
-        assert out.get("version") == "ab-results-1" and out["basis"] == "as_shown_decided", out
+        assert out.get("version") == "ab-results-2" and out["basis"] == "as_shown_decided", out
         assert out["sport"] == "nfl" and out["as_of"] == NOW and out["audit"]["accepted"] == 4, out
         assert out["cells"] == [
             {
@@ -168,6 +175,10 @@ def test_exact_shape_and_event_balancing():
                 "calibration": "cal-1:0.98,0.98",
                 "display_cal": CAL,
                 "uncalibrated": True,
+                "platform": "underdog",
+                "variant": "balanced",
+                "payout_terms": "1x/1x",
+                "sm3": None,
                 "shown_basis": "incl_push",
                 "matches": 2,
                 "n": 4,
@@ -179,6 +190,69 @@ def test_exact_shape_and_event_balancing():
                 "through": FINAL,
             }
         ]
+
+
+def test_original_pricing_and_residual_are_separate_before_game_weighting():
+    with store.opened() as con:
+        for n, (book, overrides, residual, value) in enumerate((
+            ("prizepicks", {}, None, 52.),
+            ("prizepicks", {"sides": _prices(1., 1.)}, None, 59.),
+            ("underdog", {}, None, 59.),
+            ("underdog", {}, "sm3-2", 52.),
+            ("underdog", {"variant": "standard"}, None, 52.),
+        ), 1):
+            versions = {"as": "sh-2", "gp": "sports-gp-1", "conf": "cf-2", "cal": CAL}
+            if residual:
+                versions["sm3"] = residual
+            _seed(con, player=n, oid=f"real{n}", book=book, value=value, overrides=overrides,
+                  shown_changes={"versions": versions})
+        result = _build(con)
+        assert result["audit"]["accepted"] == 5
+        assert {(c["platform"], c["variant"], c["payout_terms"], c["sm3"]): c["observed"]
+                for c in result["cells"]} == {
+            ("prizepicks", "standard", "no_modifier", None): 1.,
+            ("prizepicks", "standard", "1x/1x", None): 0.,
+            ("underdog", "balanced", "1x/1x", None): 0.,
+            ("underdog", "balanced", "1x/1x", "sm3-2"): 1.,
+            ("underdog", "standard", "1x/1x", None): 1.,
+        }
+        assert all(c["matches"] == c["n"] == 1 for c in result["cells"])
+
+
+@pytest.mark.parametrize("book,sides", [
+    ("underdog", _prices(.95, 1.04)),
+    ("underdog", _prices(1, .91)),
+    ("underdog", _prices(None, 1)),
+    ("underdog", (SideQuote("over", True), SideQuote("under", True))),
+    ("prizepicks", _prices(1, None)),
+    ("prizepicks", _prices(1.01, 1)),
+    ("prizepicks", (SideQuote("over", True, "decimal", price=1.9), SideQuote("under", True))),
+    ("underdog", (replace(_prices(1, 1)[0], ask=.47), _prices(1, 1)[1])),
+])
+def test_missing_or_adjusted_pair_never_supplies_history(book, sides):
+    with store.opened() as con:
+        _seed(con, book=book, overrides={"sides": sides})
+        result = _build(con)
+        assert result["cells"] == []
+        assert result["audit"]["rejected"] == {"price_terms": 1}
+
+
+@pytest.mark.parametrize("modified_first", [False, True])
+def test_first_per_platform_never_replaced_by_a_later_eligible_price(modified_first):
+    with store.opened() as con:
+        _seed(con, book="prizepicks", oid="pp")
+        _seed(con, book="underdog", oid="ud-first", overrides={"sides": _prices(.95 if modified_first else 1., 1.)})
+        _seed(con, book="underdog", oid="ud-later", fc_changes={"forecast_at": "2026-12-06T00:32:00Z"})
+        sample = ab.Reliability("nfl", NOW, rp.BANDS)
+        for row in reversed(rp.rows_for(con, "nfl")):
+            sample.add(row)
+        result = sample.result(con)["auto_build"]
+        assert result["audit"]["scanned"] == 3
+        assert result["audit"]["accepted"] == (1 if modified_first else 2)
+        rejected = {"duplicate_prop": 1, **({"price_terms": 1} if modified_first else {})}
+        assert result["audit"]["rejected"] == rejected
+        assert {c["platform"] for c in result["cells"]} == (
+            {"prizepicks"} if modified_first else {"prizepicks", "underdog"})
 
 
 def test_push_basis_cell_and_repeated_alternatives(monkeypatch):

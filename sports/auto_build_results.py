@@ -1,7 +1,7 @@
 """Stat and side reliability from original full-game Results representatives.
 
 This is a read-only, optional reduction of the same representatives that feed
-the public chance bands. No price, grade, fit, outcome repair or ranking here.
+the public chance bands. Verify price terms without pricing or ranking a pick.
 A missing proof leaves the caller's fallback in force.
 """
 
@@ -26,7 +26,7 @@ from . import archive, auto_build_archive, identity, store
 from .contracts import from_dict
 from .model import GRADE_POLICY_VERSION, MODEL_VERSION, shown
 
-VERSION = "ab-results-1"
+VERSION = "ab-results-2"
 MAX_PROPS = 4096
 MAX_DAYS = 42
 SECONDS = 6
@@ -111,6 +111,8 @@ def _proof(row, facts, models):
         versions.get("as") == shown.AS_VERSION == "sh-2"
         and versions.get("conf") == "cf-2"
         and versions.get("gp") == GRADE_POLICY_VERSION
+        and not versions.get("shadow")
+        and versions.get("sm3") in (None, "sm3-1", "sm3-2")
         and facts.get("reason") in (None, "cf", "pe", "pb"),
         "display_version",
     )
@@ -152,6 +154,21 @@ def _proof(row, facts, models):
         "display_chance",
     )
     return conditional, cal, fallback
+
+
+def _terms(offer):
+    """The two actual side quotes, never a default payout for a missing price."""
+    sides = offer.sides
+    _need(all(s.price is None and s.bid is None and s.ask is None for s in sides), "price_terms")
+    if offer.platform == "prizepicks" and all(
+        s.price_format == "none" and s.multiplier is None for s in sides
+    ):
+        return "no_modifier"
+    _need(
+        all(s.price_format == "payout_multiplier" and _numeric(s.multiplier) and s.multiplier == 1 for s in sides),
+        "price_terms",
+    )
+    return "1x/1x"
 
 
 def _profile(row, facts, fc, offer, version):
@@ -213,6 +230,7 @@ def _profile(row, facts, fc, offer, version):
             "raw_chance",
         )
     _need(abs(fc.p_push - facts["p_push"]) <= 0.000051, "push_mass")
+    return offer.platform, offer.variant, _terms(offer), facts["versions"].get("sm3")
 
 
 def _history(con, kind, column, key, limit):
@@ -463,7 +481,8 @@ def _summaries(units):
         n = len(printed)
         if not n:
             continue
-        model, stat, side, period, band, artifact, calibration, basis, display, fallback = dimensions
+        model, stat, side, period, band, artifact, calibration, basis, display, fallback, terms = dimensions
+        platform, variant, payout_terms, sm3 = terms
         out.append(
             {
                 "model": model,
@@ -476,6 +495,10 @@ def _summaries(units):
                 "shown_basis": basis,
                 "display_cal": display,
                 "uncalibrated": fallback,
+                "platform": platform,
+                "variant": variant,
+                "payout_terms": payout_terms,
+                "sm3": sm3,
                 "matches": n,
                 "n": wins + losses,
                 "wins": wins,
@@ -495,6 +518,10 @@ def _summaries(units):
             r["shown_basis"],
             r["display_cal"] or "",
             r["uncalibrated"],
+            r["platform"],
+            r["variant"],
+            r["payout_terms"],
+            r["sm3"] or "",
         ),
     )
 
@@ -555,7 +582,7 @@ class Reliability:
         team = _teams(con, self.league, self.at)
         selected = {}
         for _, fid, _, r in sorted(self.heap):
-            key = (r["event_id"], r["player_id"], r["stat"], r["model"])
+            key = (r["event_id"], r["player_id"], r["stat"], r["model"], r["as_shown"]["platform"])
             if key in selected:
                 self.rejected["duplicate_prop"] += 1
                 continue
@@ -586,7 +613,7 @@ class Reliability:
                     offer = offers.get(facts["record_id"])
                     _need(offer, "missing_offer")
                     version = models[row["stat"]]
-                    _profile(row, facts, fc, offer, version)
+                    terms = _profile(row, facts, fc, offer, version)
                     self.stage = "roster"
                     start = team(
                         offer,
@@ -607,6 +634,7 @@ class Reliability:
                         facts["basis"],
                         display,
                         fallback,
+                        terms,
                     )
                     yield dims, row["event_id"], row["lean_result"], p, through
                 except _Unverified as exc:

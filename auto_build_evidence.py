@@ -12,7 +12,7 @@ import os
 import re
 from datetime import UTC, datetime, timedelta
 
-VERSION = "ab-results-1"
+VERSION = "ab-results-2"
 MAX_AGE = timedelta(hours=24)
 _VALID_BOOKS = {("prizepicks", "standard"), ("underdog", "balanced"), ("underdog", "standard")}
 
@@ -49,6 +49,28 @@ def _versions(a, c, d):
     )
 
 
+def _terms(book, amounts):
+    # The compact PP quote omits m when neither side carries a modifier.
+    # Do not fill in a missing Underdog multiplier or average two adjustments.
+    if amounts is None:
+        return "no_modifier" if book == "prizepicks" else None
+    if not isinstance(amounts, (list, tuple)) or len(amounts) != 2:
+        return None
+    if book == "prizepicks" and all(v is None for v in amounts):
+        return "no_modifier"
+    return "1x/1x" if all(type(v) in (int, float) and v == 1 for v in amounts) else None
+
+
+def _valid_terms(book, variant, terms, sm3):
+    return (
+        isinstance(book, str)
+        and isinstance(variant, str)
+        and (book, variant) in _VALID_BOOKS
+        and (terms == "1x/1x" or (book == "prizepicks" and terms == "no_modifier"))
+        and sm3 in (None, "sm3-1", "sm3-2")
+    )
+
+
 def profile(q, fc, x):
     """Private quote index only. No joins from another book, line read or revision."""
     if not (
@@ -59,22 +81,25 @@ def profile(q, fc, x):
         and fc.get("ln") == q.get("l")
         and not fc.get("rv")
         and q.get("o") == [1, 1]
-        and q.get("g") == 1
-        and isinstance(q.get("p"), str)
-        and isinstance(q.get("v"), str)
-        and (q["p"], q["v"]) in _VALID_BOOKS
+        and all(type(v) is int for v in q["o"])
+        and type(q.get("g")) is int and q["g"] == 1
+        and q.get("d") is None
+        and q.get("k") is None
+        and not (q.get("promotional") or q.get("promo") or q.get("shadow") or x.get("shadow") or fc.get("shadow"))
     ):
         return None
     ab = fc.get("ab")
     if not isinstance(ab, list) or len(ab) != 3 or not ab[2] or ab[2] != q.get("r"):
         return None
     signal = q.get("x") or {}
-    if signal.get("v") != "cf-2" or signal.get("cr") or signal.get("b") or signal.get("gp") != "sports-gp-1":
+    if (not isinstance(signal, dict) or signal.get("v") != "cf-2" or signal.get("cr") or signal.get("b")
+            or signal.get("shadow") or signal.get("gp") != "sports-gp-1"):
         return None
     ca = q.get("ca")
     if ca is not None and (
         not isinstance(ca, dict)
         or ca.get("calfb")
+        or ca.get("shadow") or ca.get("mode") == "shadow"
         or ca.get("f") != x["fid"]
         or not ca.get("v")
         or not _prob(ca.get("po"))
@@ -82,7 +107,8 @@ def profile(q, fc, x):
     ):
         return None
     v = (ab[0], ab[1], ca.get("v") if ca else None)
-    return v if _versions(*v) else None
+    terms = (q.get("p"), q.get("v"), _terms(q.get("p"), q.get("m")), (ca or {}).get("sm3"))
+    return v + terms if _versions(*v) and _valid_terms(*terms) else None
 
 
 def _key(c, sport, bands, as_of):
@@ -91,6 +117,9 @@ def _key(c, sport, bands, as_of):
     if c.get("side") not in ("over", "under") or not isinstance(c.get("stat"), str) or not c["stat"]:
         return None
     if "display_cal" not in c or not _versions(c.get("artifact"), c.get("calibration"), c["display_cal"]):
+        return None
+    terms = (c.get("platform"), c.get("variant"), c.get("payout_terms"), c.get("sm3"))
+    if "sm3" not in c or not _valid_terms(*terms) or c.get("shadow"):
         return None
     basis = c.get("shown_basis")
     if basis != "incl_push" and not (sport == "nba" and basis == "excl_push"):
@@ -113,7 +142,7 @@ def _key(c, sport, bands, as_of):
     end = _date(c.get("through"))
     if not end or not 0 <= (as_of - end).total_seconds() <= 42 * 86400:
         return None
-    return (c["stat"], c["side"], c["band"], basis, c["artifact"], c["calibration"], c["display_cal"])
+    return (c["stat"], c["side"], c["band"], basis, c["artifact"], c["calibration"], c["display_cal"], *terms)
 
 
 def index(doc, sport, bands, now=None, horizon=0):
@@ -140,6 +169,28 @@ def index(doc, sport, bands, now=None, horizon=0):
     return {"as_of": doc["as_of"], "cells": out} if out else {}
 
 
+def _same_offer(rec, profile_id):
+    """The displayed record may have been regraded after the native index was built."""
+    import offer_sizing
+
+    offer, market = rec.get("offer") or {}, rec.get("market") or {}
+    payout = rec.get("payout") or {}
+    book, variant, terms, _ = profile_id[3:]
+    if (not isinstance(offer, dict) or not isinstance(payout, dict) or offer.get("platform") != book
+            or offer.get("variant", variant) != variant or offer.get("price_side_known") is False
+            or offer.get("promotional") or market.get("promo") or offer.get("shadow") or rec.get("shadow")
+            or payout.get("assumed") or payout.get("adjusted") or payout.get("modifier") not in (None, "standard")
+            or payout.get("basis") not in (None, "pp_power2" if book == "prizepicks" else "ud_std2")):
+        return False
+    pair = [offer.get(side) for side in ("over", "under")]
+    return all(
+        isinstance(s, dict) and s.get("offered") is True and "payout" in s
+        and all(s.get(k) is None for k in ("price", "ask", "bid"))
+        for s in pair
+    ) and _terms(book, [s["payout"] for s in pair]) == terms and bool(
+        offer_sizing._verified_reference(rec, rec["scout"]["side"]))
+
+
 def selection(rec, table, bands, p, q, prior):
     """Additional ranking signal only. Each independent game counts once.
 
@@ -151,8 +202,9 @@ def selection(rec, table, bands, p, q, prior):
     if (
         sport not in ("nba", "nfl")
         or not isinstance(profile_id, tuple)
-        or len(profile_id) != 3
-        or not _versions(*profile_id)
+        or len(profile_id) != 7
+        or not _versions(*profile_id[:3])
+        or not _valid_terms(*profile_id[3:])
         or os.environ.get("AUTOBUILD_MATCHED_1215", "1") == "0"
     ):
         return {}
@@ -166,8 +218,12 @@ def selection(rec, table, bands, p, q, prior):
         or sc.get("hold")
         or sc.get("no_stake")
         or sc.get("ga")
+        or sc.get("ap")
+        or sc.get("shadow")
+        or sc.get("donor_until") is not None
         or m.get("line_type") != "standard"
         or m.get("period") != "full_game"
+        or not _same_offer(rec, profile_id)
         or not _prob(push)
         or not _prob(p)
         or not _prob(q)
@@ -182,9 +238,12 @@ def selection(rec, table, bands, p, q, prior):
     cell = group["cells"].get((m["stat"], sc["side"], band, basis, *profile_id))
     if not cell:
         return {}
-    start = _date(rec["event"].get("lock_utc") or rec["event"].get("start_utc"))
+    event = rec["event"]
+    clocks = [_date(event[k]) for k in ("lock_utc", "start_utc") if event.get(k) is not None]
+    now = datetime.now(UTC)
     as_of = _date(group["as_of"])
-    if not start or not as_of or start <= as_of or not timedelta(0) <= datetime.now(UTC) - as_of <= MAX_AGE:
+    if (not clocks or not all(clocks) or min(clocks) <= now
+            or not as_of or not timedelta(0) <= now - as_of <= MAX_AGE):
         return {}
     games = cell["matches"]
     score = (prior * q + games * cell["observed"] * (1 - push)) / (prior + games)
@@ -194,7 +253,11 @@ def selection(rec, table, bands, p, q, prior):
         "selection_score": score,
         "selection_evidence": {
             **details,
-            "versions": list(profile_id),
+            "versions": list(profile_id[:3]),
+            "platform": cell["platform"],
+            "variant": cell["variant"],
+            "payout_terms": cell["payout_terms"],
+            "sm3": cell["sm3"],
             "basis": basis,
             "version": VERSION,
             "as_of": group["as_of"],

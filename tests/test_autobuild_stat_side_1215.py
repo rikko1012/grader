@@ -18,6 +18,8 @@ ART = "sm-1:5ec8adf73a6dad18"
 CAL = "cal-1:0.98,0.98"
 MOD = "cal-mi-1:624212f1c8bab7e9"
 V = (ART, CAL, MOD)
+PP = ("prizepicks", "standard", "1x/1x", None)
+UD = ("underdog", "balanced", "1x/1x", None)
 
 
 def when(seconds=0):
@@ -36,6 +38,10 @@ def cohort(**kwargs):
         "display_cal": MOD,
         "shown_basis": "incl_push",
         "uncalibrated": False,
+        "platform": "prizepicks",
+        "variant": "standard",
+        "payout_terms": "1x/1x",
+        "sm3": None,
         "n": 40,
         "matches": 20,
         "wins": 12,
@@ -70,7 +76,7 @@ def load(cells=None, **kwargs):
 def record(**changes):
     r = rec(now=datetime.now(UTC), **changes)
     r["scout"].update(model_version="sm-1", chance_basis="incl_push")
-    r["_ab_profile"] = V
+    r["_ab_profile"] = V + (PP if r["offer"]["platform"] == "prizepicks" else UD)
     return r
 
 
@@ -82,21 +88,44 @@ def test_exact_quotes_only_and_calibration_must_match():
         "g": 1,
         "l": 21.5,
         "o": [1, 1],
+        "m": [1., 1.],
         "p": "underdog",
         "v": "balanced",
         "r": "r1",
         "ca": {"f": "f1", "v": MOD, "po": 0.38, "pu": 0.62},
         "x": {"v": "cf-2", "gp": "sports-gp-1"},
     }
-    assert ev.profile(q, fc, x) == V
-    assert ev.profile(dict(q, ca=None), fc, x) == (ART, CAL, None)
+    assert ev.profile(q, fc, x) == V + UD
+    assert ev.profile(dict(q, ca=None), fc, x) == (ART, CAL, None) + UD
+    assert ev.profile(dict(q, ca=dict(q["ca"], sm3="sm3-2")), fc, x) == V + (*UD[:3], "sm3-2")
+    pp = dict(q, p="prizepicks", v="standard")
+    assert ev.profile(pp, fc, x) == V + PP
+    pp.pop("m")
+    assert ev.profile(pp, fc, x) == V + ("prizepicks", "standard", "no_modifier", None)
+    assert ev.profile(dict(pp, m=[None, 1]), fc, x) is None
+    assert ev.profile(dict(pp, m=[.99, 1]), fc, x) is None
     for bad in (
         {"r": "r2"},
         {"g": 0},
+        {"g": True},
         {"f": None},
         {"o": [1, 0]},
         {"v": "demon"},
         {"p": "fanduel"},
+        {"m": None},
+        {"m": [None, None]},
+        {"m": [1, None]},
+        {"m": [.95, 1.04]},
+        {"m": [True, 1]},
+        {"m": ["1", 1]},
+        {"m": [1, 1.000001]},
+        {"m": [1, float("nan")]},
+        {"d": [1.95, 1.95]},
+        {"k": [.48, .52]},
+        {"promotional": True},
+        {"shadow": True},
+        {"ca": dict(q["ca"], sm3="shadow")},
+        {"ca": dict(q["ca"], mode="shadow")},
         {"x": dict(q["x"], b="hold")},
         {"x": dict(q["x"], gp="sports-gp-2")},
         {"ca": dict(q["ca"], f="other")},
@@ -122,6 +151,11 @@ def test_exact_quotes_only_and_calibration_must_match():
         {"calibration": "cal-1:1,1"},
         {"display_cal": None},
         {"uncalibrated": True},
+        {"platform": "underdog"},
+        {"variant": "balanced"},
+        {"payout_terms": "no_modifier"},
+        {"sm3": "sm3-2"},
+        {"shadow": True},
         {"shown_basis": "excl_push"},
         {"wins": 42},
         {"matches": 0},
@@ -144,6 +178,72 @@ def test_bad_or_mismatched_proof_never_changes_leg(change):
         change = {"through": when(change["relative_end"])}
     r = record()
     assert sq.make_leg(r, load([cohort(**change)])) == sq.make_leg(r, None)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_pricing_cells_are_distinct_and_keep_the_original_slip_math(reverse):
+    cells = [cohort(observed=.25), cohort(platform="underdog", variant="balanced", observed=.73),
+             cohort(platform="underdog", variant="standard", observed=.41),
+             cohort(payout_terms="no_modifier", observed=.66), cohort(sm3="sm3-2", observed=.54)]
+    table = load(list(reversed(cells)) if reverse else cells)
+    assert len(table["matched"]["nba"]["cells"]) == len(cells)
+    for c in cells:
+        r = record(book=c["platform"])
+        r["_ab_profile"] = V + (c["platform"], c["variant"], c["payout_terms"], c["sm3"])
+        if c["payout_terms"] == "no_modifier":
+            for side in ("over", "under"):
+                r["offer"][side]["payout"] = None
+        original = copy.deepcopy(r)
+        fallback, selected = sq.make_leg(r, None), sq.make_leg(r, table)
+        assert {k: selected[k] for k in fallback} == fallback and r == original
+        assert sq.all_hit([selected]) == sq.all_hit([fallback])
+        proof = selected["selection_evidence"]
+        for k in ("observed", "platform", "variant", "payout_terms", "sm3"):
+            assert proof[k] == c[k]
+        assert proof["versions"] == list(V)
+        assert "selection_score" not in sq.make_leg(r, load([other for other in cells if other != c]))
+
+
+def test_old_pooled_results_and_partial_proofs_are_not_candidates():
+    assert not ev.index(results(version="ab-results-1"), "nba", sq.SPORT_BANDS)
+    for field in ("platform", "variant", "payout_terms", "sm3"):
+        cell = cohort()
+        del cell[field]
+        assert not ev.index(results([cell]), "nba", sq.SPORT_BANDS)
+    invalid = [cohort(platform="underdog", payout_terms="no_modifier"), cohort(sm3="shadow"),
+               cohort(platform="prizepicks", variant="demon"), cohort(payout_terms=[1, 1])]
+    assert not ev.index(results(invalid), "nba", sq.SPORT_BANDS)
+    r = record()
+    r["_ab_profile"] = V
+    assert sq.make_leg(r, load()) == sq.make_leg(r, None)
+
+
+@pytest.mark.parametrize("book", ["prizepicks", "underdog"])
+def test_current_terms_rechecked_after_native_index_and_cross_app_reread(book):
+    r = record(book=book)
+    table = load([cohort(platform=book, variant=r["_ab_profile"][4])])
+    assert "selection_score" in sq.make_leg(r, table)
+    for path, change in (
+        (("offer", "over"), {"payout": .99}),
+        (("offer", "under"), {"payout": None}),
+        (("offer", "over"), {"payout": True}),
+        (("offer", "under"), {"price": 1.91}),
+        (("offer", "over"), {"ask": .46}),
+        (("offer", "over"), {"offered": False}),
+        (("offer",), {"promotional": True}),
+        (("offer",), {"platform": "underdog" if book == "prizepicks" else "prizepicks"}),
+        (("market",), {"promo": True}),
+        (("scout",), {"shadow": True}),
+        (("scout",), {"donor_until": datetime.now(UTC).timestamp()+400}),
+        ((), {"payout": {"assumed": True}}),
+        ((), {"payout": {"adjusted": True}}),
+    ):
+        changed = copy.deepcopy(r)
+        into = changed
+        for key in path:
+            into = into[key]
+        into.update(change)
+        assert sq.make_leg(changed, table) == sq.make_leg(changed, None), change
 
 
 def test_clocks_duplicates_and_rollbacks(monkeypatch):
@@ -172,6 +272,21 @@ def test_clocks_duplicates_and_rollbacks(monkeypatch):
     assert "selection_score" not in sq.make_leg(old, load())
     monkeypatch.setenv("AUTOBUILD_MATCHED_1215", "0")
     assert sq.make_leg(r, load()) == baseline
+
+
+@pytest.mark.parametrize("issue", ["moved", "locked", "bad_clock", "terms"])
+def test_matched_ranking_drops_changed_deadlines_and_conflicting_entry_prices(issue):
+    r = record()
+    assert "selection_score" in sq.make_leg(r, load())
+    if issue == "moved":
+        r["event"].update(start_utc=when(-5), lock_utc=when(300))
+    if issue == "locked":
+        r["event"].update(start_utc=when(300), lock_utc=when(-5))
+    if issue == "bad_clock":
+        r["event"].update(start_utc="undated", lock_utc=when(300))
+    if issue == "terms":
+        r["payout"] = {"basis":"pp_power2","break_even":{"under":.7,"over":.7}}
+    assert "selection_score" not in sq.make_leg(r, load())
 
 
 def test_equal_game_weight_shrinks_to_current_order_and_keeps_current_odds_and_receipt(monkeypatch):
@@ -247,7 +362,7 @@ def test_reuse_invalidates_stale_hidden_metadata_and_no_public_proof(monkeypatch
     table = load()
     first = _nba_snap([(r, "f1", True)])
     key = ("prizepicks", "r1")
-    first["index"][key]["ab_profile"] = V
+    first["index"][key]["ab_profile"] = V + PP
     leg = api._slip_pool_of(first, "nba", table)[0][0]
     assert leg["selection_score"] < leg["rank_p"]
     assert "_ab_profile" not in json.loads(first["index"][key]["rec"])
