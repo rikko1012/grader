@@ -48,6 +48,7 @@ import argparse
 import gc
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
@@ -554,12 +555,35 @@ def _board_offers(con, league, platform_prefix, observed_at, seen=()):
     # no other platform starts with one of them), so source = ? selects exactly the same rows, through the covering
     # index records_offer_seen (store migration 8): index entries of this venue + league only, then the current rows.
     # Same rows, same order, same withdrawal semantics (test_store_slow_1109 compares both queries row for row).
-    rows = con.execute(
-        "SELECT r.* FROM (SELECT rid, MAX(revision) AS rv FROM records WHERE kind = 'offer' AND source = ? AND "
-        f"league = ? AND {store.CURRENT_SQL} AND source_key IN (SELECT source_key FROM records WHERE kind = 'offer' AND "
-        f"source = ? AND league = ? GROUP BY source_key HAVING MAX({store.SEEN_SQL}) >= ?) GROUP BY source_key) z "
-        "CROSS JOIN records r WHERE r.rid = z.rid ORDER BY r.known_at DESC, r.source, r.source_key",
-        (platform_prefix, league, platform_prefix, league, since))
+    # The Python filter alone still fetched and sorted every listed payload.
+    # Subtract this board's IDs once inside the covering index scan, before
+    # selecting the current revisions. Keep the same single-statement read.
+    # Only text IDs may enter NOT IN (one SQL NULL could mask a withdrawal).
+    ids = None
+    if (isinstance(seen, (set, frozenset)) and 0 < len(seen) <= 32768
+            and os.environ.get("SPORTS_WITHDRAWAL_KEYS_1228", "1") == "1"
+            and all(type(k) is str and len(k) <= 256 and "\x00" not in k for k in seen)
+            and sum(map(len, seen)) <= 1024 * 1024):
+        ids = json.dumps(list(seen), separators=(",", ":"))
+
+    def current_rows(keys):
+        # Uncorrelated LIST SUBQUERY. A per-identity json_each scan would be quadratic.
+        skip = " AND source_key NOT IN (SELECT value FROM json_each(?))" if keys else ""
+        args = (platform_prefix, league, platform_prefix, league, since)
+        return con.execute(
+            "SELECT r.* FROM (SELECT rid, MAX(revision) AS rv FROM records WHERE kind = 'offer' AND source = ? AND "
+            f"league = ? AND {store.CURRENT_SQL} AND source_key IN (SELECT source_key FROM records WHERE kind = 'offer' AND "
+            f"source = ? AND league = ? GROUP BY source_key HAVING MAX({store.SEEN_SQL}) >= ?{skip}) GROUP BY source_key) z "
+            "CROSS JOIN records r WHERE r.rid = z.rid ORDER BY r.known_at DESC, r.source, r.source_key",
+            args + ((keys,) if keys else ()))
+
+    try:
+        rows = current_rows(ids)
+    except sqlite3.OperationalError as exc:
+        if not ids or str(exc).lower() not in ("no such table: json_each", "no such function: json_each",
+                                              "no such module: json_each"):
+            raise
+        rows = current_rows(None)
     return [(r["record_id"], store._rec(r)) for r in rows if r["source_key"] not in seen]
 
 
