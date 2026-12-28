@@ -358,10 +358,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # supplies a separate hard stop shared across both sports.
     wait_end = (min(form_deadline, started + min(seconds, 17.0))
                 if form_deadline is not None and (cold or large_cfb) else end)
-    scorer_tail = set()
+    scorer_tail, fcs, fcs_teams = set(), None, ()
     pages = {"cfb_pages": cfb_pages} if sport == "cfb" and cfb_pages else {}
     if sport == "cfb" and cfb_prices and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
         events, players = discover.load(directory, as_of, scorer_tail, **pages)
+        from . import cfb_spare
+        if cfb_spare.waiting(directory, events):
+            fcs_teams = cfb_spare.CLUBS
     else:
         events, players = discover.load(directory, as_of, **pages)
     if sport == "cfb" and cfb_calendar is not None:
@@ -510,6 +513,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if (scorer_tail and o.get("platform") == "prizepicks" and o.get("stat") == "pp_anytime_td"
                 and o.get("scope") == "full_game"):
             late = (o.get("event_id"), o.get("start")) in scorer_tail
+        if fcs_teams and o.get("team") in fcs_teams and o.get("stat") == "pp_anytime_td":
+            late = 2  # Separate spare-date work comes after every ordinary fixture.
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
     archived_games = None
@@ -760,6 +765,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if proof is None:
                     continue
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
+            if (fcs_teams and o.get("team") in fcs_teams and o.get("stat") == "pp_anytime_td" and not proof["resolved"]
+                    and proof.get("reason") == "unverified_player_event_team"):
+                if fcs is None:
+                    fcs = cfb_spare.prices(directory, rows, events, as_of)
+                proof = fcs.get(id(row), proof)
             shift = sport == "cod" and bool((proof.get("proof") or {}).get("paired_slot")) and "forecast" not in row
             if (not proof["resolved"] and extra and o["stat"] == "kd_ratio" and o.get("scope")=="map3"
                     and "forecast" not in row and o.get("variant")=="standard"

@@ -325,10 +325,10 @@ def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, 
             # outside official event, team, player and offer records.
             save(calendar, {"observed_at": at, "events": events + added,
                             "scorer_tail": {e["id"]: hints[e["id"]] for e in added}})
-            return len(added), fetched
+            return len(added), fetched, spare
     except (OSError, TypeError, ValueError):
         pass
-    return 0, fetched
+    return 0, fetched, spare
 
 
 def batch(sport,day,root,max_details=4,client=None):
@@ -350,6 +350,8 @@ def batch(sport,day,root,max_details=4,client=None):
         del data
     if not offers:return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
     client=client or Client(max_details+2)
+    spare_deadline = time.monotonic() + 90 if pp else None
+    had_retry = bool(pp and getattr(client, "retry_slot", False))
     now=datetime.now(timezone.utc)
     state_path=directory/'entities-progress.json'
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
@@ -453,12 +455,21 @@ def batch(sport,day,root,max_details=4,client=None):
           'done_teams':[] if fresh else sorted(done),'checked_at':at})
 
     # Price-only teams may use spare slots on this existing turn only.
-    added = 0
+    added, fcs = 0, None
     if fresh and pp and stamp == _cfb_stamp(directory / "offers.json"):
-        added, fetched = _cfb_scorer_rosters(pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'),
-                                             client, base, max_details-completed)
+        added, fetched, left = _cfb_scorer_rosters(pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'),
+                                                   client, base, max_details-completed)
+        # Count attempted requests, not only published rosters. Never use a
+        # retry slot, delay a pending date or exceed one index plus four sends.
+        if (priority and not followup and not extra.get("promoted") and not state.get("in_progress")
+                and not added and left == max_details-completed and 3 <= left <= max_details <= 4
+                and not (had_retry and not getattr(client, "retry_slot", False))):
+            from . import cfb_spare
+            fcs = cfb_spare.collect(directory, pp, stamp, offers, dates, client, base, spare_deadline,
+                                    lambda: datetime.now(timezone.utc))
         completed += fetched
     return {'sport':sport,'cycle_complete':fresh,'events':len(events)+added,'rosters_fetched':completed,'date':str(date),
+            **({'cfb_fcs_scorers': fcs} if fcs else {}),
             **({'needs_calendar_followup':True} if followup else {})}
 
 
