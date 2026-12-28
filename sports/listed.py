@@ -211,6 +211,7 @@ class Observer:
         self.minute_quotes = {}
         self.nba_player_ids = {}
         self.nba_openers = set()
+        self.nba_period_tips = set()
         self.minute_repeats = None
         self.nba_single_ids = set()
         self.nba_flagged_clocks = {}
@@ -595,6 +596,10 @@ class Observer:
             start = scheduled
         elif created_ok and lg == "nba" and scheduled and start == scheduled + 600:
             start = scheduled
+        elif refs is self.ladder_refs and key in self.nba_period_tips:
+            # Only the clock was corroborated. The published alternate keeps
+            # its own quarter player ID, side, line and provider offer ID.
+            start = scheduled
         elif (created_ok and lg == "nba" and scheduled and start == scheduled + 60
               and combo is False and team in (away, home) and self.minute_tip(
                   key, game, person, scope, home if team == away else away, begins, t[8])):
@@ -820,11 +825,56 @@ class Observer:
                 confirmed.update(key for lines in players.values() for _, key in lines)
         return confirmed
 
+    def _prove_quarter_tips(self, occurrences):
+        """Verify scheduled 1Q alternates against the same feed's matched opening board.
+
+        The NBA and NBA1Q resources use different player IDs. Require the provider's
+        athlete ID, both game IDs, exact time, team, role and opposing club as well.
+        A matching name or a second price on the same ladder is never evidence.
+        """
+        if not (self.nba_openers and self.ladder_buffer and self.nba_early
+                and os.getenv("SPORTS_PP_NBA_Q1_TIP_1228", "1") == "1"):
+            return
+        anchors = {}
+        for t in self.buffer:
+            if t[0] not in self.nba_openers or t[5] != "Points":
+                continue
+            who, team, pos = self.refs[t[2]][:3]
+            ppid, name = self.nba_player_ids[t[2]]
+            if name == who and pos:
+                anchors.setdefault((t[3], ppid), []).append((t[2], who, team, pos, timestamp(t[8])))
+        counts = Counter(t[0] for _, t in self.ladder_buffer)
+        for _, t in self.ladder_buffer:
+            key, league, person, game, duration, stat, label, line, raw, sides, upcoming = t
+            if (stat != "Points" or label != stat or not upcoming or counts[key] != 1 or occurrences[key]
+                    or not sides or not 0 < (num(line) or 0) < 5000 or key not in self.nba_period_clocks):
+                continue
+            try:
+                refs = self.ladder_refs
+                who, team, pos, combo, sport = refs[person]
+                begins, status, away, home, cross, parent = refs[game]
+                ppid, name = self.nba_player_ids[person]
+                pairs = anchors.get((game, ppid), ())
+                if (len(pairs) != 1 or pairs[0][0] == person or pairs[0][1:] != (who, team, pos, timestamp(raw))
+                        or combo is not False or name != who or sport != "NBA1Q" or refs[league] != sport
+                        or refs[duration] != "1Q" or parent != "NBA" or status != "scheduled" or cross
+                        or self.refs[game] != refs[game] or not self.nba_clocks.get(game)
+                        or team not in (home, away) or not home or not away or home == away
+                        or not all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (key, person[1], game[1]))
+                        or self.nba_period_clocks[key] != (self.nba_clocks[game], (away if team == home else home) + " 1Q")
+                        or (datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                            - datetime.fromisoformat(begins.replace("Z", "+00:00"))).total_seconds() != 600):
+                    continue
+                self.nba_period_tips.add(key)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                continue
+
     def _check_single_tips(self, rows, tips):
         """Only ordinary full-game singles on this exact slate can confirm the clock."""
         occurrences = Counter(t[0] for t in self.buffer)
         if os.getenv("SPORTS_PP_NBA_OPENING_1228", "1") == "1":
             self.nba_openers = self._opening_tips(tips, occurrences)
+            self._prove_quarter_tips(occurrences)
         anchors = {}
         for key, league, person, game, *rest in self.buffer:
             r = rows.get(key)
@@ -934,6 +984,7 @@ class Observer:
     def records(self, at):
         pp = self.app == "prizepicks"
         self.nba_openers.clear()
+        self.nba_period_tips.clear()
         tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
         single_tips = set() if pp and os.getenv("SPORTS_PP_NBA_SINGLE_TIP", "1") == "1" else None
         halves = set() if pp and os.getenv("SPORTS_PP_NFL_2H_COMBO", "1") == "1" else None
@@ -978,8 +1029,10 @@ def save(observer, root, at):
     if observer is None or observer.failed:
         return
     try:
+        # Validate the independent standard quotes before their optional siblings.
+        groups = list(observer.records(at))
         extras = observer.extra_groups(at) if getattr(observer, "ladder_buffer", None) else {}
-        for lg, rows in observer.records(at):
+        for lg, rows in groups:
             doc = dict(v=1, league=lg, book=observer.app, at=at, rows=rows, skipped=dict(observer.drops))
             if lg == "nfl" and getattr(observer, "punter_slots", None):
                 if people := observer.punters(at):

@@ -256,6 +256,9 @@ class Read:
             # minutes after its official lock. No other scheduled gap closes.
             opening = (game and game[1] == "scheduled" and rid in self.obs.nba_openers
                        and terms[0] == "standard" and kind == "team" and scope == "full_game")
+            opening = opening or (game and game[1] == "scheduled" and rid in self.obs.nba_period_tips
+                                  and terms[0] in ("goblin", "demon")
+                                  and kind == "team_with_duration" and scope == "q1")
             if (not game or (game[1] != "created" and not opening) or game[4] or game[5] != "NBA"
                     or external != self.obs.nba_clocks.get(fixture)
                     or not match or match[1] != "NBA" or not player or player[4] != tab
