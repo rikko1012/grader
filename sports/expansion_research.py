@@ -585,7 +585,15 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
         player = tennis_player_log.athlete(offer, proof, when.timestamp())
         if not player or time.monotonic() >= registry.deadline:
             return
-    if offer["stat"] == "fantasy_tennis":
+    first_sets = {}
+    if offer["scope"] == "set1":
+        # Full-match rows prove the player. They cannot answer a set market.
+        # Read the independently stored first-set observations for this ID.
+        if not proof:
+            return
+        totals = {g["event_id"]: g for g in finals}
+        rows = history.history_games(str(path), signature, player, "games_won", "set1", now)
+    elif offer["stat"] == "fantasy_tennis":
         with _research_reader(history, path, signature) as con:
             rows = expansion_stats.games(con, _MemoStore(history, path, signature), offer, player, now, fixtures)
     elif proof and offer["stat"] == "games_won":
@@ -609,8 +617,24 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
         if (len(me) != 1 or len(other) != 1 or not tennis_player_log._TOUR_PLAYER.fullmatch(other[0]["id"])
                 or not other[0]["id"].startswith(tour + ":") or not tennis_player_log.full_name(other[0]["name"])):
             continue
+        if offer["scope"] == "set1":
+            total = totals.get(g["event_id"])
+            if (not total or total["date"] != g["date"] or total["source"] != "espn"
+                    or not tennis_player_log.first_set_final(match)
+                    or not parse_utc(g["date"]) < parse_utc(total["known_at"]) <= when):
+                continue
+            rival = other[0]["id"]
+            scores = match["set_scores"]
+            card = [rival, scores[player], scores[rival], total["value"]]
+            if not tennis_player_log.verified_first_set(g, card, player):
+                continue
+            first_sets[g["event_id"]] = card
         verified.append(dict(g, opponent=other[0]["name"]))
     block = dict(athlete=player, as_of=now, binding=expansion_context.binding(offer), games=verified)
+    if first_sets:
+        if len(json.dumps(first_sets)) > 4096:
+            return
+        block["first_sets"] = first_sets
     if proof:
         block["proof"] = proof
     if tennis_player_log.games(offer, block, when.timestamp()):

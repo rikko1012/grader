@@ -62,12 +62,14 @@ def on_tour(o, tour):
 
 
 def singles(o):
-    """Exact identity and full-match box semantics. Exclude pairs and exotic variants."""
+    """Exact singles identity and scope. Exclude pairs and exotic variants."""
     if not isinstance(o, dict):
         return False
     app = o.get("platform")
     name, rival, stat = o.get("player"), o.get("opponent"), o.get("stat")
-    if (o.get("sport") != "tennis" or o.get("scope") != "full_game"
+    first = (o.get("scope") == "set1" and app == "underdog" and o.get("variant") == "balanced"
+             and stat == "games_won" and o.get("label") == "1st Set Games Won")
+    if (o.get("sport") != "tennis" or (o.get("scope") != "full_game" and not first)
             or app not in ("underdog", "prizepicks") or not isinstance(stat, str) or stat not in _LABELS
             or not full_name(name) or not full_name(rival) or name.casefold() == rival.casefold()
             or o.get("tour") not in (None, "atp", "wta")
@@ -81,7 +83,7 @@ def singles(o):
                 and o.get("team") == name and o.get("label") in _LABELS[stat])
     return (o.get("variant") in ("standard", "balanced") and not o.get("team") and not o.get("role")
             and on_tour(o, o.get("tour")) and stat != "fantasy_tennis"
-            and o.get("label") in (*_LABELS[stat], stat))
+            and (first or o.get("label") in (*_LABELS[stat], stat)))
 
 
 def valid_link(v):
@@ -133,6 +135,27 @@ def _stamp(s):
     return dt.timestamp()
 
 
+def first_set_final(match):
+    """A complete ordinary ESPN final, never an abbreviated result."""
+    return (match.get("status") == "final" and match.get("source_status") == "STATUS_FINAL"
+            and not any(match.get(k) for k in ("doubles", "is_double", "retired", "walkover",
+                                              "canceled", "abandoned", "defaulted", "withdrawn")))
+
+
+def verified_first_set(g, card, pid, evidence=None):
+    """The observed set stat, completed scorecard and athlete total must all agree."""
+    from .tennis_score_log import _scores
+    rival, left, right, total = card
+    return (g["source"] == "espn" and g.get("scope", "set1") == "set1"
+            and g.get("stat", "games_won") == "games_won" and g.get("player_id", pid) == pid
+            and not g.get("zero_filled") and _TOUR_PLAYER.fullmatch(rival) and rival != pid
+            and rival[:3] == pid[:3] and (not evidence or rival == evidence["rival_id"])
+            and type(total) in (int, float) and isinstance(left, list) and isinstance(right, list)
+            and 2 <= len(left) == len(right) <= 5
+            and _scores(left, right, sum(left) + sum(right))
+            and sum(left) == total and g["value"] == left[0])
+
+
 def games(o, block, now):
     """A card may use an exact, recent worker read of fully completed results."""
     try:
@@ -150,6 +173,11 @@ def games(o, block, now):
         rows = block["games"]
         if not isinstance(rows, list) or not 0 < len(rows) <= 20:
             return []
+        first = o["scope"] == "set1"
+        cards = block.get("first_sets")
+        if first != (cards is not None) or first and (
+                not dynamic or not isinstance(cards, dict) or len(cards) != len(rows)):
+            return []
         seen = set()
         evidence = {v["match"]: v for v in block["proof"]} if dynamic else {}
         last = stamp
@@ -163,6 +191,7 @@ def games(o, block, now):
                                             or g["opponent"] != evidence[key]["rival"])
                     or not date < last or not date < _stamp(g["known_at"]) <= stamp
                     or type(g["value"]) not in (int, float) or not math.isfinite(g["value"])
+                    or first and not verified_first_set(g, cards[key], pid, evidence.get(key))
                     or not isinstance(g["opponent"], str) or not g["opponent"].strip()
                     or g["opponent"] == o["player"] or g["source"] not in ("espn", "thescore")):
                 return []

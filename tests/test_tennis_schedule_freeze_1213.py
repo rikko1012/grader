@@ -3,6 +3,26 @@ import hashlib
 from pathlib import Path
 
 
+def without_shared_leagues(raw):
+    """Pin the Dec 28 import and its exact membership before replaying the original file."""
+    from offer_contracts import expansion_context
+    from sports import expansion_forecasts
+
+    lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    assert lines[16] == b"from offer_contracts.expansion_context import REGULATION_LEAGUES\n"
+    leagues = expansion_context.REGULATION_LEAGUES
+    assert expansion_forecasts.REGULATION_LEAGUES is leagues and type(leagues) is frozenset
+    assert leagues == {'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1'}
+    # Undo just the import and the three lines moved from ad7b55c03.
+    del lines[16]
+    lines[26:26] = [
+        b"# These competitions do not use extra time in league fixtures. Knockout,\n",
+        b"# playoff and international schedules are deliberately not inferred from names.\n",
+        b"REGULATION_LEAGUES = {'eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'bra.1', 'por.1', 'sco.1', 'tur.1'}\n",
+    ]
+    return b"".join(lines)
+
+
 def without_soccer_turn(raw):
     """Verify the Dec 26 soccer publication rotation separately from every frozen formula."""
     lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
@@ -87,6 +107,7 @@ def without_tennis_sides(raw):
 
 
 def check_reviewed_schedule_guards(raw):
+    raw = without_shared_leagues(raw)
     raw = without_tennis_sides(without_soccer_1221(without_soccer_home(without_soccer_turn(raw))))
     # The old model, the insertions, and the helper must ALL match. Keeping
     # the old digest here prevents moving a formula with an exclusion change.
@@ -110,10 +131,13 @@ def test_old_model_and_new_holds_are_separately_frozen():
     data = (folder / "expansion_forecasts.py").read_bytes()
     check_reviewed_schedule_guards(data)
     # Negative controls. Even one changed comparison or line of code fails.
-    for edited in (data.replace(b"for offer in (turn if turn else ordered)", b"for offer in ordered"),
+    for edited in (data.replace(b"import REGULATION_LEAGUES", b"import OTHER_LEAGUES"),
+                   data.replace(b"for offer in (turn if turn else ordered)", b"for offer in ordered"),
                    data.replace(b"period_1_2_fouls_for", b"period_1_2_fouls_against"),
                    data.replace(b"eligible.discard(k)", b"pass"),
                    data.replace(b"if conflict(offer, facts)", b"if False"),
+                   data.replace(b"if not conflict(", b"if True or not conflict("),
+                   data.replace(b"if conflict(o, fact)", b"if False"),
                    data.replace(b"1-fitted['p_push']", b"1.0"),
                    data.replace(b"soccer_home.apply(fitted, offer, facts)", b"soccer_home.apply(fitted, {}, facts)"),
                    data.replace(b"tennis_sides.second_pass(fc, c, current,", b"tennis_sides.second_pass(fc, c, {},")):
@@ -132,3 +156,32 @@ def test_old_model_and_new_holds_are_separately_frozen():
     helper = helper.replace(guard, b"")
     assert hashlib.sha256(helper).hexdigest() == (
         "802526084c6440e414104ce0c2f00b693e01397f00c97185642b5cef94cebbf4")
+
+
+def test_shared_league_change_still_fails_the_freeze(monkeypatch):
+    import pytest
+    from offer_contracts import expansion_context
+    from sports import expansion_forecasts
+
+    data = Path(expansion_forecasts.__file__).read_bytes()
+    leagues = expansion_context.REGULATION_LEAGUES
+    for changed in (leagues | {"uefa.champions"}, leagues - {"eng.1"}, set(leagues)):
+        for module in (expansion_context, expansion_forecasts):
+            monkeypatch.setattr(module, "REGULATION_LEAGUES", changed)
+        with pytest.raises(AssertionError):
+            check_reviewed_schedule_guards(data)
+
+
+def test_schedule_exclusion_at_both_two_hour_boundaries(monkeypatch):
+    from sports import tennis_schedule
+
+    monkeypatch.setenv("SPORTS_TENNIS_SCHEDULE_HISTORY_1213", "1")
+    offer = dict(sport="tennis", start="2026-12-28T12:00:00Z")
+    for competition in ("atp_challenger", "wta125"):
+        identity = dict(competition=competition)
+        for when, blocked in (("09:59:59", True), ("10:00:00", False),
+                              ("14:00:00", False), ("14:00:01", True)):
+            facts = dict(identity=identity, event=dict(start=f"2026-12-28T{when}Z"))
+            assert tennis_schedule.conflict(offer, facts) is blocked
+            assert tennis_schedule.conflict(offer, dict(facts, schedule_history={}))
+            assert tennis_schedule.conflict(offer, dict(facts, draw_withdrawn=True))

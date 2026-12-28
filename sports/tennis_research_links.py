@@ -145,7 +145,7 @@ class Registry:
             if (not identity or o.get("player_id") in self.blocked
                     or f.get("doubles") or f.get("draw_withdrawn") or f.get("error")
                     or f.get("current_draw_link") or f.get("schedule_history") or f.get("ingest_ramp")
-                    or f.get("scope") != "full_game" or f.get("stats_complete") is False):
+                    or f.get("scope") != o.get("scope") or f.get("stats_complete") is False):
                 continue
             try:
                 match = index.get(identity["event_id"])
@@ -203,6 +203,7 @@ def confirmed(o, evidence, catalog, now, finals):
         m = catalog.get(v["match"])
         g = results.get(v["match"])
         if (not g or not m or m.get("status") != "final" or m.get("source_status") not in (None, "STATUS_FINAL")
+                or o.get("scope") == "set1" and not log.first_set_final(m)
                 or not _same_match(v, m)):
             continue
         scores = m.get("set_scores") or {}

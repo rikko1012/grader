@@ -1043,6 +1043,72 @@ def _quote_deadline(offers, clocks):
     return min(ends)
 
 
+def _soccer_retry(prev, o, sources, now, locks):
+    """A live price may still have a separately verified regulation log.
+
+    The previous price, grade and identity never become the new row. Keep
+    only the earlier lock and the same revision's unexpired, completed games.
+    A second price-only read cannot move either deadline.
+    """
+    try:
+        book = o['platform']
+        binding = expansion_context.binding(o)
+        if not binding:
+            return
+        key = book, 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]
+        previous = prev['index'].get(key)
+        lock = prev.get('retry_locks', {}).get(binding)
+        if previous:
+            q = previous['research']
+            if q.get('fixture_binding') != binding or not q.get('event'):
+                return
+            lock = _fixture_clock(o, q, prev['at'])
+        if lock and lock[1] != o['start']:
+            locks[binding] = lock
+        old = previous or prev['pending_cards'].get(key)
+        if not old or (previous and not lock):
+            return
+        prior, r = old['offer'], old['rec']
+        src = sources[book]
+        if (src.get('ok') is not True or src.get('carried') or prev['feeds'][book]['state'] != 'ok'
+                or not 0 <= now - _soccer_stamp(src['checked_at']) < 300
+                or not 0 <= now - _soccer_stamp(prev['feeds'][book]['at']) < 300
+                or not _eligible(prior, 'soccer', now) or expansion_context.binding(prior) != binding
+                or _soccer_stamp(o['observed_at']) < _soccer_stamp(r['offer']['seen_at'])
+                or any(o.get(k) != prior.get(k) for k in
+                       ('offer_id', 'revision', 'variant', 'sides', 'line', 'label'))
+                or r['offer']['revision'] != o['revision'] or r['offer']['line'] != o['line']
+                or o['scope'] != 'full_game' or o['stat'] == 'goalie_saves_combo'):
+            return
+        if not previous:
+            receipt = old.get('retry_log')
+            if receipt and receipt[0] > now and receipt[1] == binding:
+                return receipt
+            return
+        ident = q['identity']
+        checked, published = _soccer_stamp(q['checked_at']), _soccer_stamp(prev['research_at'])
+        if (r.get('view_only') or r['event']['id_kind'] != 'canonical'
+                or r['event']['id'] != ident['event_id'] or r['player']['id'] != ident['player_id']
+                or not ident['event_id'].startswith('soccer:espn:' + ident['competition'] + ':')
+                or not ident['player_id'].startswith('soccer:player:espn:')
+                or not ident['player_id'].split(':')[-1].isdigit()
+                or o.get('competition_code') not in (None, ident['competition'])
+                or q['scope'] != 'regulation' or q.get('stats_complete') is False
+                or any(q.get(k) for k in ('error', 'ingest_ramp', 'component_model', 'gated_link'))
+                or not checked <= published <= prev['at'] <= now):
+            return
+        # Same ten-minute research recheck and five-minute price limits as
+        # the producer. Re-observing a price never renews the original log.
+        until = min(checked + 600, _soccer_stamp(r['offer']['seen_at']) + 300, _soccer_stamp(lock[1]),
+                    _soccer_stamp(prev['feeds'][book]['at']) + 300)
+        if until > now:
+            games = _soccer_log_games(q, ident, o['stat'], now - 600, published)
+            if games and r['history'].get('l10') == _tally(games, o['line'], 10):
+                return until, binding, games
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        return
+
+
 def _board_samples(records, index, sources, now, cards=None):
     """Show the verified card log at this exact line, without a forecast join.
 
@@ -1225,6 +1291,7 @@ def _build(srv, sport):
     admitted = []
     refreshing = {}
     clocks = {}
+    retry_locks, retry_logs = {}, {}
     now = time.time()
     rejected = damaged = invalid = closed = 0
     for o in doc.get('offers', []):
@@ -1237,6 +1304,18 @@ def _build(srv, sport):
         try:
             facts = (doc.get('research') or {}).get(_key(o)) or {}
             fixture = _fixture_clock(o, facts, now)
+            if quote_only and sport == 'soccer' and prev:
+                log = _soccer_retry(prev, o, sources, now, retry_locks)
+                lock = retry_locks.get(expansion_context.binding(o))
+                if lock:
+                    fixture = lock if _soccer_stamp(lock[1]) > now else None
+                retry_logs.pop((o['platform'], o['offer_id']), None)
+                if log and fixture:
+                    retry_logs[o['platform'], o['offer_id']] = log
+            elif (sport == 'soccer' and fixture and fixture[1] != o['start']
+                  and facts.get('fixture_binding') and facts['fixture_binding'] == expansion_context.binding(o)):
+                # A changed native offer ID still cannot extend this same verified fixture.
+                retry_locks[facts['fixture_binding']] = fixture
         except (ValueError, KeyError, TypeError, AttributeError):
             fixture = None
         if not fixture:
@@ -1406,6 +1485,17 @@ def _build(srv, sport):
         if quote_only or o['platform'] in carried:
             r.update(inventory_only=True,
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
+            log = retry_logs.get((o['platform'], o['offer_id']))
+            if log:
+                until, _, games = log
+                item['retry_log'] = log
+                item['research']['scope'] = 'regulation'
+                r['inventory_until'] = min(r['inventory_until'], until)
+                # The all-prop adapter excludes prior_only windows from
+                # projections, one-sided rates and automatic stakes.
+                r['history'].update(prior_only=True, scope='regulation', scope_label=PERIODS['regulation'],
+                                    avg=sum(g['value'] for g in games[:10])/len(games[:10]),
+                                    **{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)})
             if o['platform'] in carried:
                 reason = ("The last price checked for this line, for research only." if remote.no_status_labels_on() else
                           "The app is reconnecting. This is the last price checked, for research only.")
@@ -1419,7 +1509,7 @@ def _build(srv, sport):
     extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
     if sport == "soccer" and not quote_only:
         records = _soccer_board_games(records, index, cards, sources, now)
-    sample_due = float("inf")
+    sample_due = min((v[0] for v in retry_logs.values()), default=float('inf'))
     if not quote_only:
         if sport == "tennis" and extras:
             from offer_contracts import tennis_score_log
@@ -1466,6 +1556,9 @@ def _build(srv, sport):
         publication_watch.alternates(gap, prev, doc if not quote_only else {}, now,
                                      index, extras, pages, view_only_on())
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
+                    **({'retry_locks': retry_locks} if retry_locks else {}),
+                    **({'quote_only': True, 'retry_research': not (prev or {}).get('quote_only')}
+                       if sport == 'soccer' and quote_only else {}),
                     'publication_watch': gap, 'hold_rev': publication_watch.hold_revision(prev, index, body),
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,
@@ -1485,7 +1578,15 @@ def snapshot(srv, sport):
     if sport not in SPORTS:
         return None
     try:
-        srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport), ttl=20)
+        # Do not cache an initial price-only answer for a full board cycle.
+        # One demand-driven retry uses the same shared key and service hold.
+        # A second failure returns to ordinary pacing. No background poll.
+        previous = _SNAP.get(sport) or {}
+        retry = (previous.get('retry_research') and time.time() >= previous['at'] + remote.BREAK_S
+                 and time.time() >= remote._hold('/api/sports/expansion/board',
+                                                {'sport': sport, 'research': '1'})['until'])
+        srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport),
+                   **({'ttl': remote.BREAK_S, 'stale': 0} if retry else {'ttl': 20}))
         s_ = _SNAP.get(sport)
         if s_ is not None and (s_.get('ua') != units_all.key() or
                                (s_.get("price_due") is not None and s_["price_due"] <= time.time())):
@@ -1681,6 +1782,8 @@ def _open_card(item, sport, now):
         return bool(ladder.open_card(item, sport, now))
     if not _eligible(item['offer'], sport, now):
         return False
+    if item.get('retry_log') and now >= item['retry_log'][0]:
+        return False
     try:
         event = item['rec']['event']
         lock = event.get('lock_utc') or event['start_utc']
@@ -1701,6 +1804,8 @@ def line_doc(srv, sport, book, rid, snap=None):
     pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
     recovered = (_soccer_card_log(snap, x, snap['props'].get(pk, []), time.time())
                  if sport == 'soccer' and not research.get('games') else [])
+    if sport == 'soccer' and x.get('retry_log'):
+        recovered = x['retry_log'][2]
     if sport == 'tennis' and x.get('athlete_log') and not x.get('forecast') and not research.get('games'):
         from offer_contracts import tennis_player_log
         recovered = tennis_player_log.games(x['offer'], x['athlete_log'], now)
