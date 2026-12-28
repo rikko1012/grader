@@ -104,13 +104,14 @@ def render(phone, monkeypatch, r, detail, now, width):
         p.route("**/*",route)
     p=phone("/#/board?sport="+r["sport"], w=width, h=820, setup=serve, wait="#u-hub",theme="light" if width==320 else "dark")
     return p
-@pytest.mark.parametrize("sport,width", [("cfb",320), ("soccer",390), ("nba",320), ("cfb",1280)])
+@pytest.mark.parametrize("sport,width", [("cfb",320), ("soccer",390), ("nba",320), ("nba",390), ("nba",1280), ("cfb",1280)])
 def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     document(singles, monkeypatch)
     r, detail, _ = copies()
     now = r["form_projection"]["at"]
     end = now + 75
     binary = sport == "nba"
+    triple = binary and width != 320
     book = "prizepicks" if binary else "underdog"
     r.pop("form_projection")
     r.pop("research_sample")
@@ -121,7 +122,9 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     r["offer"].update(platform=book, platform_label="PrizePicks" if binary else "Underdog",
                       under={"offered":False}, line=.5)
     stat,label = ("pp_a8a21b1a15eddda6","Double-Double") if binary else ("goals","Goals") if sport=="soccer" else ("pass_int","INTs Thrown")
-    r["market"].update(stat=stat,stat_label=label,period_label="Full game",line_type="demon" if binary else "standard")
+    if triple:
+        stat, label = "pp_81edc39ed44cc71a", "Triple-Double"
+    r["market"].update(stat=stat,stat_label=label,period="full_game",period_label="Full game",line_type="demon" if binary else "standard")
     s = r["scout"]
     s.pop("ap")
     s.update(side=None,p_side=None,p_over=None if binary else .471153479,p_push=0,
@@ -133,14 +136,15 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
         s["offer_fact"]=dict(kind="model_side_not_offered",actionable=False,model_side="under",
                              text="Only Over offered",label="Only Over offered",chance_withheld=sport=="soccer")
     s["offered_estimate"] = dict(kind="binary" if binary else "model",side="over",
-                                  p=.178571 if binary else .471153,model_grade="D",until=end,n=20)
-    r["history"]["l20"]=dict(n=20,over=1,under=19,push=0)
+                                  p=.166667 if triple else .178571 if binary else .471153,model_grade="D",until=end,n=20)
+    hits = 3 if triple else 1
+    r["history"]["l20"]=dict(n=20,over=hits,under=20-hits,push=0)
     detail.update(record=r,books=[],history=dict(series=[],scope="full_game"))
     p=render(phone,monkeypatch,r,detail,int(now*1000),width)
     row=p.locator("#hub-rows tr[data-record]").filter(has_text="Example Player").first
     row.wait_for(timeout=7000)
     assert row.locator(".h-offered-band b").inner_text()=="D"
-    percent="17.9%" if binary else "47.1%"
+    percent="16.7%" if triple else "17.9%" if binary else "47.1%"
     assert percent in row.inner_text()
     snap(p,f"one-row-{sport}-{width}")
     for sel in [".h-player",".pc-name",".h-c-player"]:
@@ -154,6 +158,11 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     snap(p,f"one-open-{sport}-{width}")
     assert "0U" in card.text_content() and not card.locator("button.h-dec-add").count()
     assert percent in card.inner_text() and "52.9%" not in card.inner_text()
+    if binary:
+        expected = "Triple-double in 3 of 20 games" if triple else "Double-double in 1 of 20 games"
+        assert expected in card.text_content()
+        if triple:
+            assert "double-double" not in card.text_content().lower()
     assert card.locator("[data-hub=history-side][data-id=under]").is_disabled()
     no_h_scroll(p)
     p.evaluate("t => window.afterDeadline(t)", end*1000+10)

@@ -44,7 +44,8 @@ def check_views(rec, probability, kind="model"):
 
 
 @pytest.mark.parametrize("units", ["0", "1"])
-def test_binary_milestone_exact_lookup_lead_and_card(monkeypatch, units):
+@pytest.mark.parametrize("which,hits,probability", [(0,1,5/28), (1,0,.5/21), (1,3,3.5/21)])
+def test_binary_milestone_exact_lookup_lead_and_card(monkeypatch, units, which, hits, probability):
     from history_point import ladders, nba_forms
     import workspace_listings as w
     from tests import test_nba_binary_history_1226 as nba
@@ -52,10 +53,10 @@ def test_binary_milestone_exact_lookup_lead_and_card(monkeypatch, units):
     monkeypatch.setenv("SCOUT_PP_LADDERS", "1")
     monkeypatch.setattr(nba, "NOW", NOW)
     base, offerings = nba.slate()
-    offer = offerings[0][1]
+    offer = offerings[which][1]
     token = nba_forms._key(nba_forms._milestone(offer), offer[8])
     proof_time = NOW - 2397
-    games = [[stamp(NOW-86400*i)[:10], "DEN", int(i == 3)] for i in range(1, 21)]
+    games = [[stamp(NOW-86400*i)[:10], "DEN", int(i <= hits)] for i in range(1, 21)]
     item = ["101", games, None]
     sealed = [nba_forms._checksum(token, proof_time, item), item]
     proof = dict(at=proof_time, series={}, league="nba", v=1, nba_milestones={token: sealed})
@@ -69,7 +70,11 @@ def test_binary_milestone_exact_lookup_lead_and_card(monkeypatch, units):
         raw = next(r for r in json.loads(built["body"])["records"] if r["market"]["stat"] == offer[8])
         return built, raw
     built, raw = build()
-    rec = check_views(raw, 5/28, "binary")
+    rec = check_views(raw, probability, "binary")
+    bad_label = deepcopy(raw)
+    bad_label["market"]["stat_label"] = offerings[1-which][1][9]
+    g.bind_offered(bad_label, *bad_label["offered_proof"][:3])
+    assert not g.view(bad_label)["scout"].get("offered_estimate")
     assert rec["scout"]["alternate_until"] == NOW + 3
     assert rec["scout"]["projection"] is None and not rec.get("point_estimate")
     code, card = w.line(built, "prizepicks", raw["offer"]["offer_id"])

@@ -1546,15 +1546,20 @@ def _offered_estimate(r, now):
             return
         if sport == "nba":
             x = h["l20"]
-            if (o["platform"] != "prizepicks" or m["stat"] != "pp_a8a21b1a15eddda6" or m["stat_label"] != "Double-Double"
+            from history_point.nba_forms import MILESTONES
+            if (o["platform"] != "prizepicks" or m["stat"] not in MILESTONES
+                    or m["stat_label"] != MILESTONES[m["stat"]][0]
                     or m["line_type"] != "demon" or o["line"] != .5 or r.get("ladder_size") != 1
                     or not r.get("price_ladder_only") or not r.get("view_only") or protected(s)
                     or until > r["inventory_until"] or h["scope"] != "full_game" or n != x["n"] or n > 20
                     or x["push"] != 0 or x["over"] + x["under"] != n or x["over"] == x["under"]
                     or any(type(x[k]) is not int or x[k] < 0 for k in ("over", "under", "push"))):
                 return
-            # Expected value of the binary event. There is no count projection.
-            prob, kind = (x["over"] + 4) / (n + 8), "binary"
+            # Preserve the existing DD rule. For sparse triple-doubles use
+            # Jeffreys' half-hit and half-miss, avoiding both hard 0/100
+            # and the four extra successes of the older DD estimator.
+            weight = .5 if MILESTONES[m["stat"]][2] == 3 else 4
+            prob, kind = (x["over"] + weight) / (n + 2 * weight), "binary"
         else:
             f = s["offer_fact"]
             prob, kind = s["p_over"], "model"
@@ -1613,8 +1618,10 @@ def _special_view(rec, read, now):
             and (rec.get("sport") == "soccer" or (rec.get("sport") == "nfl"
                  and rec["market"]["stat"] == "field_goals" and rec["market"]["period"] == "first_half"))):
         new["alternate_until"] = min(rec["history_until"], rec["inventory_until"])
-    if rec.get("sport") == "nba" and rec["market"]["stat"] == "pp_a8a21b1a15eddda6":
-        return dict(rec, scout=new)
+    if rec.get("sport") == "nba":
+        from history_point.nba_forms import MILESTONES
+        if rec["market"]["stat"] in MILESTONES:
+            return dict(rec, scout=new)
     sample = _alternate_read(rec, t)
     po, how = None, None
     matched = read and line in read.one and line in read.model

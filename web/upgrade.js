@@ -668,9 +668,13 @@
         !Number.isInteger(v.n) || v.n < 5 || !isNum(v.p) || !(v.p > 0 && v.p < 1) || v.p === .5 ||
         !["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].includes(v.model_grade)) return null;
     if (v.kind === "binary") {
-      return r.sport === "nba" && r.market.stat_label === "Double-Double" && r.offer.line === .5 &&
-        r.price_ladder_only && r.view_only && r.offer.platform === "prizepicks" &&
-        r.history?.l20?.n === v.n && r.history.l20.push === 0 ? v : null;
+      const h = r.history?.l20, m = r.market, triple = m.stat === "pp_81edc39ed44cc71a" && m.stat_label === "Triple-Double";
+      if (r.sport !== "nba" || !(triple || m.stat === "pp_a8a21b1a15eddda6" && m.stat_label === "Double-Double") ||
+          m.period !== "full_game" || m.line_type !== "demon" || r.offer.line !== .5 || !r.price_ladder_only ||
+          !r.view_only || r.offer.platform !== "prizepicks" || h?.n !== v.n || v.n > 20 || h.push !== 0 ||
+          !Number.isInteger(h.over) || !Number.isInteger(h.under) || h.over < 0 || h.under < 0 || h.over + h.under !== v.n) return null;
+      const w = triple ? .5 : 4;
+      return Math.abs((h.over + w) / (v.n + 2*w) - v.p) <= .000000500001 ? v : null;
     }
     return v.kind === "model" && v.p < .5 && v.model_grade === "D" && isNum(s.p_over) && Math.abs(s.p_over - v.p) <= .000000500001 &&
       s.offer_fact?.kind === "model_side_not_offered" && s.offer_fact.actionable === false &&
