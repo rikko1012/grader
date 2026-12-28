@@ -146,7 +146,14 @@ def soft(rec, po, both=False, read=None):
     if k is None:
         return po
     one = [s for s in SIDES if _side(rec, s)]
-    at = 0. if both or len(one) != 1 else _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
+    at = 0.
+    if not both and len(one) == 1:
+        if read is not None:
+            single = read.fallback(rec["offer"]["line"], rec, one[0], time.time())
+            if single:
+                at = _logit(single[3][0]) * (1 if single[1] == "over" else -1)
+        elif not _unpriced_exchange(rec):
+            at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
     po = _sig(at + k * (_logit(po) - at))
     return po if both or len(one) != 1 else _in_order(read, rec["offer"]["line"], po)
 
@@ -176,6 +183,8 @@ CROWDED = {"nba": (.58, .02, .06)}
 # won with it, 48.7% against it; before Dec 1 57.5% and 56.1% (cs2_scout_ops/logs/night_1223/models/nba). Off: SCOUT_NBA_AGREE=0
 AGREE = frozenset(("nba",))
 EXCHANGES = ("polymarket", "kalshi", "novig")
+_PAYOUT_APPS = {"underdog": "Underdog", "prizepicks": "PrizePicks", "fanduel": "FanDuel", "draftkings": "DraftKings",
+                "betrivers": "BetRivers", "unibet_au": "Unibet", "bovada": "Bovada", "dabble": "Dabble"}
 ESTIMATE = "Model estimate"
 # how much a typical game one spread over the line is worth (logit), fitted to Dec 1 and held well under the fit where lines are few
 FORM_SLOPE = {"nba": .24, "nfl": .20, "nhl": .50, "soccer": .50, "cs2": .12, "lol": .12, "tennis": .12}
@@ -710,8 +719,20 @@ def _price_clock(row, now, book=""):
 def _price_input(rec, now):
     book = _price_source(rec)
     at, current = _price_clock(rec.get("offer") or {}, now, book)
+    if current and book in EXCHANGES and bool(_side(rec, "over")) != bool(_side(rec, "under")):
+        from workspace_books import _lock_epoch
+        end = _lock_epoch(rec)
+        current = bool(at) and (end is None or now < end)
     hold = (rec.get("scout") or {}).get("hold") or {}
     return book, at, current and not (isinstance(hold, dict) and hold.get("code") == "price_old")
+
+
+def _unpriced_exchange(rec, now=None):
+    if _price_source(rec) not in EXCHANGES:
+        return False
+    a, b = _side(rec, "over"), _side(rec, "under")
+    return bool(a) != bool(b) and (_decimal(rec, "over" if a else "under") is None
+                                   or not _price_input(rec, time.time() if now is None else now)[2])
 
 
 def _own_price(rec, now=None):
@@ -743,12 +764,12 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "modifiers", "from_full", "previous_only", "period", "period_inputs")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
-        self._quotes = None
+        self._quotes = self._singles = None
         self.from_full = False
         self.previous_only = False
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
@@ -832,6 +853,43 @@ class Read:
         else:
             self.own.pop(line, None)
 
+    def _single(self, line, rec, book, at, current):
+        """A payout prior belongs to its own line. It never enters the two-way book table."""
+        if self._singles is None:
+            self._singles = {}
+        by = self._singles.setdefault(line, {})
+        # A second relay is not an independent book. Contradictory latest
+        # revisions provide no fallback, regardless of arrival order.
+        at = -1 if at is None else at
+        prev = by.get(book)
+        if prev and prev[0] > at:
+            return
+        side = "over" if _side(rec, "over") else "under"
+        price = ratio(rec, side) if current else None
+        candidate = None
+        if price is not None and (book not in EXCHANGES or _decimal(rec, side) is not None):
+            rank = standard_line.named(rec), _FIRST.get(book, 2), book
+            candidate = rank, side, price, _share(rec, side)
+        if prev and prev[0] == at and prev[1] != candidate:
+            candidate = None
+        by[book] = at, candidate
+
+    def fallback(self, line, rec, side, now):
+        """Prefer a current app payout in owner order. A lone exchange ask is
+        usable on that exchange only, never as support for a sibling."""
+        by = (self._singles or {}).get(line, {})
+        book = _price_source(rec)
+        if one_on() and by:
+            if len(by) > 1 or book not in by:
+                pick = min((x for src, (_, x) in by.items() if src not in EXCHANGES and x), default=None)
+                if pick or book in by or book in EXCHANGES:
+                    return pick
+            elif book in EXCHANGES:
+                return None if _unpriced_exchange(rec, now) else by[book][1]
+        if book in EXCHANGES and (not _price_input(rec, now)[2] or _decimal(rec, side) is None):
+            return None
+        return (False, 0, book), side, ratio(rec, side), _share(rec, side)
+
     def add(self, rec, now=None):
         if rec.get("sleeper_listing_only"):
             return
@@ -847,10 +905,13 @@ class Read:
         if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
             self.form = f
             self.from_full = False
-        if _side(rec, "over") and _side(rec, "under"):
+        both = _side(rec, "over") and _side(rec, "under")
+        if both:
             self.both.add(line)
         now = time.time() if now is None else now
         book, at, current = _price_input(rec, now)
+        if not both and book:
+            self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
         if (isinstance(mc, dict) and _price_clock(mc, now)[1]
                 and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0):
@@ -971,21 +1032,35 @@ def _share(rec, side):
     return (won + SHARE_K * ask) / (n + SHARE_K), n, won
 
 
-def _crowded(sport, rec, po):
+def _crowded(sport, rec, po, read=None, single=None):
     """A price-made chance, drawn in where the app's own standard payout does not agree with it (CROWDED)."""
     lim = CROWDED.get(sport)
     side = "over" if po >= .5 else "under"
     p = max(po, 1 - po)
     if not lim or p <= lim[0]:
         return po
-    r = ratio(rec, side)
+    r = ratio(rec, side) if single is None else (single[2] if single[1] == side else None)
+    if read is not None and read._singles:
+        line = rec["offer"]["line"]
+        by = read._singles.get(line, {})
+        if any(src in by for src in EXCHANGES):
+            # The first row's lone ask must not trigger the payout adjustment
+            # on a different book's paired estimate. Use that pair's terms.
+            quotes = (read._quotes or {}).get(line, {})
+            book = min((src for src, (_, pair) in quotes.items() if pair),
+                       key=lambda src: (_FIRST.get(src, 2), src), default=None)
+            if book:
+                r = quotes[book][1][1][SIDES.index(side)] / (1. if book == "underdog" else STANDARD_DECIMAL)
+            else:
+                pick = min((x for src, (_, x) in by.items() if src not in EXCHANGES and x), default=None)
+                r = pick[2] if pick and pick[1] == side else None
     if r is None or r < .95:
         return po
     p = lim[0] + lim[1] * math.tanh((p - lim[0]) / lim[2])
     return p if side == "over" else 1 - p
 
 
-def chance(rec, read):
+def chance(rec, read, now=None):
     """(chance of Over, how it was made, numbers for the sentence). Never None: every prop gets one."""
     line = rec["offer"]["line"]
     sport, m = rec.get("sport"), rec.get("market") or {}
@@ -1003,22 +1078,24 @@ def chance(rec, read):
         return soft(rec, _sig(model[0]), both, read), "model", {"weighed": read.holds(line, model[0])}
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0] * (_longest(stat) or 1.)) if form else 0.)
-        po, mid = _crowded(sport, rec, _sig(lo)), read.centre()
+        po, mid = _crowded(sport, rec, _sig(lo), read), read.centre()
         if both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None and mid != line and (mid > line) != (po >= .5):
             po = 1 - po                                      # a price this even names no side: the projection does
         return po, "model+books" if model else "books", {
             "books": price[1], "at": price[2], "book": price[2] in read.books, "against": bool(model) and model[0] * (po - .5) <= 0}
+    single = None if both else read.fallback(line, rec, one[0], time.time() if now is None else now)
     if model:                                                # the model held this chance back: its own projection counts as much
         x, at = model[0], 0.
         if form and form[2] == 2:
             x = (x + _logit(_over(form[0], line, sport, stat, label))) / 2
-        if not both:                                         # one side offered: drawn to what that side pays, not to even
-            at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
+        if single:
+            at = _logit(single[3][0]) * (1 if single[1] == "over" else -1)
         po = _sig(at + alone * (x - at))
-        return _crowded(sport, rec, po if both else _in_order(read, line, po)), "model", {}
-    if not both:
-        p, n, won = _share(rec, one[0])
-        return (p if one[0] == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won, "one": one[0]}
+        po = po if both else _in_order(read, line, po)
+        return (_crowded(sport, rec, po, read if both else None, single) if both or single else po), "model", {}
+    if single:
+        rank, side, _, (p, n, won) = single
+        return (p if side == "over" else 1 - p), "share" if n else "payout", {"n": n, "won": won, "one": side, "source": rank[2]}
     if not form and read.modifiers and line in read.modifiers:
         # Only when there is no model, player estimate or outside price. Never
         # move a payout to a different line or describe it as corroboration.
@@ -1123,6 +1200,8 @@ def _together(n, what="book price"):
 def _basis(how, x, rec, side, p, one):
     app = (rec.get("offer") or {}).get("platform_label") or "This app"
     n = x.get("n") or 0
+    own_payout = one and (not x.get("source") or x["source"] == _price_source(rec))
+    payout_app = _PAYOUT_APPS.get(x.get("source")) if one and not own_payout else None
     if how == "model+books":
         text = _together(x["books"], "book price" if x.get("book") else "two-way price")      # an app's own payouts are not a book's price
         if not _on("SCOUT_PRICES_SAID"):
@@ -1145,15 +1224,19 @@ def _basis(how, x, rec, side, p, one):
     elif how == "form":
         text = f"Projection {x['shown']:.1f} from the last {n} games against this line." if n else \
                f"Projection {x['shown']:.1f} against this line."
+    elif how == "share" and payout_app:
+        text = f"Went {x['one']} in {x['won']} of {n} games. The estimate also uses {payout_app}’s payout."
     elif how == "share":
-        text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against {'what this line pays' if one else 'what a one-sided line pays'}."
+        text = f"{WORD[x['one']]} in {x['won']} of the last {n} games, weighed against {'what this line pays' if own_payout else 'what a one-sided line pays'}."
     elif how == "payout" and x.get("modifier_pair"):
         text = "This estimate uses Underdog’s two payout modifiers. No independent book price confirms the line."
     elif how == "payout" and (rec.get("history") or {}).get("nhl_position_reference"):
         text = ("This estimate uses the Underdog payout. The NHL lists a different forward position, "
                 "so game history is shown separately.")
+    elif how == "payout" and payout_app:
+        text = f"No past results yet. The estimate uses {payout_app}’s payout."
     elif how == "payout":
-        text = f"No past results yet: read from {'what this line pays' if one else 'what a one-sided line pays'}."
+        text = f"No past results yet: read from {'what this line pays' if own_payout else 'what a one-sided line pays'}."
     elif (rec.get("history") or {}).get("prior_only"):
         text = "PrizePicks and VLR list different start times. This grade uses the usual share of all lines."
     else:
@@ -1525,6 +1608,7 @@ def _shared_side(rec, original):
 # probability. The generic ap-1 fallback also writes units_model=0; that
 # placeholder alone is not a native risk decision.
 _OFFER_ZERO = {
+    "price_old": "No current exchange price for this side. Stake 0U.",
     "no_edge": "The book price leaves no edge. Stake 0U.",
     "push_basis": "The grade depends on excluding pushes. Stake 0U.",
     "grade_only": "This grade is for research only. Stake 0U.",
@@ -1535,7 +1619,7 @@ _OFFER_ZERO = {
 }
 
 
-def _offer_zero(rec):
+def _offer_zero(rec, now=None):
     if not isinstance(rec, dict):
         return
     sc = rec.get("scout") or {}
@@ -1544,6 +1628,8 @@ def _offer_zero(rec):
     if sc.get("pb"):
         return "push_basis"
     key = sc.get("no_stake")
+    if key in (None, "grade_only") and _unpriced_exchange(rec, now):
+        return "price_old"
     if isinstance(key, str) and key in _OFFER_ZERO:
         return key
     if sc.get("ga") == MARK and not sc.get("ap") and rec.get("slip_ok") is False:
@@ -1650,7 +1736,9 @@ def _proof_fresh(hit):
     if switch and period_forecast.on(switch[0]) != switch[1]:
         return False
     proof = hit.get("funding")
-    if not proof:
+    if proof and time.time() >= proof.get("exchange_until", math.inf):
+        return False
+    if not proof or "sport" not in proof:
         return True
     sport = proof["sport"]
     stamp = _stake_snapshot(sport).get("at")
@@ -1782,10 +1870,12 @@ def _board_proof(raw, rec, now):
 
 
 def _offer_budget(rec, original, now=None, *, board=True):
-    key = _offer_zero(original)
+    key = _offer_zero(original, now)
+    if key == "price_old":
+        rec = dict(rec, slip_ok=False)
     if not key:
         return rec
-    s, raw = rec.get("scout") or {}, original["scout"]
+    s, raw = rec.get("scout") or {}, original.get("scout") or {}
     # Keep the comparison's lack of a stake, or a more specific guard
     # applied during this read. None of these can authorize a board stake.
     if not s.get("units") and not s.get("featured") and (s.get("std") or
@@ -1969,7 +2059,11 @@ def _view(rec, read=None, now=None):
         read.add(rec, now)
     one = [s for s in SIDES if _side(rec, s)]
     line = rec["offer"]["line"]
-    po, how, x = read.once(line, lambda: chance(rec, read))
+    # A book tab can arrive after the parent board. Never leave a standalone
+    # exchange payout in the shared cache for that unrelated app to inherit.
+    solitary = (len(one) == 1 and _price_source(rec) in EXCHANGES and line not in read.both
+                and len((read._singles or {}).get(line, {})) <= 1)
+    po, how, x = chance(rec, read, now) if solitary else read.once(line, lambda: chance(rec, read, now))
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
     r = ratio(rec, side)
@@ -2215,6 +2309,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     known = {k: v for k, v in (base or {}).items() if not v.bare()}
     reads, i, spans, people, pairs = {}, start, [], {}, []
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
+    exchange_until = math.inf
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
     while i < n and text[i] != "]":
@@ -2230,6 +2325,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             if (isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only")
                     and not rec.get("cs2_research_only") and not closed(rec, now)):
                 k = prop_key(rec)
+                if (funding is not None and _price_source(rec) in EXCHANGES
+                        and bool(_side(rec, "over")) != bool(_side(rec, "under"))):
+                    exchange_until = _poll_horizon(rec, now, exchange_until)
                 if k in known:
                     reads[k] = known[k]
                     if rec["offer"]["line"] not in known[k].one:
@@ -2322,6 +2420,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             funding.pop("checked", None)
         elif math.isfinite(horizon):
             funding["poll_until"] = horizon
+    if funding is not None and math.isfinite(exchange_until):
+        funding["exchange_until"] = exchange_until
     STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
@@ -2596,17 +2696,30 @@ def origin(sport, body):
 
 
 def failed_until(sport, body, base=None):
-    """Bound the lifetime of the *same* ungraded response in the outer board and first-page caches."""
+    """Latest reuse of these bytes, including the cold-start response."""
+    return cache_limits(sport, body, base)[0]
+
+
+def cache_limits(sport, body, base=None, proof_until=None):
+    """Bound reuse and grace by the price used for this exact answer.
+
+    Check the base as well as the optional comparison tail. Transient grading
+    failures can be retried in grace, but an expired exchange ask cannot.
+    """
     if not enabled():
-        return float("inf")
+        return math.inf, proof_until
     due = float("inf")
     for key in ((sport, None), (sport, "+")):
         hit = _OUT.get(key)
-        if not hit or not hit.get("failures"):
+        if not hit or not (hit.get("body") is body or (base is not None and hit.get("body") is base)):
             continue
-        if hit.get("body") is body or (base is not None and hit.get("body") is base):
+        if hit.get("failures"):
             due = min(due, time.time() + max(0., hit["retry_at"] - time.monotonic()))
-    return due
+        quote = (hit.get("funding") or {}).get("exchange_until")
+        if quote is not None:
+            due = min(due, quote)
+            proof_until = quote if proof_until is None else min(proof_until, quote)
+    return due, proof_until
 
 
 def forget_tail(sport):
@@ -2883,7 +2996,8 @@ def card_body(sport, book, rid, body):
     if kept and kept[0] is body and kept[1] == made and time.time() - kept[3] < 60:
         return kept[2]
     out = _card(sport, body)
-    if b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out:
+    if (b'"stake_basis":"board"' in out or b'"no_stake":"grade_only"' in out
+            or str(book).lower().split(":")[-1] in EXCHANGES):
         return out  # Standalone cards must follow both expiry and recovery.
     with _LOCK:
         _CARDS[key] = (body, made, out, time.time())
@@ -3004,7 +3118,7 @@ def receipt(sport, payload, rec=None):
         s = view(rec, _read_of(sport, prop_key(rec))).get("scout") or {}
         return dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),
                     units=0., units_model=0., stake_reason=s.get("stake_reason"))
-    if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero"):
+    if _offer_zero(rec) in ("no_edge", "push_basis", "grade_only", "model_zero", "price_old"):
         s = member_row(sport, rec).get("scout") or {}
         funded = s.get("stake_basis") == "board" and s.get("side") == payload["scout_side"]
         current = dict(payload, displayed_p=s.get("p_" + payload["scout_side"]), grade=s.get("grade"),

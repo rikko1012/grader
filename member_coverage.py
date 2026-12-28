@@ -398,7 +398,7 @@ def _restriction(row):
     if fact.get("actionable") is False:
         return 2
     if (fact.get("stake") or fact.get("chance_withheld") or s.get("pe") is False or s.get("pb")
-            or s.get("no_stake") in ("model_zero", "push_basis", "no_edge")):
+            or s.get("no_stake") in ("model_zero", "push_basis", "no_edge", "price_old")):
         return 1
     if row.get("sport") == "cs2" and not s.get("ap"):
         # Independent of the renderer. A native Lean needs dated proof of
@@ -419,6 +419,26 @@ def _restriction(row):
     return -1 if s.get("no_stake") == "grade_only" else 0
 
 
+def _invalid_exchange_stake(offer, row, issued_at):
+    """Independent check at publication. Never age a retained board against the audit time."""
+    base, sep, feed = str(offer.get("platform") or "").lower().partition(":")
+    book = feed if sep and base in ("espn", "oddsapi", "oddspapi") else base
+    if book not in ("polymarket", "kalshi", "novig") or not _number(issued_at) or issued_at <= 0:
+        return False
+    a, b = _obj(offer.get("over")), _obj(offer.get("under"))
+    if bool(a.get("offered")) == bool(b.get("offered")):
+        return False
+    side = a if a.get("offered") else b
+    ask = side.get("ask")
+    if not (_number(ask) and 0 < ask < 1 or any(_number(side.get(k)) and side[k] > 1 for k in ("payout", "price"))):
+        return True
+    event = _obj(row.get("event"))
+    seen = _ts(offer.get("seen_at"))
+    return (not seen or not 0 <= issued_at - seen < 300
+            or any(t is not None and (_ts(t) or 0) <= issued_at
+                   for t in (event.get("start_utc"), event.get("lock_utc"), offer.get("expires_at"))))
+
+
 def _offer_errors(sport, row, before, issued_at=None):
     s = _obj(row.get("scout"))
     offer = _obj(row.get("offer"))
@@ -429,7 +449,7 @@ def _offer_errors(sport, row, before, issued_at=None):
     if rule == 2 and (s.get("grade") or row.get("slip_ok") is True):
         yield "unavailable_pick"
     if (_number(s.get("units")) and s["units"] > 0) or s.get("featured"):
-        if rule > 0 or s.get("no_stake"):
+        if rule > 0 or s.get("no_stake") or _invalid_exchange_stake(offer, row, issued_at):
             yield "stake_conflict"
         elif before == -1 or s.get("stake_basis") == "board":
             until = s.get("stake_until")

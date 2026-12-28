@@ -235,7 +235,7 @@ def _keep(srv, sport, body, snap, src):
         until = now + UNKNOWN_S
     import member_coverage
     base = cur[0] if cur and cur[5] is rows else None
-    retry = grade_every.failed_until(sport, body, base)
+    retry, proof_until = grade_every.cache_limits(sport, body, base, snap.get("history_until"))
     coverage = member_coverage.bind(sport, snap, None, base or body, now, grade_every)
     hard = min(_hard(sport, snap), retry)
     until = min(until, hard, retry)
@@ -246,7 +246,7 @@ def _keep(srv, sport, body, snap, src):
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
          "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0),
-         "proof_until": snap.get("history_until")}
+         "proof_until": proof_until}
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine
@@ -368,7 +368,11 @@ def refresh(srv, sport, make, snapshot):
             now, e = time.time(), _READY.get(sport)
             if (e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
                     and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
-                e.update(at=now, snap_at=snap["at"], hard=_hard(sport, snap))
+                # An unchanged upstream body does not renew the price behind its grade.
+                hard = _hard(sport, snap)
+                if e.get("proof_until") is not None:
+                    hard = min(hard, e["proof_until"])
+                e.update(at=now, snap_at=snap["at"], hard=hard)
                 _first_page(srv, sport, None, snap, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1
             elif _make(srv, sport, make) is None:

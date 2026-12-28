@@ -263,6 +263,12 @@ def test_any_app_and_a_stat_nobody_knows_keep_the_side_and_never_gain_a_letter(s
                 r = row(1, sport=sport, app=app, stat=stat, player=player, over=over, under=under, scout=own(.68, "A", side))
                 if not r["offer"][side]["offered"]:
                     continue
+                if app == "polymarket" and (over is None or under is None):
+                    # A one-sided quote needs its own receipt for stake eligibility.
+                    untimed = scout(r, sport=sport)["o1"]
+                    assert untimed["side"] == side and untimed["units"] == 0
+                    g.reset()
+                    r["offer"].update(seen_at=NOW-1, revision="live")
                 s = scout(r, sport=sport)["o1"]
                 assert s["side"] == side and g.RANK.index(s["grade"]) >= g.RANK.index("A") and s["units"] > 0
                 assert s["p_side"] == s["p_" + side] and s["p_over"] + s["p_under"] == pytest.approx(1, abs=2e-6)

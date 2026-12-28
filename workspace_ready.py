@@ -221,7 +221,7 @@ def keep(srv, sport, body, snap, listing, src):
         return None                                     # rows whose deadline is no longer known: never kept
     import member_coverage
     base = cur[0] if cur and cur[5] is grade_every.origin(sport, body) else None
-    retry = grade_every.failed_until(sport, body, base)
+    retry, proof_until = grade_every.cache_limits(sport, body, base, (listing or {}).get("proof_until"))
     coverage = member_coverage.bind(sport, snap, listing, base or body, now, grade_every)
     until = min(min(ends, default=float("inf")), retry)
     same, have, prices = src
@@ -233,7 +233,7 @@ def keep(srv, sport, body, snap, listing, src):
         else:
             etag, br = srv.compress_br(body, "application/json")
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
-             "proof_until": (listing or {}).get("proof_until"), "have": have, "prices": prices, "coverage": coverage}
+             "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes

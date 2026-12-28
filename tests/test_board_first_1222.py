@@ -130,6 +130,13 @@ def board_of(recs, sport="nba", tail=b"", **top):
     return json.dumps(doc, separators=(",", ":")).encode()[:-1] + tail + b"}"
 
 
+@pytest.fixture(autouse=True)
+def production_listener(monkeypatch):
+    # These tests open 25 sockets at once. Match server.main's listen queue
+    # before the shared env fixture binds its localhost HTTP server.
+    monkeypatch.setattr(server.ThreadingHTTPServer, "request_queue_size", 2048)
+
+
 @pytest.fixture
 def flags(monkeypatch):
     monkeypatch.setenv("SCOUT_BOARD_H2H", "1")
