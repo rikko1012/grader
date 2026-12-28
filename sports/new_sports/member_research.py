@@ -764,6 +764,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 proof = cod_extra.partners(o,all_offers,swaps,events,players,as_of,memo)
                 if proof is None:
                     continue
+            if nhl_prices and sport == "nhl" and o.get("player_id") == "nhl:prizepicks:294902":
+                from . import nhl_pp_defender
+                proof = nhl_pp_defender.defender(row, events, players, as_of)
+                if not proof:
+                    continue
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
             if (fcs_teams and o.get("team") in fcs_teams and o.get("stat") == "pp_anytime_td" and not proof["resolved"]
                     and proof.get("reason") == "unverified_player_event_team"):
