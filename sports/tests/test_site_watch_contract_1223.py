@@ -18,7 +18,8 @@ READER = inspect.getsource(sw.read_sports_doc) + inspect.getsource(sw._books) + 
 
 @pytest.fixture
 def ops(monkeypatch):
-    for k in ("SCOUT_NEW_SPORTS_HISTORY", "SCOUT_NEW_SPORTS_PRIZEPICKS", "SCOUT_NEW_SPORTS_UNDERDOG", "SCOUT_NEW_SPORTS_SHADOW",
+    for k in ("SCOUT_NEW_SPORTS_IMPORT", "SCOUT_NEW_SPORTS_HISTORY", "SCOUT_NEW_SPORTS_PRIZEPICKS",
+              "SCOUT_NEW_SPORTS_UNDERDOG", "SCOUT_NEW_SPORTS_SHADOW",
               "SCOUT_NEWSPORT_MEMBER_SNAPSHOT", "SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED"):
         monkeypatch.setenv(k, "1")                        # as on the live service
     monkeypatch.setattr(service, "_OPS", {"t": 0.0, "v": None})

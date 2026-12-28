@@ -519,6 +519,17 @@ def alerts(o):
             out.append({"level": "warn", "code": "expansion_capture_storage_full",
                         "detail": {"sport": sport, "at": rep.get("at"),
                                    "saved": (rep.get("forecasts") or {}).get("saved", 0)}})
+        # A rejected write can precede successful maintenance in this same cycle.
+        published = rep.get("published_model")
+        pending = published.get("pending") if isinstance(published, dict) else None
+        missed = pending.get("storage_full") if isinstance(pending, dict) else None
+        if type(missed) is int and missed > 0:
+            out.append({"level": "page", "code": "expansion_forecast_storage_full",
+                        "detail": {"sport": sport, "at": rep.get("at"), "unsaved": missed}})
+        blocked = _expansion_maintenance_blocked(rep.get("upkeep"))
+        if blocked:
+            out.append({"level": "warn", "code": "expansion_maintenance_blocked",
+                        "detail": {"sport": sport, "at": rep.get("at"), "steps": blocked}})
         errs = {k: (rep.get(k) or {}).get("error") for k in ("published_model", "published_reviews", "reviews", "forecasts")
                 if isinstance(rep.get(k), dict) and (rep.get(k) or {}).get("error")}
         for k, v in ((rep.get("upkeep") or {}).items() if isinstance(rep.get("upkeep"), dict) else ()):
@@ -751,6 +762,34 @@ def _expansion_run_alerts(sport, run):
     return out
 
 
+def _expansion_maintenance_blocked(upkeep):
+    """Surface failed maintenance separately from size. Normal budget yields resume next cycle."""
+    if not isinstance(upkeep, dict):
+        return {}
+    blocked = {}
+    learning, repack = upkeep.get("learning"), upkeep.get("repack")
+    reclaim = learning.get("reclaim") if isinstance(learning, dict) else None
+    if isinstance(reclaim, dict):
+        if reclaim.get("state") == "disk_floor":
+            blocked["learning_reclaim"] = "disk_floor"
+        elif reclaim.get("error") and reclaim["error"] not in ("interrupted", "database is locked", "database is busy"):
+            blocked["learning_reclaim"] = "error"
+    if isinstance(repack, dict):
+        for name in ("learning", "forecasts"):
+            step = repack.get(name)
+            if isinstance(step, dict) and step.get("state") in ("disk_floor", "disk_unknown", "has_trigger", "unexpected_columns"):
+                blocked[name + "_repack"] = step["state"]
+    return blocked
+
+
+def _expansion_near(store, limit):
+    """The original 70% watch point applies to cleanup and the separate write stop."""
+    live, cap = store.get("live_mb"), store.get(limit)
+    if type(live) in (int, float) and 0 <= live < math.inf and type(cap) in (int, float) and 0 < cap <= 1e10:
+        return live >= 0.7 * cap
+    return None
+
+
 def expansion_side_alerts(sport, st):
     """sg-stability 2026-11-20: soccer / tennis side stores and archives - before anything fills or goes dark."""
     run = st.get('history_run') or {}
@@ -769,11 +808,13 @@ def expansion_side_alerts(sport, st):
         out.append({"level": "warn", "code": "expansion_quotes_history_error", "detail": {
             "sport": sport, "error": q.get("error") or (q.get("archive") or {}).get("error")}})
     for name, s in ((st.get("side_stores") or {}).items() if isinstance(st.get("side_stores"), dict) else ()):
-        if not isinstance(s, dict) or s.get("live_mb") is None or not s.get("cap_mb"):
+        if not isinstance(s, dict):
             continue
+        # cap_mb is an archive target. Older reports lack a separate write stop.
+        near = _expansion_near(s, "hard_mb")
         if s.get("full"):
             out.append({"level": "page", "code": "expansion_store_cap", "detail": {"sport": sport, "store": name, **s}})
-        elif s["live_mb"] >= 0.7 * s["cap_mb"]:
+        elif near or (near is None and _expansion_near(s, "cap_mb")):
             out.append({"level": "warn", "code": "expansion_store_cap_near", "detail": {"sport": sport, "store": name, **s}})
     v = st.get("archive_verify") or {}
     if v.get("n_bad"):
@@ -918,6 +959,12 @@ def expansion_storage():
         for sport in ("soccer", "tennis"):
             try:
                 out[sport] = storage_status(sport)
+                # Keep the original cleanup signal in the admin report even with ample write room.
+                stores = out[sport].get("side_stores")
+                if isinstance(stores, dict):
+                    for store in stores.values():
+                        if isinstance(store, dict):
+                            store["archive_target_near"] = _expansion_near(store, "cap_mb")
             except Exception as e:                      # noqa: BLE001 - ops never breaks on it
                 out[sport] = {"error": type(e).__name__}
     except Exception as e:                              # noqa: BLE001
