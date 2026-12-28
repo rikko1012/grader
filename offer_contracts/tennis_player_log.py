@@ -20,6 +20,10 @@ _PLAYERS = {
     "tennis:prizepicks:201271": ("Daniil Medvedev", "atp:player:espn:2383"),
     "tennis:prizepicks:201395": ("Alexander Zverev", "atp:player:espn:2375"),
     "tennis:prizepicks:201260": ("Casper Ruud", "atp:player:espn:2989"),
+    # Reviewed Dec 28. Reciprocal PP singles 205118 / 205143 and ESPN ATP
+    # 339-2026 competitions 187509 / 187510 matched both names and scheduled
+    # starts (Nov 18 vs Medvedev and Nov 20 vs Cobolli, both 13:00 UTC).
+    "tennis:prizepicks:201284": ("Carlos Alcaraz", "atp:player:espn:3782"),
 }
 _LABELS = {"games_played": ("Total Games",), "games_won": ("Games Won", "Total Games Won"),
            "breakpoints_won": ("Break Points Won",), "fantasy_tennis": ("Fantasy Score",),
