@@ -7,6 +7,7 @@ resolve latest corrections by both ids, and reject ambiguous or unavailable evid
 
 import json
 import math
+import re
 from contextlib import ExitStack, closing
 from collections import Counter
 import sqlite3
@@ -348,11 +349,74 @@ def page(root, league, params):
         )
 
 
+def _display_page(root, q):
+    """Read immutable first-display clocks on exact forecast keys for private replay.
+
+    A scorecard join alone cannot establish that a particular app/line was shown
+    before lock. Return all firsts separately. A correction invalidates that pair
+    for this audit, even where it backdates the advertised display time.
+    """
+    league = q.get("league")
+    raw = q["display_ids"]
+    if (
+        set(q) != {"league", "display_ids"}
+        or league not in ("nba", "nfl")
+        or not isinstance(raw, str)
+        or len(raw) > 48 * 28
+    ):
+        raise ValueError("invalid display request")
+    ids = raw.split(",")
+    if len(ids) > 48 or len(set(ids)) != len(ids) or not all(re.fullmatch(r"fc-[a-f0-9]{24}", f) for f in ids):
+        raise ValueError("invalid forecast ids")
+    end = time.monotonic() + TIME_BUDGET
+    with ExitStack() as stack:
+        conn = _ro(stack, root / "model" / "shown.db", end)
+        if conn is None:
+            raise FileNotFoundError("no display ledger")
+        marks = ",".join("?" for _ in ids)
+        # Query by indexed ids in a single SQLite snapshot. No player/user data,
+        # notes, free-text reasons, or source documents belong in this response.
+        saved = conn.execute(
+            "SELECT forecast_id,stat,line,shown_at,cal_version,p_over,p_under,p_push "
+            f"FROM shown WHERE league=? AND forecast_id IN ({marks})",
+            (league, *ids),
+        )
+        snapshots = {r["forecast_id"]: dict(r) for r in saved}
+        records = conn.execute(
+            "SELECT forecast_id,record_id,platform,stat,line,kind,side,grade,chance,basis,"
+            "p_over,p_under,p_push,shown_at,written_at,offered,versions "
+            "FROM shown_as INDEXED BY shown_as_fid WHERE source='board' AND league=? "
+            f"AND forecast_id IN ({marks}) ORDER BY seq LIMIT ?",
+            (league, *ids, MAX_ROWS + 1),
+        ).fetchall()
+        if len(records) > MAX_ROWS:
+            raise ValueError("smaller batch required")
+        changed = {(r["forecast_id"], r["record_id"]) for r in records if r["kind"] != "first"}
+        firsts = []
+        for record in records:
+            if record["kind"] != "first":
+                continue
+            item = dict(record)
+            item["corrected"] = (item["forecast_id"], item["record_id"]) in changed
+            item["offered"] = _safe_json(item["offered"], list)
+            versions = _safe_json(item["versions"]) or {}
+            item["versions"] = _only(versions, "as gp pbasis cal cf sm3 conf shadow".split())
+            firsts.append(item)
+        result = dict(schema="pg-display-clocks-1", league=league, saved=snapshots, firsts=firsts)
+        if len(json.dumps(result, ensure_ascii=True, allow_nan=False)) > MAX_BYTES:
+            raise ValueError("smaller batch required")
+        if time.monotonic() >= end:
+            raise TimeoutError("display deadline")
+        return result
+
+
 def admin(req, root):
     if req.role != "admin":
         return 403, {"error": "admin_only"}
     q = req.query or {}
     try:
+        if "display_ids" in q:
+            return 200, _display_page(root, q)
         return 200, page(root, q.get("league"), q)
     except ValueError:
         return 400, {"error": "invalid_evidence_query"}
