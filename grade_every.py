@@ -728,8 +728,8 @@ def _donor_until(rec, now):
     o, e, s = rec.get("offer") or {}, rec.get("event") or {}, rec.get("scout") or {}
     if (rec.get("stale") or o.get("available") is False
             or any(x.get(k) for x in (o, e) for k in
-                   ("stale", "started", "closed", "locked", "suspended", "cancelled", "canceled"))
-            or o.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired")
+                   ("stale", "started", "closed", "locked", "suspended", "cancelled", "canceled", "withdrawn", "disabled"))
+            or o.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired", "disabled")
             or e.get("status") not in (None, "scheduled", "pregame", "upcoming")):
         return 0.
     end = math.inf
@@ -2364,6 +2364,79 @@ def _expired_exchange(sc, now=None):
     return end is not None and (not _num(end) or (time.time() if now is None else now) >= end)
 
 
+def _funded_until(row, now):
+    """A positive display is only usable while its own quote and evidence are current."""
+    s = (row.get("scout") or {}) if isinstance(row, dict) else {}
+    if not (_num(s.get("units")) and s["units"] > 0 and offer_sizing.value_enabled()):
+        return row
+    now = time.time() if now is None else now
+    try:
+        end = _donor_until(row, now)
+    except (TypeError, AttributeError, OverflowError, OSError, ValueError):
+        end = 0.
+    if end > now:
+        if math.isfinite(end) and s.get("stake_until") != end:
+            return dict(row, scout=dict(s, stake_until=end))
+        return row
+    reason = "This offer or its supporting data is no longer current. Stake 0U."
+    hold = dict(s, units=0., units_model=0., stake_reason=reason, no_stake="price_old",
+                sizing=dict(version=offer_sizing.VERSION, reason="price_old", side=s.get("side")))
+    for key in ("stake_basis", "stake_until", "featured"):
+        hold.pop(key, None)
+    out = dict(row, scout=hold, slip_ok=False)
+    if (row.get("parity") or {}).get("sizes_pct") is not None:
+        out["parity"] = {k:v for k,v in row["parity"].items() if k != "sizes_pct"}
+    return out
+
+
+def _measured_point(sc):
+    """A workload, rotation or rate estimate is a mean, not an inverse of P(Over)."""
+    return (_num(sc.get("projection")) and
+            ((sc.get("projection_model") and sc.get("projection_at")) or sc.get("lineup_changed")))
+
+
+def _point_hold(rec, *, split=None, member=None):
+    """Keep the original estimate, probability mass and source clock together.
+
+    A changed lineup with no authorized side cannot inherit a new one from
+    an app, a stale projection or a recent-form estimate.
+    """
+    s = rec["scout"]
+    hold = s.get("hold") or {}
+    member = member or rec
+    display = member.get("scout") or {}
+    if split and not protected(s):
+        line, point = rec["offer"]["line"], s["projection"]
+        value = f"{point:.2f}" if round(point, 2) != line else f"{point:g}"
+        po, pu = s.get("p_over"), s.get("p_under")
+        same = (_num(po) and _num(pu) and po != pu and (po > pu) == (split == "over"))
+        signal = "The probability" if same else "The separate line comparison"
+        reason = (f"The projection is {value}. {signal} favors {split.title()} {line:g}. "
+                  "The estimates disagree, so there is no pick.")
+        hold = dict(hold, code="point_split", short="Models differ", label="Models differ", reason=reason)
+    elif not hold:
+        if s.get("lineup_changed"):
+            hold = dict(short="Starting lineup changed", label="Starting lineup changed",
+                        reason="The starting lineup changed. This offer has no current pick.")
+        else:
+            hold = dict(short="No pick", label="No pick", reason="The model withheld a direction for this offer.")
+    reason = hold.get("reason") or hold.get("short") or "No pick at this line."
+    new = {k:v for k,v in s.items() if k not in _ASIDE + ("ap", "ga", "std", "pays_less")}
+    if split and not protected(s):
+        new["rotation_split"] = True
+    if display.get("std"):
+        # Keep the pointer to the normal line. No borrowed letter on a split.
+        new["std"] = dict(display["std"], grade=None)
+    if isinstance(new.get("shown"), dict):
+        new["shown"] = dict(new["shown"], p_side=None)
+    new.update(point_hold=True, side=None, p_side=None, grade=None, hold=hold, units=0., units_model=0.,
+               no_stake=s.get("no_stake") or "model_hold", stake_reason=reason + " Stake 0U.",
+               validation=dict(kind="research", label=hold.get("short"), detail=reason))
+    out = dict(rec, market=member["market"], scout=new, research_only=True, slip_ok=False)
+    out.pop("parity", None)
+    return out
+
+
 def view(rec, read=None, now=None):
     if isinstance(rec, dict) and _expired_exchange(rec.get("scout"), now):
         # A comparison tail can be returned already graded, without the
@@ -2422,10 +2495,23 @@ def view(rec, read=None, now=None):
     lock = _binding_offer(rec)
     if lock == "unavailable" and not _soccer_decision(rec):
         return _restricted_view(rec, "unavailable")
+    raw = (rec.get("scout") or {}) if isinstance(rec, dict) else {}
+    if ((raw.get("lineup_changed") and (raw.get("hold") or raw.get("side") not in SIDES))
+            or ((raw.get("rotation_split") or raw.get("point_hold")) and raw.get("hold") and _measured_point(raw))):
+        return _point_hold(rec)
     out = _member_view(rec, read, now)
+    if _measured_point(raw):
+        sc = out.get("scout") or {}
+        point, line = raw["projection"], (rec.get("offer") or {}).get("line")
+        side = sc.get("side")
+        if (_num(line) and side in SIDES and not graded(rec)
+                and (point - line) * (1 if side == "over" else -1) < 0):
+            return _point_hold(rec, split=side, member=out)
+        if sc.get("projection") != point:
+            out = dict(out, scout=dict(sc, projection=point))
     if not lock or _soccer_decision(rec):
-        return _lean_budget(_offer_budget(_shared_side(out, rec), rec, now), rec)
-    return _bound_result(out, rec, lock)
+        return _funded_until(_lean_budget(_offer_budget(_shared_side(out, rec), rec, now), rec), now)
+    return _funded_until(_bound_result(out, rec, lock), now)
 
 
 def _member_view(rec, read=None, now=None):
@@ -2599,7 +2685,7 @@ def _view(rec, read=None, now=None):
         sc = _counted(rec, sc, read)
         if _short(rec, sc["side"]):
             sc = dict(sc, pays_less=True)                    # std-1: such a pick stands behind the standard-price ones on the board
-        proj = _fits(rec, sc)
+        proj = None if _measured_point(sc) else _fits(rec, sc)
         if proj is not None:
             sc = dict(sc, projection=proj)
         side = sc["side"]
@@ -2664,7 +2750,7 @@ def _view(rec, read=None, now=None):
         name = "Lean"
     u = stake(sport, name, r)
     m = rec.get("market") or {}
-    mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
+    mid = sc["projection"] if _measured_point(sc) else shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
     text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period is not None), rec, side, p, one[0] if len(one) == 1 else None)
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
@@ -2682,7 +2768,7 @@ def _view(rec, read=None, now=None):
         if len(one) == 1:
             new["p_under" if one[0] == "over" else "p_over"] = None
     if mid is not None:
-        new["projection"] = round(mid, 2)
+        new["projection"] = mid if _measured_point(sc) else round(mid, 2)
     if how in ("books", "model+books") and math.isfinite(read.exchange_until):
         new["exchange_until"] = read.exchange_until
         if sc.get("forecast_at") and _num(sc.get("projection")):
@@ -2900,7 +2986,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     known = {k: v for k, v in (base or {}).items() if not v.bare() and now < v.donor_until}
     reads, i, spans, people, pairs = {}, start, [], {}, []
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
-    exchange_until = alternate_until = math.inf
+    exchange_until = alternate_until = own_until = math.inf
     pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     n = len(text)
@@ -2997,6 +3083,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             pair_clocks[str(o.get("platform")), str(o.get("offer_id"))] = s["exchange_until"]
         if funding is not None and _num(s.get("alternate_until")):
             alternate_until = min(alternate_until, s["alternate_until"])
+        if funding is not None and _num(s.get("stake_until")) and s.get("stake_basis") != "board":
+            own_until = min(own_until, s["stake_until"])
         if funding is not None and s.get("stake_basis") == "board" and _num(s.get("stake_until")):
             from gen_sports import MAX_AGE_S
             if not funding:
@@ -3025,9 +3113,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
     if funding is not None and math.isfinite(alternate_until):
         funding["alternate_until"] = alternate_until
     if funding is not None:
-        # A single source displayed on its own needs no extra cache clock.
+        # A funded standalone offer can expire without a new board revision.
         due = min((r.donor_until for k, r in reads.items() if r.inputs > 1 or r.from_full or k in known),
                   default=math.inf)
+        due = min(due, own_until)
         if math.isfinite(due):
             funding["donor_until"] = due
     STATS["rows"], STATS["graded"] = len(spans), changed
@@ -3415,6 +3504,8 @@ def _tail(text, sport, base, now, funding=None):
                 new = view(rec, read, now)
                 if funding is not None and read is not None and now < read.donor_until < math.inf:
                     funding["donor_until"] = min(funding.get("donor_until", math.inf), read.donor_until)
+                if funding is not None and _num(due := (new.get("scout") or {}).get("stake_until")):
+                    funding["donor_until"] = min(funding.get("donor_until", math.inf), due)
                 end = (new.get("scout") or {}).get("exchange_until")
                 if funding is not None and _num(end):
                     funding["exchange_until"] = min(funding.get("exchange_until", math.inf), end)
@@ -3726,6 +3817,8 @@ def _card(sport, body, deadlines=None):
         new = view(rec, read)
         if deadlines is not None and _num(end := (new.get("scout") or {}).get("donor_until")):
             deadlines.append(end)
+        if deadlines is not None and _num(end := (new.get("scout") or {}).get("stake_until")):
+            deadlines.append(end)
         hit = new is not rec
         if offer_sizing.value_enabled():
             if doc.pop("grade_reference", None) is not None:
@@ -3741,8 +3834,9 @@ def _card(sport, body, deadlines=None):
                             deadlines.append(end)
                     hit = True
         hold = (new.get("scout") or {}).get("hold")
-        neutral = (isinstance(hold, dict) and hold.get("code") == "no_side") or _expired_exchange(rec.get("scout"))
         decision = new.get("scout") or {}
+        neutral = ((isinstance(hold, dict) and (hold.get("code") == "no_side" or decision.get("point_hold")))
+                   or _expired_exchange(rec.get("scout")))
         locked_size = decision.get("units") == 0 and (
             (decision.get("no_stake") == "model_zero" and decision.get("grade") in ("Lean", "LEAN"))
             or (offer_sizing.value_enabled() and (decision.get("sizing") or {}).get("version") == offer_sizing.VERSION))
@@ -3755,6 +3849,8 @@ def _card(sport, body, deadlines=None):
             if neutral and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("side", "grade", "p_side", "p_over", "p_under", "p_push", "units",
                                                   "projection", "range80", "stake_reason") if k in f})
+                for k in ("featured", "stake_basis", "stake_until"):
+                    f.pop(k, None)
             elif locked_size and isinstance(f, dict):
                 f.update({k: s.get(k) for k in ("units", "stake_reason", "grade", "p_side") if k in f})
                 for k in ("featured", "stake_basis", "stake_until"):

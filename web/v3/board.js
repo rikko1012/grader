@@ -63,7 +63,7 @@
     var s = r && r.scout;
     if (!s || !s.side || (r.extra && !r.extra.graded)) return null;   /* dfs-1: a graded Sleeper / Dabble row carries its stake */
     if (tr && tr.querySelector('.h-scout-nf, .h-one-sided, .h-not-offered')) return null;
-    if (s.stake_basis === 'board' && (s.no_stake || !Number.isFinite(s.stake_until)
+    if ((s.stake_basis === 'board' || s.stake_until != null) && (s.no_stake || !Number.isFinite(s.stake_until)
           || s.stake_until * 1000 <= (window.scoutNow ? window.scoutNow() : Date.now()))) return '0';
     if (leanOnly(r)) return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : '0';   /* ua-1: its Lean stake */
     return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : null;

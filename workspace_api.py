@@ -636,7 +636,7 @@ def record_of(x):
     l10 = {"over": over, "under": n - over, "push": push, "n": n + push} if n and over is not None else None
     key = ".".join(str(k) for k in ("cs2", eid, _norm(nick), prop, period, x.get("line"))) + ("" if lt == "standard" else "." + lt)
     moved = x.get("open_line") is not None and x.get("open_line") != x.get("line")
-    return role_change_hold(offer_sides.apply({"sport": "cs2", "key": key,
+    rec = role_change_hold(offer_sides.apply({"sport": "cs2", "key": key,
             "event": {"id": eid, "id_kind": kind, "label": " vs ".join(t for t in teams if t), "teams": teams, "competition": x.get("event") or "",
                       "best_of": x.get("bo"), "start_utc": x.get("start"), "lock_utc": x.get("lock_at"), "status": "scheduled"},
             "player": {"id": x.get("player_id"), "key": _norm(nick), "name": nick, "team": x.get("team_name") or x.get("team") or "",
@@ -662,6 +662,12 @@ def record_of(x):
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
             "state": {"kind": "ok" if not x.get("unavailable") and not x.get("hltv_retry") else "held",
                       "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
+    # Underdog may quote decimal odds beside its pick'em multipliers. Strict
+    # sizing needs the same verified pair on every reconstruction from the
+    # private index (including saved lines and POTD), never the decimal price.
+    if book == "underdog" and offer_sizing.value_enabled():
+        payout_modifiers.attach(rec)
+    return rec
 
 
 def shown_letters(rows, beside=()):
@@ -752,7 +758,8 @@ def _build(srv):
             if scout.get("letter_held") or scout.get("ga") == GA_MARK:
                 held_stats |= 1 if x.get("prop") == "kills" else 2 if x.get("prop") == "hs" else 4
             board_parity.attach(rec, rated=_parity_rated(x, rec, cells))   # EV / band / size only where the slip would rate it
-            payout_modifiers.attach(rec)                 # pmod-1: this line's modifier and each side's own break-even (display only)
+            if "payout" not in rec:
+                payout_modifiers.attach(rec)
             records.append(rec)
             index[(_book(x), str(x.get("id")))] = x
             props.setdefault((rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12"), []).append((_book(x), str(x.get("id"))))

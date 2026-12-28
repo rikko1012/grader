@@ -1051,7 +1051,7 @@
     if ((l.read_rev != null && l.read_rev !== s.read_rev) || ("shown_side" in l && l.shown_side !== s.side) || (l.gen && !sameSide))
       return stop("refused", "Forecast changed. Recheck this pick");
     const withheld = !!(s.chance_withheld || s.offer_fact?.actionable === false || r.view_only || r.extra || s.hold);
-    const funded = s.stake_basis !== "board" || (isNum(s.stake_until) && now < s.stake_until * 1000);
+    const funded = (s.stake_basis !== "board" && s.stake_until == null) || (isNum(s.stake_until) && now < s.stake_until * 1000);
     const stake = funded && !withheld && sameSide && !s.letter_held && !s.no_stake && isNum(s.units) && s.units >= 0 ? s.units : null;
     return { state: "unchanged", row: r, stake, term: !withheld && m != null && m !== 1 ? m + "× pick" : "", withheld, until };
   }
@@ -2247,7 +2247,7 @@
     const read = personal ? `${esc(label)} ${pct(current.shown.p)}` : against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const seen = info ? null : layerShown(l), stake = personal ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
     const boardStake = l.gen && stake > 0 && info?.row?.scout?.stake_basis === "board";
-    if (boardStake) HUB?.noteDeadline?.(info.row.scout.stake_until * 1000);
+    if (stake > 0 && isNum(info?.row?.scout?.stake_until)) HUB?.noteDeadline?.(info.row.scout.stake_until * 1000);
     const plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · ${boardStake ? "Board stake" : "Stake"} ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const term = !refused && info?.term ? " · " + esc(info.term) : "";
     const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"${boardStake ? ' data-stake-basis="board"' : ''}` : "";
@@ -2606,8 +2606,8 @@
     const range = forecastRange(rec.scout, rec.scout.range80);
     const s = rec.scout, p = printedChanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
     const board = s.stake_basis === "board";
-    const funded = !board || (!s.no_stake && isNum(s.stake_until) && serverNow() < s.stake_until * 1000);
-    if (board && funded) HUB?.noteDeadline?.(s.stake_until * 1000);
+    const funded = (!board && s.stake_until == null) || (!s.no_stake && isNum(s.stake_until) && serverNow() < s.stake_until * 1000);
+    if (funded && isNum(s.stake_until)) HUB?.noteDeadline?.(s.stake_until * 1000);
     const method = board ? (funded ? s.stake_reason : "Board stake expired. Refresh this line. Stake 0U.") : val.detail || s.stake_reason;
     const stake = side === s.side && funded && (!s.hold || "units_model" in s) && s.units > 0 ? ` · ${board ? "Board stake" : "Stake"} ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
     return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${range ? `<p class="u-dim">80% range ${esc(range[0])} to ${esc(range[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;

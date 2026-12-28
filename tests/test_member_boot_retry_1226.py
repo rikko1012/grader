@@ -139,6 +139,7 @@ def test_three_sport_lines_busy_replies_preserve_last_hint_then_recover(tmp_path
   send=()=>seen.length<=3?reply(503,{error:'temporarily_busy'},'5'):reply(200,{sport:'nhl',books:['prizepicks']});
   refreshHints(['nhl']);await advance(38059);
   assert.equal(seen.length,3);assert.strictEqual(slateHints.get('nhl'),known);
+  assert.equal(hintFailures.get('nhl').deferred,true);
   await advance(1);
   assert.deepEqual(seen,[0,5020,15040,38060].map(t=>['sport-lines?sport=nhl',t,'GET']));
   assert.deepEqual(slateHints.get('nhl'),{books:['prizepicks'],at:now});

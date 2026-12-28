@@ -1526,7 +1526,8 @@ export function mount(C) {
     }
     const base=[3500,10000,23000][prior];
     const wait=Math.max(base,sent-now)+Math.random()*700;
-    const wake={at:now+wait,boardAt:R.boards[sport]?.at||0};
+    const wake={at:now+wait,boardAt:R.boards[sport]?.at||0,
+      deferred:error?.status===503&&error.doc?.error==='temporarily_busy'};
     hintAttempts.set(sport,prior+1);
     hintFailures.set(sport,wake);
     setTimeout(()=>{
@@ -1666,7 +1667,11 @@ export function mount(C) {
       // empty answer is conclusive until superseded. Don't reserve it again.
       const hint=slateHints.get(s);
       if(hint&&Date.now()-hint.at<120000)return false;
-      return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy||(warmingSports.get(s)?.hintUntil||0)>Date.now());
+      // Capacity is not an empty board. Keep the existing disabled spacer
+      // through a scheduled retry, without extending a quote or adding a poll.
+      const retry=hintFailures.get(s);
+      return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy||(warmingSports.get(s)?.hintUntil||0)>Date.now()
+        ||(retry?.deferred&&retry.at>Date.now()));
     }));
     const original=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
     /* my-sports-1223: the member's own sports, in their order, then the open one. The rest stay in the row's markup (the sheet behind the
@@ -2753,9 +2758,11 @@ export function mount(C) {
   const leanRow=r=>{const s=r.scout;return !!s.side&&!s.grade&&s.hold?.short==='No grade yet'&&!r.extra&&!offFact(r)&&r.offer[s.side]?.offered!==false;};
   /* the stake (board.js stakeOf, the same rule): Grader's side on a line a member can take, or nothing */
   function displayStake(s) {
-    if(s.stake_basis!=='board')return s;
+    const board=s.stake_basis==='board';
+    if(!board&&s.stake_until==null)return s;
     if(s.no_stake||!num(s.stake_until)||s.stake_until*1000<=C.serverNow())
-      return {...s,units:0,no_stake:'grade_only',stake_reason:'Board stake expired. Refresh this line. Stake 0U.'};
+      return {...s,units:0,featured:false,no_stake:board?'grade_only':'price_old',
+        stake_reason:board?'Board stake expired. Refresh this line. Stake 0U.':'Price expired. Refresh this line. Stake 0U.'};
     noteDeadline(s.stake_until*1000);
     return s;
   }
@@ -4626,7 +4633,7 @@ export function mount(C) {
       'The grader checks the projection against a separate probability estimate at this line.';
     const detail=college&&num(p.starts)&&num(p.five_fouls)
       ?' Weighted start share '+Math.round(p.starts*100)+'%. Five-foul games '+p.five_fouls+'.':'';
-    const split=college&&r.scout.rotation_split&&r.scout.hold?.reason
+    const split=r.scout.rotation_split&&r.scout.hold?.reason
       ?'<div class="h-rotation h-rotation-split" role="note"><b>Models differ</b> '+esc(r.scout.hold.reason)+'</div>':'';
     return split+'<details class="h-rotation"><summary><b>'+esc(p.minutes.toFixed(1))+' min projected</b><span>'+esc(role)+'</span></summary>'+
       '<p>'+esc(basis+news)+'</p><p>'+esc('Based on '+p.games+' games.'+detail+' '+notes)+'</p></details>';
@@ -5795,7 +5802,7 @@ export function mount(C) {
     if(!r||!r.scout||r.scout.side!==l.side||r.extra||r.scout.hold||offFact(r))return null;
     // A board allocation expires separately from the quote. Keep the letter for research.
     const s=r.scout;
-    if(s.stake_basis==='board'){
+    if(s.stake_basis==='board'||s.stake_until!=null){
       if(s.no_stake||!num(s.stake_until)||s.stake_until*1000<=C.serverNow())return {...r,scout:{...s,units:null}};
       noteDeadline(s.stake_until*1000);
     }

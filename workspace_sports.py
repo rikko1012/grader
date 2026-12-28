@@ -955,6 +955,7 @@ def record_of(lg, doc, m, q, view):
     if withdrawn:
         target = rec["scout"]
         target["read_rev"] = _starter_rev(target["read_rev"], target["projection"])
+        target["lineup_changed"] = True
     elif lg == "nba" and sc and sc.get("model") == "sm-1":
         fg = (doc.get("fc") or {}).get(sc.get("fid") or (q.get("lr") or {}).get("f")) or {}
         rotation = fg.get("rotation")
@@ -1425,7 +1426,7 @@ def _retained_starters(s, notices):
             sc = rec["scout"]
             for k in ("rotation", "projection_at", "projection_model"):
                 sc.pop(k, None)
-            sc.update(projection=control, read_rev=revision)
+            sc.update(projection=control, read_rev=revision, lineup_changed=True)
             x = dict(old, mu=control, read_rev=revision)
         x["rec"] = json.dumps(rec, separators=(",", ":")).encode()
         changed[ident] = x

@@ -103,6 +103,30 @@ def test_only_source_unavailability_falls_back_not_search(browser, env, ns, monk
         c.close()
 
 
+def test_briefly_busy_inventory_keeps_only_an_unlinked_space_until_rechecked(ctx, env):
+    calls = []
+
+    def deferred(route):
+        calls.append(1)
+        if len(calls) == 1:
+            route.fulfill(status=503, json={"error": "temporarily_busy"}, headers={"Retry-After": "5"})
+        else:
+            route.continue_()
+
+    ctx.route("**/api/upgrade/sport-lines?sport=nfl", deferred)
+    page = open_page(ctx, env, "/#scout/board?sport=nba", PHONE)
+    page.wait_for_selector("#hub-rows tr[data-record]", timeout=8000)
+    page.wait_for_timeout(350)
+    assert calls == [1]
+    slot = page.locator('#hub-sports [data-reserving="nfl"]')
+    assert slot.count() == 1 and slot.is_disabled() and slot.get_attribute("aria-busy") == "true"
+    assert not page.locator('#hub-sports [data-id=nfl]').count()
+    page.wait_for_selector('#hub-sports [data-id=nfl]', timeout=11500)
+    assert not slot.count() and len(calls) == 2
+    assert page.locator('#hub-sports [aria-pressed=true]').get_attribute("data-id") == "nba"
+    assert not page.errors
+
+
 @pytest.mark.parametrize("selected", ["nba", "all"])
 def test_cold_sport_waits_for_real_inventory_then_recovers(ctx, env, selected):
     # The fixture's NFL is a built-in sport, like Dota. Use the real loader,

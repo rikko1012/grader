@@ -503,17 +503,23 @@ def quote_end(leg):
     return float(value) if type(value) in (float, int) and 0 < value < 253402300800 else 0.0
 
 
-def _quote_until(rec):
+def _quote_until(rec, at=None):
     """Quote and allocation deadlines are hard stops, without the game's entry lead."""
-    sc = rec.get("scout") or {}
+    sc, offer = rec.get("scout") or {}, rec["offer"]
     end = None
-    # Soccer and tennis publish observed_at as seen_at. Its five-minute
-    # cutoff can pass during search even if the board itself is unchanged.
-    if rec.get("sport") in EXPANSION_SPORTS and rec["offer"].get("seen_at") is not None:
-        seen = _leg_epoch(rec["offer"]["seen_at"])
-        end = seen + 300 if seen else 0
-    for raw in (rec["offer"].get("expires_at"), rec.get("inventory_until"), sc.get("donor_until"),
-                sc.get("stake_until") if sc.get("stake_basis") == "board" else None):
+    # Match grade_every._donor_until for the two pick'em apps. Preserve the
+    # slip reader's legacy UTC handling and never restart a clock on cache hits.
+    limit = 300 if rec.get("sport") in EXPANSION_SPORTS else 1800
+    if offer.get("seen_at") is not None:
+        seen = _leg_epoch(offer["seen_at"])
+        if not seen or (at is not None and seen > at):
+            return 0
+        end = seen + limit
+    if "age_s" in offer and not (type(offer["age_s"]) in (int, float) and 0 <= offer["age_s"] < limit):
+        return 0
+    for raw in (offer.get("expires_at"), rec.get("expires_at"), rec.get("inventory_until"), rec.get("history_until"),
+                sc.get("donor_until"), sc.get("exchange_until"), sc.get("alternate_until"),
+                sc.get("stake_until")):
         if raw is not None:
             t = _leg_epoch(raw)
             end = min(end, t) if end is not None else t
@@ -557,16 +563,17 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     ev = rec.get("event") or {}
     at = now.timestamp()
     if (not isinstance(ev, dict) or ev.get("started") or ev.get("locked")
+            or ev.get("stale") or ev.get("closed") or ev.get("suspended") or ev.get("disabled")
             or ev.get("cancelled") or ev.get("canceled")
             or ev.get("status") not in (None, "scheduled", "pregame", "upcoming")
             or _event_clock(ev)[1] - at < LEAD_S):
         return "started"
-    until = _quote_until(rec)
+    until = _quote_until(rec, at)
     if (rec.get("stale") or offer.get("stale") or offer.get("available") is False
             or offer.get("closed") or offer.get("locked") or offer.get("started") or offer.get("suspended")
-            or offer.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired")
-            or (until is not None and at >= until)
-            or (offer.get("seen_at") is not None and not 0 < _leg_epoch(offer["seen_at"]) <= at)):
+            or offer.get("cancelled") or offer.get("canceled") or offer.get("withdrawn") or offer.get("disabled")
+            or offer.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired", "disabled")
+            or (until is not None and at >= until)):
         return "feed"
     if side not in ("over", "under") or not (offer.get(side) or {}).get("offered"):
         return "side"
