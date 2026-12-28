@@ -16,6 +16,8 @@ def board(page, only_alts=False):
     def prop(i, player, kind, n, **fields):
         r = line(i, now, book="prizepicks", player=player, ln=n, period="full_game",
                  market__line_type=kind, player__name=player, player__id=player, **fields)
+        if fields.get("price_ladder_only"):
+            r.update(inventory_until=now+150, research_only=True, view_only=True, slip_ok=False)
         if kind != "standard":
             r["scout"].update(units=0, p_side=.86)
         return r
@@ -70,4 +72,36 @@ def test_only_variants_never_disappear_or_replace_standards(phone):
     p.locator('#hub-empty [data-hub="include-alts"]').tap()
     p.wait_for_selector(ROW)
     assert p.locator(ROW).count() == 3
+    assert not p.errors
+
+
+@pytest.mark.parametrize("method", ["book-chip", "slip", "app"])
+def test_include_alternates_does_not_escape_its_board(phone, method):
+    p = phone(path="/#/board?sport=nba", w=390, setup=board, wait='[data-rx="include-alts"]')
+    def pick_book(book):
+        p.locator(f'#hub-platform [data-hub="book"][data-id="{book}"]').evaluate("el=>el.click()")
+    pick_book("prizepicks")
+    chip = p.locator('[data-hub="filter-remove"][data-id="book"]').first
+    chip.wait_for(state="attached", timeout=2500)
+    alt = p.locator('.rx-markets-nav [data-rx="include-alts"]')
+    alt.tap()
+    assert alt.get_attribute("aria-pressed") == "true"
+    assert p.locator(ROW).filter(has_text="Smith").count() == 1
+    if method == "book-chip":
+        chip.evaluate("el=>el.click()")
+    elif method == "slip":
+        p.locator("#hub-platform").evaluate("""el=>{
+            const b = document.createElement("button");
+            b.dataset.hub = "slip-more";
+            b.dataset.id = "all|nba";
+            el.append(b); b.click(); b.remove();
+        }""")
+    else:
+        pick_book("all")
+    chip.wait_for(state="detached", timeout=2500)
+    assert alt.get_attribute("aria-pressed") == "false"
+    assert p.locator(ROW).filter(has_text="Clark").count() == 1
+    assert p.locator(ROW).filter(has_text="Smith").count() == 0
+    pick_book("prizepicks")
+    assert alt.get_attribute("aria-pressed") == "false"
     assert not p.errors

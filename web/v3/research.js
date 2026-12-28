@@ -546,12 +546,27 @@
      return memo.get(r);
    }
    let periodBook='';
+   // Removing a filter, an empty app, or a slip shortcut can all change
+   // the board without going through its sport and platform buttons.
+   const boardScope=()=>H.sport+'|'+H.book;
+   let lineScope=boardScope();
+   function currentFilters(){
+     if(lineScope===boardScope()||f.alts!=='include')return f;
+     const {alts,...standard}=f;
+     return standard;
+   }
    function update(x,restoring=false){
+     if(restoring){lineScope=boardScope();exps=false;}
      f=M.clean(x);active=!!Object.keys(f).length;
      if(!f.marketPeriod)periodBook='';
      else if(restoring||!periodBook)periodBook=H.book;
    }
    function prepare(src){
+     if(lineScope!==boardScope()){
+       const next=currentFilters();
+       lineScope=boardScope();exps=false;
+       if(next!==f)update(next);
+     }
      const p=f.marketPeriod;
      if(p){
        if(p.stat!==H.stat||H.sport!=='all'&&!p.stat.startsWith(H.sport+'|'))update({...f,marketPeriod:null});
@@ -672,8 +687,8 @@
    let selectedForBuild=[];
    // An explicit line-type filter takes precedence over the ordinary board.
    // Keep the general toggle local to this sport and book.
-   const includeAlternates=(view=f)=>!!(view.type||view.alts==='include'||view.alts==='alternate'||
-     (view===f&&pane==='gaps'&&exps));
+   const includeAlternates=(view=f)=>!!(view.type||view.alts==='alternate'||
+     ((view!==f||lineScope===boardScope())&&(view.alts==='include'||(view===f&&pane==='gaps'&&exps))));
    function toggleAlternates(){
      update({...f,alts:f.alts==='include'?'':'include'});
      page=H.page=0;
@@ -892,6 +907,7 @@
    }
    function home(){pane='board';page=0;removeExtras();}
    function sport(){
+     exps=false;
      // The next board can be empty, loading, or have only one market. Retire
      // the old shortcuts synchronously, including the directory behind them.
      directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
@@ -900,7 +916,7 @@
      if(rest.alts==='include')delete rest.alts;
      focusDefense='';update(rest);
    }
-   function clear(){update({});page=0;situation='any';crowdMode='';}
+   function clear(){exps=false;update({});page=0;situation='any';crowdMode='';}
    function resetOrder(){const {order,asc,...rest}=f;update(rest);}
    // community-1223: with members' slips on, Community stands beside Props and Form at every width. Off, the row is as it was.
    const front=()=>slips?['board','form','community']:['board','form'];
@@ -2227,7 +2243,7 @@
    // launch-1225: the player card reads the board card's own facts (opponent allows, place in the match, win) through this
    if(W.ScoutV3)W.ScoutV3.matchFacts=card;
    return {matches,prepare,includeAlternates,toggleAlternates,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
-     snapshot:()=>M.clean(f),restore:x=>{update(x,true);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
+     snapshot:()=>M.clean(currentFilters()),restore:x=>{update(x,true);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
      setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
  }

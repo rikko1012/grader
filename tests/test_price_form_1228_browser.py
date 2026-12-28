@@ -117,6 +117,9 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     r.pop("research_sample")
     r.pop("point_estimate")
     r.update(sport=sport, price_ladder_only=binary, view_only=binary)
+    if binary:
+        # A current PrizePicks ladder receipt can outlive its estimate.
+        r.update(inventory_until=end+60, research_only=True, slip_ok=False)
     r["player"].update(name="Example Player", team="HOME", opponent="AWAY",role="QB" if sport=="cfb" else "")
     r["event"].update(teams=["HOME","AWAY"],label="HOME vs AWAY", id_kind="canonical")
     r["offer"].update(platform=book, platform_label="PrizePicks" if binary else "Underdog",

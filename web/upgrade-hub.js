@@ -871,8 +871,18 @@ export function mount(C) {
   function expiredOffer(r){
     if(r?.scout?.alternate_until!=null||r?.scout?.exchange_until!=null)C.formExpiry(r);
     const o=r?.offer;
-    if(!o||(!o.expires_at&&o.platform!=='dabble'))return false;
-    const seen=Date.parse(o.seen_at),end=Math.min(o.expires_at==null?Infinity:Date.parse(o.expires_at),
+    if(!o)return false;
+    // A ladder may carry only the inventory deadline. Expire the row,
+    // the open card and its alternate list on the same server clock.
+    const timed=r.price_ladder_only||r.inventory_only;
+    if(!timed&&!o.expires_at&&o.platform!=='dabble')return false;
+    let inventory=Infinity;
+    if(timed){
+      if(!Number.isFinite(r.inventory_until)){
+        if(r.inventory_only||r.inventory_until!=null||!o.expires_at)return true;
+      }else inventory=r.inventory_until*1000;
+    }
+    const seen=Date.parse(o.seen_at),end=Math.min(inventory,o.expires_at==null?Infinity:Date.parse(o.expires_at),
       o.platform==='dabble'?seen+900000:Infinity,Date.parse(r.event?.start_utc),Date.parse(r.event?.lock_utc||r.event?.start_utc));
     if(!Number.isFinite(end)||!(seen<=C.serverNow()&&C.serverNow()<end))return true;
     noteDeadline(end);return false;
@@ -1137,6 +1147,7 @@ export function mount(C) {
     // games stay together: start time, then the game, then the player (a game header row opens each run)
     // never sort by an empty column: with no edge on any shown line, Edge sorting falls back to start time and the sort control says so
     const f=boardFilter(), pool=liveOf(boardSource());
+    if(classicAltScope&&classicAltScope!==altScope())classicAltScope='';
     H.research?.prepare(pool);
     const include=includeAlternates();
     let alternates=0;
@@ -7942,7 +7953,7 @@ export function mount(C) {
   $('hub-minGrade').addEventListener('change',()=>{H.minGrade=$('hub-minGrade').value;H.page=0;paintBoard();});
   /* QOL 2026-11-07: a saved view on another sport opens that sport properly (its board is read and the address follows, so reload and
      Back keep it; before, the tab changed but the address and the read did not), the menu closes and a short note names the view */
-  $('hub-views').addEventListener('change',()=>{const i=$('hub-views').value;if(i==='')return;const v=H.views[Number(i)];if(v){const was=H.sport;H.minGrade='all';for(const k of filterKeys) if(k in v.filters)H[k]=v.filters[k];H.research?.restore(v.filters.research);H.page=0;H.view='list';togglePop(null);section('board');if(H.sport!==was){scrollTop();load(false);}$('hub-views-toggle').focus({preventScroll:true});C.say(`Showing your saved view: ${v.name}`);}});
+  $('hub-views').addEventListener('change',()=>{const i=$('hub-views').value;if(i==='')return;const v=H.views[Number(i)];if(v){const was=H.sport;classicAltScope='';H.minGrade='all';for(const k of filterKeys) if(k in v.filters)H[k]=v.filters[k];H.research?.restore(v.filters.research);H.page=0;H.view='list';togglePop(null);section('board');if(H.sport!==was){scrollTop();load(false);}$('hub-views-toggle').focus({preventScroll:true});C.say(`Showing your saved view: ${v.name}`);}});
   $('hub-record-sport').addEventListener('change',showRecord);
   if(BM())for(const id of ['book','mix'])$('hub-generation-'+id).addEventListener('change',()=>{const m=H.bm.id,p=$('hub-generation-book').value,app=String(H.bm.around||'').split('|')[1];if(id==='mix')H.bmMix=null;
     /* a setting changed by hand that this build cannot use is said at once; the build never changes by itself */
