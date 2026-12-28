@@ -135,8 +135,8 @@ def test_only_take_existing_spare_wait_with_a_sibling_reserved(tmp_path, monkeyp
     monkeypatch.setattr(member, "time", SimpleNamespace(monotonic=lambda:0.,time=lambda:1.))
     def empty(root, sport, **kw):
         seen.append(kw["form_deadline"])
-        return dict(rows=[], counts={}, built_at=NOW)
+        return dict(schema=member.SCHEMA, sport=sport, rows=[], counts={}, built_at=NOW,
+                    source={"last_success": None}, feeds={})
     monkeypatch.setattr(member, "build", empty)
-    monkeypatch.setattr(member, "read_snapshot", lambda *a,**kw:{})
-    report = member.run(tmp_path, sports=order, env={member.SNAPSHOT_ENV:"1"})
+    report = member.run(tmp_path, now=NOW, sports=order, env={member.SNAPSHOT_ENV:"1"})
     assert report["status"] == "ok" and seen == expected
