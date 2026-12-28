@@ -250,11 +250,15 @@ def on_failure(st, feed, now, err, rand=random.random):
     if getattr(err, "note", None):
         st["refusal"] = dict(err.note, at=now)
     if st.get("id") == "dabble":            # feeds-noblock-1221: the next Dabble poll is one probe request (_dabble_probe)
+        st.pop("recovery_lists", None)
         st.update(probe=True, ramp_step=None, lone_fails=0)
 
 
 def freshness(st, feed, now):
     """ok / stale / starting: lines are shown only while ok."""
+    if st.get("id") == "dabble" and "recovery_lists" in st and (
+            not st["at"] or not st["offers"] or now >= int(st["at"] + feed["stale_after_s"])):
+        return "starting"
     if not st["at"]:
         return "starting" if not st["failures"] else "failing"
     if st.get("id") == "dabble" and (now < st["at"] or now >= int(st["at"] + feed["stale_after_s"])):
@@ -748,6 +752,15 @@ def _dabble_comps(st, p, feed, now, fetch, kw):
     return comps
 
 
+def _dabble_known_list(doc):
+    """Only a readable list can prove an empty slate during recovery."""
+    rows = doc.get("data") if isinstance(doc, dict) else None
+    return isinstance(rows, list) and all(
+        isinstance(row, dict) and isinstance(row.get("status"), str) and row["status"].strip()
+        and (row["status"] != "Open" or (row.get("id") and _iso_ts(row.get("advertisedStart")) is not None))
+        for row in rows)
+
+
 def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
     """_dabble_read_lists with the request budget and conditional GETs. Each sport's whole open list (ids and starts only) is held
     with its ETag, so a 304 re-applies the horizon without a body. A list the budget had no room for is read next poll (only the
@@ -763,6 +776,8 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
     owed = st.pop("lists_owed", None)
     old, found, sk, still = st.get("fixtures") or {}, {}, {}, []
     horizon = now + feed["horizon_h"] * 3600
+    recovery = st.get("recovery_lists")
+    reserve = False
 
     def keep_old(sport):
         found.update({f: v for f, v in old.items() if v[0] == sport})
@@ -774,7 +789,7 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
         if owed is not None and sport not in owed:
             keep_old(sport)                                    # read earlier in this round
             continue
-        if over_budget() or not budget.take(now):
+        if over_budget() or (reserve and budget.left(now) == 1) or not budget.take(now):
             still.append(sport)
             keep_old(sport)
             continue
@@ -787,10 +802,16 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
                 st["not_modified"] += 1
                 rows, moved_ok = prev[1], True
             else:
-                rows, moved_ok = parse_dabble_fixtures(_json(raw), now, 10 ** 9), False
+                doc = _json(raw)
+                if recovery is not None and not _dabble_known_list(doc):
+                    raise ValueError("unverified fixture list")
+                rows, moved_ok = parse_dabble_fixtures(doc, now, 10 ** 9), False
                 held[sport] = (etag, rows, comps[sport])
+                del doc
             del raw
             st["lists_read_at"] = now
+            if recovery is not None:
+                recovery[sport] = comps[sport]
         except FetchError as e:
             if e.status in DABBLE_STOP or e.retry_after:
                 raise
@@ -805,9 +826,15 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
             if now < start <= horizon:
                 o = old.get(fid)                               # unchanged list: a start the fixture's own read moved stays
                 found[fid] = o if moved_ok and o and o[0] == sport and o[1] > now else (sport, start)
+                # Reserve one of the first three requests for a real fixture.
+                # Only after finding an open event. Remaining lists stay owed.
+                reserve = recovery is not None and st.get("ramp_step") == 0
     if still:
         st["lists_owed"] = still
         sk["fixture list waits (request budget)"] = len(still)
+    elif recovery is not None and any(recovery.get(s) != cid for s, cid in comps.items()):
+        # A failed list from an earlier part of this round remains unproven.
+        sk["unconfirmed fixture list"] = 1
     nxt = now if still else now + (feed["fixtures_min_refresh_s"] if sk else feed["fixtures_refresh_s"])
     st.update(fixtures=found, fixtures_at=now, fixtures_next_at=nxt, competitions=sorted(comps), list_skipped=sk)
 
@@ -828,6 +855,11 @@ def _dabble_probe(st, p, feed, now, fetch, kw, budget, hold):
         return st
     st.update(probe=False, probe_ok_at=now, ramp_step=0, backoff_until=0.0, last_error=None, last_status=None,
               read_phase=None, next_at=now + feed["poll_s"])
+    if os.getenv("SCOUT_DABBLE_RECOVERY_1228", "1") == "1":
+        # Discovery says which lists to read. It proves neither a price
+        # nor an empty slate. Never inherit a partially completed list round.
+        st["recovery_lists"] = {}
+        st.pop("lists_owed", None)
     return st
 
 
@@ -1008,6 +1040,7 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         if st.get("probe"):
             return _dabble_probe(st, p, feed, now, fetch, kw, reqs, hold)
     attempted = 0
+    recovery = st.get("recovery_lists") if polite else None
 
     try:
         if _dabble_list_due(st, feed, now):
@@ -1035,6 +1068,12 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
             return max((cache.get(fid) or {}).get("at") or 0, tried.get(fid) or 0)
         if polite:                                                 # most overdue first (never read = due now), then nearest
             order = sorted(live, key=lambda x: (last_try(x[1]) + dabble_interval(pol, feed, x[0], now), x[0]))
+        if recovery is not None:
+            # A pre-hold list may refer to a withdrawn competition. Never
+            # spend the reserved detail on that list or one we still owe.
+            held = st.get("fixture_lists") or {}
+            order = [x for x in order if x[2] in held and x[2] not in st.get("lists_owed", ())
+                     and held[x[2]][2] == st["comps"].get(x[2])]
         stopped = waits = 0
         for i, (start, fid, sport) in enumerate(order):
             c = cache.get(fid)
@@ -1063,6 +1102,15 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                     else:
                         doc = _json(raw)
                         del raw
+                        if recovery is not None:
+                            event = doc.get("data") if isinstance(doc, dict) else None
+                            if (not isinstance(event, dict) or str(event.get("id") or "") != fid
+                                    or event.get("competitionId") != st["comps"][sport]
+                                    or not isinstance(event.get("status"), str) or not event["status"].strip()
+                                    or _iso_ts(event.get("advertisedStart")) is None
+                                    or (event["status"] == "Open" and any(not isinstance(event.get(k), list)
+                                        for k in ("markets", "playerProps", "prices")))):
+                                raise ValueError("unverified fixture detail")
                         o, sk = parse_dabble(doc, now, sport, p["stats"])
                         moved = _iso_ts((doc.get("data") or {}).get("advertisedStart")) if isinstance(doc, dict) else None
                         if moved is not None and moved != start:   # the fixture's own start wins over the cached list
@@ -1126,6 +1174,21 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
         # publication, no "ok" for reads that never happened; the next poll tries again.
         st.update(skipped=skipped, read_phase=None, next_at=now + feed["poll_s"])
         return st
+    if recovery is not None:
+        # A list-only poll can finish recovery only if every active list was
+        # confirmed and empty. A partial list cannot reset failure history or
+        # refresh the last-good stamp. Preserve any earlier per-price expiry.
+        complete = (not st.get("list_skipped") and all(recovery.get(s) == cid for s, cid in st["comps"].items()))
+        checked = complete and all((cache.get(fid) or {}).get("at", 0) > st["probe_ok_at"] for _, fid, _ in live)
+        priced = ok and any(o["observed_at"] == now and now < dabble_resume.expiry(o, feed["stale_after_s"])
+                            for o in offers)
+        if not (checked or priced):
+            _dabble_withdrawn(st, feed, now)
+            st.update(skipped=skipped, read_phase=None, next_at=now + feed["poll_s"])
+            if reqs.poll_used and step is not None:
+                st["ramp_step"] = None if step + 1 >= len(ramp) else step + 1
+            return st
+        st.pop("recovery_lists", None)
     prev_at = st.get("at")
     st.update(offers=offers, skipped=skipped, parsed_at=now, fixtures_read=len(live),
               deadlines=_dabble_deadlines(offers, feed), resumed_at=None, read_phase=None, last_status=None)
@@ -2131,7 +2194,9 @@ def health(now=None):
                 # Keep the real due time visible even after a refusal expires.
                 # A successful discovery changes this to the next scheduled
                 # poll. Neither is a price observation.
-                if st["failures"] and (st.get("probe") or st.get("ramp_step") is not None):
+                if "recovery_lists" in st:
+                    row.update(state="starting", note="Discovery succeeded. Waiting for verified fixture details or an empty slate.")
+                if st["failures"] and (st.get("probe") or st.get("ramp_step") is not None or "recovery_lists" in st):
                     row["recovery_retry_at"] = max(st["next_at"], st["backoff_until"])
                 # A fixture may lock before the next detail poll or while a
                 # refusal is on hold. Count only quotes still visible to readers.
