@@ -6,6 +6,7 @@ Never used for forecast, identity or settlement. A miss means use store.history.
 """
 
 import json
+import os
 import sqlite3
 import time
 
@@ -32,6 +33,26 @@ def prime(con, players, cutoff, deadline, window=None):
                 ready[p] = rows
         want = [p for p in players if p not in ready]
         if len(want) >= 24 and time.monotonic() < deadline:
+            if (48 <= len(want) <= len(players) <= 64 and getattr(window, "wide", False)
+                    and getattr(window, "sport", None) == "nhl" and len(set(players)) == len(players)
+                    and os.getenv("SPORTS_NHL_QUIET_BATCH_1228", "1") == "1"):
+                # Two disjoint contiguous groups on the original read transaction.
+                # If the tail times out, only complete earlier groups survive.
+                room = [MAX_OBSERVATIONS, MAX_TEXT]
+                mid = len(want) // 2
+                for group in (want[:mid], want[mid:]):
+                    if time.monotonic() >= deadline or not con.in_transaction or min(room) <= 0:
+                        break
+                    try:
+                        batch = _read(con, group, cutoff, deadline, window, room=room)
+                    except sqlite3.Error as exc:
+                        if ((getattr(exc, "sqlite_errorcode", 0) or 0) & 255) != sqlite3.SQLITE_INTERRUPT:
+                            raise
+                        break
+                    if len(batch) != len(group):
+                        break
+                    ready.update(batch)
+                return ready if con.in_transaction else {}
             ready.update(_read(con, want, cutoff, deadline, window))
         return ready
     except sqlite3.Error:
@@ -133,7 +154,7 @@ def pp_batch(window, players, cutoff, deadline):
         con.set_progress_handler(None, 0)
 
 
-def _read(con, players, cutoff, deadline, window=None, *, retain=True):
+def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
     # Unfiltered source rows can be re-ranked at a later cutoff without ever
@@ -142,7 +163,10 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
     sport = getattr(window, "sport", "nhl")
     if sport not in ("cfb", "nhl") or any(not pid.startswith(sport + ":") for pid in players):
         return {}
-    params = (sport, *players, *((cutoff,) if filter_time else ()), MAX_OBSERVATIONS + 1)
+    # A short slate has a single budget across both groups. A full LIMIT
+    # can hide another revision. Fall back without trusting that group.
+    limit, text_cap = room if room is not None else (MAX_OBSERVATIONS + 1, MAX_TEXT)
+    params = (sport, *players, *((cutoff,) if filter_time else ()), limit)
     # Bound even the rowid set before SQLite orders it. Check start below
     # so filtering out a future game can never disguise a truncated query.
     recent = {}
@@ -159,17 +183,21 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
                   SELECT rowid FROM observations INDEXED BY revision_latest
                   WHERE sport=? AND player IN ({marks}){filter_time} LIMIT ?
               ) ORDER BY rowid"""
+    n = 0
     for n, row in enumerate(con.execute(sql, params), 1):
         rid, player, event, scope, start, stamp, rev, raw = row
-        if n > MAX_OBSERVATIONS:
+        if n >= limit:
             return {}
         if window is None and start >= cutoff:
             continue
         nbytes += 0 if slim else len(raw)
-        if nbytes > MAX_TEXT:
+        if nbytes > text_cap:
             return {}
         recent.setdefault(player, []).append((event, scope, start, stamp, rid, rev, raw))
         needed.add(rev)
+    if room is not None:
+        room[0] -= n
+        room[1] -= nbytes
     imported = {}
     if needed and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone():
         for rev, stamp in _available(con, needed, sport == "nhl" and getattr(window, "wide", False)):
@@ -181,15 +209,28 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True):
             return _ranked(con, recent, imported, players, cutoff, window, deadline)
         return _ranked(con, recent, imported, players, cutoff, window, deadline, retain=False)
     out = {}
+    staged = [] if room is not None else None
     for player in players:
         if time.monotonic() >= deadline:
             return {}
-        values = [(*r, imported.get(r[5])) for r in recent.get(player, ())]
-        if window is not None and retain:
+        rows = recent.pop(player, ()) if staged is not None else recent.get(player, ())
+        values = [(*r, imported.get(r[5])) for r in rows]
+        if staged is not None:
+            staged.append((player, values))
+        elif window is not None and retain:
             window.cache(player, values, cutoff)
         elif hasattr(window, "mark_complete"):
             window.mark_complete(player, values, cutoff)
         out[player] = select(values, cutoff)
+    if staged is not None:
+        if not con.in_transaction or time.monotonic() >= deadline:
+            return {}
+        # Only a complete group is eligible. Optional compression uses
+        # the remaining original time, never another read.
+        for player, values in staged:
+            if time.monotonic() >= deadline:
+                break
+            window.cache(player, values, cutoff)
     return out
 
 
