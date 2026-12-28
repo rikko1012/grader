@@ -120,6 +120,31 @@ def test_reencode_drops_gps_and_all_metadata():
         assert not dict(im.getexif()) and "exif" not in im.info and "icc_profile" not in im.info
 
 
+def test_upload_preserves_other_photo_readers(monkeypatch):
+    import warnings
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 12_000_000)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        before = list(warnings.filters)
+        reviews.process_image(jpeg((200, 100), gps=False))
+        with pytest.raises(reviews.Refused):
+            reviews.process_image(b"no photo")
+        assert Image.MAX_IMAGE_PIXELS == 12_000_000
+        assert warnings.filters == before
+
+
+def test_review_limits_png_metadata_before_open(monkeypatch):
+    from PIL import PngImagePlugin
+    from img_cache import MAX_PNG_TEXT_BYTES
+    info, data = PngImagePlugin.PngInfo(), io.BytesIO()
+    info.add_text("caption", "x" * (MAX_PNG_TEXT_BYTES + 1))
+    Image.new("RGB", (40, 40)).save(data, "PNG", pnginfo=info)
+    monkeypatch.setattr(Image, "open", lambda *a, **kw: pytest.fail("metadata reached decoder"))
+    with pytest.raises(reviews.Refused) as e:
+        reviews.process_image(data.getvalue())
+    assert e.value.status == 413
+
+
 def test_oversize_pixels_refused_from_the_header(monkeypatch):
     # a 70-byte PNG whose header claims 100000 x 100000 pixels: refused before any decode
     def chunk(t, d):

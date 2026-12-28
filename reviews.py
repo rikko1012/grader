@@ -364,17 +364,20 @@ def process_image(data):
     """Raw upload bytes -> (full JPEG bytes, thumbnail JPEG bytes). Refuses anything that is not a JPEG / PNG / WEBP (by
     content, never the name), or larger than the pixel cap (checked from the header, before decoding). The output carries no
     metadata at all (no EXIF, no GPS, no ICC). One decode at a time."""
-    import warnings
     from PIL import Image, ImageOps, UnidentifiedImageError
-    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
-    warnings.filterwarnings("ignore", category=Image.DecompressionBombWarning)   # the w*h check below refuses these itself
+    # Pillow and warning filters are process-wide. Enforce upload limits on
+    # this image only, before any pixel decode, even alongside portrait jobs.
     if not _DECODE.acquire(timeout=20):
         raise Refused(503, "Photo uploads are busy - try again in a moment.")
     img = None
     try:
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            from img_cache import MAX_PNG_TEXT_BYTES, _png_text_bytes
+            if _png_text_bytes(data) > MAX_PNG_TEXT_BYTES:
+                raise Refused(413, "This photo contains too much metadata. Try a smaller copy.")
         try:
             img = Image.open(BytesIO(data), formats=list(FORMATS))
-        except Image.DecompressionBombError:            # the header alone names far more pixels than the cap
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise Refused(413, "That photo is too large - pick a smaller one.")
         except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
             raise Refused(415, "That file isn't a photo we can use - send a JPG, PNG or WEBP.")

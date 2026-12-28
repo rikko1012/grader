@@ -450,9 +450,10 @@ def encode(raw, kind, *, duo=False, wide_cutout=False):
     try:
         if raw[:8] == b"\x89PNG\r\n\x1a\n" and _png_text_bytes(raw) > MAX_PNG_TEXT_BYTES:
             raise Refused("png text")                  # zTXt/iTXt bombs inflate inside Pillow before any pixel is read
-        # Image.MAX_IMAGE_PIXELS is process-wide (reviews.py sets its own per upload): never changed here; the cap below is ours
-        im = Image.open(io.BytesIO(raw))
-        if im.format not in ("PNG", "WEBP", "JPEG", "GIF"):
+        # Restrict the header readers too, before Pillow dispatches to a decoder.
+        allowed = ("PNG", "WEBP", "JPEG", "GIF")
+        im = Image.open(io.BytesIO(raw), formats=list(allowed))
+        if im.format not in allowed:
             raise Refused("format")
         w, h = im.size                                 # header size: nothing decoded yet
         if w < 24 or h < 24:

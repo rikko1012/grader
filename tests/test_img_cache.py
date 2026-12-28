@@ -125,6 +125,19 @@ def test_encode_refuses_what_is_not_a_usable_picture(raw):
         ic.encode(raw, "p")
 
 
+def test_portrait_decoder_only_opens_supported_formats(monkeypatch):
+    real_open = Image.open
+    def restricted(fp, *args, **kwargs):
+        assert set(kwargs["formats"]) == {"JPEG", "PNG", "WEBP", "GIF"}
+        return real_open(fp, *args, **kwargs)
+    src = io.BytesIO()
+    Image.new("RGB", (40, 40)).save(src, "TIFF")
+    monkeypatch.setattr(Image, "open", restricted)
+    assert ic.encode(png(80, 80), "p")
+    with pytest.raises(ic.Refused):
+        ic.encode(src.getvalue(), "p")
+
+
 def test_encode_refuses_a_decompression_bomb(monkeypatch):
     monkeypatch.setattr(ic, "MAX_PIXELS", 10_000)
     with pytest.raises(ic.Refused):
