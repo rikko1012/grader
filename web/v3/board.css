@@ -1321,3 +1321,15 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-add{white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn{display:inline-grid;place-items:center;vertical-align:middle;width:30px;height:30px;margin-right:6px;padding:0;border:0;border-radius:999px;background:color-mix(in srgb,var(--sc-link) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-link) 30%,transparent);color:var(--sc-link);font-size:13px;line-height:1;cursor:pointer;transition:background-color .15s ease,transform .12s ease}
 html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn:hover{background:color-mix(in srgb,var(--sc-link) 24%,transparent)}
 html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn:active{transform:scale(.92)}
+/* Reserve a real action cell when Genie and Add share the last column. */
+@media (min-width:1101px) {
+  html[data-ui-v3] #u-hub #hub-table:has(td.h-c-add .h-ask-btn) .h-c-add{width:98px!important;padding-inline:4px 8px!important}
+  html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn{vertical-align:middle}
+  html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-add{vertical-align:middle}
+  html[data-ui-v3] #u-hub #hub-table th.h-c-hits button.h-th-sort{min-width:24px}
+  html[data-ui-v3] #u-hub.h-focus-board.h-cols #hub-table .h-c-hits{width:clamp(202px,17vw,234px)!important}
+  html[data-ui-v3] #u-hub.h-focus-board.h-cols #hub-table .h-c-hits .h-strip{display:grid!important;grid-auto-columns:minmax(0,1fr);gap:3px}
+  html[data-ui-v3] #u-hub.h-focus-board.h-cols #hub-table .h-c-hits .h-strip-cell{justify-content:center;min-width:0}
+  html[data-ui-v3] #u-hub.h-focus-board #hub-table .h-c-watch{width:38px!important}
+  html[data-ui-v3] #u-hub.h-focus-board #hub-table .h-c-proj{width:56px!important}
+}

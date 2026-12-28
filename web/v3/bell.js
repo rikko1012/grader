@@ -414,6 +414,7 @@
     var b = D.createElement('button');
     b.type = 'button'; b.className = 'sc-iconbtn sc-bellbtn'; b.setAttribute('data-v3-bell', '');
     b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-controls', 'sc-bell');
+    b.setAttribute('aria-label', 'Notifications'); // A name even before the first count arrives.
     b.innerHTML = ICON.bell + '<b class="sc-bellbtn__n" hidden></b>';
     end.insertBefore(b, end.firstChild);
     b.addEventListener('click', function () { toggle(!B.open); });

@@ -1453,6 +1453,7 @@
     var ch = dec.querySelector(':scope > .h-dec-chance'), side = st && st.side ? st.side.toLowerCase() : '';
     if (ch) {
       var baseline = ch.hasAttribute('data-tennis-base');
+      var payoutOnly = r.scout && r.scout.ap === 'payout';
       var lean = leanOnly(r) && r.scout.side === side;
       var hold = ch.querySelector('.h-hold-why');
       if (hold) hold.classList.toggle('v3p-hide', lean || /^Player research$/.test(hold.textContent.trim()) || (researchRow(r) && /^Research$/.test(hold.textContent.trim())));   /* a status label, not drawn */
@@ -1475,10 +1476,10 @@
         var fin = isFinite(parseFloat(b.textContent));
         var dotaEst = (r.sport === 'dota' || r.dota_estimate) && !(r.scout && r.scout.side);   /* dota-grades-on-1211: a lettered Dota row reads as graded */
         if (L3 && !dotaEst) {
-          lab('v3p-cl', (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Recent form' : baseline ? 'Tennis baseline' : (r.sport === 'cbb' || r.sport === 'nhl') && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
+          lab('v3p-cl', payoutOnly ? 'Payout estimate' : (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Recent form' : baseline ? 'Tennis baseline' : (r.sport === 'cbb' || r.sport === 'nhl') && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
           lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else if (L2 && !dotaEst) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
-          lab('v3p-cl', baseline ? 'Tennis baseline' : 'Grader chance (model estimate)', b, true);
+          lab('v3p-cl', payoutOnly ? 'Payout estimate' : baseline ? 'Tennis baseline' : 'Grader chance (model estimate)', b, true);
           lab('v3p-me', fin ? esc((word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else {
           lab('v3p-cl', 'Chance' + (word ? ' ' + word : ''), b, true);
@@ -1489,8 +1490,9 @@
           if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
-      lab('v3p-gl', (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
-      lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
+      lab('v3p-gl', payoutOnly ? 'Grade' : (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
+      var sizeKind = sv && V.stakeLabel ? V.stakeLabel(r.scout, sv.replace(/U$/, '')) : 'Stake';
+      lab('v3p-sk', '<span>' + sizeKind + '</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
       /* The compact held-letter grade includes its own units. On this layout
          the explicit Stake cell already displays them and the hub label remains
@@ -1508,7 +1510,7 @@
       /* os-3: a line with no pick (scout.offer_fact not actionable) tags the model's own side "Model", never "Grader" on the side the app offers */
       var nf = r.scout && r.scout.offer_fact && r.scout.offer_fact.actionable === false ? r.scout.offer_fact : null;
       var gs = nf ? nf.model_side : r.scout && r.scout.side, gw = nf ? 'Model' : 'Grader';
-      if (r.scout && r.scout.alternate_until) gs = null;
+      if (r.scout && (r.scout.alternate_until || r.scout.ap === 'payout')) gs = null;
       if (baseline || (!nf && r.sport === 'cbb' && r.scout && r.scout.rotation_split)) gs = null;
       if (r.scout && r.scout.reliability && r.scout.chance_withheld) gs = null;
       var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (gs === sd ? gw : '');
@@ -2106,7 +2108,7 @@
   function chartProj(r, study) {
     var s = r.scout || {}, h = s.hold || {}, scope = (r.history || {}).scope;
     var signed = (r.sport === 'nhl' && r.market.stat === 'plus_minus') || /fantasy/i.test(r.market.stat_label || '');
-    if (!L3 || !num(s.projection) || (!signed && s.projection <= 0) || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
+    if (!L3 || s.ap === 'payout' || !num(s.projection) || (!signed && s.projection <= 0) || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
     if (!s.std && NO_PROJ.test(h.short || h.label || '')) return null;
     if (study ? study.changed || !study.comparable : scope && r.market.period && scope !== r.market.period) return null;
     return s.projection;
@@ -2191,6 +2193,13 @@
       '</small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>' +
       '<div class="v3p-more-lines__rows" role="group" aria-label="PrizePicks lines for this player">' + buttons + '</div></details>';
     var node = put(box, 'v3p-more-lines', html, after);
+    var owner = JSON.stringify([r.sport, r.event && r.event.id, r.player && r.player.id]);
+    if (node.__heldFold && node.__lineOwner === owner) {
+      var fold = node.querySelector('details'), rail = node.querySelector('.v3p-more-lines__rows');
+      if (fold && rail) { fold.open = true; rail.scrollTop = node.__heldFold.top; }
+    }
+    node.__heldFold = null;
+    node.__lineOwner = owner;
     moreExpiry = setTimeout(function expire() {
       if (!node.isConnected || id !== box.dataset.id) return;
       if (ladderTime() < end) { moreExpiry = setTimeout(expire, Math.min(2147483600,end-ladderTime()+10)); return; }
@@ -2764,6 +2773,8 @@
   /* projection against the line on one labelled scale, then the book-implied chance, fenced off: a market price, not the estimate */
   function cmp3Html(r, doc, st) {
     var side = st && st.side ? st.side.toLowerCase() : '', proj = r.scout && r.scout.projection, ln = lineNum(r.offer.line), out = '';
+    var payout = r.scout && r.scout.ap === 'payout';
+    if (payout) proj = null; // A number implied by price is not a second independent projection.
     if (num(proj) && ln != null) {
       var gap = Math.round((proj - ln) * 10) / 10, span = Math.max(Math.abs(gap) * 2.4, ln * 0.12, 1), lo = Math.min(proj, ln) - span / 2, hi = Math.max(proj, ln) + span / 2;
       var x = function (v) { return ((v - lo) / (hi - lo) * 100).toFixed(1); };
@@ -2773,7 +2784,7 @@
     }
     var mc = marketChance(r, doc, side);
     if (mc) out += '<div class="v3p-mkt3"><b class="sc-num">' + esc(mc.v) + '</b><span>Book-implied chance' + (side ? ' of ' + esc(cap1(side)) : '') + '</span><small>' + esc((mc.full || mc.src) + ' · a market price, not the Grader’s estimate') + '</small></div>';
-    var say = part('why') ? whyText(r, doc, side) : '';
+    var say = payout || part('why') ? whyText(r, doc, side) : '';
     // A held first issue can have an independent, time-limited log.
     // Keep its weighted mean out of the chance, selected side and model gap.
     var hist = r.point_estimate, sc = r.scout || {}, recent = '';
@@ -2787,7 +2798,12 @@
         (r.sport === 'soccer' ? ' matches' : ' first halves') + '</p>';
     }
     if (!out && recent) return recent + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');
-    if (!out) return say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '';      /* no figures to fold: the last games alone */
+    var size = st && /^Stake\s*([\d.]+)U$/.exec(st.stake || '');
+    var sizeKind = size && V.stakeLabel && V.stakeLabel(sc, size[1]);
+    var note = sizeKind === 'Board' || sizeKind === 'Guide'
+      ? '<p class="v3p-cmp3__t v3p-cmp3__why" data-size-source>' + (sizeKind === 'Board' ? 'Board stake' : 'Grade guide') +
+        ' ' + esc(size[1]) + 'U · Sport model 0U</p>' : '';
+    if (!out) return note + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');      /* no figures to fold: the last games alone */
     var sumr = [num(proj) ? '<b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected' : '', mc ? 'book-implied <b class="sc-num">' + esc(mc.v) + '</b>' : ''].filter(Boolean).join(' · ');
     if (num(proj) && ln != null && !mc) {
       sumr += ' · ' + (gap === 0 ? 'at the line' : esc(Math.abs(gap).toFixed(1)) + (gap > 0 ? ' above' : ' below'));
@@ -2796,7 +2812,7 @@
     var wide = say && whyText(r, doc, side, num(proj) && ln != null);
     if (say) sumr = esc(say);
     if (wide) out = '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(wide) + '</p>' + out;
-    return recent + '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
+    return note + recent + '<details class="v3p-fold3' + (say ? ' is-why' : '') + '"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
   }
 
   /* cl-8: the per-game layer of layout 3. Every sport gets research made of that game's own measures: a profile strip (CS2 sides and
@@ -3050,7 +3066,7 @@
       return '<div class="v3p-ev3__g ' + cls + '"><h5><i aria-hidden="true"></i>' + esc(title) + '</h5><ul>' + items.map(function (e) { return '<li><p>' + e.html + '</p>' + (e.smp || e.tag ? '<small>' + (e.smp ? '<span>' + esc(e.smp) + '</span>' : '') + (e.tag ? '<span class="v3p-tag3">' + esc(e.tag) + '</span>' : '') + '</small>' : '') + '</li>'; }).join('') + '</ul></div>';
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.' + (body ? ' The items ' + (!brief && part('evline') ? 'below' : 'above') + ' are past results and research.' : '') + '</p>' : '';
+    var used = sc.ap !== 'payout' && num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? sc.ap ? '<p class="v3p-ev3__used">Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.</p>' : '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line.' + (body ? ' The items ' + (!brief && part('evline') ? 'below' : 'above') + ' are past results and research.' : '') + '</p>' : '';
     if (!body && (brief || !part('evidence'))) return '';
     if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
     if (!brief && part('evline')) { body = used + body; used = ''; }
@@ -3475,7 +3491,20 @@
     if (V.splits) V.splits.release();
     box.setAttribute('data-v3wait', '');
     drop(box, 'v3p-ladder');
-    drop(box, 'v3p-more-lines');
+    // While this card switches markets, leave a blank spacer in the rail's
+    // original position. Strip every old quote and action before next paint.
+    // moreLines() rebuilds only from the new verified document or drops it.
+    clearTimeout(moreExpiry);
+    var panel = box.querySelector(':scope > .v3p-more-lines');
+    if (panel && panel.querySelector('details')) {
+      var rail = panel.querySelector('details[open] .v3p-more-lines__rows');
+      panel.__heldFold = rail ? {top:rail.scrollTop} : null;
+      var space = document.createElement('div');
+      space.setAttribute('aria-hidden','true');
+      space.style.height = panel.getBoundingClientRect().height + 'px';
+      panel.replaceChildren(space);
+      panel.__html = null;
+    }
     paintLine(box, r, null, st);
     box.querySelectorAll(':scope > .v3p-market-links [data-hub="player-market"]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.id === box.dataset.id)); });
     if (V.bookLines && box.querySelector(':scope > .v3p-lines')) {
@@ -3920,6 +3949,7 @@
   function whyText(r, doc, side, bare) {                    // bare: without the projection, where the bar under it shows both numbers
     var p = r.scout && r.scout.projection, line = lineNum(r.offer.line), all = doc ? series(doc) : [], o = side === 'under' ? 'over' : 'under';
     if (line == null || (side !== 'over' && side !== 'under')) return '';
+    if (r.scout && r.scout.ap === 'payout') return 'This estimate uses the payout alone. No player forecast for this line.';
     var proj = num(p) && !bare ? 'Projected ' + p.toFixed(1) + ', line ' + line : '', n = Math.min(all.length > 5 ? 10 : 5, all.length), t = n > 2 ? split(all.slice(0, n), line) : null;
     if (!t || !t.dec) return proj ? proj + '.' : '';
     var say = function (s, x, k) { return cap1(s) + ' in ' + x[s] + ' of the last ' + k + (x.push ? ' (' + x.push + (x.push === 1 ? ' push)' : ' pushes)') : ''); };

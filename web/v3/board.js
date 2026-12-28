@@ -72,6 +72,12 @@
   V.boardRecs = function () { return RECS; };
   V.stakeOf = stakeOf;
   V.leanOnly = leanOnly;
+  // This is display provenance only. Callers must first apply their existing
+  // expiry, selected side and entry checks to the amount being shown.
+  V.stakeLabel = function (s, amount) {
+    if (!s || !(Number(amount) > 0) || s.units_model !== 0) return 'Stake';
+    return s.stake_basis === 'board' ? 'Board' : 'Guide';
+  };
   function paintStake(tr) {
     var r = V.rowRecord(tr), g = tr.querySelector('.h-scout-grade');
     if (!g) return;
@@ -100,7 +106,7 @@
       }
     }
     if (st == null) { if (have) have.remove(); return; }
-    var html = 'Stake <b>' + V.esc(st) + 'U</b>';
+    var html = V.stakeLabel(r.scout, st) + ' <b>' + V.esc(st) + 'U</b>';
     if (!have) { have = document.createElement('small'); have.className = 'sc-stake'; g.appendChild(have); }
     if (have.innerHTML !== html) have.innerHTML = html;
   }

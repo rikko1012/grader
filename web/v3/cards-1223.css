@@ -1,5 +1,8 @@
 /* cards-1223 (SCOUT_CARDS_1223, ui_v3.cards_on): the phone board's card (web/upgrade-hub.js phoneCard) */
 @media (max-width:1100px){
+/* Report the price of a reference line without guessing its side. */
+tr.pg-card:not(#_#_#_#_#_)>td.pc.pc-reference{display:flex!important;flex-wrap:wrap!important;align-items:baseline!important;justify-content:space-between!important;gap:3px 8px!important;margin:8px 0!important;color:var(--pc-soft)!important;font-size:12px!important;line-height:17px!important}
+tr.pg-card:not(#_#_#_#_#_)>td.pc.pc-reference .h-reported-odds{display:block!important;color:var(--pc-ink)!important;font:inherit!important;font-weight:600!important;white-space:normal!important;overflow-wrap:anywhere!important}
 /* the prefix outranks the older phone-row rules, which carry four ids and !important: every older rule on these parts is cleared once here */
 tr.pg-card:not(#_#_#_#_#_),tr.pg-card:not(#_#_#_#_#_)>td.pc,tr.pg-card:not(#_#_#_#_#_) :where(.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *){all:unset!important}
 tr.pg-card:not(#_#_#_#_#_)::before,tr.pg-card:not(#_#_#_#_#_)::after,tr.pg-card:not(#_#_#_#_#_) :where(td.pc,.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *)::before,tr.pg-card:not(#_#_#_#_#_) :where(td.pc,.h-player,.h-player small,.h-c-line,.h-star,.h-add,.h-compare,.h-prop-toggle,.h-scout,.h-scout *,.h-hit,.h-hit *,.h-edge,.h-edge *)::after{content:none!important}
@@ -368,4 +371,11 @@ html[data-ui-v3] .u-toast .u-toast-undo{float:none;flex:none;margin:0 0 0 auto}
 @media (min-width:500px) and (max-width:640px){
 html[data-pg-iphone] tr.pg-card:not(#_#_#_#_#_) .pc-n>small{font-size:13px!important;overflow:visible!important}
 html[data-pg-iphone] tr.pg-card:not(#_#_#_#_#_) .pc-n :is(b,.h-hit,.h-edge){font-size:15px!important}
+}
+/* Show the full app mark even with a long price age. */
+@media (max-width:360px) {
+  tr.pg-card:not(#_#_#_#_#_) .h-compare.pc-books{flex-direction:column!important;justify-content:center!important;align-items:flex-start!important;gap:0!important}
+  tr.pg-card:not(#_#_#_#_#_) .pc-books .pc-list{width:100%!important;flex:none!important}
+  tr.pg-card:not(#_#_#_#_#_) .pc-books strong{line-height:16px!important}
+  #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{min-width:26px}
 }
