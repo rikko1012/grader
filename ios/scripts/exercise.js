@@ -17,20 +17,37 @@
     const r=el.getBoundingClientRect(), scale=window.visualViewport?.scale||1;
     return Math.min(r.width,r.height)*scale>=44;
   }
+  // Report only a fixed check name and numeric geometry to the local test
+  // service. No page text or script errors are copied to the CI logs.
+  function measured(code,b) {
+    const {width,height}=b.getBoundingClientRect(), scale=visualViewport?.scale||1;
+    return code+'-'+Math.round(width*scale*10)+'-'+Math.round(height*scale*10);
+  }
+  async function settledCard() {
+    // Scrolling can replace the sticky controls. Measure the current row once
+    // the first layout and the two following paint cycles have finished.
+    await document.fonts.ready;
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+  }
   async function cardLab(player) {
     const lab=await find('#hub-detail > .v3p-tabs3 > button[data-pg-ios]','Line Lab');
     const tabs=lab.previousElementSibling, rect=lab.getBoundingClientRect();
     if(!tabs?.matches('.v3p-tabs3__in[role="tablist"]') || tabs.querySelector('[data-pg-ios]') ||
-       lab.parentElement.querySelectorAll('button[data-pg-ios]').length!==1 ||
-       !lab.getAttribute('aria-label')?.includes(player) || lab.hasAttribute('role') ||
-       !fitsTouch(lab) || rect.right>innerWidth+1 || tabs.getBoundingClientRect().right>rect.left+1)
-      throw Error('Line Lab placement or accessible name');
+       lab.parentElement.querySelectorAll('button[data-pg-ios]').length!==1)throw Error('lab-position');
+    if(!lab.getAttribute('aria-label')?.includes(player) || lab.hasAttribute('role'))throw Error('lab-name');
+    if(!fitsTouch(lab))throw Error(measured('lab-hit',lab));
+    if(rect.right>innerWidth+1 || tabs.getBoundingClientRect().right>rect.left+1)throw Error('lab-overlap');
     for(const b of document.querySelectorAll(`#hub-detail .v3p-tabs3__in button,
             #hub-detail .v3p-c2__seg button, #hub-detail .v3p-dock button,
             #hub-detail .v3s-step button, #hub-detail .v3s-step label, #hub-card .v3p-foldbar.is-on button,
             #hub-detail .v3p-picker3 select, #hub-detail [data-hub="detail-line"], #hub-detail [data-hub="open-line"],
             #hub-detail [data-hub="line-target"]`)) {
-      if(visible(b) && !fitsTouch(b)) throw Error('Small player control '+b.tagName+' '+b.textContent.trim().slice(0,16));
+      if(visible(b) && !fitsTouch(b)) {
+        const part=b.closest('.v3p-tabs3__in')?'tab':b.closest('.v3p-c2__seg')?'history':
+          b.closest('.v3p-dock')?'dock':b.closest('.v3s-step')?'step':b.closest('.v3p-foldbar')?'fold':
+          b.closest('.v3p-picker3')?'picker':'line';
+        throw Error(measured(part+'-hit',b));
+      }
     }
     if(tabs.scrollWidth>tabs.clientWidth+1){
       const left=tabs.scrollLeft;
@@ -77,7 +94,9 @@
           const tab=await find('#hub-detail [data-v3p-tab="results"]');
           tab.click();await wait(200);tab.scrollIntoView({block:'start',behavior:'instant'});await wait(350);document.querySelector('#hub-detail').scrollBy(0,6);
         }
+        await settledCard();
         const study=await cardLab(player);
+        await mark('card-controls');
         if(scenario==='lab'){
           study.click();
           await wait(470);
@@ -128,7 +147,15 @@
       if(!document.querySelector('.sc-brand__mark img')?.naturalWidth) throw Error('App logo');
       if(document.documentElement.scrollWidth>window.innerWidth+2) throw Error('Page overflow');
       await mark("ready");
-    }catch(e){await mark("failed");console.warn("Test did not find",e.message);}
+    }catch(e){
+      const msg=String(e.message);
+      const fixed={'Last research tab is covered':'research-tab','Player action cut off by dock':'dock-clip',
+                   'App logo':'logo','Page overflow':'overflow','Small navigation':'nav-hit'};
+      const problem=/^(?:lab-(?:name|overlap|position)|(?:lab|tab|history|dock|step|fold|picker|line)-hit-\d+-\d+)$/.test(msg)
+        ?msg:(Object.prototype.hasOwnProperty.call(fixed,msg)?fixed[msg]:'element');
+      await mark('error-'+problem);
+      await mark("failed");console.warn("Test did not find",msg);
+    }
   }
   window.addEventListener('load',exercise,{once:true});
 })();

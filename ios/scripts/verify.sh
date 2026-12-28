@@ -60,6 +60,7 @@ sleep 6
 xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --open-plans
 sleep 6
 xcrun simctl io "$small" screenshot Review/small-plans.png
+plans "$small" small-closed --plans-state=closed
 bash scripts/site-smoke.sh "$small" small-
 xcrun simctl shutdown "$small"
   # The shortest phone the app runs on: the button may never need a scroll there, also with large type.

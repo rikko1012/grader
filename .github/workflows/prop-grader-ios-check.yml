@@ -39,7 +39,7 @@ jobs:
       # Replay the deployed iPhone client for UI checks, never in the archive.
       - uses: actions/checkout@v4
         with:
-          ref: 37a261191004b1fa6f794b9ba2c625120e6fc067
+          ref: 52cd2239e119eb52510486d1e98c09eadeb8de37
           sparse-checkout: |
             web
             scout_flags

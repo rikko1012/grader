@@ -86,7 +86,10 @@ struct SubscriptionSheet:View {
 
     private var offer:some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:16) {
+            // The purchase notice adds a row to the fixed bar. Keep Manage
+            // above it on a standard iPhone, with full-size controls and text.
+            // Larger type keeps the original spacing and can always scroll.
+            VStack(alignment:.leading,spacing:shown == nil || type.isAccessibilitySize ? 16 : 12) {
                 Text(heading)
                     .font(.largeTitle.weight(.heavy)).tracking(-0.9)
                     .accessibilityAddTraits(.isHeader)
