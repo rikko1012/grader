@@ -20,13 +20,17 @@ _BAD = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowErr
 
 
 class Pending:
-    def __init__(self, now):
+    def __init__(self, now, proofs=None):
         self.now = now
         self.wait = {}
+        self.proofs = proofs
+        self.joined = {}
+        self.exact = set()
         self.done = []
 
-    def stage(self, rid, offer, receipt):
-        if len(self.wait) >= 384:
+    def stage(self, rid, offer, receipt, *, joined=False):
+        queue = self.joined if joined else self.wait
+        if len(queue) >= 384:
             return
         try:
             old, proof = receipt["shadow"]["offer"], receipt["identity"]
@@ -51,7 +55,10 @@ class Pending:
                     or receipt["quote"].get("fresh") is not True or member.join_problem(old, receipt, self.now)
                     or proof["proof"].get("roster_basis") or "cbb_number" in proof["proof"]):
                 return
-            self.wait[rid] = (offer, tuple(proof[k] for k in _ID))
+            if self.proofs is not None and platform == "prizepicks" and member.quote_matches(offer, receipt):
+                self.exact.add(rid)
+            if not joined or rid in self.exact:
+                queue[rid] = (offer, tuple(proof[k] for k in _ID))
         except _BAD:
             return
 
@@ -60,7 +67,9 @@ class Pending:
         # reader and its original cutoff, including all corrections and DNPs.
         stop = min(end, time.monotonic() + .75)
         roster = {(p["id"], p["team_id"]): p for p in players}
-        for rid, (o, expected) in sorted(self.wait.items(), key=lambda item: item[1][1][1]):
+        # Never spend an existing pending row's time on a future renewal.
+        by_player = lambda item: item[1][1][1]  # noqa: E731
+        for rid, (o, expected) in sorted(self.wait.items(), key=by_player) + sorted(self.joined.items(), key=by_player):
             if time.monotonic() >= stop:
                 break
             try:
@@ -91,7 +100,10 @@ class Pending:
                 pending = member._bare_row("cbb", rid, o, self.now, pending=True)
                 pending["research_log"] = dict(event_id=eid, player_id=pid, stat=o["stat"], scope=o["scope"],
                                                games=games, history_at=at)
-                self.done.append(pending)
+                if rid not in self.joined:
+                    self.done.append(pending)
+                if rid in self.exact:
+                    self.proofs.observe(pending, proof, at)
             except _BAD:
                 continue
 

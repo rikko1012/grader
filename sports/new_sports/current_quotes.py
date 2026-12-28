@@ -435,14 +435,22 @@ def current(root, sport, env, now=None):
         research_on = env.get("SCOUT_RESEARCH_1220") != "0"
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
         game_file = None
+        cbb_file = None
+        if sport == "cbb" and histories and prior:
+            from . import cbb_refresh
+            if cbb_refresh.enabled(env):
+                cbb_file = _stamp(directory / cbb_refresh.NAME)
+                key += (cbb_file,)
         if sport == "nhl" and histories and prior:
             from . import nhl_refresh
             if env.get(nhl_refresh.SWITCH, "1") == "1":
                 game_file = _stamp(directory / nhl_refresh.NAME)
                 key += (game_file,)
         cached = _CACHE.get(sport)
-        if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
+        if (cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now)
+                and (not cbb_file or now.timestamp() < cached[3])):
             return cached[2]
+        cbb_due, cutoff = cbb_refresh.transitions(base, now) if cbb_file else (False, None)
         feeds = base.get("feeds", {}) if base else {}
         # A worker can finish a partial slate from the same quote file.
         # Reconcile that exact inventory too. Older captures never qualify.
@@ -453,7 +461,7 @@ def current(root, sport, env, now=None):
             if stamp:
                 source = feeds.get(p) or {}
                 capture = _capture(directory/name, sport, p, now, source.get("at") if source.get("state") == "ok" else None,
-                                   repair=repair, price_sources=price_sources)
+                                   repair=repair or (cbb_due and p == "prizepicks"), price_sources=price_sources)
                 if capture is not None:
                     captures[p] = capture
         if sport == "cbb":
@@ -477,8 +485,10 @@ def current(root, sport, env, now=None):
             # Reserve every current price first. The old analysis is only a
             # generation fence, never a source of rows or clock extensions.
             nhl_refresh.restore(directory, result, prior.get("built_at"), now)
+        if cbb_file and result and result["counts"].get("awaiting_analysis"):
+            result = cbb_refresh.restore(directory, result, prior, now)
         if result:
-            _CACHE[sport] = (key, prior, result)
+            _CACHE[sport] = (key, prior, result, cutoff)
         else:
             _CACHE.pop(sport, None)
         return result

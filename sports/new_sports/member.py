@@ -658,7 +658,7 @@ def add_weather(doc, data, max_bytes):
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
-          form_deadline=None, nhl_proofs=None):
+          form_deadline=None, nhl_proofs=None, cbb_proofs=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown new sport")
@@ -737,7 +737,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
             and env.get("SCOUT_QUOTE_HISTORY", "1") != "0" and env.get("SPORTS_CBB_PENDING_LOGS", "1") == "1"):
         from .cbb_pending import Pending as PendingCBB
-        pending_cbb = PendingCBB(now)
+        pending_cbb = PendingCBB(now, cbb_proofs)
     pending_hockey = None
     if (sport == "nhl" and src_ok and src_age + SNAPSHOT_MAX_AGE_S < SOURCE_MAX_AGE_S
             and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
@@ -894,6 +894,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             })
             if pending_hockey is not None and nhl_proofs is not None:
                 nhl_proofs.observe(rows[-1], ident, _iso(now), receipt=r)
+            if pending_cbb is not None and cbb_proofs is not None and platform == "prizepicks":
+                pending_cbb.stage(rid, o, r, joined=True)
             if (pending_hockey is not None and pending_hockey.position_links is not None
                     and platform == "underdog" and o["stat"] == "shots_on_goal" and o["scope"] == "full_game"):
                 if len(pending_hockey.position_links) < 256:
@@ -988,7 +990,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        metrics=counts, **research_scope,
-                                       **({"pending_cbb": pending_cbb} if pending_cbb and pending_cbb.wait else {}),
+                                       **({"pending_cbb": pending_cbb} if pending_cbb and
+                                          (pending_cbb.wait or pending_cbb.joined) else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
                                           (pending_hockey.n or pending_hockey.position_links is not None or nhl_proofs is not None) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
@@ -1136,11 +1139,17 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 # Reserve CFB's ordinary 11 s even in a late custom order.
                 deadline = min(deadline - 11.0, time.monotonic() + 17.0)
             proofs = None
+            cbb_proofs = None
+            if sport == "cbb":
+                from . import cbb_refresh
+                if cbb_refresh.enabled(env):
+                    cbb_proofs = cbb_refresh.Proofs()
             if sport == "nhl" and env.get("SCOUT_QUOTE_HISTORY", "1") != "0":
                 from . import nhl_refresh
                 if env.get(nhl_refresh.SWITCH, "1") == "1":
                     proofs = nhl_refresh.Proofs()
             doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
+                        **({"cbb_proofs": cbb_proofs} if cbb_proofs is not None else {}),
                         **({"nhl_proofs": proofs} if proofs is not None else {}))
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
@@ -1148,6 +1157,12 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             verified=read_snapshot(root, sport, now, cache=False)
             if verified is None:
                 raise ValueError("written snapshot does not read back")
+            if cbb_proofs is not None and verified["built_at"] == built:
+                try:
+                    counts["cbb_verified_game_logs"] = cbb_proofs.publish(root / sport, verified)
+                except cbb_refresh.BAD:
+                    counts["cbb_game_log_error"] = 1
+                del cbb_proofs
             if proofs is not None and verified["built_at"] == built:
                 try:
                     counts["nhl_verified_game_logs"] = proofs.publish(root / sport, verified)
