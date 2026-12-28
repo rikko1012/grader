@@ -1129,15 +1129,17 @@ def test_cold_link_discovers_another_sport_after_its_hint_fails(ctx,env):
         else:
             route.continue_()
     ctx.route("**/api/upgrade/sport-lines?sport=cs2*", offline_once)
-    p = open_page(ctx,env,'/#scout/board?sport=nfl')
+    # The classic page at / reads a full CS2 board in parallel. A newer
+    # successful board correctly cancels the failed inventory hint's retry.
+    # Open the same NFL deep link on the LoL shell to keep CS2 cold.
+    p = open_page(ctx,env,'/lol#scout/board?sport=nfl')
     p.wait_for_selector('#hub-rows tr[data-record^="nfl|"]',timeout=15000)
-    # A different reader can fill CS2 before the hint's retry timer fires.
-    # Clicking immediately selects CS2 and (correctly) cancels its background
-    # inventory request. Keep NFL selected through the recovery we are testing.
+    # Keep NFL selected until the background check succeeds on its own.
     p.wait_for_function("""() => performance.getEntriesByType('resource').filter(e =>
         new URL(e.name).pathname === '/api/upgrade/sport-lines' &&
         new URL(e.name).searchParams.get('sport') === 'cs2').length >= 2""",timeout=10000)
     assert len(hits) == 2
+    assert p.locator('#hub-sports [aria-pressed=true]').get_attribute('data-id') == 'nfl'
     p.locator('#hub-sports [data-id=cs2]').click(timeout=10000)
     p.wait_for_selector('#hub-rows tr[data-record^="cs2|"]',timeout=8000)
     assert len(hits) == 2 and not p.errors
