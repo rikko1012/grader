@@ -286,7 +286,20 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # Owner-only checks of the finished board. Neither reader builds a board or selects a pick.
                        "cs2_line_watch.py", "member_coverage.py",
                        # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
-                       "genie_board.py"}, readers
+                       "genie_board.py",
+                       # Exact form evidence and held alternate lines are member displays.
+                       "form_projection.py", "workspace_ladders.py", "workspace_expansion.py"}, readers
+    for name, allowed in (
+        ("form_projection.py", {"letter"}),
+        ("workspace_ladders.py", {"bind_offered"}),
+        ("workspace_expansion.py", {"enabled", "bind_offered"}),
+    ):
+        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+        uses = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == "grade_every"
+                for a in n.names}
+        uses.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                    and isinstance(n.value, ast.Name) and n.value.id == "grade_every")
+        assert uses == allowed, (name, uses)
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)
              and any(isinstance(n, ast.Name) and n.id in ("grade_every", "_member_body", "_league_board") for n in ast.walk(f))}
@@ -463,7 +476,8 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert re.search(r"function checkAlerts\(\) \{[^}]*C\.gaBlocked\(r\)", hub)
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
     # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
-    assert "${r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
+    # A separate one-sided probability or recent form must also hide Add, even on an otherwise trackable row.
+    assert "${offered||formRead||r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
     assert 'const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
