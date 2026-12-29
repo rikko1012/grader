@@ -272,11 +272,6 @@ def pack_of(old, env, sport="cs2", players=48, until=None, at=None):  # noqa: F8
         if number(label, quick) is not None:
             counts[key] = number(label, quick)
     gone = lambda r: datetime.fromisoformat((r["event"].get("lock_utc") or r["event"]["start_utc"]).replace("Z", "+00:00")).timestamp() <= at
-    starts = {}
-    for r in doc["records"]:
-        if not gone(r):
-            starts[r["event"]["start_utc"]] = starts.get(r["event"]["start_utc"], 0) + 1
-    counts["starts"] = sorted(starts.items())
     leagues = {(sport, r["event"].get("competition")) for r in doc["records"] if sport in ("soccer", "tennis") and not gone(r)} - {(sport, None), (sport, "")}
     if leagues:
         counts["leagues"] = len(leagues)
@@ -284,7 +279,15 @@ def pack_of(old, env, sport="cs2", players=48, until=None, at=None):  # noqa: F8
     recs = [r for r in recs if not gone(r)]
     _, ev, be = board_first.rules()                 # "In match #5 of 12" is counted over the whole board: the server's own numbers for it
     read = {rid(r): board_first._read(r, 0, 0, ev, be, (old.get("hits") or {}) if sport == "cs2" else {}) for r in doc["records"]}
-    place = board_first._places([x for x in read.values() if board_first._open(x, doc.get("feeds") or {}, at)], [read[rid(r)] for r in recs])
+    # Mirror board_first.make's two populations in the saved first page.
+    # All open quotes contribute to rank, only visible rows to quick filters.
+    pool = [x for x in read.values() if board_first._open(x, doc.get("feeds") or {}, at)]
+    starts = {}
+    for x in pool:
+        if not x.alternate:
+            starts[x.start] = starts.get(x.start, 0) + 1
+    counts["starts"] = sorted(starts.items())
+    place = board_first._places(pool, [read[rid(r)] for r in recs])
     return {**{k: v for k, v in doc.items() if k not in ("records", "exchange_rows", "novig_rows", "comparison_rows")}, "sport": sport, "records": recs,
             "first": {"v": 1, "until": until or at + 80, "sort": "start" if old["look"]["sort"] == "start" else "edge", "players": len(want), "all": total <= len(want),
                       "more": {who(by[k]): old["more"][k] for k in lead if old["more"][k]}, "counts": counts, "place": place, **({"hits": hits} if hits else {})}}
