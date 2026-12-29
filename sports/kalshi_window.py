@@ -22,6 +22,20 @@ def enabled():
     return cycle.enabled() and os.getenv("SPORTS_KALSHI_WINDOW_1215", "1") == "1"
 
 
+def _boot_retry(db, now, until):
+    """A retry issued by cycle.finish, including its five-second margin after a long hold."""
+    try:
+        row = db.execute("SELECT finished,retry FROM prop_series_cycle "
+                         "WHERE id=1 AND state='deferred' AND last_retry=finished").fetchone()
+    except sqlite3.Error:
+        return None  # No completed pass yet. The shared host and minute gates still apply.
+    if row and all(type(v) in (int, float) and math.isfinite(v) for v in row):
+        finished, retry = row
+        if 0 < finished <= now < retry and finished + 360 <= retry <= max(finished + 360, until + 5):
+            return retry
+    return None
+
+
 def waiting(job, now):
     """Skip admission while a peer's hold still forbids the very first read.
 
@@ -43,6 +57,14 @@ def waiting(job, now):
             if math.isfinite(until) and until > now:
                 job["hold_until"] = until
                 return True
+            # The scheduler retries at startup even if its saved due time
+            # is in the future. Before an earned one-shot, scheduled() would
+            # instead select a full sweep. Independent readers pass no job.
+            if job.get("starts") == 0 and pace.player_window():
+                retry = _boot_retry(db, now, until)
+                if retry is not None:
+                    job["hold_until"] = retry
+                    return True
             # Four requests in the current minute can themselves block the
             # entire sweep. Read but never mutate this budget from the scheduler.
             if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") == "1":
