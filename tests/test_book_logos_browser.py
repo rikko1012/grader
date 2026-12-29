@@ -166,8 +166,10 @@ def test_at_320_the_selected_line_is_clear_of_the_price_and_book_picker(phone, m
     p.wait_for_selector("#hub-detail #hub-card-line")
     p.wait_for_selector(".v3p-sel3 h4" if layout == "3" else ".v3p-pick .sc-pick__chance b")
     p.evaluate("document.fonts.ready")
+    # The opening slide transforms the containing panel. A settled child can
+    # still be outside the viewport until its parent finishes that animation.
     p.wait_for_function("""()=>document.getAnimations().every(a=>
-      !a.effect?.target?.closest('#hub-detail') || a.effect.getTiming().iterations===Infinity ||
+      !a.effect?.target?.closest('#hub-card, #hub-detail') || a.effect.getTiming().iterations===Infinity ||
       a.playState!=='running')""")
     shot(p, "book-line-320-layout-" + layout)
     assert p.locator("#hub-detail").evaluate("""(box,layout)=>{

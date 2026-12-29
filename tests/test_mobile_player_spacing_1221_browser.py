@@ -107,7 +107,7 @@ def test_tablet_cards_keep_tappable_controls_and_aligned_grades(browser, env, mo
         context.close()
 
 
-@pytest.mark.parametrize("width", [320, 390, 768, 1024, 1440])
+@pytest.mark.parametrize("width", [320, 344, 360, 390, 768, 1024, 1440])
 def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
     """Use the loaded quote and keep side changes on the native card controls."""
     monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
@@ -134,6 +134,20 @@ def test_card_line_first_screen_and_book_mark(browser, env, monkeypatch, width):
             };
         }""")
         assert before.get("logo") == before["book"] and before["positioned"], before
+        # The arrow and the book mark do not participate in native option
+        # layout. Check the actual font against the remaining text area.
+        check = details.locator('#hub-card-line').evaluate("""el => {
+            const s=getComputedStyle(el), ctx=document.createElement('canvas').getContext('2d');
+            ctx.font=s.fontWeight+' '+s.fontSize+' '+s.fontFamily;
+            const available=el.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight);
+            const widths=['PrizePicks 22.5 · Standard', 'PrizePicks 520.5 · Standard',
+                          'PrizePicks 59.25 · Standard', 'PrizePicks 150.5 · Goblin',
+                          'Underdog 270.5 · Alternate'].map(t=>Math.ceil(ctx.measureText(t).width));
+            return {available, widest:Math.max(...widths), height:el.clientHeight,
+                    paddingRight:parseFloat(s.paddingRight)};
+        }""")
+        assert check["widest"] <= check["available"] and check["height"] >= 40, check
+        assert check["paddingRight"] >= 23, check
         assert before["decisions"] and before["actions"] and before["portrait"] >= 50, before
         alternate = details.locator('.h-side-toggle button[aria-pressed="false"]').first
         alternate.click()

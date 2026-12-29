@@ -2090,3 +2090,19 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge="back"][aria-selected="false"]:not(:focus-visible)::after{
   transform:rotate(-135deg);left:auto;right:3px;
 }
+
+/* The desktop side column can be as narrow as a phone. Measure the line
+   control itself so the mark, full value and dropdown arrow all fit. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision > .h-dec-line:has(>select) {
+  container:pg-quote / inline-size;
+}
+@container pg-quote (max-width:284px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision > .h-dec-line {
+    & > .pg-book-logo {left:8px;width:18px;height:18px;border-radius:5px}
+    & > .pg-book-logo + select {
+      padding-inline:33px 24px;
+      background-position:right 5px center!important;
+      font-size:14px;
+    }
+  }
+}
