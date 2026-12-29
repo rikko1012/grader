@@ -852,6 +852,7 @@ def build(lg, snap, src, now):
     limit = math.inf                                     # the first moment a shown extra line has to leave
     # the first moment anything here can come out differently: a list or a history gets too old, a game day begins, a line locks
     hold = (now // 86400 + 1) * 86400
+    pair_until = math.inf
     proof_until = proof["at"] + 2400 if proof else None
     if proof_until is not None:
         # An already assembled view must not extend its proof across a cache hit.
@@ -978,9 +979,8 @@ def build(lg, snap, src, now):
                         pair_details[app, rid] = detail[0], _dump(chart)
                         pair_shared = bool(chart.get("common"))
                     form=paired.checked(lg,app,r,src.get("pair_forms"),now)
-                    if form:
-                        hold = min(hold, form["valid_until"] - READ_TTL)
                     if form and form["valid_until"] > now + READ_TTL and allocated + 1800*len(rows) < MAX_BYTES:
+                        pair_until = min(pair_until, form["valid_until"])
                         if lg == "nfl":
                             form = dict(form, offer_id=rid, revision=rec["offer"]["revision"],
                                         event=rec["event"]["id"], market=r[8], line=r[11])
@@ -1144,7 +1144,11 @@ def build(lg, snap, src, now):
         "proof_until": proof_until,
         "stop": min(now + FRESH, limit),
         "limit": limit,
-        "hold": min(hold, limit),
+        "hold": min(hold, limit, pair_until - READ_TTL),
+        # A pair starts its refresh one poll early. Only this interval is
+        # distinguishable from all other holds, and never beyond the form.
+        "pair_refresh": ((pair_until - READ_TTL, min(hold, limit, pair_until))
+                         if pair_until - READ_TTL < min(hold, limit) else None),
         "full_at": now,
         "counts": counts,
         "omit": omit,

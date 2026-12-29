@@ -476,7 +476,8 @@ def test_a_word_a_member_sends_as_sport_is_not_kept(env):  # noqa: F811
     for i in range(5):
         get(env, f"board?sport=junk{i}")
         raw(env, f"line?sport=junk{i}&book=underdog&id=1")
-    assert not cr._OPENED and not any(r["sport"].startswith("junk") for r in cr.SPORT_STEPS)
+    assert not cr._OPENED
+    assert not any(r["sport"].startswith("junk") for steps in (cr.SPORT_STEPS, cr.MEMBER_STEPS) for r in steps)
 
 
 def test_an_ask_ends_the_rest_after_a_renewal():

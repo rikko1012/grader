@@ -2920,6 +2920,17 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
         # Decide whether the grade needs renewal *after* the player read. A
         # proof that is current at entry can expire during that read or retry.
         focus = foreground and current is not None and rid.startswith("s-")
+        listed = foreground and current is not None and rid.startswith("i-") and not rid.startswith("i-v-")
+        if not published and (focus or listed) and grade_every.regrading(sport):
+            # A pair starts refreshing before it expires. This narrower pin
+            # can authorize one verified player only, never a full grade.
+            single = current(sport, book, rid, player_only=True)
+            if single:
+                got = _line_for(srv, sport, book, rid, single)
+                result = _finish_line(srv, sport, book, rid, got, single, focus=True, player_only=True)
+                still = current(sport, book, rid, player_only=True)
+                if result and still and still[0] is single[0] and still[1] is single[1]:
+                    return result
         if focus and not published:
             if not grade_every.regrading(sport):
                 # An ordinary unpinned detail may itself refresh an aged
@@ -2937,6 +2948,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                 workspace_listings.view(srv, sport, snap)
                 published = current(sport, book, rid)
         if published:
+            focus = focus or listed
             result = _line_once(srv, sport, book, rid, published, focus=focus)
             # A player read or a grading wait can span a move, hold, or expiry.
             # Discard that answer. Retry once on a verified replacement only.
@@ -2969,7 +2981,7 @@ def _member_player_card(sport, book, rid, body, published):
         return None, "unverified"
     import self_audit
     snap, listing = published
-    live = _adapter(sport).current_line(sport, book, rid)
+    live = _adapter(sport).current_line(sport, book, rid, player_only=True)
     if not live or live[0] is not snap or live[1] is not listing:
         return None, "replaced"
     generation = self_audit.gen()
@@ -2988,7 +3000,7 @@ def _line_once(srv, sport, book, rid, published=None, *, focus=False):
     return _finish_line(srv, sport, book, rid, got, published, focus=focus)
 
 
-def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False):
+def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, player_only=False):
     _line_stage(sport, "detail_slow")
     if got is not None and sport in ("nba", "nfl") and book == "prizepicks" and str(rid).startswith("s-"):
         # The base card cache can outlive a set of special offers. Only attach
@@ -3004,6 +3016,8 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False):
             if card is not None:
                 __import__("card_ready").note(sport, "player_grade", (time.perf_counter() - start) * 1000)
                 return 200, card
+        if player_only:
+            return None  # failed subset checks: restart through the ordinary snapshot and hold gates
         if published:
             ready = std_ready(srv, sport, card=(book, rid), published=published)
         else:

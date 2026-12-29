@@ -2626,7 +2626,7 @@ def withheld_lines_of(snap, x, keep_out=None, lg=None):
     return out - free if on else out
 
 
-def current_line(lg, book, rid):
+def current_line(lg, book, rid, *, player_only=False):
     """Pin the two *current* publications for this exact card, or let snapshot/view refresh them.
 
     A member just opened the board. Its shared result can have been evicted
@@ -2644,11 +2644,17 @@ def current_line(lg, book, rid):
     if not (snap and view and snap.get("body") and view.get("body") and snap.get("gen") and snap["gen"] == view.get("gen")):
         return None
     try:
+        hold = view.get("hold")
+        pair_refresh = hold is not None and not now < hold
+        if pair_refresh:
+            window = view.get("pair_refresh")
+            if not (player_only and window and window[0] == hold and hold <= now < window[1]):
+                return None
         if (not 0 <= now - snap["at"] < BOARD_TTL or not 0 <= now - view["at"] < listings.READ_TTL
                 or not now < view["stop"] or not 0 <= now - view["stats"][book]["read_at"] < listings.FRESH
                 or snap["ua"] != units_all.key() or snap["exchange_on"] != _exchange_on()
                 or any(due is not None and not now < due for due in
-                       (snap.get("price_due"), snap.get("exchange_due"), view.get("proof_until"), view.get("hold")))
+                       (snap.get("price_due"), snap.get("exchange_due"), view.get("proof_until")))
                 or any(key in view[k] for k in ("omit", "moved", "missing"))):
             return None
         special = rid.startswith("i-v-")
@@ -2686,6 +2692,15 @@ def current_line(lg, book, rid):
                                 and listings._ts(rec["offer"]["seen_at"]) == view["stats"][book]["read_at"]):
                 return None
         import grade_every
+        if pair_refresh:
+            # Only an independent single-player pass may use this pin. Never
+            # let the early pair refresh authorize a board, combo or ladder.
+            groups, player = view.get("card_groups"), rec["player"]
+            if (special or rec.get("pair_form") or rec["market"]["period"] != "full_game"
+                    or " + " in player["name"] or not grade_every._person_id(lg, player)
+                    or not groups or groups[0] is not view["body"]
+                    or not groups[1].get(grade_every._name(lg, player["name"]))):
+                return None
         offer = rec["offer"]
         if (rec["sport"] == lg and (offer["platform"], offer["offer_id"]) == key
                 and offer["revision_kind"] == "exact" and offer["revision"] and offer["seen_at"]

@@ -55,6 +55,7 @@ BOOKS_S = 45.0              # a card's Lines block (every book's line) put toget
 BOOKS_ASKED_S = 150.0       # ... it is renewed while phones ask for the card (one that shows it asks again within 40 s)
 BOOKS_EVERY = 5.0           # ... by a look this often; one is made again only when card_books has a newer index
 SPORT_STEPS = deque(maxlen=400)
+MEMBER_STEPS = deque(maxlen=400)   # a run of optional warmers cannot evict every member timing
 KEEP_CHARS = "!~*'()"       # encodeURIComponent leaves these
 _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 # read clocks: they move while the offer and the grade stay the same
@@ -93,6 +94,7 @@ def reset():
             d.clear()
         _PLAN[:] = [0.0, []]
         SPORT_STEPS.clear()
+        MEMBER_STEPS.clear()
         for k in STATS:
             STATS[k] = 0
     _STORE.clear()
@@ -396,7 +398,7 @@ class _Clock:
 
 def note(sport, name, ms):
     """One step of a member's own read (diagnostics: which sport's card waits for its board)."""
-    SPORT_STEPS.append({"at": round(time.time(), 1), "sport": sport, "who": "member", name: round(ms, 1)})
+    MEMBER_STEPS.append({"at": round(time.time(), 1), "sport": sport, "who": "member", name: round(ms, 1)})
 
 
 def _room(sport):
@@ -940,7 +942,7 @@ def get_lines(h, srv, q, member, scratch, name):
 
 def stats():
     """For /admin/line_timing.json."""
-    steps, rows = {}, list(SPORT_STEPS)
+    steps, rows = {}, list(SPORT_STEPS) + list(MEMBER_STEPS)
     for r in rows:
         for k, v in r.items():
             if k not in ("at", "sport", "who"):
