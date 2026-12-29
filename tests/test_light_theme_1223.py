@@ -6,13 +6,35 @@ from pathlib import Path
 import pytest
 
 V3 = Path(__file__).resolve().parent.parent / "web" / "v3"
-LIGHT = re.compile(r'\[data-theme="?light"?\]')
+LIGHT = re.compile(r"""\[data-theme=(?:"light"|'light'|light)\]""")
+SYSTEM_LIGHT = re.compile(r"@media\s*\(\s*prefers-color-scheme\s*:\s*light\s*\)")
+
+
+def light_rules(text):
+    # A sheet can have several system-light groups, followed by unrelated
+    # breakpoints. Read whole rules, including declarations split over lines.
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    stack, picked, system = [], [], []
+    for part, brace in re.findall(r"([^{}]*)([{}])", text):
+        if brace == "{":
+            stack.append(part.strip())
+            continue
+        selector = stack.pop()
+        if selector.startswith("@"):
+            continue
+        declarations = " ".join(line.strip() for line in part.strip().splitlines())
+        if LIGHT.search(selector):
+            picked.append((LIGHT.sub(":not([data-theme])", selector), declarations))
+        if any(SYSTEM_LIGHT.fullmatch(group) for group in stack):
+            system.append((selector, declarations))
+    assert not stack, stack
+    # Community repeats several identical rules. Keep their last position in
+    # the cascade. A different value in either copy must still fail.
+    return picked, list(dict.fromkeys(reversed(system)))[::-1]
 
 
 @pytest.mark.parametrize("name", ["cards-1223", "slips", "views", "account", "research-community"])
 def test_every_light_rule_also_answers_the_phones_own_setting(name):
     text = (V3 / f"{name}.css").read_text(encoding="utf-8")
-    head, _, tail = text.rpartition("@media (prefers-color-scheme:light){")
-    clean = lambda s: re.sub(r"\s*/\*.*?\*/", "", s).strip()
-    want = [clean(LIGHT.sub(":not([data-theme])", x)) for x in head.splitlines() if LIGHT.search(x) and "{" in x]
-    assert want and want == [x.strip() for x in tail.strip().removesuffix("}").strip().splitlines()]
+    picked, system = light_rules(text)
+    assert picked and picked == system
