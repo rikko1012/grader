@@ -90,7 +90,7 @@ def render(phone, monkeypatch, r, detail, now, width):
                 me = res.json()
                 me["sports"] = {"tennis":True,"cfb":True,"nba":True,"soccer":True}
                 me["sports"][r["sport"]] = True
-                me["features"]["new_sports"]={"cfb":"CFB"}
+                me["features"]["new_sports"]={"cfb":"CFB","cbb":"CBB"}
                 return call.fulfill(response=res,json=me)
             if url.path in ("/api/upgrade/board-first","/api/upgrade/lines"):
                 return call.fulfill(status=404,json={})
@@ -104,6 +104,43 @@ def render(phone, monkeypatch, r, detail, now, width):
         p.route("**/*",route)
     p=phone("/#/board?sport="+r["sport"], w=width, h=820, setup=serve, wait="#u-hub",theme="light" if width==320 else "dark")
     return p
+def test_price_only_over_has_no_invitation_to_compare_missing_games(phone, monkeypatch, singles):
+    document(singles, monkeypatch)
+    r, detail, _ = copies()
+    now = r.pop("form_projection")["at"]
+    r.pop("research_sample")
+    r.pop("point_estimate")
+    r.update(sport="cbb", price_ladder_only=True, view_only=True, inventory_until=now+150,
+             research_only=True, slip_ok=False)
+    r["player"].update(name="Example Player",team="HOME",opponent="AWAY",role="G")
+    r["event"].update(teams=["HOME","AWAY"],label="HOME vs AWAY",id_kind="canonical")
+    r["offer"].update(platform="prizepicks",platform_label="PrizePicks",
+                      over={"offered":True},under={"offered":False},line=.5)
+    r["market"].update(stat="double_double",stat_label="Double-Double",period="full_game",
+                       period_label="Full game",line_type="demon")
+    r["history"].update(l5=None,l10=None,l20=None,h2h=None,season=None,recent=[],avg=None)
+    s=r["scout"]
+    for k in ("ap","model_grade","alternate_until","offered_estimate"):
+        s.pop(k,None)
+    s.update(grade=None,side=None,units=0,p_over=None,p_under=None,p_side=None,projection=None,
+             hold=dict(short="Stat not graded",reason="No forecast"),
+             validation=dict(kind="no_forecast",label="Listed line",detail="No matching game log for this market and period."))
+    detail.update(record=r,books=[],history=dict(series=[],scope="full_game"))
+    p=render(phone,monkeypatch,r,detail,int(now*1000),390)
+    try:
+        p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7000)
+        p.locator("#hub-rows tr[data-record] .h-player").first.tap(timeout=7000)
+    except Exception:
+        print(p.errors, p.locator("body").inner_text()[:600])
+        raise
+    card=p.locator("#hub-decision")
+    card.get_by_text("PrizePicks offers only the Over.",exact=False).first.wait_for(timeout=5000)
+    assert "Compare the results here" not in card.text_content()
+    assert not card.locator("button.h-dec-add").count()
+    no_h_scroll(p)
+    assert not p.errors
+
+
 @pytest.mark.parametrize("sport,width", [("cfb",320), ("soccer",390), ("nba",320), ("nba",390), ("nba",1280), ("cfb",1280)])
 def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     document(singles, monkeypatch)

@@ -4924,7 +4924,12 @@ export function mount(C) {
     const otherOk=!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r);
     // A research-only line may still identify its missing side and an exact offer on the other app.
     const contract=contractLife(r.offer.platform);
-    const contractNote=contract && (priorAsk(r)?'Earlier ask. The price is at least five minutes old and is excluded from grading.':'For comparison only. This contract cannot be added to a slip.');
+    const bareQuote=r.price_ladder_only && r.offer.platform==='prizepicks' && !offered && !formRead && !s.side &&
+      !['l5','l10','l20','h2h','season'].some(k=>r.history?.[k]?.n>0);
+    const contractNote=contract ? (priorAsk(r)?'Earlier ask. The price is at least five minutes old and is excluded from grading.':'For comparison only. This contract cannot be added to a slip.')
+      : bareQuote && (r.offer.over?.offered===true && r.offer.under?.offered===false
+        ? 'PrizePicks offers only the Over. The payout depends on the full entry.'
+        : 'PrizePicks sets the payout for the full entry.');
     const viewOnly=!!contract||r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)&&!(against&&notOffered(r));
     const againstHtml=()=>notOffered(r)
       ?`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${offFact(r)?.kind==='model_side_not_offered'?`${esc(offFact(r).label)}. ${esc(r.offer.platform_label)} does not offer ${sideWord(nfSide(r))} ${esc(line)}, the side Grader's model favours: no pick on this line.`:`Not offered: ${esc(r.offer.platform_label)} does not offer ${sideWord(s.side)} ${esc(line)}, Grader's side.`}${offeredAlt(r)?` ${esc(altText({side:nfSide(r),r:offeredAlt(r)}))} is the same line with ${sideWord(nfSide(r))} offered.`:''}</small>${altBtn(r,'h-dec-add h-dec-alt-add')}</div>`
