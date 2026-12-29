@@ -328,6 +328,39 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
             **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {})}
 
 
+def _inventory_gap(root, provider, platform, at, started):
+    """Only an independent comparison against this completed source can advance a turn."""
+    import os
+    from .. import listed_coverage
+    if (os.environ.get("SCOUT_INVENTORY_RECHECK_1229", "1") != "1"
+            or not listed_coverage.enabled() or at < started):
+        return False
+    path = root / provider.FILE
+    src = provider.listed_now(path) if platform == "prizepicks" else provider.listed_now(path, at)
+    if src.get("at") != at:
+        return False
+    for item in listed_coverage.status(root, {platform:src}, at):
+        proof = item.get('last_gap') or {}
+        if (item.get('missing') and proof.get('at') == at and proof.get('missing') == item['missing']
+                and not any(item.get(k) for k in listed_coverage.FAILURES if k != 'missing')
+                and item['missing'] > proof['observations'].get('live_fixture',0)):
+            return True
+    return False
+
+
+def _reserve_recheck(db, platform, now):
+    """Advance one ordinary read per budget window. Never send from the audit or a member request."""
+    cap = send_cap() if platform == "prizepicks" else SEND_CAP
+    # Preserve the normal 120s cadence and at least one free recovery slot.
+    if cap <= SEND_WINDOW_S // 120 or db.execute('SELECT count(*) FROM sends').fetchone()[0] >= cap - 1:
+        return False
+    db.execute('CREATE TABLE IF NOT EXISTS inventory_recheck(id INTEGER PRIMARY KEY, at REAL)')
+    if db.execute('SELECT 1 FROM inventory_recheck WHERE at>?', (now-SEND_WINDOW_S,)).fetchone():
+        return False
+    db.execute('INSERT OR REPLACE INTO inventory_recheck VALUES(1,?)', (now,))
+    return True
+
+
 def combined(root, *, platform="prizepicks", clock=time.time, reader=None, own_reader=None):
     """Spend one reserved send on all leagues. Share the existing lease, budget,
     network holds and member TTL. The regular per-league scheduler is the fallback.
@@ -433,9 +466,24 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None, own_r
                         save(root/sport/(prefix+'quote-status.json'),report)
                     except OSError:
                         pass
+        candidate = False
+        if not error:
+            try:
+                candidate = _inventory_gap(root, provider, platform, snap.at, now)
+            except Exception:
+                # A missing diagnostic must never interfere with primary publishing.
+                pass
         db.execute('BEGIN IMMEDIATE')
         if not db.execute('SELECT 1 FROM lease WHERE token=?',(token,)).fetchone():
             return {'status':'lease_lost'}
+        recheck = False
+        if candidate and clock() < snap.at + 60 < due:
+            try:
+                recheck = _reserve_recheck(db, platform, now)
+            except sqlite3.Error:
+                pass
+            if recheck:
+                due = snap.at + 60
         for sport, report in reports.items():
             if report['status']!='captured':
                 continue
@@ -454,7 +502,7 @@ def combined(root, *, platform="prizepicks", clock=time.time, reader=None, own_r
         db.commit()
         return dict(status='retry_scheduled' if error else 'partial' if any(
             r['status']!='captured' or r.get('history_error') for r in reports.values()) else 'captured',
-            error=error,retry_at=due,sports=reports)
+            error=error,retry_at=due,sports=reports,**({'inventory_recheck': True} if recheck else {}))
 
 
 def main():
