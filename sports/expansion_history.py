@@ -47,13 +47,39 @@ def stopping():
     return _STOP['requested']
 
 
+def _write_catalog(f, value):
+    """Keep the streaming memory bound but let the C encoder write each match.
+
+    json.dump iterates one Python token at a time, including every player
+    and team in every stored match. Never buffer a second whole catalog.
+    """
+    mapping = type(value) is dict and all(type(k) is str for k in value)
+    if not mapping and type(value) is not list:
+        json.dump(value, f, separators=(',', ':'), allow_nan=False)
+        return
+    encode = json.JSONEncoder(separators=(',', ':'), allow_nan=False).encode
+    f.write('{' if mapping else '[')
+    for i, entry in enumerate(value):
+        if i:
+            f.write(',')
+        if mapping:
+            f.write(encode(entry))
+            f.write(':')
+            entry = value[entry]
+        f.write(encode(entry))
+    f.write('}' if mapping else ']')
+
+
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix='history-', suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            json.dump(value, f, separators=(',', ':'), allow_nan=False)
+            if path.name in ('matches.json', 'current-matches.json') and os.getenv('SPORTS_CATALOG_WRITE_1228', '1') == '1':
+                _write_catalog(f, value)
+            else:
+                json.dump(value, f, separators=(',', ':'), allow_nan=False)
             f.flush()
             os.fsync(f.fileno())            # sg-stability: a crash right after the rename never leaves an empty file
         _replace(temp, path)
@@ -1500,6 +1526,7 @@ def collect(sport, max_requests=16, max_seconds=150):
     """
     if sport not in boards.SPORTS:
         raise ValueError('unknown sport')
+    began = time.monotonic()
     directory = boards.root(sport)
     directory.mkdir(parents=True, exist_ok=True)
     state_path = directory / 'history-state.json'
@@ -1600,6 +1627,7 @@ def collect(sport, max_requests=16, max_seconds=150):
         identities, summary_checked_at marks), current-matches.json and the cursor. Before, all of it was written once at
         the end: a deploy SIGTERM, an over-cap kill or the timeout lost it and the next runs re-read those summaries
         (request budget, 429 headroom). Stored result rows were never lost (committed per competition)."""
+        checkpoint_start = time.monotonic()
         cutoff = (today - timedelta(days=100)).isoformat()
         for competition in sorted(dirty if not final else set(catalogs)):
             matches = catalogs.get(competition)
@@ -1622,6 +1650,7 @@ def collect(sport, max_requests=16, max_seconds=150):
             atomic_json(state_path, {**state, 'offset': next_offset(), 'checkpoint_at': now_utc(),
                                      'stored_at': now_utc() if new_rows[0] else state.get('stored_at')})
         last_checkpoint[0] = time.monotonic()
+        counts['catalog_write_ms'] = counts.get('catalog_write_ms', 0) + round(1000 * (last_checkpoint[0] - checkpoint_start))
 
     def next_offset():
         return (1 if offset+width>90 else offset+width) if advanced else offset
@@ -1863,7 +1892,10 @@ def collect(sport, max_requests=16, max_seconds=150):
         return counts
     remaining = deadline - max_seconds + JOB_S - time.monotonic()
     seconds = research_budget(sport, state, remaining)
+    publishing = time.monotonic()
+    counts['before_research_ms'] = round(1000 * (publishing - began))
     counts['research'] = publish(sport, budget_s=seconds, results_at=counts['stored_at'])
+    counts['research_ms'] = round(1000 * (time.monotonic() - publishing))
     # drain-1119: store upkeep in what is left of the job's 180 s, at most UPKEEP_S - lossless: cold results move to
     # verified archive files (sports/expansion_compact.py, SCOUT_EXPANSION_COMPACT=0 switches it off), then untidied
     # stores drop their unused indexes and VACUUM (sports/expansion_store.py)
@@ -2002,7 +2034,8 @@ def history_run_status(directory):
         if not isinstance(rec, dict):
             return {'error': 'invalid_status'}
         fields = ('finished_at', 'stored_at', 'requests', 'ok_requests', 'records',
-                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes', 'source_errors')
+                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes', 'source_errors',
+                  'catalog_write_ms', 'before_research_ms', 'research_ms')
         return {k: rec[k] for k in fields if k in rec}
     except FileNotFoundError:
         return None
