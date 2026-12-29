@@ -630,7 +630,7 @@ def _logs(x, sport, now):
 def _opportunity_source(raw, ident):
     """Only a linked, full-game athlete can supply an extra box-score observation."""
     sport = ident["sport"]
-    if (sport not in ("wnba", "cbb", "nhl", "mlb") or ident["period"] != "full_game"
+    if (sport not in ("wnba", "cbb", "nhl", "mlb", "cfb") or ident["period"] != "full_game"
             or raw.get("_nhl_reference") or (raw.get("research_log") or {}).get("prior_only")):
         return None
     offer = raw.get("offer") or {}

@@ -33,6 +33,7 @@ def pair(tmp_path, monkeypatch, sport="cbb", primary="points", source="pts", oth
 @pytest.mark.parametrize("sport,stat,source,other,result,key,box", [
     ("wnba", "points", "pts", "assists", "ast", "shot_attempts", "fga"),
     ("cbb", "points", "pts", "assists", "ast", "three_attempts", "fg3a"),
+    ("cfb", "pass_cmp", "pass_cmp", "pass_yds", "pass_yds", "pass_att", "pass_att"),
     ("nhl", "shots_on_goal", "shots_on_goal", "goals", "goals", "shifts", "shifts"),
     ("mlb", "hits", "hits", "total_bases", "total_bases", "plate_appearances", "plate_appearances"),
 ])
