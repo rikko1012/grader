@@ -212,6 +212,49 @@ def paint(page,card):
     page.locator(".v3p-cfb-prices").wait_for(state="visible",timeout=4000)
 
 
+def test_newer_fantasy_companion_requires_the_same_current_quote_and_expires_with_the_board():
+    browser = pytest.importorskip("playwright.sync_api")
+    now = int(time.time())
+    doc,_,_ = fixture(now)
+    card = line(build(doc))
+    card["record"]["offer"]["expires_at"] = wire.iso(now + 298)
+    with browser.sync_playwright() as pw:
+        app = pw.webkit.launch()
+        page = app.new_page(viewport=dict(width=390, height=844), has_touch=True, is_mobile=True)
+        errors = []
+        page.on("pageerror",lambda exc:errors.append(str(exc)))
+        paint(page,card)
+        result = page.evaluate("""async () => {
+          const box=document.querySelector('#hub-detail'), h=box.querySelector('.h-card-head').__v3Card;
+          const row=h.row, start=Date.parse(row.offer.seen_at);
+          async function show(mutate) {
+            const a=h.row=JSON.parse(JSON.stringify(row));
+            a.offer.seen_at=new Date(start-136000).toISOString();
+            a.offer.expires_at=new Date(start+164000).toISOString();
+            window.scoutNow=()=>start+134000;
+            mutate(a);
+            box.__paint();
+            await Promise.resolve();
+            const panel=box.querySelector('.v3p-cfb-prices');
+            return panel ? panel.querySelectorAll('dd').length : 0;
+          }
+          const counts = [await show(()=>{})];
+          for (const mutate of [
+            a=>a.offer.line+=1, a=>a.offer.over.payout=1.5, a=>a.offer.under.offered=false,
+            a=>a.offer.revision='changed', a=>a.offer.revision_kind='approximate',
+            a=>a.offer.seen_at=new Date(start+1000).toISOString(), a=>a.offer.seen_at='invalid',
+            a=>delete a.offer.expires_at, a=>a.offer.expires_at=new Date(start+165000).toISOString(),
+            a=>a.player.opponent='OTHER', a=>a.player.id='other', a=>a.event.lock_utc=new Date(start+150000).toISOString(),
+            a=>a.withdrawn=true, a=>a.offer.suspended=true, a=>a.market.period='first_half',
+            a=>window.scoutNow=()=>start+164000
+          ]) counts.push(await show(mutate));
+          return counts;
+        }""")
+        assert result == [3] + [0] * 16
+        assert not errors
+        app.close()
+
+
 @pytest.mark.parametrize("width,direction",[(320,None),(390,"over")])
 def test_phone_neutral_or_explicit_over_no_actions_no_foreign_card(width,direction):
     browser = pytest.importorskip("playwright.sync_api")

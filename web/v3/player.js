@@ -2260,6 +2260,17 @@
   }
   /* A different market on this exact card. No offer IDs, actions or history. */
   var cfbPriceExpiry = null;
+  function cfbPriceClock(active, r, seen, now) {
+    // sameQuote already requires the identical offer, revision, market and both sides.
+    // A freshly checked card can arrive before that publication reaches the board.
+    if (active.offer.seen_at === r.offer.seen_at) return true;
+    var before = Date.parse(active.offer.seen_at), until = Date.parse(active.offer.expires_at);
+    return active.offer.revision_kind === 'exact' && r.offer.revision_kind === 'exact' &&
+      active.offer.platform === r.offer.platform && active.offer.offer_id === r.offer.offer_id &&
+      active.player.name === r.player.name && active.player.team === r.player.team &&
+      active.player.opponent === r.player.opponent && active.event.lock_utc === r.event.lock_utc &&
+      before < seen && seen <= now && now < until && until <= before + 300000;
+  }
   function cfbPricePanel(box, header, doc, id, after) {
     clearTimeout(cfbPriceExpiry);
     function empty() { drop(box, 'v3p-cfb-prices'); return after; }
@@ -2272,7 +2283,7 @@
           p.label !== 'Fantasy Score' || p.scope !== 'full_game' || r.market.stat_label === p.label ||
           id !== keyOf(r) || !sameQuote(r, active) || p.row_id !== r.offer.offer_id || p.revision !== r.offer.revision ||
           p.player_id !== r.player.id || p.event_id !== r.event.id || p.seen_at !== r.offer.seen_at ||
-          p.seen_at !== active.offer.seen_at || !(seen <= now && now < end && end <= seen + 300000) ||
+          !cfbPriceClock(active, r, seen, now) || !(seen <= now && now < end && end <= seen + 300000) ||
           !Array.isArray(p.prices) || !p.prices.length || p.prices.length > 3 || p.prices[0].line_type !== 'standard') return empty();
       end = Math.min(end, lineEnd(r, now), lineEnd(active, now));
       if (!(now < end)) return empty();
