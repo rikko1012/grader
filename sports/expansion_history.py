@@ -436,6 +436,32 @@ _PLAYER_1213 = {
         ('Ben Brereton', 'eng.2', 'soccer:team:espn:398', 'soccer:player:espn:251701', 'Ben Brereton Díaz'),
     'soccer:prizepicks:298529':
         ('Sam Szmodics', 'eng.2', 'soccer:team:espn:374', 'soccer:player:espn:223547', 'Sammie Szmodics'),
+    # 29 Dec. Exact provider IDs checked against both rosters for each
+    # fixture. See docs/soccer_link_check_1213.md. No global transliteration.
+    'soccer:underdog:72dbed1d-278e-412b-b5de-fd60f7f545e8':
+        ('Jorgen Strand Larsen', 'eng.1', 'soccer:team:espn:384', 'soccer:player:espn:252747', 'Jørgen Strand Larsen'),
+    'soccer:underdog:36fd666e-37e4-46f7-940f-28da1530a571':
+        ('Treymaurice Nyoni', 'eng.1', 'soccer:team:espn:364', 'soccer:player:espn:356075', 'Trey Nyoni'),
+    'soccer:prizepicks:354639':
+        ('Luke Mitchell', 'aus.1', 'soccer:team:espn:8352', 'soccer:player:espn:5323864', 'Luke James Mitchell'),
+    'soccer:prizepicks:354637':
+        ('Dylan Gardiner', 'aus.1', 'soccer:team:espn:8352', 'soccer:player:espn:5323863', 'Dylan Richard Gardiner'),
+    'soccer:prizepicks:353956':
+        ('Tze-Xuan Loke', 'aus.1', 'soccer:team:espn:8352', 'soccer:player:espn:388502', 'Xuan Loke'),
+    'soccer:prizepicks:332933':
+        ('Tom Hamer', 'eng.2', 'soccer:team:espn:314', 'soccer:player:espn:263103', 'Thomas Hamer'),
+    'soccer:prizepicks:206058':
+        ('Mattie Pollock', 'eng.2', 'soccer:team:espn:395', 'soccer:player:espn:281721', 'Matthew Pollock'),
+    'soccer:prizepicks:331363':
+        ('Aune Heggebø', 'eng.2', 'soccer:team:espn:383', 'soccer:player:espn:272749', 'Aune Heggebo'),
+    'soccer:prizepicks:332942':
+        ('Felix Myhre', 'eng.2', 'soccer:team:espn:383', 'soccer:player:espn:251618', 'Felix Horn Myhre'),
+    'soccer:prizepicks:331173':
+        ('Chris Forino', 'eng.2', 'soccer:team:espn:358', 'soccer:player:espn:326207', 'Christian Forino Joseph'),
+    'soccer:prizepicks:331579':
+        ('Dom Ballard', 'eng.2', 'soccer:team:espn:333', 'soccer:player:espn:328040', 'Dominic Ballard'),
+    'soccer:prizepicks:331118':
+        ('Rob Atkinson', 'eng.2', 'soccer:team:espn:333', 'soccer:player:espn:41966', 'Robert Atkinson'),
 }
 
 _ROSTER_ROLES = {
@@ -443,6 +469,18 @@ _ROSTER_ROLES = {
     'soccer:prizepicks:319385': 'Defender', 'soccer:prizepicks:334670': 'Attacker',
     'soccer:prizepicks:231667': 'Defender', 'soccer:prizepicks:185021': 'Attacker',
     'soccer:prizepicks:298529': 'Attacker',
+    'soccer:underdog:72dbed1d-278e-412b-b5de-fd60f7f545e8': 'Forward',
+    'soccer:underdog:36fd666e-37e4-46f7-940f-28da1530a571': 'Midfielder',
+    'soccer:prizepicks:354639': 'Midfielder',
+    'soccer:prizepicks:354637': 'Defender',
+    'soccer:prizepicks:353956': 'Attacker',
+    'soccer:prizepicks:332933': 'Defender',
+    'soccer:prizepicks:206058': 'Defender',
+    'soccer:prizepicks:331363': 'Attacker',
+    'soccer:prizepicks:332942': 'Midfielder',
+    'soccer:prizepicks:331173': 'Defender',
+    'soccer:prizepicks:331579': 'Attacker',
+    'soccer:prizepicks:331118': 'Defender',
 }
 
 
