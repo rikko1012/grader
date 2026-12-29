@@ -71,7 +71,8 @@ html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-est,.cs-pick,.cs-fl
    are 60 CSS px tall (44.4 points even at 0.74), without extending a hit box over
    a neighbouring action. The minimum width fits the brand and four controls
    at this size. Keep the existing dock height and safe area. */
-@media (min-width:420px) and (max-width:640px){
+@media (min-width:420px) and (max-width:640px),
+       (min-width:641px) and (max-width:1023px) and (orientation:landscape){
 html[data-app-feel][data-fe-fit]{--sc-top-h:60px}
 html[data-app-feel][data-fe-fit] .sc-appbar.sc-v3-bar{height:var(--sc-top-h);gap:6px;padding:0 6px 0 16px}
 html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-brand{font-size:clamp(19px,4.15vw,22px);min-height:60px}
@@ -80,6 +81,26 @@ html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-appbar__end{gap:0}
 html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-iconbtn{min-width:60px;height:60px}
 html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-iconbtn svg{width:25px;height:25px;stroke-width:1.6}
 html[data-app-feel][data-fe-fit] .sc-v3-bar .sc-helpbtn b{font-size:23px}
+
+/* A thumb can hit the compact sport rail and the filters independently.
+   Give the two rows equal pitch. The visible 42px buttons keep their
+   centre, with the existing touch extension meeting at each boundary. */
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(#hub-sports,#hub-sports>button,.rx-bar,.rx-tabs,.rx-tabs>button,.rx-markets-nav button){height:60px!important;min-height:60px!important}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button{font-size:15px!important;min-width:60px!important}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button[aria-pressed=true]::before{inset:9px 1px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button){height:42px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button)::after{inset:-9px -2px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.rx-markets-nav button){font-size:15px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button{min-width:60px}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button::before{inset:9px 0}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame]) #hub-q{min-height:60px!important;font-size:18px!important}
+@media (min-width:526px){
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button{font-size:15px;min-width:60px;justify-content:center}
+html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
+}
+}
+
+@media (min-width:420px) and (max-width:640px){
 html[data-app-feel][data-fe-fit] .sc-tabbar.sc-v3-tabs a{gap:3px;font-size:14px;font-weight:550;letter-spacing:-.01em;isolation:isolate}
 html[data-app-feel][data-fe-fit] .sc-v3-tabs a svg{width:26px;height:26px}
 html[data-app-feel][data-fe-fit] .sc-v3-tabs a[aria-current=page] svg{stroke-width:1.85}
@@ -147,19 +168,6 @@ html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-sh
 html[data-app-feel][data-fe-fit].v3p-dock-on:not(.af-says):has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(138px + env(safe-area-inset-bottom))!important}
 html[data-app-feel][data-fe-fit] #u-toast .u-toast-undo{min-height:60px!important;min-width:60px!important}
 
-/* A thumb can hit the compact sport rail and the filters independently.
-   Give the two rows equal pitch. The visible 42px buttons keep their
-   centre, with the existing touch extension meeting at each boundary. */
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(#hub-sports,#hub-sports>button,.rx-bar,.rx-tabs,.rx-tabs>button,.rx-markets-nav button){height:60px!important;min-height:60px!important}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button{font-size:15px!important;min-width:60px!important}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) #hub-sports>button[aria-pressed=true]::before{inset:9px 1px}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button){height:42px}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.pg-board-tools,.rx-actions>button)::after{inset:-9px -2px}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) :is(.rx-sport-list,.rx-book-list,.rx-markets-nav button){font-size:15px}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button{min-width:60px}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-markets-nav button::before{inset:9px 0}
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame]) #hub-q{min-height:60px!important;font-size:18px!important}
-
 /* Press the symbol, not the touch area under the finger. */
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) :is(.h-star,.h-add,.h-prop-toggle):is([data-fe-down],:active){transform:none!important}
 @media (max-width:479px){
@@ -182,10 +190,6 @@ html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_
 html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-bar[data-community] .rx-tabs>button.rx-explore{padding-inline:5px 0}
 }
 @media (min-width:480px) and (max-width:525px){
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
-}
-@media (min-width:526px){
-html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-tabs>button{font-size:15px;min-width:60px;justify-content:center}
 html[data-app-feel][data-fe-fit] #hub-board-section:not([data-af-frame],#_#_#_#_#_#_) .rx-actions>button{min-width:56px}
 }
 @media (prefers-reduced-motion:no-preference){

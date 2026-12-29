@@ -55,3 +55,40 @@ def test_board_buttons_are_separate_at_phone_scale(webkit, app, monkeypatch, w, 
         assert control["whole"], control
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     assert not p.errors
+
+
+@pytest.mark.parametrize("w,h", [(568, 320), (667, 375), (736, 414)])
+def test_landscape_toolbar_edges_hit_only_the_expected_control(webkit, app, monkeypatch, w, h):  # noqa: F811
+    p = open_phone(webkit, app, monkeypatch, w, h, "dark")
+    p.wait_for_selector(".rx-markets-nav button")
+    p.wait_for_selector(".sc-v3-tabs")
+    # The visible button can be smaller than its touch area. Probe the four
+    # edges on the actual page, including the boundary between toolbar rows.
+    for selector in (".sc-v3-bar .sc-iconbtn", ".rx-sport-list", "#hub-sports>button", ".rx-book-list",
+                     ".rx-tabs>button", ".rx-actions>button", ".pg-board-tools", ".rx-markets-nav button"):
+        controls = p.locator(selector + ":visible").all()
+        assert controls, selector
+        for button in controls:
+            pos = target(button)
+            assert pos["whole"], (selector, pos)
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    for pane, dx, dy in (("form", 20, 0), ("community", 0, -20), ("board", 0, 20)):
+        sel = f".rx-tabs>button[data-rid={pane}]"
+        pos = target(p.locator(sel))
+        p.touchscreen.tap(pos["x"] + dx, pos["y"] + dy)
+        p.wait_for_selector(sel + "[aria-pressed=true]")
+
+    # Even on a short screen, scrolling the board clears the persistent dock.
+    footer = p.locator(ROW + " .h-star").first
+    footer.evaluate("e => e.scrollIntoView({block:'center', behavior:'instant'})")
+    assert footer.evaluate("""e => {
+        const r=e.getBoundingClientRect(), dock=document.querySelector('.sc-v3-tabs').getBoundingClientRect();
+        return r.bottom<=dock.top && e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    }""")
+    p.set_viewport_size({"width": h, "height": w})
+    p.wait_for_function("matchMedia('(orientation:portrait)').matches")
+    # Rotation preserves the board's scroll position. Return to the toolbar.
+    tab = p.locator(".rx-tabs>button[data-rid=community]")
+    tab.evaluate("e => e.scrollIntoView({block:'center', behavior:'instant'})")
+    assert target(tab)["whole"]
+    assert not p.errors
