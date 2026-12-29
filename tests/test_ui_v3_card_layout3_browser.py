@@ -110,7 +110,9 @@ def test_layout3_is_the_member_default_and_env_1_is_the_rollback(browser, env, m
     # ct-1204: layout 3 also preloads its two card fonts after the stylesheet (tests/test_card_speed_1204.py)
     pre = (b'<link rel="preload" href="/v3/font/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>'
            b'<link rel="preload" href="/v3/font/inter-latin.woff2" as="font" type="font/woff2" crossorigin>')
-    assert ui_v3.card_layout() == "3" and ui_v3.head("cs2")[0] == old.replace(b"window.scoutV3=true;", b"window.scoutV3=true;window.scoutCardDefault='3';") + pre
+    first = b"window.scoutV3=true;window.scoutCardUI={firstBoard:true};"
+    assert old.count(first) == 1
+    assert ui_v3.card_layout() == "3" and ui_v3.head("cs2")[0] == old.replace(first, first + b"window.scoutCardDefault='3';") + pre
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "9")
     assert ui_v3.card_layout() == "3"
     monkeypatch.delenv("SCOUT_CARD_LAYOUT")
@@ -251,7 +253,7 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
                 if p.locator(sel).count():
                     want = k == t or (k == "game" and t == "results" and p.locator(sel + ".is-inline").count() > 0)
                     assert vis(p, sel) == want, (sport, t, k)
-            extra = t in ("matchup", "history", "role", "odds", "weather", "shooting", "court", "lineups")
+            extra = t in ("study", "conditions", "matchup", "history", "role", "odds", "weather", "shooting", "court", "lineups")
             assert vis(p, "#hub-card-body") == (not extra and t not in ("results", "maps", "duo")), (sport, t)
             assert vis(p, "#hub-detail > .v3p-extra") == extra
             if extra:
@@ -552,17 +554,25 @@ def test_layout3_loading_error_missing_image_old_price(browser, env, monkeypatch
         # missing image + an old price
         p.route("**/v3/photo/*", lambda route: route.abort())
 
+        # The visible age follows the board quote behind Add. An older copy in
+        # the detail alone must not turn the same rechecked quote five hours old.
+        seen = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
         def old_price(route):
             resp = route.fetch()
             doc = resp.json()
-            if isinstance(doc.get("record"), dict) and isinstance(doc["record"].get("offer"), dict):
-                doc["record"]["offer"]["seen_at"] = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            route.fulfill(response=resp, body=json.dumps(doc), headers={**resp.headers, "content-type": "application/json"})
+            for row in [doc.get("record"), *(doc.get("records") or [])]:
+                if isinstance(row, dict) and isinstance(row.get("offer"), dict):
+                    row["offer"]["seen_at"] = seen
+            route.fulfill(response=resp, json=doc)
+        p.route("**/api/upgrade/board", old_price)  # CS2 is the default unqualified route
+        p.route("**/api/upgrade/board?*", old_price)
         p.route("**/api/upgrade/line?*", old_price)
         fresh(p)
         pick3(p, "cs2", WANT["cs2"][0])
         ready3(p)
-        assert "h ago" in text(p, "#hub-decision .v3p-lmeta")                             # an old price says how old it is
+        assert p.locator("#hub-detail > .h-card-head").evaluate(
+            "e => [e.__v3Card.row.offer.seen_at, e.__v3Card.doc.record.offer.seen_at]") == [seen, seen]
+        assert "5 h ago" in text(p, "#hub-decision .v3p-lmeta")
         tab3(p, "maps")
         p.wait_for_selector("#hub-detail .v3p-t3", timeout=20000)
         p.wait_for_timeout(600)
