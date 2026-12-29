@@ -168,12 +168,13 @@ def _stamp_cbb_offer(o):
     o["revision"] = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
 
 
-def _pending_ladder_board(mp):
+def _pending_ladder_board(mp, *, renewal=False, canonical=False):
     """Rebuild a real compact alternate and a same-publication pending standard."""
     from offer_contracts import new_sports_prices as wire
 
     provider, sample = example("prizepicks")
-    seen, built = stamp(-30), stamp(-20)
+    seen, built = stamp(-30), stamp(-30 if renewal else -20)
+    checked = stamp(-45) if renewal else built
     row = sample["index"][0]["row"]
     primary, alternate = row["offer"], sample["index"][1]["row"]["offer"]
     primary["sides"]["under"] = {"multiplier": None}
@@ -183,15 +184,20 @@ def _pending_ladder_board(mp):
     row["row_id"] = wire.rid(primary)
     row["quote"].update(missing_reason="refresh_pending", evaluated_at=stamp(-10))
     log = dict(row["research_log"], stat=alternate["stat"])
-    row["research_log"]["history_at"] = built
+    row["research_log"]["history_at"] = checked
     compact = wire.pack(alternate)
     options = [[alternate["variant"], alternate["line"], wire.mask(alternate)]]
-    sealed = wire.digest(["cbb", seen, compact, built, None, log])
-    group = [compact, [wire.seal(alternate, options), options], [sealed, built, None, log]]
+    sealed = wire.digest(["cbb", seen, compact, checked, None, log])
+    group = [compact, [wire.seal(alternate, options), options], [sealed, checked, None, log]]
     block = dict(sport="cbb", platform=wire.PP, seen=seen, main={}, other=[group])
     doc = dict(schema=adapter.SCHEMA, sport="cbb", built_at=built, rows=[row], research_prices={wire.PP:block},
                feeds={wire.PP:dict(state="ok", at=seen)},
                images={provider:sample["images"][provider], OFFICIAL:photos._league_url("cbb", "711")})
+    if renewal:
+        doc["analysis_at"] = checked
+    if canonical:
+        doc["images"].pop(OFFICIAL)
+    mp.setenv("SCOUT_CBB_RENEWED_PHOTO_1229", "1")
     mp.setenv("SCOUT_NEWSPORT_MEMBER_CBB", "1")
     mp.setenv("SCOUT_NS_CLOCK_1228", "1")
     mp.setenv("SCOUT_PP_LADDERS", "1")
@@ -354,3 +360,83 @@ def test_current_fantasy_receipt_can_only_veto_a_sealed_alternate(monkeypatch):
     snap["index"][key] = anchor
     parts[0][0] += 1
     assert not photos.college_siblings("cbb", snap, sources)
+
+
+@pytest.mark.parametrize("canonical", [True, False])
+def test_renewed_portrait_uses_only_current_espn_file_until_original_deadline(cache, monkeypatch, canonical):
+    from tests.test_new_sports_images_1221 import _first_page_photo
+
+    key = "p", "cbb", "espn711"
+    pid, snap, target, _ = _pending_ladder_board(monkeypatch, renewal=True, canonical=canonical)
+    assert photos.cbb_renewals(snap) == ((pid, OFFICIAL),)
+    assert not _first_page_photo(monkeypatch, "cbb", target["rec"], snap)
+    assert not json.loads(img_index.index(None, "cbb", wait=True))["p"]
+    assert set(img_index.ic._SRC) == {key}
+    assert img_index.ic.fetch_one(key, get=lambda _: png()) == "stored"
+    pid, snap, target, _ = _pending_ladder_board(monkeypatch, renewal=True, canonical=canonical)
+    before = deepcopy(snap)
+    address = img_index.ic.url_path(key, img_index.ic.ready(key)[0])
+    # During generation turnover only the preview and first-page disk path exist.
+    with img_index._SPORT_LOCKS["cbb"]:
+        assert json.loads(img_index.member_index(None, "cbb"))["p"][pid][0] == address
+        assert _first_page_photo(monkeypatch, "cbb", target["rec"], snap) == address
+    full = json.loads(img_index.index(None, "cbb", wait=True))["p"]
+    assert full[pid][0] == full[OFFICIAL][0] == address
+    assert pid not in json.loads(img_index._MEMO["cbb"][3])["p"]
+    assert pid not in json.loads(snap["portrait_preview"])["p"]
+    assert set(img_index.ic._SRC) == {key} and snap == before
+    assert not target["rec"]["slip_ok"] and target["rec"]["research_only"]
+    with img_index._SPORT_LOCKS["cbb"]:
+        for sec in (134.99, 135, 136):
+            monkeypatch.setattr(time, "time", lambda: NOW + sec)
+            assert photos.published("cbb") is snap
+            listing = json.loads(img_index.member_index(None, "cbb"))["p"]
+            assert listing[OFFICIAL] == full[OFFICIAL] and (pid in listing) == (sec < 135)
+            assert _first_page_photo(monkeypatch, "cbb", target["rec"], snap) == (address if sec < 135 else "")
+
+
+@pytest.mark.parametrize("change", [
+    "publication", "seen", "anchor", "pending", "future", "stale", "other_file", "other_source",
+    "no_app", "shared_app", "shared_espn", "absent", "seal", "replaced", "clock", "fallback_off", "off",
+])
+def test_renewed_portrait_rechecks_the_current_publication_only(monkeypatch, change):
+    pid, snap, target, anchor = _pending_ladder_board(monkeypatch, renewal=True, canonical=True)
+    assert photos.cbb_renewals(snap) == ((pid, OFFICIAL),)
+    if change == "publication":
+        snap["portrait_gen"] += 1
+        assert not photos.cbb_renewals(snap)
+        return
+    if change == "seen":
+        snap["feeds"]["prizepicks"]["at"] = stamp(-31)
+    elif change == "anchor":
+        anchor["row"]["quote"]["evaluated_at"] = stamp(-44)
+    elif change == "pending":
+        target["row"]["research_log"]["history_at"] = stamp(-44)
+    elif change == "future":
+        snap["coverage"]["history_at"] = stamp(1)
+    elif change == "stale":
+        monkeypatch.setattr(time, "time", lambda: NOW + 135)
+    elif change == "other_file":
+        snap["images"][OFFICIAL] = photos._league_url("cbb", "712")
+    elif change == "other_source":
+        snap["images"][OFFICIAL] = "https://static.prizepicks.com/images/players/CBB/Other.webp"
+    elif change == "no_app":
+        snap["images"].pop(pid)
+    elif change == "shared_app":
+        snap["images"]["cbb:prizepicks:272"] = snap["images"][pid]
+    elif change == "shared_espn":
+        snap["images"]["cbb:prizepicks:272"] = photos._league_url("cbb", "711") + "?copy"
+    elif change == "absent":
+        snap["coverage"].pop("history_at")
+    elif change == "seal":
+        anchor["price_data"][0] = "0" * 64
+    elif change == "replaced":
+        anchor["row"]["research_log"]["player_id"] = "cbb:espn:712"
+    elif change == "clock":
+        snap["price_due"] = NOW
+    elif change == "fallback_off":
+        monkeypatch.setenv("SCOUT_CBB_RENEWED_PHOTO_1229", "0")
+    elif change == "off":
+        monkeypatch.setenv("SCOUT_CBB_PP_PHOTO_1229", "0")
+    photos.bind_cbb_renewals(snap)
+    assert not photos.cbb_renewals(snap)

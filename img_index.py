@@ -19,6 +19,7 @@ get the last list, or an empty one before the first build) and served with the b
 first(srv, sport, records, snap) -> the same three maps for the first page's players only, read from the built list or, right after
 a start, from the files on disk. It never builds, registers or queues anything (instant-1222).
 """
+from functools import lru_cache
 import json
 import os
 import re
@@ -555,6 +556,8 @@ def preview_roster(sport, snap):
     # A process restart forgets every disk key, including the first one.
     # Schedule the same bounded local step even if the preview has no hits.
     cold = [] if sport == "cfb" and sport not in _MEMO else None
+    if sport == "cbb":
+        img_newsports.bind_cbb_renewals(snap)
     if snap["index"] and (cold is not None or ic.status()["ready"]):
         preview = _picture_list(sport, _roster_records(snap), snap, memory=True, cold=cold)
         snap["portrait_preview"] = preview
@@ -766,7 +769,37 @@ def member_index(srv, sport):
     return WARMING if busy else EMPTY
 
 
+@lru_cache(maxsize=1)
+def _renewed_cbb_list(body, links):
+    """The list must already include the approved ESPN file. Never register another URL."""
+    data = json.loads(body)
+    faces = data["p"]
+    changed = False
+    for pid, player in links:
+        src = faces.get(player)
+        if src and src[0] and pid not in faces:
+            key = img_newsports.ready_key("cbb", player, None)
+            if key and src[0].partition("?")[0] == ic.url_path(key):
+                faces[pid] = [src[0], "", ""]
+                changed = True
+    return json.dumps(data, separators=(",", ":"), sort_keys=True).encode() if changed else body
+
+
 def index(srv, sport, wait=False, *, warming=False):
+    # A renewed CBB analysis can expire before its quote. Keep the temporary
+    # aliases out of the shared memo and preview so neither can outlive it.
+    snap = img_newsports.published(sport) if sport == "cbb" else None
+    body = _index(srv, sport, wait, warming=warming)
+    if snap and body and body is not EMPTY and snap is img_newsports.published(sport):
+        links = img_newsports.cbb_renewals(snap)
+        if links:
+            extended = _renewed_cbb_list(body, links)
+            if snap is img_newsports.published(sport) and links == img_newsports.cbb_renewals(snap):
+                return extended
+    return body
+
+
+def _index(srv, sport, wait=False, *, warming=False):
     """-> JSON bytes. Rebuilt only when the board body or the set of stored pictures changed (checked at most every
     MIN_REBUILD_S); one build at a time per sport and NO request waits for it: while one request builds, every other request gets
     the last list (or EMPTY before the first build) at once (review 2026-11-20: a blocking lock gave a 10 s cold p99 at 700). A
@@ -983,9 +1016,13 @@ def first(srv, sport, records, snap):
             records = [r for r in records if img_newsports.retained(snap, r)]
             if not records:
                 return {}
+        links = img_newsports.cbb_renewals(snap) if sport == "cbb" else ()
         out = _first_listed(sport, records, snap)
         if out is None:
             out = _first_disk(sport, records, snap)
+        if links and (snap is not img_newsports.published(sport) or links != img_newsports.cbb_renewals(snap)):
+            for pid, _ in links:
+                out["p"].pop(pid, None)
         return out if out["p"] or out["tn"] else {}
     except Exception:                                  # noqa: BLE001 - pictures are optional: the list brings them, as before
         return {}
@@ -1010,7 +1047,8 @@ def _first_listed(sport, records, snap=None):
         refs = img_newsports.period_stamp(sport, snap)
         if refs != hit[1][2] or (refs and hit[0] != id(snap.get("body"))):
             return None  # Recheck the current fixture before reusing a cached sibling.
-    d = json.loads(hit[3])
+    links = img_newsports.cbb_renewals(snap) if sport == "cbb" else ()
+    d = json.loads(_renewed_cbb_list(hit[3], links) if links else hit[3])
     out = {"p": {}, "n": {}, "tn": {}}
     for r in records:
         pl = r.get("player") or {}
@@ -1044,6 +1082,7 @@ def _first_disk(sport, records, snap):
                 out["p"][pid] = [faces[pid], "", str(r["player"].get("team") or "").strip()]
         return out
     wanted = [str((r.get("player") or {}).get("id") or "") for r in records]
+    renewed = dict(img_newsports.cbb_renewals(snap)) if sport == "cbb" else {}
     extra, roster_refs = None, {}
     if sport in ("nba", "nfl"):
         source = snap.get("portraits")
@@ -1103,6 +1142,8 @@ def _first_disk(sport, records, snap):
             if (who and extra.get(athlete) and (who[0] == img_newsports.SPORTS[sport]
                     or (who[0] == "prizepicks" and (snap.get("period_photo_refs") or {}).get(pid) == athlete))):
                 img = url(("p", sport, who[0] + who[1]))
+        if not img and pid in renewed:
+            img = url(img_newsports.ready_key("cbb", renewed[pid], None))
         logo = url(tkey) if tkey and turls else ""
         if logo and tname:
             logos.setdefault(tname, set()).add(logo)
@@ -1135,6 +1176,7 @@ def _first_disk(sport, records, snap):
 def reset():
     global _COLD_CFB
     _COLD_CFB = None
+    _renewed_cbb_list.cache_clear()
     import img_dota
     img_dota.reset()
     img_restart.reset()
