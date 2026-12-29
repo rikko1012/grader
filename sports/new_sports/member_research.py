@@ -224,7 +224,7 @@ def _pp_tail(rows):
     return full + periods, {first_id[k] for k in keep}
 
 
-def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=()):
+def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=()):
     """Try period details while the same skater's split is already open.
 
     Never ask for a page, move a regular request, or rely on a name to
@@ -233,6 +233,8 @@ def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=()):
     from . import splits
     wanted = {}
     for row in reversed(ordered):
+        if id(row) in late:
+            continue
         o = row["offer"]
         if not row.get("price_ladder_only") or o.get("scope") != "first_period":
             break
@@ -252,7 +254,7 @@ def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=()):
             turn = ()
             if deadline - time.monotonic() < 2:
                 for other in ordered:
-                    if (not other.get("price_ladder_only") or other.get("_ladder_key") not in ready
+                    if (id(other) in late or not other.get("price_ladder_only") or other.get("_ladder_key") not in ready
                             or other["offer"]["scope"] != "first_period" or id(other) in staged):
                         continue
                     before = time.monotonic()
@@ -423,7 +425,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         events, players = discover.load(directory, as_of, **pages)
     if sport == "cfb" and cfb_calendar is not None:
         cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
-    if not events or (not players and not (sport == "nhl" and nhl_prices)):
+    nhl_tail = {}
+    if sport == "nhl" and nhl_prices and rows and rows[0].get("_ladder_key") and time.monotonic() + .2 < end:
+        from . import nhl_price_rosters
+        nhl_tail = nhl_price_rosters.prices(directory, rows, events, as_of, min(end, time.monotonic() + .1),
+                                           time.monotonic)
+    if not nhl_tail and (not events or (not players and not (sport == "nhl" and nhl_prices))):
         # The FCS packet has its own group-81 event and both rosters.
         # A quiet group-80 date must not suppress that independent proof.
         if not fcs_teams or not split_ready or time.monotonic() >= end:
@@ -462,7 +469,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if lock:
             k = (o["platform"], o["event_id"])
             locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
-    if not players and not fcs:
+    if not players and not fcs and not nhl_tail:
         # The calendar can close expired prices without proving any skater.
         for row in rows:
             o = row["offer"]
@@ -625,12 +632,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         waits = archived_games.first_reads
         if waits and len(archived_games.ready) >= 400:
             # Some unread full-game lines, others in each pass, still go before the first-period lines.
-            unread = [r for r in ordered if r["offer"]["scope"] != "first_period" and r.get("_ladder_key") not in archived_games.ready]
+            unread = [r for r in ordered if r["offer"]["scope"] != "first_period" and id(r) not in nhl_tail
+                      and r.get("_ladder_key") not in archived_games.ready]
             at = int(identity.instant(as_of).timestamp()) // 60 * 48 % max(1, len(unread))
             turn = {id(r) for r in (unread[at:] + unread[:at])[:48]}
         ordered.sort(key=lambda r: (waits and r.get("_ladder_key") not in archived_games.ready and id(r) not in turn,
                                     r["offer"]["scope"] == "first_period",
                                     r.get("_ladder_key") not in archived_games.ready))
+    if nhl_tail:
+        # An optional fixture gets only the time left by the established market queue.
+        ordered.sort(key=lambda row: id(row) in nhl_tail)
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
             and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
         if (metrics is not None and len(ordered) * 2048 <= room and hasattr(history, "resident_nhl")
@@ -752,9 +763,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
         if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
-            turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready)
+            turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready, nhl_tail)
         else:
-            turns = _pp_warm_turns(ordered, split_pairs, staged, end)
+            turns = _pp_warm_turns(ordered, split_pairs, staged, end, late=nhl_tail)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
     for offset, row, warm in turns:
@@ -784,11 +795,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                    == row["offer"].get("player_id")):
                 start += 1
             boxes = history.resident_nhl(path, as_of)
-            if boxes and start < len(ordered):
+            stop = len(ordered) - len(nhl_tail)
+            if boxes and start < stop:
                 details = history.resident_nhl(split_db, as_of) if split_ready else ()
-                tail = _pp_resident_first(ordered[start:], aliases, boxes, set(details))
+                tail = _pp_resident_first(ordered[start:stop], aliases, boxes, set(details))
                 metrics["nhl_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, start))
-                ordered[start:] = tail
+                ordered[start:stop] = tail
                 del tail
             aliases = None
             tick = time.monotonic()
@@ -860,6 +872,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if nhl_prices and sport == "nhl" and o.get("player_id") == "nhl:prizepicks:294902":
                 from . import nhl_pp_defender
                 proof = nhl_pp_defender.defender(row, events, players, as_of)
+                if not proof:
+                    continue
+            if id(row) in nhl_tail:
+                proof = nhl_price_rosters.resolve(nhl_tail[id(row)], o, as_of)
                 if not proof:
                     continue
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
@@ -1032,6 +1048,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if needed <= 4096 and time.monotonic() < end:
                     staged[id(row)] = (row, record, link, needed)
                 continue
+            if id(row) in nhl_tail:
+                if needed + sum(entry[3] for entry in staged.values()) > room:
+                    continue
+                row["_nhl_price_tail"] = True  # local to price_options, never part of the log
             if needed <= room:
                 row["research_log"] = record
                 if exact_nhl or final:

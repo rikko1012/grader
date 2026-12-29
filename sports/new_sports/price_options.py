@@ -332,7 +332,12 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             counts["nhl_pp_unavailable"] = len(bare)
         # A failed read cannot establish that an earlier match is still valid.
         return out
-    for entry, row in zip(refs, bare):
+    pending = zip(refs, bare)
+    if sport == "nhl" and any(r.get("_nhl_price_tail") for r in bare):
+        # Spend the remaining bytes on optional games only after all existing entries.
+        # Each envelope stays in its original position in out.
+        pending = sorted(pending, key=lambda pair: bool(pair[1].get("_nhl_price_tail")))
+    for entry, row in pending:
         log = row.get("research_log")
         lock = row.get("source_lock")
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():

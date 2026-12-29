@@ -341,14 +341,16 @@ def batch(sport,day,root,max_details=4,client=None):
     if not offer_files:return {'sport':sport,'cycle_complete':True,'reason':'awaiting_offers'}
     offers, pp, stamp = [], None, None
     for p in offer_files:
-        if sport == "cfb" and p.name == "offers.json" and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
+        if p.name == "offers.json" and (
+                sport == "cfb" and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1"
+                or sport == "nhl" and os.getenv("SPORTS_NHL_PP_ROSTERS_1229", "1") == "1"):
             stamp = _cfb_stamp(p)
         data = json.loads(p.read_text())
         offers.extend(data.get("offers", []))
         if stamp and p.name == "offers.json":
             pp = data
         del data
-    if not offers:return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
+    if not offers and not (sport == "nhl" and pp):return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
     client=client or Client(max_details+2)
     spare_deadline = time.monotonic() + 90 if pp else None
     had_retry = bool(pp and getattr(client, "retry_slot", False))
@@ -362,7 +364,15 @@ def batch(sport,day,root,max_details=4,client=None):
         dates=sorted({d for o in offers for d in (datetime.fromisoformat(o['start']).date(),datetime.fromisoformat(o['start']).date()-timedelta(days=1)) if d>=now.date()-timedelta(days=1)})
         offset=int(state.get('date_index',0))%max(len(dates),1)
         extra,followup={},False
-    if not dates:return {'sport':sport,'cycle_complete':True,'reason':'no_upcoming_offers'}
+    if not dates and sport == "nhl" and pp and priority:
+        from . import nhl_price_rosters
+        # An alternate-only date never changes the normal rotation.
+        alternates = nhl_price_rosters.seeds(pp, now.timestamp())
+        if alternates and stamp == _cfb_stamp(directory / "offers.json"):
+            state_path = directory / "price-roster-progress.json"
+            state = json.loads(state_path.read_text()) if state_path.exists() else {}
+            dates,offset,extra,followup = _calendar_queue(alternates, now, state)
+    if not dates:return {'sport':sport,'cycle_complete':True,'reason':'no_upcoming_offers' if offers else 'no_offered_games'}
     date=dates[offset]
     if sport in ESPN:
         base='https://site.api.espn.com/apis/site/v2/sports/'+ESPN[sport]
@@ -456,7 +466,18 @@ def batch(sport,day,root,max_details=4,client=None):
 
     # Price-only teams may use spare slots on this existing turn only.
     added, fcs = 0, None
-    if fresh and pp and stamp == _cfb_stamp(directory / "offers.json"):
+    if sport == "nhl" and pp and stamp == _cfb_stamp(directory / "offers.json"):
+        from . import nhl_price_rosters
+        # An unfinished primary roster or unseen primary date can still revalidate local
+        # evidence, but it never gives up a send or borrows the collector's retry.
+        spare = max(0, min(max_details, 4)-completed) if fresh and not followup else 0
+        nhl_added, fetched = nhl_price_rosters.collect(
+            directory, pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'), client,
+            spare, spare_deadline, lambda: datetime.now(timezone.utc))
+        completed += fetched
+    else:
+        nhl_added = 0
+    if sport == "cfb" and fresh and pp and stamp == _cfb_stamp(directory / "offers.json"):
         added, fetched, left = _cfb_scorer_rosters(pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'),
                                                    client, base, max_details-completed)
         # Count attempted requests, not only published rosters. Never use a
@@ -469,6 +490,7 @@ def batch(sport,day,root,max_details=4,client=None):
                                     lambda: datetime.now(timezone.utc))
         completed += fetched
     return {'sport':sport,'cycle_complete':fresh,'events':len(events)+added,'rosters_fetched':completed,'date':str(date),
+            **({'nhl_pp_events': nhl_added} if nhl_added else {}),
             **({'cfb_fcs_scorers': fcs} if fcs else {}),
             **({'needs_calendar_followup':True} if followup else {})}
 
