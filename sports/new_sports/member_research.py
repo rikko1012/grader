@@ -364,6 +364,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
            pending_cbb=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
+    board_pages = []
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
         bind = getattr(history, "bind_nhl", None) if sport == "nhl" and nhl_handoff is not None else None
         if bind and nhl_prices:
@@ -371,9 +372,11 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         elif bind and hasattr(history, "collect_nhl_splits"):
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb)
+                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
+    for reader in board_pages:
+        reader.finish(metrics)
     if prepared:
         from . import nhl_pp_facts
         try:
@@ -390,7 +393,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None):
+            pending_cbb=None, board_pages=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -498,11 +501,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # market on this skater. Only retry the same auxiliary WAL snapshot.
     retries = 0
     retry_seconds = 0.
+    slate = None
 
     def read_split(pid):
         nonlocal retries, retry_seconds
         try:
-            return history(split_db, sport, pid, 40, as_of=as_of)
+            return slate.read(split_db, pid) if slate else history(split_db, sport, pid, 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError) as exc:
             # A busy auxiliary store must not prevent regular markets loading.
             if metrics is not None:
@@ -542,7 +546,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
 
     def read_prior(pid):
         try:
-            games = history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+            games = (slate.read(path, pid) if slate else
+                     history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of))
         except (sqlite3.Error, ValueError, OSError):
             # Hold this player's markets for this pass. Keep reading other
             # athletes and reopen the snapshot normally on the next build.
@@ -750,6 +755,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     history.prime_nhl(split_db, secondary, as_of, now + (usual_end - now) * .75)
             except (sqlite3.Error, ValueError, OSError):
                 pass
+    if (hockey_rows >= 400 and len(ordered) >= 1000 and form_deadline is not None and board_pages is not None
+            and hasattr(history, "nhl_fact_source") and os.getenv("SPORTS_NHL_BOARD_PAGES_1229", "1") == "1"
+            and time.monotonic() + .25 < end):
+        # After the current snapshot's ordinary prime. Reuse requires the
+        # same official player, completed cutoff and unchanged source marks.
+        from . import nhl_board_pages
+        slate = nhl_board_pages.Slate(history, as_of, finish_end)
+        board_pages.append(slate)
     if large_nhl and metrics is not None:
         metrics["nhl_prepare_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_wait_limit_ms"] = int(1000 * (max(end, wait_end) - started))
