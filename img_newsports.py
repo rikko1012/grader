@@ -3,6 +3,8 @@
 No network reads here. League URLs need a canonical provider id. The optional sports image
 map also supports provider-only lines and explicitly linked siblings on the same board.
 """
+import hashlib
+import json
 import os
 import re
 import time
@@ -365,7 +367,8 @@ def period_siblings(sport, snap, sources):
 def nhl_siblings(snap, sources):
     """Use a ready NHL headshot for another full-game market on the same app.
 
-    One verified forecast must bind the provider player AND fixture to the NHL.
+    A verified forecast or an exact, sealed PP ladder with a checked skater
+    log must bind both the provider player and the fixture to the NHL.
     Every row for that provider ID can veto the match. No name lookup, no new
     image source and no transfer of any forecast to a price-only market.
     """
@@ -392,18 +395,35 @@ def nhl_siblings(snap, sources):
             origin = _identity("nhl", pid)
             if origin and origin[0] in clocks:
                 groups[(origin[0], pid)].append(item)
-        out = {}
+        out, owners = {}, None
+        allow_quotes = os.getenv("SCOUT_NHL_PP_PHOTO_1229", "1") == "1"
         for (app, pid), group in groups.items():
             if (len(group) < 2 or pid in sources
                     or not any(x["rec"]["player"]["id"] == pid for x in group)):
                 continue
             try:
-                athlete = _nhl_bound(group, pid, clocks[app], now, wire, app)
+                built = None
+                if not any("identity" in x["row"] for x in group):
+                    if app != wire.PP or not allow_quotes:
+                        continue
+                    built = snap["built_at"]
+                    if not wire.ts(clocks[app]) <= built <= now < built + wire.ANALYSIS_LIFE:
+                        continue
+                athlete = _nhl_bound(group, pid, clocks[app], now, wire, app, built)
                 if not athlete:
                     continue
                 url = _checked("nhl", athlete, snap["images"].get(athlete))
-                if url and url in sources.get(athlete, ()) and urlsplit(url).hostname == "assets.nhle.com":
-                    out[pid] = athlete
+                if not url or url not in sources.get(athlete, ()) or urlsplit(url).hostname != "assets.nhle.com":
+                    continue
+                if built is not None:
+                    if owners is None:
+                        owners = defaultdict(set)
+                        for key, raw in snap["images"].items():
+                            if isinstance(raw, str):
+                                owners[raw.partition("?")[0]].add(key)
+                    if owners[url.partition("?")[0]] != {athlete}:
+                        continue
+                out[pid] = athlete
             except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
                 continue
         return out
@@ -411,8 +431,45 @@ def nhl_siblings(snap, sources):
         return {}
 
 
-def _nhl_bound(group, pid, seen, now, wire, app):
+def _nhl_pp_photo_row(item, pid, now, wire, built):
+    """Validate an ungraded standard quote or the linked alternative corroborating it.
+
+    The adapter already checked the analysis seal and the games before deriving
+    the tally. Only the official image key may cross between these two records.
+    """
+    row, rec = item["row"], item["rec"]
+    o, q, link = row["offer"], row["quote"], row["link"]
+    event, shown = rec["event"], rec["offer"]
+    at = wire.ts(q["evaluated_at"])
+    if (item["offer"] != o or row.get("no_forecast") != "stat_not_graded" or "missing_reason" in q
+            or any(k in row for k in ("forecast", "join", "identity", "_nhl_reference", "nhl_peer", "source_lock"))
+            or rec.get("research_only") is not True or rec.get("slip_ok") is not False
+            or shown.get("revision_kind") != "exact" or rec["market"]["line_type"] != o["variant"]
+            or event["status"] != "scheduled" or event["lock_utc"] != o["start"] or event["teams"] != o["teams"]
+            or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,11}", link["event_id"])
+            or not built <= at <= now or shown["expires_at"] != q["expires_at"]
+            or wire.ts(q["expires_at"]) > min(wire.ts(o["start"]), wire.ts(o["observed_at"]) + wire.LIFE)
+            or not wire.valid(o)):
+        return False
+    # The provider-only revision in sports.new_sports.offers includes
+    # the exact description. Accept only a literal full-game opponent.
+    raw = {k: v for k, v in o.items() if k not in ("revision", "observed_at", "opponent_name")}
+    raw.update(identity_status="provider_only", source_description=o["opponent"])
+    if hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest() != o["revision"]:
+        return False
+    if rec["player"]["id"] == pid:
+        return (set(link) == {"event_id"} and o["variant"] == "standard" and "price_ladder_only" not in row
+                and "research_log" not in row and not rec["history"].get("l10"))
+    return (at == built and row.get("price_ladder_only") is True and set(link) == {"event_id", "player_id"}
+            and o["variant"] in wire.ladders.TYPES
+            and research_portraits.roster_id("nhl", row, allow_link=True) == rec["player"]["id"]
+            and 0 < rec["history"]["l10"]["n"] == min(10, len(row["research_log"]["games"]))
+            and bool(wire.public(item["price_data"], o, now, wire.ts(q["expires_at"]))))
+
+
+def _nhl_bound(group, pid, seen, now, wire, app, built=None):
     fixture, proof, players, games = None, None, set(), set()
+    labels, markets = set(), set()
     for item in group:
         row, rec = item["row"], item["rec"]
         o, p, event, shown = row["offer"], rec["player"], rec["event"], rec["offer"]
@@ -440,7 +497,16 @@ def _nhl_bound(group, pid, seen, now, wire, app):
                 or (fixture and fields != fixture)):
             return None
         fixture = fields
-        if identity:
+        if built is not None:
+            if not _nhl_pp_photo_row(item, pid, now, wire, built):
+                return None
+            labels.add((o["team_name"], o["opponent_name"], o["match"], tuple(o["teams"])))
+            if len(labels) != 1 or o["stat"] in markets:
+                return None
+            markets.add(o["stat"])
+            if p["id"] != pid:
+                proof = p["id"]
+        elif identity:
             if (identity["source"] != "nhl" or not row.get("forecast")
                     or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,11}", identity["player_id"])
                     or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,11}", identity["event_id"])):
