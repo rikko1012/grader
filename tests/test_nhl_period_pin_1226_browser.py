@@ -103,6 +103,12 @@ def test_renewed_period_comparison_holds_position(phone, tmp_path, monkeypatch, 
 
     p = phone("/#/board?sport=all", w=width, h=height, setup=serve, wait="#u-hub")
     card = p.locator('#hub-rows>tr[data-record^="nhl|prizepicks|"]').filter(has_text="Fixture Player").first
+    # Mixed boards start on standard lines. Open the verified goblin
+    # comparison through the same filter a member uses.
+    alt = p.locator('.rx-markets-nav [data-rx="include-alts"]')
+    alt.wait_for(timeout=8000)
+    assert not card.is_visible()
+    alt.tap()
     card.wait_for(timeout=8000)
     key = card.get_attribute("data-record")
     rid = key.split("|")[-1]
