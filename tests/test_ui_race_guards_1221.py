@@ -61,6 +61,7 @@ const H = { expanded: null, detail: null, detailDoc: null, detailRev: null, deta
 let openFlag = true, paints = 0, says = [], rafs = [];
 const cardOpen = () => openFlag;
 const markOpen = () => true;
+const closeCard = () => {openFlag=false;H.detailSeq++;H.detail=null;H.detailDoc=null;};
 const paintBoard = () => {};
 const paintDetail = () => { paints++; };
 const requestAnimationFrame = fn => { rafs.push(fn); };
@@ -320,6 +321,66 @@ function makeOffer(id, rev, readRev, grade) {
     assert.equal(boardReads,2);
   }
 
+  // A confirmed missing line is not an offline read. Refresh only this
+  // sport, once, and never select the surviving alternate in its place.
+  document.hidden=false;navigator.onLine=true;H.book='all';openFlag=true;
+  const missing = Object.assign(new Error('missing'), {status:404,doc:{error:'not found'}});
+  rA4.price_ladder_only=true;
+  const lost = selectDetail(idA), count = queue.length;
+  onBoard=()=>{
+    assert.equal(H.detailIssue,'missing');
+    assert.equal(H.detailDoc,null);
+    assert.equal(H.detailState,'error');
+    records.delete(idA);
+  };
+  queue.at(-1).d.reject(missing);
+  await lost;
+  assert.equal(boardReads,3);
+  assert.equal(H.detailIssue,'removed');
+  assert.equal(H.detailDoc,null);
+  assert.equal(queue.length,count);
+  assert.ok(records.has(idB));
+
+  // A lagging board cannot restore the old decision. A stale tap cannot
+  // start a refresh after another selection, even for the same athlete.
+  records.set(idA,rA4);onBoard=()=>{};
+  const lagged=selectDetail(idA);
+  queue.at(-1).d.reject(missing);
+  await lagged;
+  assert.equal(boardReads,4);
+  assert.equal(H.detailIssue,'missing');
+  assert.equal(H.detailDoc,null);
+  const retry=selectDetail(idA);
+  assert.equal(H.detailIssue,'missing');
+  queue.at(-1).d.reject({status:503});
+  await retry;
+  assert.equal(H.detailIssue,'missing');
+  assert.equal(boardReads,4);
+  const obsolete=selectDetail(idA), pending=queue.at(-1);
+  const latest=selectDetail(idB);
+  pending.d.reject(missing);
+  queue.at(-1).d.resolve({record:rB2});
+  await Promise.all([obsolete,latest]);
+  assert.equal(boardReads,4);
+  assert.equal(H.detailDoc.record,rB2);
+  for(const e of [{status:404,doc:null},{status:401},{status:403},{status:429}]){
+    const other=selectDetail(idA);
+    queue.at(-1).d.reject(e);
+    await other;
+    assert.equal(boardReads,4);
+  }
+  // Same price, but the replacement row has unresolved source IDs. No
+  // selection of that row or a nearby alternate from the old player's card.
+  const changed=Object.assign(new Error('offer_changed'),{inventoryChanged:true});
+  const stale=selectDetail(idA), before=queue.length;
+  onBoard=()=>records.set(idA,makeOffer(idA,rA4.offer.revision,'refresh',null));
+  queue.at(-1).d.reject(changed);
+  await stale;
+  assert.equal(boardReads,5);
+  assert.equal(queue.length,before);
+  assert.equal(openFlag,false);
+  assert.equal(H.detailDoc,null);
+
   console.log(JSON.stringify({ ok: true, says }));
 })();
 """
@@ -356,6 +417,62 @@ const rec={sport:'nba',player:{key:'player'},event:{id:'game'},market:{stat:'pts
 })();
 """
     assert _node(js,tmp_path,'same_quote.js')['ok']
+
+
+def test_inventory_identity_change_never_validates_an_old_card_or_another_price(tmp_path):
+    source = _src("upgrade.js")
+    js = """
+const assert=require('node:assert/strict');
+const propKey=r=>[r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
+const R={lines:{}}, LINE_INFLIGHT={}, formExpiry=()=>{}, cardsReady=()=>false;
+const cachedResearch=()=>null,researchKey=()=> 'old';
+let reply; const api=async()=>{if(reply.status)throw reply;return {record:reply}};
+const original={sport:'soccer',player:{key:'espn:player'},event:{id:'espn:match'},
+  market:{stat:'shots',period:'full_game',line_type:'standard'},
+  offer:{platform:'prizepicks',offer_id:'same',revision:'rev',line:2.5},scout:{read_rev:'graded'}};
+""" + _slice(source, '  function researchShared(', '  /* true while the board still carries') + """
+(async()=>{
+  const raw={...original, player:{key:'source:player'},event:{id:'source:match'},
+    inventory_only:true,scout:{read_rev:'refresh'}};
+  for(const delta of [{},{inventory_only:false},{sport:'nfl'},{offer:{...raw.offer,revision:'changed'}},
+      {offer:{...raw.offer,offer_id:'other'}},{offer:{...raw.offer,platform:'underdog'}},
+      {offer:{...raw.offer,line:3.5}},{market:{...raw.market,stat:'saves'}},
+      {market:{...raw.market,period:'first_half'}},{market:{...raw.market,line_type:'demon'}}]){
+    R.lines.old={doc:{record:original}};reply={...raw,...delta};
+    await assert.rejects(researchShared(original,false,true), e=>
+      e.message==='offer_changed'&&!e.researchUpdated&&!!e.inventoryChanged===!Object.keys(delta).length);
+    assert.deepEqual(R.lines,{});
+  }
+  for(const [err,retire] of [[{status:404,doc:{error:'not found'}},true],[{status:503},false]]){
+    R.lines.other={};R.lines.old={doc:{record:original}};reply=err;
+    await assert.rejects(researchShared(original,true,true),e=>e===err);
+    assert.equal('old' in R.lines,!retire);
+    assert.ok('other' in R.lines);
+  }
+  console.log(JSON.stringify({ok:true}));
+})();
+"""
+    assert _node(js,tmp_path,"inventory_only.js")["ok"]
+
+
+def test_unverified_line_does_not_print_the_old_decision_on_any_tab(tmp_path):
+    hub = _src("upgrade-hub.js")
+    js = """
+const assert=require('node:assert/strict');
+const H={detailDoc:null},r={scout:{side:'under',p_side:0.775,grade:'A'}};
+""" + _slice(hub, "  function researchIssue(e) {", "  const detailRev =") + _slice(
+        hub, "  function decisionHtml(r) {", '  /* ---- "Why Grader') + _slice(
+        hub, "  function tabHtml(r) {", "  /* H2: the card") + """
+for(const issue of ['missing','changed'])for(const tab of ['overview','lines','stats','ask']){
+  H.cardTab=tab;H.detailIssue=issue;H.detailState='error';
+  assert.equal(decisionHtml(r),'');
+  assert.match(tabHtml(r),/Retry research.*Refresh board/);
+  H.detailState='loading';assert.equal(decisionHtml(r),'');
+  assert.match(tabHtml(r),/Checking this line/);
+}
+console.log(JSON.stringify({ok:true}));
+"""
+    assert _node(js,tmp_path,"stale_card.js")["ok"]
 
 
 def test_generated_batch_replacement_guards_hub_and_upgrade_side_effects(tmp_path):

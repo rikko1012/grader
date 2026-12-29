@@ -4181,7 +4181,10 @@ export function mount(C) {
           shown.scout?.donor_until!==current.scout?.donor_until||shown.scout?.donor_expired!==current.scout?.donor_expired));
       if((shown||activeRev)&&(!current||want!==activeRev||historyArrived||H.detailDoc?.kept)){
         if(!current){clearPendingLine();H.detailDoc=null;H.detailRev=null;H.detailIssue='removed';H.detailState='error';H.detailReload=null;H.detailSeq++;paintDetail();}
-        else if(H.detailReload!==want){
+        else if(H.detailIssue==='missing'){
+          // A reused ID is not permission to follow a replacement quote.
+          closeCard();C.say('This line changed. Open it again from the latest board.');
+        }else if(H.detailReload!==want){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
           if(!shown)H.detailRev=want;
           paintDetail();
@@ -4195,7 +4198,8 @@ export function mount(C) {
             H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';H.detailReload=null;paintDetail();
           },e=>{
             const fresh=rec(id);
-            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||keepPast(fresh,want))return;
+            if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want||
+               (researchIssue(e)!=='missing'&&keepPast(fresh,want)))return;
             H.detailDoc=null;H.detailRev=want;H.detailIssue=researchIssue(e);H.detailState='error';H.detailReload=null;paintDetail();
           });
         }
@@ -4540,7 +4544,16 @@ export function mount(C) {
       take(kept.doc,'ready');
       if(Date.now()-kept.at>60000){   /* shown from what was read before: look again quietly, the figures change in place */
         const at=H.detailSeq;
-        C.researchDoc(r).then(doc=>{const now=rec(id);if(at!==H.detailSeq||H.detail!==id||!cardOpen()||!now||detailRev(now)!==want||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want)return;H.detailDoc=doc;paintDetail();},()=>{});
+        const active=()=>at===H.detailSeq&&H.detail===id&&cardOpen()&&detailRev(rec(id))===want;
+        C.researchDoc(r).then(doc=>{
+          if(!active()||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want)return;
+          H.detailDoc=doc;paintDetail();
+        },e=>{
+          // This is a quiet recheck, never start another board read here.
+          const issue=researchIssue(e);
+          if(!active()||pendingLine||H.going||!['missing','changed'].includes(issue))return;
+          H.detailDoc=null;H.detailIssue=issue;H.detailState='error';paintDetail();
+        });
       }
       return;
     }
@@ -4593,10 +4606,12 @@ export function mount(C) {
   // A skeleton here discards the table, clamps the scroll position and jumps
   // to the header. A second tap supersedes the first, even on the same row.
   function researchIssue(e) {
+    if(e?.inventoryChanged||e?.status===404&&e.doc?.error==='not found')return 'missing';
     if(e?.message==='offer_changed')return 'changed';
     return e?.status===429?'limit':'offline';
   }
   function researchMessage(issue) {
+    if(issue==='missing')return 'This line could not be verified. Check the latest board.';
     if(issue==='removed')return 'This line left the board.';
     if(issue==='changed')return 'This line changed. Refresh the board for the latest data.';
     if(issue==='limit')return 'Research request limit reached. Retry in a minute.';
@@ -4686,7 +4701,8 @@ export function mount(C) {
     const box=$('hub-detail'), want=detailRev(r);
     const prevId=box?.dataset?.id, keepScroll=cardOpen()&&prevId&&prevId!==id&&visibleSiblings(parent).some(x=>key(x)===prevId)?{tab:H.cardTab,v3tab:box?.dataset?.v3tab||null,top:$('hub-card-body')?.scrollTop||0,outer:box?.scrollTop||0}:null;
     clearPendingLine();H.going=null;H.cardWait=false;
-    H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=null;H.detailState='loading';H.detailReload=null;
+    const previous=H.detail===id&&H.detailRev===want&&['missing','changed'].includes(H.detailIssue)?H.detailIssue:null;
+    H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=previous;H.detailState='loading';H.detailReload=null;
     const seq=++H.detailSeq, cached=C.cachedResearch?.(r);
     try {
       H.awaitingHistory=waitingHistory(r);let doc=cached;
@@ -4706,16 +4722,17 @@ export function mount(C) {
     } catch(e){
       const fresh=rec(id);
       if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
-      // If only the research changed during this tap, ask for its board.
-      // load() will start a separate verified read if the row actually
-      // advanced. Its reload handler never enters selectDetail, so a race
-      // cannot loop. Neither the rejected card nor its grade is displayed.
-      if(e?.researchUpdated&&!document.hidden&&navigator.onLine!==false&&
-          !isExtra(H.book)&&!ppCardOption(r)&&!H.going&&!pendingLine){
+      // Hide the unverified decision before waiting for a board. Only a
+      // foreground tap can request this single recheck, never the reload.
+      const issue=researchIssue(e);
+      H.detailDoc=null;H.detailIssue=previous&&['offline','limit'].includes(issue)?previous:issue;H.detailState='error';
+      const missing=issue==='missing'&&H.expanded===id&&!H.cardRecs?.has(id);
+      if((missing||e?.researchUpdated&&!ppCardOption(r))&&!document.hidden&&navigator.onLine!==false&&
+          !isExtra(H.book)&&!H.going&&!pendingLine){
+        paintDetail();
         try{await load(true,[r.sport],false,true);}catch{/* keep the normal retry control */}
         if(seq!==H.detailSeq||H.detail!==id||!cardOpen())return;
       }
-      H.detailDoc=null;H.detailIssue=researchIssue(e);H.detailState='error';
     }
     paintDetail();
     if(keepScroll&&seq===H.detailSeq&&H.detail===id&&cardOpen()&&H.cardTab===keepScroll.tab&&box){
@@ -4885,6 +4902,7 @@ export function mount(C) {
       '<p>'+esc(basis+news)+'</p><p>'+esc('Based on '+p.games+' games.'+detail+' '+notes)+'</p></details>';
   }
   function decisionHtml(r) {
+    if(H.detailIssue==='missing'||H.detailIssue==='changed')return '';
     const side=H.histSide, line=r.offer.line, s=displayStake(r.scout), quotes=myBooks(visibleSiblings(r),r), on=C.onSlip(r);
     const baseline=tennisBase(r), offered=C.offeredRead?.(r), formRead=s.alternate_until!=null&&!s.offered_estimate&&!!s.validation?.detail;
     if(r.cs2_research_only)return `<div class="h-dec-line"><span>${esc(r.offer.platform_label)}</span><b>${esc(line)}</b></div>
@@ -5516,6 +5534,7 @@ export function mount(C) {
   }
   function tabHtml(r) {
     const warn=H.detailState==='error'?`<p class="h-warning">${researchMessage(H.detailIssue)} <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
+    if(H.detailIssue==='missing'||H.detailIssue==='changed')return warn||'<p class="h-detail-loading">Checking this line…</p>';
     return warn+(H.cardTab==='lines'?linesHtml(r):H.cardTab==='stats'?statsTabHtml(r):H.cardTab==='ask'?askHtml(r):workloadHtml(r,H.detailDoc)+overviewHtml(r));
   }
   /* H2: the card's player-markets strip, one button per stat + period. It kept the LAST record of the card's own app per stat (Bovada's

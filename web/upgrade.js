@@ -2962,7 +2962,12 @@
     if (!rec.cs2_research_only && cardsReady() && !again && !alone) try { window.scoutCards.beside(rec, stillRow(rec)); } catch (e) { /* the card asks for it itself */ }
     LINE_INFLIGHT[k] = p;
     const clear = () => { if (LINE_INFLIGHT[k] === p) delete LINE_INFLIGHT[k]; };
-    p.then(clear, clear);
+    p.then(clear, e => {
+      // A quiet recheck must also retire the old card held for prop switching.
+      if (LINE_INFLIGHT[k] === p && (e?.message === "offer_changed" ||
+          (e?.status === 404 && e.doc?.error === "not found"))) delete R.lines[k];
+      clear();
+    });
     return p;
   }
   async function researchRead(rec, k, ahead) {
@@ -2976,9 +2981,18 @@
     /* a tap that was handed an early copy which is not what its row says: the copy goes and the card is read, once, as always */
     if (on && !ahead && !(now && now.scout && now.offer && now.offer.revision === rec.offer.revision && now.scout.read_rev === rec.scout.read_rev && sameShown(now, rec))
       && window.scoutCards.drop(rec)) return researchRead(rec, k, ahead);
-    if (!now || now.sport !== rec.sport || propKey(now) !== propKey(rec) || now.offer.platform !== rec.offer.platform
+    if (!now || now.sport !== rec.sport || now.offer.platform !== rec.offer.platform
       || now.offer.offer_id !== rec.offer.offer_id || now.offer.revision !== rec.offer.revision || now.offer.line !== rec.offer.line)
       throw new Error('offer_changed');
+    if (propKey(now) !== propKey(rec)) {
+      // A quote-only board can use source IDs instead of resolved player and
+      // event IDs. Ask for the board again, never follow a different identity.
+      const changed = new Error('offer_changed');
+      changed.inventoryChanged = !!(rec.offer.revision && rec.offer.offer_id &&
+        now.market.stat === rec.market.stat && now.market.period === rec.market.period &&
+        now.market.line_type === rec.market.line_type && (now.inventory_only === true) !== (rec.inventory_only === true));
+      throw changed;
+    }
     if (now.scout.read_rev !== rec.scout.read_rev) {
       // Both records describe the exact same quote. This response is still
       // invalid for the row. Let a foreground tap refresh that sport once.
