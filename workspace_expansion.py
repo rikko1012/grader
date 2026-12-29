@@ -1116,7 +1116,7 @@ def _soccer_retry(prev, o, sources, now, locks):
 
 
 def _board_samples(records, index, sources, now, cards=None):
-    """Show the verified card log at this exact line, without a forecast join.
+    """Show the verified card log at this exact line, independently of its grade.
 
     Only the response copy gets the three finite windows. Neither the graded
     row, the forecast inputs, the bookmaker join nor the slip index changes.
@@ -1127,13 +1127,25 @@ def _board_samples(records, index, sources, now, cards=None):
     shown = None
     for i, r in enumerate(records):
         try:
-            if (r.get("history") or {}).get("l10"):
+            hist = r.get("history") or {}
+            half = (r.get("sport") == "soccer" and r["market"].get("period") == "first_half"
+                    and r["market"].get("stat") == "goals" and not r.get("price_ladder_only"))
+            if half:
+                # A first-half projection uses regulation data. Its zero-game
+                # placeholders are not actual results. Never replace even a
+                # small genuine sample or hide an internally conflicting one.
+                if (r["event"].get("started") or r["event"].get("locked")
+                        or any(hist.get(w) is not None and not all(
+                            type(hist[w].get(k)) is int and hist[w][k] == 0
+                            for k in ("n", "over", "under", "push")) for w in ("l5", "l10", "l20"))):
+                    continue
+            elif hist.get("l10"):
                 continue
             price = r["offer"]
             key = price["platform"], price["offer_id"]
             extra = bool(r.get("price_ladder_only"))
             item = (cards or {}).get(key) if extra else index.get(key)
-            if not item or item.get("forecast") or not (item.get("score_log") if extra else
+            if not item or (item.get("forecast") and not half) or not (item.get("score_log") if extra else
                                                        item.get("athlete_log") or item.get("first_half_log")):
                 continue
             o, log = item["offer"], item["research"]
@@ -1159,8 +1171,12 @@ def _board_samples(records, index, sources, now, cards=None):
                 games = tennis_player_log.games(o, proof, now)
                 kind = "player"
                 until = min(until, stamp(proof["as_of"]) + 1200)
-            elif r["sport"] == "soccer" and o["scope"] == "first_half" and item.get("first_half_log"):
+            elif half and item.get("first_half_log"):
                 from offer_contracts import soccer_first_half
+                for boundary in ("lock_utc", "start_utc"):
+                    if r["event"].get(boundary) is not None:
+                        until = min(until, stamp(r["event"][boundary]))
+                until = min(until, stamp(log["checked_at"]) + PUBLICATION_FRESH_S)
                 games = soccer_first_half.games(o, log, item["first_half_log"], now)
                 kind = "first_half_starts"
             else:

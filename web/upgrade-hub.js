@@ -1939,13 +1939,16 @@ export function mount(C) {
     noteDeadline(p.until);
     return p;
   }
-  const shownWindow=(r,w)=>C.tallies(r)[w]||researchWindows(r)?.[w];
+  const shownWindow=(r,w)=>{
+    const own=C.tallies(r)[w];
+    return own?.n ? own : researchWindows(r)?.[w]||own;
+  };
   const challengerHistory=(r,p)=>r.sport==='tennis'&&r.market?.period==='set1'&&p?.kind==='player'&&p.competition==='atp_challenger';
   const historyScope=(r,p)=>challengerHistory(r,p)?'ATP Challenger first sets only. ITF results excluded.':
     p.kind==='player'?'Player history only. Matchup unverified.':'First half in verified starts only.';
   function stripCell(r,w,label) {
-    const own=C.tallies(r)[w], alt=!own&&researchWindows(r);
-    const t=own||alt?.[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
+    const own=C.tallies(r)[w], alt=!own?.n&&researchWindows(r);
+    const t=alt?.[w]||own, side=r.scout.side, opp=r.player.opponent||'this opponent';
     const scope=alt?historyScope(r,alt)+' ':'';
     const what=n=>w==='h2h'?`of the last ${n} ${n===1?'meeting':'meetings'} with ${opp}`:w==='season'?`of ${n} ${t?.season?t.season+' ':''}season ${n===1?'result':'results'}`:`of the last ${n} at this line`;
     if(!t||!t.n) {
