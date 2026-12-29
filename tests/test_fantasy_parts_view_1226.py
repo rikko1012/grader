@@ -23,7 +23,7 @@ def clock(monkeypatch):
     monkeypatch.setenv("SCOUT_PERIOD_LISTINGS", "1")
 
 
-def source(lg="nba", app=PP, role=None, scope="full_game", n=4):
+def source(lg="nba", app=PP, role=None, scope="full_game", n=4, *, start=None):
     pp = app == PP
     label = "Fantasy Score" if pp else "Fantasy Points"
     if lg == "nba":
@@ -37,7 +37,7 @@ def source(lg="nba", app=PP, role=None, scope="full_game", n=4):
             raw, vals = NFL, [15.9,11,0]
         else:
             raw, vals = [v[:-1] for v in NFL], [7.9,10,0]
-    row = ["quote",NOW+3600,"game","native","One Player",club,opp,role,stat,label,scope,19.5,True,True,0]
+    row = ["quote",NOW+3600 if start is None else start,"game","native","One Player",club,opp,role,stat,label,scope,19.5,True,True,0]
     pid, at = "101", NOW-5
     samples, games, parts = [], [], []
     for i, v in enumerate(vals[:n]):
@@ -117,7 +117,9 @@ def test_thin_history_describes_completed_games_only():
                                  "old", "tampered", "mixed", "role", "lock", "schedule", "athlete",
                                  "period", "team", "opponent", "fixture", "wrong_label"])
 def test_stale_or_mixed_components_never_rebind(bad):
-    src = source()
+    # Keep the scheduled tip unchanged from the original proof. PP only
+    # publishes early locks on verified, minute-aligned short tip shifts.
+    src = source(start=NOW//60*60+3600) if bad == "lock" else source()
     proof = src["research"]
     row = src["books"][0]["rows"][0]
     key = rules.binding("nba",row)
@@ -143,7 +145,8 @@ def test_stale_or_mixed_components_never_rebind(bad):
     elif bad == "mixed":
         proof["fantasy_parts"][key] = next(iter(source(app=UD)["research"]["fantasy_parts"].values()))
     elif bad == "lock":
-        row.append(NOW+1800)
+        row.append(row[1]-600)
+        src["books"][0]["prior_locks"] = {row[2]: [row[-1], row[1]]}
     else:
         i, v = {"role":(7,"F"), "schedule":(1,NOW+4000), "athlete":(3,"other"), "period":(10,"first_half"),
                 "team":(5,"LAL"), "opponent":(6,"PHX"), "fixture":(2,"other"), "wrong_label":(9,"Fantasy Points")}[bad]
@@ -151,6 +154,12 @@ def test_stale_or_mixed_components_never_rebind(bad):
     _, _, doc = card(src)
     assert "fantasy" not in doc["history"]
     assert not any("parts" in g for g in doc["history"]["series"])
+
+
+def test_unverified_early_lock_removes_fantasy_card():
+    src = source()
+    src["books"][0]["rows"][0].append(NOW+1800)
+    assert listings.build("nba", None, src, NOW) is None
 
 
 def test_price_alone_can_move_but_target_event_is_never_a_historical_result():
