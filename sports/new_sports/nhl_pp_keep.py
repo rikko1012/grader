@@ -135,6 +135,7 @@ class Kept(Facts):
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.box = self.rink = None
+        self.unchecked = [False, False]
         self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
         self.again = {}                     # skaters read the ordinary way in this pass
         self.open, self.stale, self.carried = (None, None), 0, 0
@@ -184,20 +185,36 @@ class Kept(Facts):
         self.seen = wire.ts(seen)
         # A file nobody wrote holds the same rows, without one query. Most writes touch only the box file.
         # Two missing stamps must never be treated as equal.
-        same_box = bool(stamps and stamps[0]) and stamps[0] == self.box.stamp
-        same_rink = bool(stamps and stamps[1]) and self.rink is not None and stamps[1] == self.rink.stamp
+        # An interrupted comparison puts the unverified skaters first. The remainder still has a
+        # current file stamp. Older readers only see the first two (conservative) stamps.
+        pending = 0
+        if stamps and len(stamps) == 5:
+            pending = stamps[2]
+            if type(pending) is not int or pending <= 0:
+                return
+        elif stamps and len(stamps) != 2:
+            return
         for i, line in enumerate(self.lines):
+            if i == 0 or i == pending:
+                files = stamps if i < pending or not pending else stamps[3:]
+                same_box = bool(files and files[0]) and files[0] == self.box.stamp
+                same_rink = bool(files and files[1]) and self.rink is not None and files[1] == self.rink.stamp
             binding, pid, box, split, games, offers = _block(line)
             if not (same_box and same_rink) and time.monotonic() >= self.stop:
-                # Not compared yet: no use in this pass. His earlier marks stay with the line for the next one.
+                # An unchanged box is sufficient only on lines which need no split data.
                 self.marks[binding] = box, split
                 for key, (detail, values) in offers.items():
-                    self.spare[key] = detail, i
+                    if same_box and not detail:
+                        self.ready[key] = detail, i
+                    else:
+                        self.spare[key] = detail, i
+                        self.unchecked[0] |= not same_box
+                        self.unchecked[1] |= not same_rink
                 continue
             new = [] if same_box else self.box.added(pid, box)
             more = [] if same_rink else self.rink.added(pid, split) if self.rink and split else None
             self.marks[binding] = (box if same_box else self.box.mark(pid),
-                                   split if same_rink else self.rink.mark(pid) if self.rink else None)
+                                   split if same_rink else self.rink.mark(pid) if self.rink and split else None)
             for key, (detail, values) in offers.items():
                 if _same_list(new, games, values) and (not detail or _same_list(more, games, values)):
                     self.ready[key] = detail, i
@@ -252,7 +269,7 @@ class Kept(Facts):
         if not self.box:
             return 0        # This pass could not pin the file. The last games stay and are compared again before any use.
         seen = rows[0]["offer"]["observed_at"]
-        people, kept, carried, late = {}, 0, 0, False
+        people, kept, carried, late = {}, 0, 0, {}
         again = {binding for binding, _ in self.again}
         for row in rows:
             key, record = row.get("_ladder_key"), row.get("research_log")
@@ -269,15 +286,19 @@ class Kept(Facts):
                 if key in self.spare:
                     if binding in again:
                         continue            # his marks are newer than this line
-                    late = True
+                    late[(binding, pid)] = i
                 people.setdefault((binding, pid), {})[key] = detail, [
                     [*g, v] for g, v in zip(games, offers[key][1]) if v is not None]
                 carried += 1
-        # With a line that was never compared, the next pass must look at the rows even when no file changes.
-        stamps = None if late else [self.box.stamp, self.rink.stamp if self.rink else None]
+        # Clear only the unverified file stamps, and only for the leading skaters still awaiting
+        # comparison. Skipping a too-large block below can only make this prefix more conservative.
+        stamps = [self.box.stamp, self.rink.stamp if self.rink else None]
+        if late:
+            prefix = [None if pending else stamp for pending, stamp in zip(self.unchecked, stamps)]
+            stamps = [*prefix, len(late), *stamps]
         data = bytearray(_raw([VERSION, self.at, seen, stamps]) + b"\n")
-        # Skaters who were not compared in time are compared first in the next pass.
-        for (binding, pid), offers in sorted(people.items(), key=lambda x: min((self.spare[k][1] for k in x[1] if k in self.spare), default=len(self.lines))):
+        # Only carried, unchecked skaters belong in the prefix. A cold read can have a spare key too.
+        for (binding, pid), offers in sorted(people.items(), key=lambda x: late.get(x[0], len(self.lines))):
             box, split = self.marks.get(binding, (None, None))
             first = {}
             for _, listed in offers.values():
