@@ -882,6 +882,75 @@ def _over(row, now):
         return False
 
 
+def _cfb_card_pairs(index, feed, now):
+    """Only the card can link a PP-only standard to an ESPN-bound alternate.
+    No identity, grade, routing key or history changes. Require independent
+    canonical game and athlete receipts on BOTH rows in the same PP read.
+    """
+    if not prices.enabled(prices.PP) or not isinstance(feed, dict) or feed.get("state") != "ok":
+        return
+    seen = feed.get("at")
+    if not _ts(seen) or not 0 <= now - _ts(seen) < prices.LIFE:
+        return
+    groups, owners, bad = {}, {}, set()
+    for (app, _), entry in index.items():
+        if app != prices.PP:
+            continue
+        o, row, r = entry["offer"], entry["row"], entry["rec"]
+        k = o["event_id"], o["player_id"]
+        if not all(re.fullmatch(r"cfb:prizepicks:[1-9]\d*", item) for item in k):
+            continue
+        link, log = row.get("link") or {}, row.get("research_log") or {}
+        ev, pl = r["event"], r["player"]
+        if not isinstance(log, dict) or not isinstance(link, dict):
+            bad.add(k)
+            continue
+        ids = {v for v in (link.get("player_id"), log.get("player_id"), pl.get("id"))
+               if isinstance(v, str) and re.fullmatch(r"cfb:espn:[1-9]\d*", v)}
+        for pid in ids:
+            owner = owners.setdefault((ev["id"], pid), k)
+            if owner != k:
+                bad.update((owner, k))
+        if len(ids) > 1 or any(v is not None and v not in ids
+                               for v in (link.get("player_id"), log.get("player_id"))):
+            bad.add(k)
+        if not (o.get("sport") == "cfb" and o.get("platform") == prices.PP
+                and o.get("observed_at") == seen and ev["start_utc"] == o.get("start")
+                and pl.get("name") == o.get("player") and pl.get("team") == o.get("team")
+                and pl.get("opponent") == o.get("opponent") and pl.get("key") == pl.get("id")
+                and re.fullmatch(r"cfb:espn:[1-9]\d*", str(ev["id"]))
+                and link.get("event_id") == ev["id"] and prices.valid(o)):
+            bad.add(k)
+            continue
+        facts = (ev["id"], o["start"], o["team"], o["opponent"], o["player"])
+        group = groups.setdefault(k, [facts, set(), [], []])
+        if facts != group[0]:
+            bad.add(k)
+        group[1].update(ids)
+        if (not ids or "forecast" in row or row.get("no_forecast") != "stat_not_graded"
+                or (row.get("quote") or {}).get("missing_reason") or log.get("event_id") != ev["id"]):
+            continue
+        pid = next(iter(ids))
+        if (log.get("player_id") != pid or log.get("stat") != o["stat"]
+                or log.get("scope") != o["scope"] or not r.get("history", {}).get("l5")
+                or now >= _tab_deadline(row)):
+            continue
+        if o["variant"] == "standard" and pl["id"] == k[1] and not r.get("price_ladder_only"):
+            group[2].append((r, _tab_deadline(row)))
+        elif (o["variant"] in ("goblin", "demon") and pl["id"] == link.get("player_id") == pid
+              and r.get("price_ladder_only") and r.get("slip_ok") is False):
+            group[3].append((r, _tab_deadline(row)))
+    for k, (facts, ids, main, side) in groups.items():
+        if k in bad or len(ids) != 1 or not main or not side:
+            continue
+        pid = next(iter(ids))
+        token = prices.digest([k, facts, pid, seen])
+        for r, end in main:
+            r["pp_card_pair"] = [token, pid, int(1000 * end)]
+        for r, end in side:
+            r["pp_card_pair"] = [token, k[1], int(1000 * end)]
+
+
 def _price_rows(doc, sport, index, now):
     """Add one real alternative only where that app lists no standard market."""
     data = doc.get("research_prices")
@@ -1347,6 +1416,11 @@ def _build(srv, sport):
         records.append(rec)
         shown[prices.PP] = shown.get(prices.PP, 0) + 1
         open_until = max(open_until, until)
+    if sport == "cfb":
+        try:
+            _cfb_card_pairs(index, doc["feeds"].get(prices.PP), now)
+        except (TypeError, AttributeError, ValueError, KeyError, IndexError, OverflowError):
+            pass  # Optional card links never block the board.
     if (sport == "nhl" and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1"
             and any(not why and "nhl_peer" in row for row, why in checked)):
         _match_nhl_forwards(index, now, doc, checked)

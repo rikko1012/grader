@@ -5526,9 +5526,14 @@ export function mount(C) {
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
           (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
-        const current=new Map();
+        const current=new Map(), peers=[], proof=window.ScoutV3?.player?.lines;
         for(const list of [H.records,H.extraRecs||[]])for(const x of list){
           if(same(x)&&!C.started(x)&&!unavailableReason(x)&&currentCardOption(x,r))current.set(key(x),x);
+          if(r.pp_card_pair&&x.pp_card_pair&&proof?.pairedCard?.(x,r,C.serverNow())&&
+              !C.started(x)&&!unavailableReason(x)) {
+            noteDeadline(Math.min(proof.end(x,C.serverNow()),x.pp_card_pair[2],r.pp_card_pair[2]));
+            peers.push(x);
+          }
         }
         model.member=R.me?.member;
         model.features=R.me?.features||{};
@@ -5539,6 +5544,7 @@ export function mount(C) {
         model.ensureMine=()=>model.member===R.me?.member&&!currentMine()&&T.mineState!=='loading'?C.loadMine():Promise.resolve();
         model.usual=()=>PX().lvu?.(model.doc?.record||r,model.doc);
         model.now=C.serverNow;
+        model.ppCardPeers=myBooks(peers);
         model.markets=myBooks([...current.values()],r);
         model.offers=model.markets.filter(x=>x.market.stat===r.market.stat&&x.market.period===r.market.period);
       }
@@ -7413,7 +7419,8 @@ export function mount(C) {
        !['over','under'].includes(side)||!id||id===current)return;
     const [sport,book,...rid]=id.split('|');
     if(sport!==parent.sport||book!==(prop?'prizepicks':parent.offer.platform)||!rid.length)return;
-    const target=rec(id), matches=r=>available(r)&&key(r)===id&&proof.samePlayer(parent,r)&&
+    const target=rec(id), matches=r=>available(r)&&key(r)===id&&
+      (proof.samePlayer(parent,r)||(prop&&proof.pairedCard?.(parent,r,tick())))&&
       r.offer.line===Number(data.cut)&&r.offer[side]?.offered===true&&r.market.line_type===data.lineType&&
       (prop?r.market.stat===data.propStat&&r.market.period===data.propPeriod&&String(r.offer.revision)===data.quoteRev:
         propKeyOf(parent)===propKeyOf(r));
@@ -7429,6 +7436,7 @@ export function mount(C) {
     if(!doc||seq!==H.detailSeq||H.detail!==current||!cardOpen()||!box.contains(button))return;
     const r=doc.record, before=rec(id);
     if(!(tick()<expiry)||!available(parent)||!available(rec(current))||!proof.sameQuote(parent,rec(current))||
+       (prop&&target&&!proof.samePlayer(parent,target)&&!proof.pairedCard?.(rec(current),before,tick()))||
        !matches(r)||(target&&(!before||!proof.sameQuote(target,r)))||
        (before&&(!matches(before)||detailRev(before)!==detailRev(r))))return C.say(changed);
     const railSelector=prop?'.v3p-more-lines__rows':'.v3p-ladder__rows';

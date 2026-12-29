@@ -2139,6 +2139,23 @@
     return a.sport === b.sport && a.event.id === b.event.id && a.player.id === b.player.id && a.player.key === b.player.key &&
       Date.parse(a.event.start_utc) === Date.parse(b.event.start_utc);
   }
+  // A PP standard may have a provider ID while its other market uses an
+  // official ID. This reciprocal proof is exclusively for More PrizePicks lines.
+  function pairedCard(a,b,now) {
+    var x = a && a.pp_card_pair, y = b && b.pp_card_pair;
+    if (!Array.isArray(x) || !Array.isArray(y) || x.length !== 3 || y.length !== 3 ||
+        !/^[a-f0-9]{32}$/.test(x[0]) || x[0] !== y[0] || !num(x[2]) || !num(y[2]) ||
+        !(now < Math.min(x[2],y[2])) || !lineEnd(a,now) || !lineEnd(b,now)) return false;
+    var std = a.price_ladder_only ? b : a, alt = std === a ? b : a;
+    return a.sport === 'cfb' && b.sport === a.sport && a.offer.platform === 'prizepicks' &&
+      b.offer.platform === a.offer.platform && a.offer.seen_at === b.offer.seen_at &&
+      a.player.key === a.player.id && b.player.key === b.player.id && x[1] === b.player.id && y[1] === a.player.id &&
+      a.event.id === b.event.id && a.event.start_utc === b.event.start_utc && a.player.team === b.player.team &&
+      a.player.opponent === b.player.opponent && a.player.name === b.player.name &&
+      !std.price_ladder_only && alt.price_ladder_only === true && std.market.line_type === 'standard' &&
+      /^(goblin|demon)$/.test(alt.market.line_type) && /^cfb:prizepicks:[1-9]\d*$/.test(std.player.id) &&
+      /^cfb:espn:[1-9]\d*$/.test(alt.player.id) && /^cfb:espn:[1-9]\d*$/.test(a.event.id);
+  }
   function sameQuote(a,b) {
     return samePlayer(a,b) && keyOf(a) === keyOf(b) && a.offer.revision === b.offer.revision && a.offer.line === b.offer.line &&
       a.market.stat === b.market.stat && a.market.period === b.market.period && a.market.line_type === b.market.line_type &&
@@ -2162,10 +2179,17 @@
     if (!end || !header || !Array.isArray(header.markets) || header.doc !== doc || keyOf(r) !== id ||
         !lineEnd(header.row, now) || !sameQuote(r,header.row) || r.cs2_research_only) return hide();
     var group = function (q) { return JSON.stringify([q.market.stat,q.market.period]); };
-    header.markets.forEach(function (q) {
+    header.markets.concat(header.ppCardPeers || []).forEach(function (q) {
       var until = lineEnd(q, now);
-      if (!until || q.offer.platform !== 'prizepicks' || !samePlayer(q,r) || seen.has(keyOf(q)) ||
+      if (!until || q.offer.platform !== 'prizepicks' || !(samePlayer(q,r) || pairedCard(q,r,now)) || seen.has(keyOf(q)) ||
           !/^(goblin|demon|standard)$/.test(q.market.line_type) || !/^[A-Za-z0-9._:\-]{1,128}$/.test(q.offer.offer_id)) return;
+      if (!samePlayer(q,r)) {
+        // When the alternate is for another stat, keep the exact standard
+        // reachable on the same card in both directions.
+        end = Math.min(end,q.pp_card_pair[2],r.pp_card_pair[2]);
+        groups.add(group(q));
+        groups.add(group(r));
+      }
       seen.add(keyOf(q));
       rows.push(q);
       if (q.market.line_type !== 'standard') groups.add(group(q));
@@ -3882,7 +3906,7 @@
   }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
   /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
   V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
-  V.player.lines = {end:lineEnd, samePlayer:samePlayer, sameQuote:sameQuote};
+  V.player.lines = {end:lineEnd, samePlayer:samePlayer, pairedCard:pairedCard, sameQuote:sameQuote};
 
   /* ================================================================ launch-1224: ui_v3.py LAUNCH names the parts that are on */
   function part(name) { return (' ' + (document.documentElement.dataset.launch || '') + ' ').indexOf(' ' + name + ' ') >= 0; }
