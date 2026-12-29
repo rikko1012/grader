@@ -373,7 +373,7 @@
         "markets_url": "https://external-api-read.kalshi.com/trade-api/v2/markets?series_ticker={series}&status=open&limit=1000",
         "series": {
           "nba": {"KXNBAPTS": ["points", "game"], "KXNBAREB": ["rebounds", "game"], "KXNBAAST": ["assists", "game"], "KXNBA3PT": ["threes", "game"]},
-          "nfl": {"KXNFLPASSYDS": ["pass_yds", "game"], "KXNFLRECYDS": ["rec_yds", "game"], "KXNFLRUSHYDS": ["rush_yds", "game"], "KXNFLREC": ["rec", "game"], "KXNFLPASSTDS": ["pass_td", "game"]}
+          "nfl": {"KXNFLPASSYDS": ["pass_yds", "game"], "KXNFLRECYDS": ["rec_yds", "game"], "KXNFLRSHYDS": ["rush_yds", "game"], "KXNFLREC": ["rec", "game"], "KXNFLPASSTDS": ["pass_td", "game"]}
         },
         "poll_s": 300,
         "stale_after_s": 1200,

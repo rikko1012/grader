@@ -16,6 +16,28 @@ def test_kalshi_props_registered_in_providers_and_pollers():
     assert set(cfg["sports"]) == {"nba", "nfl"}
 
 
+def test_rushing_yards_uses_the_published_nfl_series_in_one_existing_turn(tmp_path):
+    # https://kalshi.com/markets/kxnflrshyds/pro-football-rushing-yards/kxnflrshyds-26dec27jacdal
+    from urllib.parse import parse_qs, urlsplit
+
+    bp.reset()
+    sent = []
+
+    def fetch(url, **kw):
+        sent.extend(parse_qs(urlsplit(url).query)["series_ticker"])
+        return 200, b'{"markets":[]}', None
+
+    try:
+        for i in range(10):
+            bp.poll_kalshi_props(tmp_path, fetch=fetch, clock=lambda: 1798000000.0 + 5 * i)
+        assert len(set(sent)) == len(sent) == 9
+        assert "KXNFLRSHYDS" in sent and "KXNFLRUSHYDS" not in sent
+        series = bp.providers()["kalshi_props"]["feed"]["series"]["nfl"]
+        assert series["KXNFLRSHYDS"] == ["rush_yds", "game"]
+    finally:
+        bp.reset()
+
+
 def test_kalshi_props_offers_parses_live_schema():
     now = 1798000000.0
     doc = {
