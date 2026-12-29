@@ -17,7 +17,7 @@ PP_MARKETS={
         'FG Made':'field_goals','PAT Made':'extra_points','Kicking Points':'kicking_points'},
  'nhl':{'Time On Ice':'minutes','Faceoffs Won':'faceoffs_won','Goals':'goals','Assists':'assists','Points':'points','Shots On Goal':'shots_on_goal',
         'Blocked Shots':'blocked_shots','Saves':'saves','Goalie Saves':'saves','Hits':'hits','Plus/Minus':'plus_minus',
-        'Power Play Points':'power_play_points','Skater Fantasy Score':'pp_skater_fantasy'},
+        'Power Play Points':'power_play_points','Skater Fantasy Score':'pp_skater_fantasy','Goals Allowed':'goals_allowed'},
  'mlb':{'Hits':'hits','Total Bases':'total_bases','Home Runs':'home_runs','Runs':'runs','RBIs':'rbi',
         'Hits+Runs+RBIs':'hits_runs_rbi','Stolen Bases':'stolen_bases','Pitcher Strikeouts':'pitcher_strikeouts',
         'Pitching Outs':'pitcher_outs','Earned Runs Allowed':'earned_runs','Hits Allowed':'hits_allowed','Walks Allowed':'walks_allowed'},
@@ -91,9 +91,49 @@ def utc(value):
     except ValueError:return None
 
 
+def nhl_goalies_on():
+    return os.getenv("SPORTS_NHL_GOALIES_1229", "1") == "1"
+
+
+def _goalie_allowed(prop, inc, conflicts):
+    """NHL full-game Goals Allowed. Separate from goalie fantasy and the period league."""
+    try:
+        a, rel = prop["attributes"], prop["relationships"]
+        ids = {k: str(rel[k]["data"]["id"]) for k in
+               ("new_player", "game", "stat_type", "duration", "league", "projection_type")}
+        if any((k, v) in conflicts or rel[k]["data"]["type"] != k for k, v in ids.items()):
+            return False
+        player = inc["new_player", ids["new_player"]]
+        p = player["attributes"]
+        game = inc["game", ids["game"]]["attributes"]
+        meta = game["metadata"]
+        pair = [meta["game_info"]["teams"][k]["abbreviation"] for k in ("away", "home")]
+        return (prop["type"] == "projection" and ids["league"] == "8" and ids["stat_type"] == "59"
+                and ids["duration"] == "11" and ids["projection_type"] == "2"
+                and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (str(prop["id"]), ids["new_player"], ids["game"]))
+                and inc["projection_type", "2"]["attributes"]["name"] == a["projection_type"] == "Single Stat"
+                and inc["league", "8"]["attributes"]["name"] == p["league"] == meta["league_name"] == a["league_ppid"] == "NHL"
+                and player["relationships"]["league"]["data"] == rel["league"]["data"]
+                and p["position"] == "G" and p["combo"] is False and p["name"] and p["name"] == p["display_name"]
+                and re.fullmatch(r"NHL_player_[A-Za-z0-9_-]{1,100}", p["ppid"])
+                and a["stat_type"] == a["stat_display_name"] == "Goals Allowed"
+                and (a["odds_type"], a["allowed_wager_types"]) in (("standard", "under_or_over"), ("goblin", "over"))
+                and utc(a["start_time"]) is not None and utc(a["start_time"]) == utc(game["start_time"])
+                and a["group_key"] == f"{ids['new_player']}-59-{a['game_id']}-11-false"
+                and a["event_type"] == "team" and re.fullmatch(r"NHL_game_[A-Za-z0-9_-]{1,100}", a["game_id"])
+                and a["game_id"] == meta["game_id"] and game["status"] == meta["status"] in ("created", "scheduled")
+                and all(pair) and len(set(pair)) == 2 and set(pair) == {p["team"], a["description"]}
+                and a["is_live"] is a["in_game"] is a["is_promo"] is game["is_live"] is False
+                and not a.get("discount") and a.get("end_time") is game.get("end_time") is None)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return False
+
+
 def period(sport,label,duration):
     """Never use all-series results to score a Maps 1–2 or Map 1 line."""
     if sport not in ('valorant','cod'):
+        if sport == "nhl" and label == "Goals Allowed" and duration == "Full" and not nhl_goalies_on():
+            return None, "full_game"
         return (PP_MARKETS[sport].get(label),'full_game') if duration=='Full' else (None,None)
     if sport=="cod" and (label,duration) in (("MAP 3 K/D","MAP 3"),("Series K/D","Full")):
         return "kd_ratio","map3" if duration=="MAP 3" else "series"
@@ -244,6 +284,8 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
         if duo:stat,scope=cfb_pairs.BY_LABEL[a["stat_type"]],"full_game"
         audit.observe(stat,scope,a.get('stat_type'),duration,identity=(p.get('id'),a.get('line_score')))
         if not stat:skip('unsupported_market_period');continue
+        if sport == "nhl" and stat == "goals_allowed" and (partial or not _goalie_allowed(p, inc, conflicts)):
+            skip('unverified_goalie');continue
         if stat in pp_final.ALL and not pp_final.role_ok(stat, player.get('position')):
             skip('unverified_position');continue
         if (sport=='nhl' and stat in ('pp_skater_fantasy','power_play_points')

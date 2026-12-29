@@ -4,10 +4,38 @@ import json
 from .. import markets,net
 from ..lines import UD_URL,UD_HEADERS
 from .history import number
-from .offers import utc
+from .offers import utc, nhl_goalies_on
 from . import ud_periods
 
 SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL','cod':'ESPORTS'}
+
+# Exact provider stat types, independent of the 1st-period and fantasy markets.
+_GOALIES = {
+    'saves': ('saves', 'Saves', '89b66432-4568-42c6-a228-52d61157ab1f'),
+    'goals_against': ('goals_allowed', 'Goals Against', '7df861d9-a848-4887-9a99-20378b3eb520'),
+}
+
+
+def _goalie(line, ou, stat, app, player, game, team_ids, pair):
+    try:
+        _, label, stat_id = _GOALIES[stat["stat"]]
+        return (stat["display_stat"] == label and stat["pickem_stat_id"] == stat_id
+                and stat["graded_by"] == "high_score" and game["type"] == "Game" and app["type"] == "Player"
+                and stat["appearance_id"] == app["id"] and stat["match_id"] == app["match_id"] == game["id"]
+                and player["id"] == app["player_id"] and player["team_id"] == app["team_id"]
+                and player["position_name"] == "G" and player["position_display_name"] == "Goalie"
+                and player["position_id"] == app["position_id"] == "8f9a16bc-b136-4198-86e9-d3bed6706df6"
+                and all(team_ids) and len(set(team_ids)) == 2 and len(pair) == 2 and all(pair) and pair[0] != pair[1]
+                and line["id"] and line["over_under_id"] == ou["id"] and line["live_event"] is False
+                and line.get("live_event_stat") is None
+                and not ou.get("prediction_market") and not ou.get("scoring_type_id") and not ou.get("multi_provider")
+                and line.get("expires_at") is None and len(line["options"]) == 2
+                and {o["choice"] for o in line["options"]} == {"higher", "lower"}
+                and all(o["id"] and o["status"] == "active" and o["over_under_line_id"] == line["id"]
+                        and o.get("appearance_id") in (None, app["id"]) for o in line["options"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
 
 # Names and scopes observed in the public feed, retained in dated fixtures.
 EXACT_MARKETS={
@@ -65,6 +93,9 @@ def parse(body,sport,observed_at):
         mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
         if not mk:
             mk,scope=ud_periods.resolve(sport,stat.get('stat'))
+        goalie = sport == "nhl" and stat.get("stat") in _GOALIES and nhl_goalies_on()
+        if goalie:
+            mk, scope = _GOALIES[stat["stat"]][0], "full_game"
         audit.observe(mk,scope,stat.get('stat'),stat.get('match_type'),identity=(line.get('id'),line.get('stat_value')))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         if any(row.get('sport_id') not in (None, SPORT_IDS[sport]) for row in (app, stat, ou, line)):
@@ -96,6 +127,8 @@ def parse(body,sport,observed_at):
         separator = ' vs ' if neutral else ' @ '
         pair = short_title.split(separator)
         full = full_title.split(separator)
+        if goalie and not _goalie(line, ou, stat, app, player, game, team_ids, pair):
+            skip('unverified_goalie');continue
         if sport=='nhl' and scope=='first_period' and (
                 stat.get('display_stat')!='1st Period Shots on Goal'
                 or player.get('position_name') not in ('C','D','LW','RW')

@@ -373,10 +373,22 @@ class _Catalog:
         return self.cfb_names.get(team, {}).get(name, ())
 
 
+def _goalie_role(offer, proof):
+    # The lookup memo is intentionally shared across a player's markets.
+    # Check these three new contracts on both a fresh resolution and a hit.
+    if (offer.get("sport") == "nhl" and proof.get("resolved")
+            and ((offer.get("platform") == "underdog" and offer.get("stat") in ("saves", "goals_allowed"))
+                 or (offer.get("platform") == "prizepicks" and offer.get("stat") == "goals_allowed"))
+            and (offer.get("scope") != "full_game" or offer.get("role") != "G" or proof.get("role") != "G"
+                 or proof.get("source") != "nhl" or (proof.get("proof") or {}).get("roster_basis"))):
+        return {"resolved": False, "reason": "unverified_player_event_team"}
+    return proof
+
+
 def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,memo=None):
     """Optional memo belongs to one immutable snapshot in the shadow worker."""
     if memo is None:
-        return _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
+        return _goalie_role(offer, _resolve(offer, events, players, now, max_age_s, start_tolerance_s))
     catalog = memo.get(_INDEX)
     if catalog is None or catalog.events is not events or catalog.players is not players:
         memo.clear()
@@ -396,7 +408,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
             memo.clear()
             memo[_INDEX] = catalog
         memo[token] = _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog)
-    return memo[token]
+    return _goalie_role(offer, memo[token])
 
 
 def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=None):
