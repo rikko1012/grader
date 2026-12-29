@@ -662,7 +662,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
     if (sport == "nhl" and split_ready and not nhl_prices and room > 512
-            and getattr(pending_hockey, "position_links", None)):
+            and getattr(pending_hockey, "position_links", None) is not None):
         from . import nhl_position
         siblings = nhl_position.Siblings(ordered, pending_hockey, history, path, split_db, as_of, end)
     finish_end = wait_end
@@ -782,6 +782,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
     for offset, row, warm in turns:
+        # Finish a complete skater while both source windows are still open.
+        # Unrelated cold reads may consume the rest of this worker pass.
+        if (siblings and siblings.separate and offset and room > 512
+                and _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row)
+                and time.monotonic() < pending_end - .1 and process_time() - cpu_start < 10.9):
+            siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
         if (check_primed and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
@@ -980,7 +986,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 boxes, facts = split_pairs[1:3] if warm else (prior_games(pid), split_games(pid))
                 card = {"games": splits.games(sport, o, proof, boxes, facts, as_of,
                                                _pairs=split_pairs, pp_research=period)}
-                if siblings and siblings.wanted and card["games"] and process_time() - cpu_start < 10.9:
+                if (siblings and (siblings.wanted or siblings.first and o["stat"] == "first_goal_scorer")
+                        and card["games"] and process_time() - cpu_start < 10.9):
                     siblings.observe(row, proof, split_pairs, pending_end)
                 del boxes, facts
             elif final:
@@ -1147,6 +1154,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (unlinked_forwards and time.monotonic() < position_stop - .1
             and process_time() - cpu_start < 10.9 and room > 512):
         pending_hockey.forward_peers(ordered, unlinked_forwards, events, players, as_of, position_stop)
+    if (siblings and siblings.separate and time.monotonic() < pending_end - .1
+            and process_time() - cpu_start < 10.9 and room > 512):
+        siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage

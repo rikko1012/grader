@@ -1039,17 +1039,27 @@ def _ladder_record(row, sport, count, *, now=None):
     return rec
 
 
-def _nhl_references(checked, now):
+def _nhl_references(checked, now, feed=None):
     """Validate the exact forward and both live offers. Do not create a research_log."""
     from offer_contracts import nhl_position
-    anchors = {}
+    anchors, splits = {}, {}
     for row, why in checked:
         if not why and "forecast" in row and row["offer"]["platform"] == "underdog":
             rid = row["row_id"]
             anchors[rid] = None if rid in anchors else row
+        if not why and "nhl_position_form" in row and len(splits) <= 16:
+            try:
+                if row["nhl_position_form"][1][0] == nhl_position.SPLIT:
+                    o = row["offer"]
+                    if isinstance(o["event_id"], str) and isinstance(o["player_id"], str):
+                        splits[id(row)] = o["event_id"], o["player_id"]
+            except (KeyError, IndexError, TypeError):
+                continue
+    groups = nhl_position.split_groups(checked, splits.values()) if 0 < len(splits) <= 16 else {}
     out = []
     for row, why in checked:
         if not why:
+            key = splits.get(id(row))
             if "_nhl_reference" in row or "period_until" in row or "_peer_stamp" in row:
                 row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until", "_peer_stamp")}
             if "nhl_position_form" in row and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1":
@@ -1057,7 +1067,10 @@ def _nhl_references(checked, now):
                     main = anchors.get(row["nhl_position_form"][1][0])
                 except (IndexError, KeyError, TypeError):
                     main = None
-                verified = main and nhl_position.checked(row, main, now)
+                if key is not None:
+                    verified = nhl_position.checked_split(row, groups.get(key), feed, now)
+                else:
+                    verified = main and nhl_position.checked(row, main, now)
                 if verified:
                     log, stop = verified
                     row = dict(row, _nhl_reference=log, period_until=stop)
@@ -1409,7 +1422,7 @@ def _build(srv, sport):
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
     if sport == "nhl" and any(not why and ("nhl_position_form" in row or "_nhl_reference" in row or "period_until" in row)
                               for row, why in checked):
-        checked = _nhl_references(checked, now)
+        checked = _nhl_references(checked, now, doc["feeds"].get(prices.UD))
     shared = _shared_workload([row for row, why in checked if not why], sport)
     for row, why in checked:
         if why:

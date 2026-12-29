@@ -152,7 +152,7 @@ class Pending:
         if self.remaining <= 0 or self.position_links is None:
             return
         from offer_contracts import nhl_peer
-        from .nhl_position import _revision
+        from .nhl_position import _revision, unique_roster
         start = time.monotonic()
         deadline = min(end, start + self.remaining)
         try:
@@ -168,16 +168,7 @@ class Pending:
                     o = row["offer"]
                     if counts[o["event_id"], o["player_id"]] != 1 or not _revision(o):
                         continue
-                    # A duplicate ID or namesake remains ambiguous even if one row is stale.
-                    name = identity.key(o["player"])
-                    player, = [p for p in players if p["id"] == proof["player_id"] or
-                               (p["team_id"] == proof["team_id"] and identity.key(p["name"]) == name)]
-                    event, = [e for e in events if e["id"] == proof["event_id"]]
-                    if (player["id"] != proof["player_id"] or player["role"] != proof["role"] or player.get("roster_basis")
-                            or player["team_id"] != proof["team_id"] or not name
-                            or identity.key(player["name"]) != name
-                            or event["status"] != "scheduled" or event["source"] != "nhl"
-                            or event["start"] != o["start"]):
+                    if not unique_roster(o, proof, players, events):
                         continue
                     packet = nhl_peer.packet(row, proof, at)
                     if packet and time.monotonic() < deadline:
@@ -229,9 +220,14 @@ class Pending:
             for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
                 counts[key] = counts.get(key, 0) + len(kept)
         # References come last. A price or a pending log always wins a tight byte budget.
-        packets = [("nhl_position_form", row, data) for row, data in self.position_forms]
+        from offer_contracts import nhl_position
+        packets, split_packets = [], []
+        for row, data in self.position_forms:
+            target = split_packets if data[1][0] == nhl_position.SPLIT else packets
+            target.append(("nhl_position_form", row, data))
         if (doc.get("research_prices") or {}).get("prizepicks"):
             packets.extend(("nhl_peer", row, data) for row, data in self.peers)
+        packets.extend(split_packets)
         for field, row, packet in packets:
             if time.monotonic() >= stop or free < 256:
                 break

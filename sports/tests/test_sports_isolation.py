@@ -60,6 +60,7 @@ _CONTRACTS = {
     "sports/tests/test_cfb_relisted_log_1226.py": {"workspace_newsports"},
     "sports/tests/test_nfl_ladder_periods_1226.py": {"grade_every", "workspace_ladders", "workspace_listings"},
     "sports/tests/test_nfl_q1_created_1227.py": {"workspace_listings"},
+    "sports/tests/test_nhl_forward_splits_1229.py": {"every_track", "grade_every", "slip_quality", "workspace_newsports"},
     "sports/tests/test_nhl_pending_form_1226.py": {"workspace_newsports"},
     "tests/test_all_props_1222.py": {
         "sports.books.base", "sports.books.extra_markets", "sports.books.league_store", "sports.books.supplemental_sources",

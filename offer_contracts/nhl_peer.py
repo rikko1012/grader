@@ -13,8 +13,8 @@ BAD = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowErro
 ID = re.compile(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
-def packet(row, proof, at):
-    """Called only after source identity, unique roster and parser revision checks."""
+def authority(row, proof, at):
+    """The same official schedule and roster clocks apply to either display proof."""
     o, q, source = row["offer"], row["quote"], proof["proof"]
     if (proof["resolved"] is not True or proof["sport"] != "nhl" or proof["source"] != "nhl"
             or proof["checked_at"] != at or q["evaluated_at"] != at or source.get("roster_basis")
@@ -22,7 +22,14 @@ def packet(row, proof, at):
         return
     evidence = [proof["role"], proof["team_id"], proof["opponent_id"], proof["source_start"],
                 source["event_observed_at"], source["player_observed_at"]]
-    facts = [at, o["observed_at"], q["expires_at"], proof["event_id"], proof["player_id"], evidence]
+    return [at, o["observed_at"], q["expires_at"], proof["event_id"], proof["player_id"], evidence]
+
+
+def packet(row, proof, at):
+    """Called only after source identity, unique roster and parser revision checks."""
+    facts = authority(row, proof, at)
+    if not facts:
+        return
     payload = [wire.digest([TAG, nhl_position._terms(row), facts]), facts]
     if read(dict(row, nhl_peer=payload), wire.ts(at)):
         return payload
@@ -32,6 +39,17 @@ def read(row, now):
     """Bind the original evidence and terms through a price renewal. Never extend the deadline."""
     try:
         seal, facts = row["nhl_peer"]
+        if "link" not in row and "nhl_position_form" not in row:
+            proof = verify_authority(row, facts, now)
+            if proof and seal == wire.digest([TAG, nhl_position._terms(row), facts]):
+                return proof
+    except BAD:
+        return
+
+
+def verify_authority(row, facts, now):
+    """Validate a 1P offer. Callers must also verify their own seal, link and witnesses."""
+    try:
         at, seen, expiry, event, player, evidence = facts
         role, club, rival, start, game_seen, skater_seen = evidence
         o, q = row["offer"], row["quote"]
@@ -53,9 +71,8 @@ def read(row, now):
                 or o["label"] != "1st Period Shots on Goal" or o["line"] != .5 or set(o["sides"]) != {"over"}
                 or q["fresh"] is not True or q.get("missing_reason") or q["observed_at"] != o["observed_at"]
                 or row["row_id"] != wire.rid(o) or row["no_forecast"] != "line_not_graded"
-                or any(k in row for k in ("forecast", "link", "identity", "join", "research_log", "source_lock",
-                                         "inferred_roster", "nhl_position_form", "price_ladder_only"))
-                or seal != wire.digest([TAG, nhl_position._terms(row), facts])):
+                or any(k in row for k in ("forecast", "identity", "join", "research_log", "source_lock",
+                                         "inferred_roster", "price_ladder_only"))):
             return
         return (event, player), evidence, at, stop
     except BAD:

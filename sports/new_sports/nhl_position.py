@@ -26,6 +26,17 @@ def _revision(o):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() == o["revision"]
 
 
+def unique_roster(o, proof, players, events):
+    """A duplicate ID or namesake remains ambiguous even if one source row is stale."""
+    name = identity.key(o["player"])
+    player, = [p for p in players if p["id"] == proof["player_id"] or
+               (p["team_id"] == proof["team_id"] and identity.key(p["name"]) == name)]
+    event, = [e for e in events if e["id"] == proof["event_id"]]
+    return (player["id"] == proof["player_id"] and player["role"] == proof["role"] and not player.get("roster_basis")
+            and player["team_id"] == proof["team_id"] and name and identity.key(player["name"]) == name
+            and event["status"] == "scheduled" and event["source"] == "nhl" and event["start"] == o["start"])
+
+
 def _candidate(row, role, at):
     o = row["offer"]
     return (role in BOOK.values() and o["role"] in BOOK and BOOK[o["role"]] != role
@@ -89,6 +100,7 @@ class Siblings:
 
     def __init__(self, rows, pending, history, path, split_path, at, end):
         self.wanted, self.ready = {}, {}
+        self.first, self.separate = {}, {}
         self.views = getattr(history, "nhl_fact_source", None)
         self.paths, self.at, self.pending = (path, split_path), at, pending
         start = time.monotonic()
@@ -103,16 +115,21 @@ class Siblings:
                 if i % 32 == 0 and time.monotonic() >= stop:
                     break
                 o = row["offer"]
-                if o.get("scope") != "first_period" or not row.get("link"):
+                if o.get("scope") != "first_period":
                     continue
-                link = row["link"]
+                link = row.get("link") or {}
                 role = roles.get((link.get("event_id"), link.get("player_id")))
                 if _candidate(row, role, at):
                     self.wanted.setdefault((o["event_id"], o["player_id"]), row)
                     if len(self.wanted) >= 16:
                         break
+                elif (not role and o.get("platform") == "underdog" and o.get("stat") == "shots_on_goal"
+                      and o.get("role") in BOOK and len(self.first) < 64):
+                    # A hint only. The exact current official role comes from BOTH independent resolutions below.
+                    self.first.setdefault((o["event_id"], o["player_id"]), row)
         except FAIL:
             self.wanted.clear()
+            self.first.clear()
         finally:
             pending.remaining -= time.monotonic() - start
 
@@ -126,11 +143,18 @@ class Siblings:
             other = sibling["offer"]
             key = other["event_id"], other["player_id"]
             row = self.wanted.get(key)
+            separate = row is None
+            if separate:
+                row = self.first.get(key)
+                if (not row or other["stat"] != "first_goal_scorer"
+                        or len(self.separate) + len(self.pending.position_forms) >= 16
+                        or not _candidate(row, proof["role"], self.at)):
+                    return
             if not row or other["scope"] != "full_game" or sibling.get("source_lock"):
                 return
             o = row["offer"]
             if (any(o[k] != other[k] for k in FIELDS if k != "stat")
-                    or sibling.get("link") != row["link"] or proof["role"] not in BOOK.values()
+                    or sibling.get("link") != row.get("link") or proof["role"] not in BOOK.values()
                     or proof["checked_at"] != self.at or proof["source"] != "nhl"
                     or pairs[0] != ("nhl", proof["player_id"], proof["event_id"], self.at,
                                      o["start"], proof["source_start"])):
@@ -143,13 +167,47 @@ class Siblings:
             live = tuple(source[2] for source in sources)
             if not all(check() for check in live):
                 return
-            self.wanted.pop(key)
+            (self.first if separate else self.wanted).pop(key)
             data = _period(o, proof, pairs[1], pairs[2], self.at, pairs)
             if data and len(json.dumps(data)) <= 4096 and time.monotonic() < stop:
-                self.ready[key] = row, proof, live, data
+                saved = self.separate if separate else self.ready
+                saved[key] = row, proof, live, data
         except FAIL:
             pass
         finally:
+            self.pending.remaining -= time.monotonic() - start
+
+    def finish(self, rows, candidates, players, events, end):
+        """Use the same 80 ms total allowance. Only one attempt per completed skater."""
+        from offer_contracts import nhl_position
+        start = time.monotonic()
+        stop = min(end, start + self.pending.remaining)
+        if start >= stop:
+            return
+        try:
+            groups = nhl_position.split_groups(((r, None) for r in rows), self.separate)
+            for row, proof in candidates:
+                if time.monotonic() >= stop:
+                    break
+                try:
+                    o = row["offer"]
+                    key = o["event_id"], o["player_id"]
+                    if key not in groups:
+                        continue
+                    target, original, live, data = self.separate[key]
+                    if (target is not row or proof != original or not _candidate(row, proof["role"], self.at)
+                            or not unique_roster(o, proof, players, events)
+                            or not all(_revision(r["offer"]) for r in groups[key])):
+                        continue
+                    packet = nhl_position.split_packet(row, groups[key], data, proof, self.at)
+                    if packet and all(check() for check in live) and time.monotonic() < stop:
+                        self.pending.position_forms.append((row, packet))
+                except FAIL:
+                    continue
+        except FAIL:
+            pass
+        finally:
+            self.separate.clear()
             self.pending.remaining -= time.monotonic() - start
 
 
