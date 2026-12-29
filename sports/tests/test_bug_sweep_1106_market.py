@@ -20,13 +20,27 @@ START = "2026-02-01T00:00:00Z"
 
 # ------------------------------------------------------------------ #4
 def _op(bk, line=20.5, side="over"):
+    # A real OddsPapi pair carries the common native market ID and
+    # separate bookmaker outcomes. Without it this is a suspended slot.
     return base.make_offer(provider="oddspapi", book=bk, jurisdiction="us", league="nba", provider_event_id="F",
+                           provider_market_id="7820", provider_selection_id=f"{bk}-{side}",
                            event_name="x", start=START, player="P00", market="points", period="game", line=line,
                            side=side, price_decimal=1.9, market_type="standard", status="open")
 
 
 def _state(con):
     return {o.platform: o.availability for _, o in store.offers(con, event_id="nba:espn:123", limit=1000)}
+
+
+def test_4_oddspapi_two_sides_without_a_native_market_cannot_reopen():
+    con = store.connect()
+    put = bridge.sink(con, lambda _lg: None)
+    rows = [_op("betmgm", side=side) for side in ("over", "under")]
+    put("oddspapi", {"key": "nba"}, "espn:123", rows, True, T1)
+    assert _state(con) == {"oddspapi:betmgm": "open"}
+    put("oddspapi", {"key": "nba"}, "espn:123",
+        [dict(row, provider_market_id=None) for row in rows], True, T2)
+    assert _state(con) == {"oddspapi:betmgm": "suspended"}
 
 
 def test_4_oddspapi_book_that_dropped_the_game_is_withdrawn_in_sc1():
