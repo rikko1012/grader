@@ -13,6 +13,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+import dota_cal_evidence as evidence
 from gradecore import dota_release
 
 FIELDS = ("forecast_id", "cohort", "model_version", "platform", "event_id", "player_id", "stat", "scope", "line",
@@ -27,12 +28,16 @@ def read_rows(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def cohort_legs(rows, cohort):
+def cohort_legs(rows, cohort, *, receipts=None):
     rows = [r for r in rows if dota_release._valid(r)]
     legs, excl = dota_release.select([r for r in rows if r.get("kind") != "forecast" or r.get("cohort") == cohort])
     settled = dota_release.settle(legs, rows)
     pool = {id(x) for x in dota_release.pooled(settled)}
     out = [{**{k: x.get(k) for k in FIELDS}, "pooled": id(x) in pool} for x in settled]
+    if receipts is not None:
+        for row, selected in zip(out, settled):
+            if selected.get("source") == "forecasts.db":
+                row["receipt"] = evidence.receipt(selected, receipts)
     out.sort(key=lambda x: (dota_release.ts(x["made_at"]), x["forecast_id"]))
     return out, excl
 
@@ -42,11 +47,29 @@ def export(rows, cohort=None):
     if cohort:
         cohorts = [c for c in cohorts if c == cohort]
     doc = {"schema": "dota-cal-legs-1", "generated_at": datetime.now(timezone.utc).isoformat(), "cohorts": {}}
+    receipts = evidence.receipt_index(rows)
     for c in cohorts:
-        legs, excl = cohort_legs(rows, c)
+        legs, excl = cohort_legs(rows, c, receipts=receipts)
         doc["cohorts"][c] = {"legs": legs[:MAX_LEGS], "truncated": len(legs) > MAX_LEGS, "selection_exclusions": excl,
                              "decided_pooled": sum(1 for x in legs if x["pooled"] and x["status"] in ("win", "loss"))}
+        item = doc["cohorts"][c]
+        if any(x.get("receipt") for x in item["legs"]):
+            item["receipt_digest"] = evidence.cohort_digest(doc["generated_at"], c, item)
     return doc
+
+
+def _payload(doc, limit):
+    """A large optional audit must not cause the existing saved export to disappear."""
+    def encode():
+        return json.dumps(doc, allow_nan=False, default=str, separators=(",", ":"))
+    value = encode()
+    if len(value) > limit:  # json.dumps emits ASCII by default
+        for item in doc["cohorts"].values():
+            item.pop("receipt_digest", None)
+            for row in item["legs"]:
+                row.pop("receipt", None)
+        value = encode()
+    return value
 
 
 def main(argv=None):
@@ -59,7 +82,8 @@ def main(argv=None):
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(str(out) + ".tmp")
-    tmp.write_text(json.dumps(doc, allow_nan=False, default=str), encoding="utf-8")
+    from dota_cal_run import MAX_BYTES
+    tmp.write_bytes(_payload(doc, MAX_BYTES).encode("utf-8"))
     os.replace(tmp, out)
     print(json.dumps({c: {"legs": len(v["legs"]), "decided_pooled": v["decided_pooled"]} for c, v in doc["cohorts"].items()}))
     return 0
