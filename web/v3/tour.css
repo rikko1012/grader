@@ -75,6 +75,8 @@ html[data-ui-v3] .sc-tour__card[data-low] .sc-tour__t{grid-area:2/1;margin:0}
 html[data-ui-v3] .sc-tour__card[data-low] .sc-tour__acts{grid-area:1/2/3/3;margin:0;flex-wrap:nowrap}
 html[data-ui-v3] .sc-tour__card[data-low] .sc-tour__b{grid-area:3/1/4/4;margin-top:4px;font-size:14px}
 html[data-ui-v3] .sc-tour__card[data-low] .sc-tour__b p{margin:0}
+/* Keep the line, chance and size visible when the phone turns sideways. */
+html[data-ui-v3] .sc-tour__card[data-low] .sc-tour__tools{display:none}
 
 /* ------------------------------------------------------------------ More > Help rows: the shell's own row styles; the icons only */
 html[data-ui-v3] .sc-v3-more [data-v3-tour] svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}

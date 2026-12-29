@@ -110,6 +110,19 @@ def test_tour_and_accessible_amount_match_the_read(phone, monkeypatch, ua, width
     assert p.locator('#hub-decision .v3p-sk b').text_content() == "0.5U"
     for step in (read, said):
         assert len(step["body"].split()) <= 20 and not step["cut"] and not step["lost"] and step["inner"] <= 0
+    if ua == SAFARI and width == 390:
+        # The short landscape strip must also work when turning on step 3,
+        # with no change to the active card or additional tour tap.
+        initial = p.viewport_size
+        p.set_viewport_size({"width": 667, "height": 375})
+        p.locator(".sc-tour__card[data-low] .sc-tour__tools").wait_for(state="attached")
+        p.locator(".sc-tour__tools").wait_for(state="hidden")
+        compact = p.evaluate(SEE)
+        assert source.lower() in compact["body"] and compact["inner"] <= 0
+        assert "compare apps" not in compact["body"] and compact["n"] == said["n"]
+        p.set_viewport_size(initial)
+        p.locator(".sc-tour__tools").wait_for(state="visible")
+        assert p.evaluate(SEE)["body"] == said["body"]
     no_h_scroll(p)
     assert not p.errors
 

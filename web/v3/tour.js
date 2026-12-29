@@ -380,7 +380,8 @@
         tools.push(apps.size > 1 ? 'compare apps in Lines' : 'compare Lines');
       }
       if (offers('ask') && me().features.genie === true) tools.push('Ask Genie');
-      return say('Tap a player for the ' + list(info) + (tools.length ? ', then ' + list(tools) : '') + '.');
+      var more = tools.length ? '<span class="sc-tour__tools">, then ' + list(tools) + '</span>' : '';
+      return say('Tap a player for the ' + list(info) + more + '.');
     }},
     {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar .sc-slip', '.sc-v3-tabs [data-v3-nav="slips"]']); }, body: function () {
