@@ -72,9 +72,10 @@ COOL_MAX = 600
 
 
 class RateLimited(RuntimeError):
-    def __init__(self, msg, retry_after):
+    def __init__(self, msg, retry_after, *, held=False):
         super().__init__(msg)
         self.retry_after = retry_after
+        self.held = held  # True only when the gate prevented this request from being sent.
 
 
 def _retry_after(r):
@@ -103,7 +104,7 @@ def _check_hold():
     with _cooling:
         wait = COOL["until"] - time.time()
         if wait > 0:
-            raise RateLimited(f"Kalshi rate limit: cooling down {wait:.0f} s (no request sent)", wait)
+            raise RateLimited(f"Kalshi rate limit: cooling down {wait:.0f} s (no request sent)", wait, held=True)
 
 
 def _get(url, session=None, params=None):
@@ -140,7 +141,13 @@ def fetch_events(session=None, status="open"):
         params = {"series_ticker": SERIES, "status": status, "with_nested_markets": "true", "limit": PAGE}
         if cursor:
             params["cursor"] = cursor
-        j = _get(f"{API}/events", session, params).json()
+        try:
+            j = _get(f"{API}/events", session, params).json()
+        except RateLimited as e:
+            if cursor and e.held:
+                # Earlier pages went out. This refresh is incomplete, not a skipped turn.
+                raise RateLimited("Kalshi event refresh interrupted during cooldown", e.retry_after) from e
+            raise
         events += j.get("events") or []
         cursor = j.get("cursor")
         if not cursor:

@@ -2004,6 +2004,10 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
     return offers, skipped
 
 
+class _KalshiHeld(FetchError):
+    """Another reader triggered the shared cooldown before this turn could send."""
+
+
 def _kalshi_get(url, timeout=None, tries=1):
     """One request through kalshi.py's gate: one address, one spacing and one 429 hold for every Kalshi reader of this service."""
     import kalshi
@@ -2011,6 +2015,8 @@ def _kalshi_get(url, timeout=None, tries=1):
     try:
         r = kalshi._get(url)
     except kalshi.RateLimited as e:
+        if e.held:
+            raise _KalshiHeld(str(e), retry_after=e.retry_after) from e
         raise FetchError("HTTP 429", 429, e.retry_after)
     except requests.RequestException as e:
         raise FetchError(type(e).__name__, getattr(getattr(e, "response", None), "status_code", None))
@@ -2018,7 +2024,7 @@ def _kalshi_get(url, timeout=None, tries=1):
 
 
 def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.sleep):
-    """One turn of Kalshi's public player prop series (NBA and NFL): one request, for the series read longest ago.
+    """One turn of Kalshi's public player prop series (NBA and NFL): one request for the oldest due series.
 
     2026-12-23: nine requests in a row on their own path ran this feed and the older Kalshi readers into HTTP 429. Now a series is
     read per turn of the poller (5 s apart), each at most once in poll_s. A hold keeps what was read: a series leaves on its own age."""
@@ -2031,22 +2037,41 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
         return st
     held = st.setdefault("series", {})
     read_at = lambda x: (held.get(x[1]) or {}).get("at") or 0
-    sport, ticker, mapped = min(todo, key=read_at)
-    st["attempt_at"] = now
-    st["requests"] += 1
+    # A refused series yields its place after the shared hold. Only a successful
+    # receipt advances its quote age, and a fresh sibling cannot be read early.
+    refused = st.setdefault("series_limited_at", {})
+    ready = [x for x in todo if not read_at(x) or now >= read_at(x) + feed["poll_s"]]
+    if not ready:
+        st["next_at"] = min(map(read_at, todo)) + feed["poll_s"]
+        return st
+    sport, ticker, mapped = min(ready, key=lambda x: max(read_at(x), refused.get(x[1], 0)))
+    sent = True
     try:
         code, raw, _ = fetch(feed["markets_url"].format(series=ticker), timeout=feed["timeout_s"], tries=1)
         if code != 200:
             raise FetchError(f"HTTP {code}", code)
         got, skipped = kalshi_props_offers(json.loads(raw.decode("utf-8", "replace")), sport, ticker, mapped, now)
+    except _KalshiHeld as e:
+        sent = False
+        resume = clock() + e.retry_after + 5
+        st.update(backoff_until=resume, next_at=resume)
+        return st
     except FetchError as e:
         on_failure(st, feed, now, e)
-        if e.status == 429 and e.retry_after:          # the gate already lengthens its own hold: wait it out once, no second doubling
-            st.update(failures=1, backoff_until=now + e.retry_after + 5, next_at=now + e.retry_after + 5)
+        if e.status == 429:
+            refused[ticker] = now
+            if e.retry_after:          # the gate already lengthens its own hold: wait it out once, no second doubling
+                resume = clock() + e.retry_after + 5
+                st.update(failures=1, backoff_until=resume, next_at=resume)
         return st
     except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
         on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
         return st
+    finally:
+        if sent:
+            st["attempt_at"] = now
+            st["requests"] += 1
+    refused.pop(ticker, None)
     held[ticker] = {"at": now, "offers": got, "skipped": skipped}
     fresh = [held[x[1]] for x in todo if now - read_at(x) <= feed["stale_after_s"]]
     offers, skipped = [o for x in fresh for o in x["offers"]], {}
