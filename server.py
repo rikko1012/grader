@@ -391,6 +391,19 @@ def _board_stale(key):
         return 60
 
 
+def _own_listing_source(key):
+    """Only the admitted background merge may refresh its own stale source in this turn."""
+    if key not in (("ws_period_listings", "nba", "source"), ("ws_period_listings", "nfl", "source")):
+        return False
+    local = background_turn.LOCAL
+    parent = getattr(local, "refresh_key", None)
+    return (isinstance(parent, tuple) and len(parent) in (3, 4) and parent[:2] == key[:2]
+            and type(parent[2]) is int and (len(parent) == 3 or type(parent[3]) in (int, float))
+            and getattr(local, "building", False) and getattr(local, "optional", False)
+            and not background_turn.discovering()
+            and os.environ.get("SCOUT_LISTING_SOURCE_JOIN_1229", "1").strip().lower() not in ("0", "off", "false", "no"))
+
+
 def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
@@ -443,6 +456,14 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         if background_turn.discovering() and _large(key) and _large_kind(key) == "boards":
             background_turn.discovered_busy(stale_until=hit[3])
         if bg is not None:
+            # We won this exact source event. A second background thread
+            # would wait behind its own merge and publish one poll too late.
+            if _own_listing_source(key):
+                try:
+                    fresh = _lead_quietly(key, compute, ttl, bg, stale, nested=True)
+                    return fresh if fresh[0] in (200, 404) or time.time() >= hit[3] else served
+                finally:
+                    bg = hit = served = None
             ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
             try:
                 refresh = _discover_quietly if background_turn.discovering() else _lead_quietly
@@ -589,17 +610,25 @@ def _discover_quietly(key, compute, ttl, ev, stale):
         ev = None
 
 
-def _lead_quietly(key, compute, ttl, ev, stale):
+def _lead_quietly(key, compute, ttl, ev, stale, *, nested=False):
     """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window.
     mem-1224: the large ones take turns (background_turn.refresh); their readers already hold the last answer."""
     try:
+        if nested:
+            return _lead(key, compute, ttl, ev, stale, optional=True)
         if _large(key):
-            with background_turn.refresh():
-                _lead(key, compute, ttl, ev, stale, optional=True)
+            with background_turn.refresh() as own:
+                background_turn.LOCAL.refresh_key = key if own else None
+                try:
+                    _lead(key, compute, ttl, ev, stale, optional=True)
+                finally:
+                    background_turn.LOCAL.refresh_key = None
         else:
             _lead(key, compute, ttl, ev, stale)
     except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
         sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
+        if nested:
+            return 503, b""
     finally:
         ev = None
 

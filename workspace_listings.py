@@ -1326,10 +1326,11 @@ def view(srv, lg, snap):
     # Keep the remaining app available without carrying the older book.
     expiring = prev and prev["gen"] == gen and prev["stop"] <= time.time()
     try:
-        if expiring:
-            srv.shared(key + (gen, prev["stop"]), refresh, ttl=5)
-        else:
-            srv.shared(key + (gen,), refresh, ttl=READ_TTL)
+        merge_key = key + ((gen, prev["stop"]) if expiring else (gen,))
+        srv.shared(merge_key, refresh, ttl=5 if expiring else READ_TTL)
+        if prev and gen is not None and prev["gen"] == gen and LIVE.get(lg) is prev:
+            import workspace_ready
+            workspace_ready.join_ending_listing(srv, merge_key, prev)
     except Exception:
         pass
     v = LIVE.get(lg)

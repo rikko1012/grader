@@ -539,6 +539,35 @@ def behind():
     return getattr(_BEHIND, "on", False)
 
 
+def join_ending_listing(srv, key, previous):
+    """Let the warmer pick up a list already being replaced before grading it.
+
+    An outer inventory merge can return its old value immediately. Wait only
+    outside shared builds, for the exact running merge, never for its source.
+    The caller reads LIVE again and checks both generation and clocks.
+    """
+    if (not behind() or not getattr(_BEHIND, "check_listing", False)
+            or background_turn.discovering() or getattr(background_turn.LOCAL, "building", False)
+            or os.environ.get("SCOUT_WARM_LISTING_JOIN_1229", "1") != "1"):
+        return
+    end = previous["stop"]
+    if previous.get("proof_until") is not None:
+        end = min(end, previous["proof_until"])
+    if end - time.time() > WARM_AGE_S:
+        return
+    active, lock = getattr(srv, "_INFLIGHT", None), getattr(srv, "_RG", None)
+    if not active or lock is None:
+        return
+    import smoke_ns
+    exact = smoke_ns.shared_key(key)
+    with lock:
+        event = active.get(exact)
+    if event is not None:
+        STATS["listing_waits"] = STATS.get("listing_waits", 0) + 1
+        if not event.wait(2.0):
+            STATS["listing_timeouts"] = STATS.get("listing_timeouts", 0) + 1
+
+
 def missing_primary(srv, sport):
     """This pass just attempted the cold primary. A concurrent publication wins."""
     import workspace_sports as ws
