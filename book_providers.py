@@ -2116,14 +2116,19 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
         return st
     held = st.setdefault("series", {})
     read_at = lambda x: (held.get(x[1]) or {}).get("at") or 0
-    # A refused series yields its place after the shared hold. Only a successful
-    # receipt advances its quote age, and a fresh sibling cannot be read early.
+    # A real 429 spends this ticker's turn. It cannot advance a quote's
+    # timestamp or delay another due ticker beyond the shared hold.
     refused = st.setdefault("series_limited_at", {})
-    ready = [x for x in todo if not read_at(x) or now >= read_at(x) + feed["poll_s"]]
-    if not ready:
-        st["next_at"] = min(map(read_at, todo)) + feed["poll_s"]
+
+    def due_at(item):
+        last = max(read_at(item), refused.get(item[1], 0))
+        return last + feed["poll_s"] if last else 0
+
+    earliest = min(todo, key=due_at)
+    if now < (next_allowed := due_at(earliest)):
+        st["next_at"] = next_allowed
         return st
-    sport, ticker, mapped = min(ready, key=lambda x: max(read_at(x), refused.get(x[1], 0)))
+    sport, ticker, mapped = earliest
     sent = True
     try:
         code, raw, _ = fetch(feed["markets_url"].format(series=ticker), timeout=feed["timeout_s"], tries=1)
@@ -2138,10 +2143,12 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
     except FetchError as e:
         on_failure(st, feed, now, e)
         if e.status == 429:
-            refused[ticker] = now
+            # Start the interval after the response, including any wait for the dispatch gate.
+            refused[ticker] = max(now, clock())
             if e.retry_after:          # the gate already lengthens its own hold: wait it out once, no second doubling
-                resume = clock() + e.retry_after + 5
+                resume = refused[ticker] + e.retry_after + 5
                 st.update(failures=1, backoff_until=resume, next_at=resume)
+            st["next_at"] = max(st["next_at"], min(map(due_at, todo)))
         return st
     except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
         on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
@@ -2162,7 +2169,7 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
         offers = offers[:feed["max_offers"]]
     st.update(offers=offers, skipped=skipped, parsed_at=now)
     on_success(st, feed, now)
-    st["next_at"] = max(now, min(map(read_at, todo)) + feed["poll_s"])       # the next turn while a series is due, else when one is
+    st["next_at"] = max(now, min(map(due_at, todo)))
     return st
 
 

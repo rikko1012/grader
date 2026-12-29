@@ -131,16 +131,100 @@ def test_refused_prop_series_yields_after_hold_without_early_successful_rereads(
         assert len(gate.sent) == st["requests"] == i
         assert f"series_ticker={ticker}" in gate.sent[-1][1]
         gate.now += 5
-    gate.responses.append((429, {"Retry-After": "50"}, None))
+    assert st["next_at"] == first + feed["poll_s"]
+    gate.now = st["next_at"] - 1
     turn()
-    assert gate.sent[-1][1] == gate.sent[0][1]
-    gate.now = st["next_at"]
+    assert len(gate.sent) == st["requests"] == len(tickers)
+    assert tickers[0] not in st["series"]
+    gate.now += 1
     turn()
     assert gate.sent[-1][1] == gate.sent[0][1]
     assert set(st["series"]) == set(tickers)
     assert st["next_at"] == first + 45 + feed["poll_s"]
     turn()
-    assert len(gate.sent) == len(tickers) + 2
+    assert len(gate.sent) == len(tickers) + 1
+
+
+def test_declined_refresh_changes_only_its_own_due_time_never_a_price_timestamp(gate):
+    feed = bp.providers()["kalshi_props"]["feed"]
+    tickers = [t for series in feed["series"].values() for t in series]
+    turn = lambda: bp.poll_kalshi_props(None, clock=gate.time)
+    for _ in tickers:
+        st = turn()
+        gate.now += 5
+    receipts = {k: v["at"] for k, v in st["series"].items()}
+    gate.now = st["next_at"]
+    gate.responses.append((429, {"Retry-After": "10"}, None))
+    turn()
+    limited = gate.now
+    assert st["series_limited_at"] == {tickers[0]: limited}
+    assert {k: v["at"] for k, v in st["series"].items()} == receipts
+    assert st["next_at"] == st["backoff_until"] == limited + 15
+    # An unrelated reader can extend the hold while the next sibling waits.
+    kalshi.COOL["until"] = limited + 50
+    gate.now = st["next_at"]
+    turn()
+    assert len(gate.sent) == st["requests"] == len(tickers) + 1
+    assert st["series_limited_at"] == {tickers[0]: limited}
+    assert st["next_at"] == limited + 55
+    gate.now = st["next_at"]
+    for ticker in tickers[1:]:
+        turn()
+        assert f"series_ticker={ticker}" in gate.sent[-1][1]
+        assert st["series"][ticker]["at"] == gate.now
+        assert st["series"][tickers[0]]["at"] == receipts[tickers[0]]
+        gate.now += 5
+    assert st["next_at"] == limited + feed["poll_s"]
+    gate.now = st["next_at"]
+    turn()
+    assert st["series"][tickers[0]]["at"] == gate.now and not st["series_limited_at"]
+    assert st["requests"] == len(gate.sent) == 2 * len(tickers) + 1
+
+
+def test_only_refused_ticker_waits_for_both_cadence_and_provider(gate, monkeypatch):
+    feed = bp.providers()["kalshi_props"]["feed"]
+    monkeypatch.setitem(feed, "series", {"nba": {"KXNBAPTS": ["points", "game"]}})
+    kalshi._last_sent = gate.now  # The first call has to wait for the shared dispatch gap.
+    turn = lambda: bp.poll_kalshi_props(None, clock=gate.time)
+    for i, delay in enumerate((1, 50, 900), 1):
+        gate.responses.append((429, {"Retry-After": str(delay)}, None))
+        st = turn()
+        assert len(gate.sent) == st["requests"] == i
+        assert st["backoff_until"] == gate.now + delay + 5
+        assert st["next_at"] == gate.now + max(delay + 5, feed["poll_s"])
+        gate.now = st["next_at"] - 1
+        turn()
+        assert len(gate.sent) == i and not st["series"]
+        gate.now += 1
+    turn()
+    assert st["requests"] == len(gate.sent) == 4 and not st["series_limited_at"]
+
+
+def test_short_retry_after_rotates_all_due_siblings_once_then_waits(gate):
+    feed = bp.providers()["kalshi_props"]["feed"]
+    tickers = [t for series in feed["series"].values() for t in series]
+    turn = lambda: bp.poll_kalshi_props(None, clock=gate.time)
+    first = gate.now
+    for i, ticker in enumerate(tickers, 1):
+        gate.responses.append((429, {"Retry-After": "5"}, None))
+        st = turn()
+        assert len(gate.sent) == st["requests"] == i and not st["series"]
+        assert f"series_ticker={ticker}" in gate.sent[-1][1]
+        assert st["backoff_until"] == gate.now + 10
+        gate.now = st["backoff_until"]
+    assert st["next_at"] == first + feed["poll_s"]
+    for elapsed in range(10 * len(tickers), feed["poll_s"], 5):
+        gate.now = first + elapsed
+        turn()
+        assert st["requests"] == len(gate.sent) == len(tickers)
+    gate.now = first + feed["poll_s"]
+    for i, ticker in enumerate(tickers, 1):
+        turn()
+        assert len(gate.sent) == st["requests"] == len(tickers) + i
+        assert gate.sent[-1][1] == gate.sent[i - 1][1]
+        assert gate.sent[-1][0] - gate.sent[i - 1][0] == feed["poll_s"]
+        gate.now = st["next_at"]
+    assert not st["series_limited_at"] and set(st["series"]) == set(tickers)
 
 
 def test_repeated_real_limits_keep_the_full_wait_and_rotate_once_per_actual_send(gate):

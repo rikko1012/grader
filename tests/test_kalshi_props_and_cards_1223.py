@@ -150,12 +150,16 @@ def test_one_series_per_turn_through_the_shared_gate_and_a_hold_keeps_what_was_r
     except kalshi.RateLimited:
         assert len(sent) == 4
     limited.clear(); kalshi.COOL.update(until=0.0, hits=0); clock[0] = st["next_at"]
-    while len(sent) < 4 + n - 3:
+    for _ in range(n - 4):
         turn(); clock[0] += 5
     assert len({u for u in sent}) == n and all(u.startswith(kalshi.API + "/markets?") for u in sent)
-    st = turn(); assert len(sent) == n + 1 and st["next_at"] == t0 + 300       # every series once, then rest
-    clock[0] = t0 + 300; turn(); assert len(sent) == n + 2 and sent[-1] == sent[0]
-    assert [len(bp.offers("kalshi_props", "nba", t0 + x)) for x in (1204, 1206, 1211)] == [4, 3, 2]       # each leaves on its own age
+    st = turn(); assert len(sent) == n and st["next_at"] == t0 + 300        # every series once, including the 429
+    assert [len(bp.offers("kalshi_props", "nba", t0 + x)) for x in (1199, 1204, 1206, 1211)] == [3, 2, 1, 0]
+    for i in range(4):
+        clock[0] = t0 + 300 + 5 * i
+        turn()
+        assert len(sent) == n + 1 + i and sent[-1] == sent[i]
+    assert len(bp.offers("kalshi_props", "nba", clock[0])) == 4
     kalshi.COOL.update(until=0.0, hits=0)
     bp.reset()
 
