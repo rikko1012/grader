@@ -167,7 +167,7 @@ def save(srv, folder, now=None):
             if body is None:
                 import brotli
                 body = brotli.decompress(e["br"])
-            if sport == "nfl" and b'"listing_price":"betrivers"' in body:
+            if sport in ("nfl", "nba") and b'"listing_price":' in body:
                 continue  # a new process must reacquire this panel
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
                    "proof_until": e.get("proof_until"), "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),

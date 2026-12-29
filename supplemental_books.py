@@ -45,7 +45,7 @@ def _rows(sport, stamp, rows):
         if len(keyed) >= _MAX_ROWS:
             break
     result = stamp, tuple(r for r in keyed.values() if r)
-    return _Publication(result) if sport == "nfl" else result
+    return _Publication(result) if sport in MAJOR else result
 
 
 def _replace(sport, stamp, rows):
@@ -74,11 +74,11 @@ def refresh(srv, sport, wait=False):
             section = doc.get("supplemental_books") if isinstance(doc, dict) and doc.get("sport") == sport else None
             stamp = epoch(section.get("at")) if isinstance(section, dict) else None
             got = _rows(sport, stamp, section["offers"]) if stamp and isinstance(section.get("offers"), list) else None
-            if got and sport == "nfl" and any(header.get("ok") is False or header.get("active") is False
+            if got and sport in MAJOR and any(header.get("ok") is False or header.get("active") is False
                     or any(header.get(k) for k in ("pending", "stale", "suspended", "withdrawn", "disabled", "blocked"))
                     or header.get("status") not in (None, "ok", "ready", "active")
                     or header.get("state") not in (None, "ok", "ready", "active") for header in (doc, section)):
-                got.nfl_prices = None
+                got.listing_prices = None
             with _LOCK:
                 if got is None:
                     _PANEL.pop(sport, None)

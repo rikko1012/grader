@@ -2256,7 +2256,7 @@ def _unchanged_poll(proof, current, now):
 def _proof_fresh(hit):
     if "listing_panel" in hit:
         import nfl_listing_prices as lp
-        if lp.token(time.time()) != hit["listing_panel"]:
+        if lp.token(time.time(), hit.get("listing_sport", "nfl")) != hit["listing_panel"]:
             return False
     switch = hit.get("period_switch")
     if switch and period_forecast.on(switch[0]) != switch[1]:
@@ -2633,7 +2633,7 @@ def view(rec, read=None, now=None):
             candidate = _member_view(rec, selected, now)
             s = candidate.get("scout") or {}
             if s.get("ap") == "books" and not s.get("units") and not s.get("units_model"):
-                return dict(candidate, scout=dict(s, listing_price="betrivers"), research_only=True, slip_ok=False)
+                return dict(candidate, scout=dict(s, listing_price=lp._SCOPE[read.sport][0]), research_only=True, slip_ok=False)
     if raw.get("listing_price"):
         out = _without_donor(rec)
         out["scout"].pop("listing_price", None)
@@ -3131,11 +3131,11 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     known = {k: v for k, v in (base or {}).items() if not v.bare() and now < v.donor_until}
     reads, i, spans, people, pairs = {}, start, [], {}, []
     priced, matches, selected = [], None, None
-    if sport == "nfl" and base is None and drop:
+    if sport in ("nfl", "nba") and base is None and drop:
         import nfl_listing_prices as lp
-        selected = lp.panel(now)
+        selected = lp.panel(now, sport)
         if selected:
-            matches = lp.Matches(selected)
+            matches = lp.Matches(selected, sport)
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
     exchange_until = alternate_until = own_until = math.inf
     pair_clocks = {}
@@ -3173,7 +3173,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                         reads[k] = read
                     eligible = reads[k].add(rec, now, shared=True)
                     if matches is not None and eligible:
-                        matches.collect(rec, reads[k], now)
+                        # The same row just cleared _donor_until at this exact now.
+                        matches.collect(rec, reads[k], now, _from_shared_add=True)
                     if eligible and " + " in str((rec.get("player") or {}).get("name")):
                         pairs.append((k, rec))
                 if eligible and found is not None:
@@ -3258,7 +3259,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         # A withdrawal may arrive while serializing. Discard only these
         # prices, reusing the original form reads, never a second board.
         finish = time.time() if funding is not None else now
-        if lp.token(finish) != selected[2] or any(end <= finish for _, _, _, end in priced):
+        if lp.token(finish, sport) != selected[2] or any(end <= finish for _, _, _, end in priced):
             for offset, a, read, _ in priced:
                 read.exact = None
                 rec, _ = dec(text, a)
@@ -3294,7 +3295,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         due = min(due, own_until)
         if math.isfinite(due):
             funding["donor_until"] = due
-    if funding is not None and sport == "nfl" and base is None and drop:
+    if funding is not None and sport in ("nfl", "nba") and base is None and drop:
         funding["listing_panel"] = selected[2] if selected else None
     if report:
         STATS["rows"], STATS["graded"] = len(spans), changed
@@ -3503,9 +3504,9 @@ def _make(key, body, cut=0, hold_rev=0):
     period_switch = (sport, period_forecast.on(sport)) if sport in period_forecast.STATS else None
     period_source = _period_source(sport) if period_switch and period_switch[1] else None
     zero_unsupported = _zero_unsupported()
-    if key == ("nfl", None):
+    if key in (("nfl", None), ("nba", None)):
         import nfl_listing_prices as lp
-        listing_panel = lp.token(time.time())
+        listing_panel = lp.token(time.time(), sport)
     funding = {}
     failures = 0
     t = time.perf_counter()
@@ -3534,7 +3535,8 @@ def _make(key, body, cut=0, hold_rev=0):
               "value_guard": offer_sizing.value_enabled(),
               "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
-    if key == ("nfl", None):
+    if key in (("nfl", None), ("nba", None)):
+        result["listing_sport"] = sport
         result["listing_panel"] = funding.pop("listing_panel", listing_panel)
     if failures:
         # A transient exception is not a finished grade. Coalesce requests

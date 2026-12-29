@@ -74,9 +74,9 @@ def _sources(sport, now):
     switches, pickem, secondary, member, sleeper = sq._inputs(sport, now)
     env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN",
                                             "SCOUT_GRADE_EVERY", "SCOUT_ZERO_UNSUPPORTED_HISTORY"))
-    if sport == "nfl":
+    if sport in ("nfl", "nba"):
         import nfl_listing_prices as lp
-        env += (lp.token(now),)
+        env += (lp.token(now, sport),)
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
     return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
