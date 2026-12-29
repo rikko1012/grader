@@ -2765,10 +2765,17 @@ class Scheduler:
                 if retry_active_board and st["failures_in_a_row"] == 1:
                     back = min(back, 15.0)
                 wait = max(wait, back)
-        no_quotes=False
+        no_quotes, retry_at = False, None
         if name=="ingest-kalshi" and rc==0:
             from . import kalshi_cycle
-            wait,no_quotes=kalshi_cycle.recovery(self.now(),st["last_start"],wait)
+            # A pending retry is relative to the clock passed to recovery().
+            # Adding that delay to a second clock after the database read can
+            # change the saved tenth and break exact validation on reboot.
+            # None leaves ordinary cadence and spent retries on the usual clock.
+            checked = self.now()
+            retry, no_quotes = kalshi_cycle.recovery(checked, st["last_start"], None)
+            if retry is not None:
+                retry_at = checked + retry
         if name=="ingest-kalshi":
             # A spawn failure also ends the prior claim, before start() can clear it.
             st.pop("deferred_scan_at", None)
@@ -2780,7 +2787,7 @@ class Scheduler:
             st["last_ok_at"] = self.now()
         if rc == 0 or ran > 0:                          # turns-1223: it ended by itself, so the row of cuts ends
             self._table.get(name, {}).pop("cuts", None)
-        st["next_start"] = self.now() + wait
+        st["next_start"] = retry_at if retry_at is not None else self.now() + wait
         if rc == 0:
             if spec["every_s"] is not None:
                 self._save_next(name)                   # sched-sweep-1212 (1): OK runs only (no-op without a runs_path)
