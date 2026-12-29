@@ -8,6 +8,10 @@ import pytest
 import card_ready
 import grade_every
 import self_audit
+# Load the comparison readers with their real default clocks. Their first
+# lazy import inside publish() would capture that test's frozen time for
+# later boards in the same interpreter, even after monkeypatch rolls back.
+import supplemental_quotes  # noqa: F401
 import workspace_api as api
 import workspace_listings as listings
 import workspace_sports as ws
