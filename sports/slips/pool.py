@@ -489,12 +489,15 @@ def _early(rid, o, platform, events, seen, now, now_s):
     if not ok:
         return f"not gradable: {why[0]}", None
     ev = events.get(o.event_id)
-    start = ev.start_utc if ev and ev.start_utc else (o.listed_start_utc if o.listed_time_kind == "start" else None)
+    start = ev.start_utc if ev else None
+    source_start = capabilities.pickem_start(o)
+    if source_start and (not start or parse_utc(source_start) < parse_utc(start)):
+        start = source_start
     if start is None:
         return "start unknown", None
     if ev is not None and ev.status != "scheduled":
         return f"game {ev.status}", None
-    if start <= now_s:
+    if parse_utc(start) <= now:
         return "started / locked", None
     from ..model import astra
     last = max((x for x in (seen.get(rid), o.observed_at) if x), default=None)

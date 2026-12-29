@@ -21,6 +21,7 @@ import os
 from dataclasses import dataclass
 
 from . import research_recorders
+from .contracts import parse_utc, utc
 
 SUPPORTED = {
     "nba": ("points", "rebounds", "assists", "threes"),
@@ -138,6 +139,25 @@ def variant_of(offer):
     if _pp_one_sided(get):
         return "one_sided"
     return v
+
+
+def pickem_start(offer):
+    """A typed, zoned PP/UD offer start. An exchange's expected expiry is not a start."""
+    get = offer.get if isinstance(offer, dict) else (lambda k: getattr(offer, k, None))
+    if get("platform") not in ("prizepicks", "underdog") or get("listed_time_kind") != "start":
+        return None
+    value = get("listed_start_utc")
+    if not isinstance(value, str) or len(value) < 20 or value[10] != "T":
+        return None
+    try:
+        return utc(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def pickem_locked(offer, now):
+    start = pickem_start(offer)
+    return bool(start and parse_utc(start) <= parse_utc(now))
 
 
 def is_ordinary(offer):

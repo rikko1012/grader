@@ -289,3 +289,40 @@ def test_price_old_rung_rollback_is_mains_card(monkeypatch):
     rec, fd, doc = _sibling_card(monkeypatch, ("prizepicks", "pp-65"))
     assert rec["scout"]["p_over"] == 0.3367 and "wh" not in fd
     assert [r["line"] for r in doc["sports_card"]["detail"]["ladder"]] == [6.5, 7.5, 8.5]
+
+
+@pytest.mark.parametrize("age", ["0", "1"])
+def test_provider_start_closes_only_that_offer_even_with_unchanged_etag(feed, monkeypatch, age):
+    import workspace_listings
+    from types import SimpleNamespace
+    # A single quote closes during the 60 s price recheck floor, and the
+    # platform had enough lines for the transient-empty fallback to apply.
+    monkeypatch.setattr(ws, "price_age_hub_on", lambda: age == "1")
+    monkeypatch.setattr(ws, "PRICE_RECHECK_S", 60)
+    monkeypatch.setattr(ws, "KEEP_MIN", 1)
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    clock = [start]
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+    monkeypatch.setattr(ws, "time", SimpleNamespace(time=lambda: clock[0].timestamp()))
+    monkeypatch.setattr(ws, "datetime", Clock)
+    event = feed.primary["events"]["nfl:espn:9"]
+    early = start + timedelta(seconds=2)
+    pick, book = feed.primary["markets"][0]["q"]
+    pick.update(source_start_utc=iso(early), t=iso(start))
+    book["t"] = iso(start)
+    code, first = ws._build(None, "nfl")
+    assert code == 200
+    prices = {r["offer"]["platform"]:r for r in json.loads(first)["records"]}
+    assert prices["prizepicks"]["event"]["start_utc"] == event["start_utc"]
+    assert prices["prizepicks"]["event"]["lock_utc"] == iso(early)
+    assert prices["prizepicks"]["offer"]["expires_at"] == iso(early)
+    assert prices["fanduel"]["event"]["lock_utc"] == event["start_utc"]
+    shared, = workspace_listings._maps("nfl", ws._SNAP["nfl"]).values()
+    assert shared["lock_utc"] == shared["start_utc"] == event["start_utc"]
+    clock[0] = early
+    code, second = ws._build(None, "nfl")
+    assert code == 200 and [r["offer"]["platform"] for r in json.loads(second)["records"]] == ["fanduel"]
+    assert all(book != "prizepicks" for book, _ in ws._SNAP["nfl"]["index"])

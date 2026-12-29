@@ -123,12 +123,14 @@ def sheet_markets(player_file, history_games, platform, events, now):
         ev = _sheet_event(row, events, now)
         if not ev:
             continue
-        lines = [q for q in (row.get("quotes") or []) + (row.get("alternates") or [])
+        ordinary = [q for q in row.get("quotes") or [] if not capabilities.pickem_locked(q, now)]
+        allq = ordinary + [q for q in row.get("alternates") or [] if not capabilities.pickem_locked(q, now)]
+        lines = [q for q in allq
                  if isinstance(q, dict) and q.get("platform") == platform and not q.get("promotional")
                  and q.get("availability", "open") == "open"]
         if not lines:
             continue
-        scout = [fid for fid in {q.get("forecast_id") for q in row.get("quotes") or []} - {None}
+        scout = [fid for fid in {q.get("forecast_id") for q in ordinary} - {None}
                  if forecasts.get(fid, {}).get("kind") in ("scout", "informed")]
         src = snapshots.newest_view([forecasts[x] for x in scout])     # = snapshots.scout_line_reads (fc-confirm-1204)
         src = src["forecast_id"] if src else None
@@ -162,7 +164,6 @@ def sheet_markets(player_file, history_games, platform, events, now):
         lg =(row.get("event_id") or "").split(":", 1)[0]
         nv = board_view.contain_reason(lg, row["stat"])
         full = {q.get("record_id"): q for q in lines if q.get("record_id")}      # bd-1204: the line's own quote
-        allq = (row.get("quotes") or []) + (row.get("alternates") or [])
         for cq in qs:                                 # the board's row signal on the sheet's own line reads (cf-2)
             own = forecasts.get(cq.get("f") or "")
             if cq.get("x") or not (cq.get("lr") or (own or {}).get("kind") in ("scout", "informed")):
@@ -220,13 +221,13 @@ def sheet_markets(player_file, history_games, platform, events, now):
     return markets_out, fc, view
 
 
-def headline_line(row):
+def headline_line(row, now=None):
     """CONSISTENT's current line: PrizePicks standard, else the Underdog main line - an ordinary line that lists BOTH
     sides (S1/S2: a one-sided line is never the 'current line'). The type is the LISTED sides stored by the adapter
     (variant one_sided), never today's offered sides, so a passing suspension of one side changes nothing."""
     for plat in PLATFORMS:
         for q in row.get("quotes") or []:
-            if q.get("variant") == "one_sided":
+            if q.get("variant") == "one_sided" or (now and capabilities.pickem_locked(q, now)):
                 continue
             if q.get("platform") == plat and q.get("variant") in ORDINARY and not q.get("promotional"):
                 return plat, float(q["line"])
@@ -238,7 +239,7 @@ def consistent_rows(player_file, history_games, events, now):
     for row in player_file.get("markets") or []:
         if not _sheet_event(row, events, now):
             continue
-        plat, line = headline_line(row)
+        plat, line = headline_line(row, now)
         if plat is None:
             continue
         pv = board_view.played_values(history_games, row["stat"])

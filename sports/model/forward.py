@@ -194,7 +194,7 @@ def upcoming_rows(scon, hcon, league, now, *, window=None, research=None):
             continue
         ok, why = capabilities.gate(o)
         ev = events.get(o.event_id)
-        if ev is None or not ev.start_utc or ev.start_utc <= now:
+        if ev is None or not ev.start_utc or ev.start_utc <= now or capabilities.pickem_locked(o, now):
             continue
         if ok:
             rows, idmap, skipped = public
@@ -712,7 +712,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                 continue
             ok, _ = capabilities.gate(o)
             ev = events.get(o.event_id)
-            if not ok or ev is None or ev.start_utc <= forecast_at:
+            if not ok or ev is None or ev.start_utc <= forecast_at or capabilities.pickem_locked(o, forecast_at):
                 continue
             urow = up_idx.get((idmap[(o.event_id, o.player_id)], ev.start_utc))
             gk = (urow["game_id"], urow["player_id"]) if urow else None
@@ -957,7 +957,8 @@ def _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log):
             ok, _ = capabilities.gate(o)
             ev = events.get(o.event_id)
             # round-2 review: only the walk-forward population gets a canonical (letterable) forecast
-            if not ok or not capabilities.nba8_tested(o) or ev is None or ev.start_utc <= forecast_at:
+            if (not ok or not capabilities.nba8_tested(o) or ev is None or ev.start_utc <= forecast_at
+                    or capabilities.pickem_locked(o, forecast_at)):
                 continue
             row = _nba8_row(hcon, art, feats, idmap[(o.event_id, o.player_id)], ev.start_utc)
             if row is None or not (row["ew_min"] == row["ew_min"]):
@@ -1046,7 +1047,8 @@ def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked
             todo = []
             for rid, o in targets.pop(mk, ()):
                 ev = events.get(o.event_id)
-                if ev is None or ev.start_utc <= forecast_at or not capabilities.nba8_tested(o):
+                if (ev is None or ev.start_utc <= forecast_at or not capabilities.nba8_tested(o)
+                        or capabilities.pickem_locked(o, forecast_at)):
                     continue
                 if (o.event_id, o.player_id) not in idmap:
                     why["no_history_id"] = why.get("no_history_id", 0) + 1

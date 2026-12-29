@@ -104,6 +104,10 @@ def _maps(lg, snap):
         try:
             r = json.loads(x["rec"])
             event = r["event"]
+            # The chosen row may carry a provider-specific lock. It does not
+            # belong to this canonical event's other books, props or periods.
+            if x.get("lock_utc") and x["lock_utc"] == event.get("lock_utc") and x["start"] == event.get("start_utc"):
+                event = dict(event, lock_utc=x["start"])
             key = (_ts(x["start"]), tuple(sorted(_team(lg, a) for a in event["teams"])))
             if key[0] and len(key[1]) == 2:
                 pairs[e] = key

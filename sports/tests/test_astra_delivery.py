@@ -4,10 +4,13 @@ from datetime import timedelta
 import pytest
 import grade_every
 import workspace_sports as ws
-from sports import board_view, snapshots
+from sports import board_view, containment, snapshots
 from sports.model import astra, chance_cap
 from sports.slips import pool
 from sports.tests import slip_world as w
+
+
+_SHIPPED = dict(containment.OWNER_RELEASE)
 
 
 def test_cap_only_changes_conditional_chance():
@@ -144,3 +147,100 @@ def test_independent_compact_display_obeys_earliest_expiry(monkeypatch, pipeline
     assert "astra_point" not in q
     astra.attach_research("nba", row, view, w.NOW, w.ev(2))
     assert "astra_point" not in q
+
+
+@pytest.mark.parametrize("league,stat", [("nba","points"), ("nfl","rec")])
+@pytest.mark.parametrize("book", ["prizepicks", "underdog"])
+@pytest.mark.parametrize("pipeline", ["0","1"])
+def test_ordinary_pickem_earliest_lock(monkeypatch, league, stat, book, pipeline):
+    """A fresh cf-2 read whose book stops before the game. Re-reading cannot unlock it."""
+    from datetime import datetime
+    from sports import containment, picks, store
+    monkeypatch.setattr(containment, 'OWNER_RELEASE', _SHIPPED)   # conftest turns off both leagues
+    from sports.contracts import utc
+    monkeypatch.setenv("SPORTS_AUTO_PIPELINE", pipeline)
+    monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
+    before = w.NOW - timedelta(seconds=1)
+    start = utc(w.NOW + timedelta(minutes=20))
+    early = utc(w.NOW)
+    ev = w.ev(1, start=start, league=league)
+    o = w.offer(1, "H1", 1, stat=stat, league=league, platform=book, start=early)
+    with store.opened() as con:
+        store.put(con, ev)
+        rid, f = w.put_leg(con, o, p=.7, grade="A", model="sm-1")
+        item = dict(platform=book, record_id=rid, side="over", forecast_id=f.forecast_id)
+        assert picks.check(con, item, now=before)["start_utc"] == start
+        with pytest.raises(picks.Refused) as caught:
+            picks.check(con, item, now=w.NOW)
+        assert caught.value.code == "started"
+
+    def evaluate(clock):
+        return pool._evaluate(rid,o,book,{o.event_id:ev},{rid:utc(before)},{rid:[f]},clock,utc(clock),"member")
+    why, leg = evaluate(before)
+    assert why is None and leg["start_utc"] == early
+    assert evaluate(w.NOW) == ("started / locked", None)
+
+    q = snapshots.offer_view(rid, o, {"revision":1, "last_seen_at":utc(before)})
+    q.update(x=dict(v="cf-2", ln="over", gr="A", u=1), forecast_id=f.forecast_id)
+    m = dict(k=f"{o.event_id}|p1|{stat}|full_game",e=o.event_id,pid=o.player_id,n=o.player_name,st=stat,cap="supported")
+    doc = dict(events={o.event_id:dict(start_utc=start)},
+               fc={f.forecast_id:dict(m="sm-1",po=.7,pu=.3,pp=0,mu=22,at=w.OBS)})
+    compact = snapshots.compact_quote(q)
+    fresh, due = ws.price_age_hub(league,compact,before)
+    assert fresh is compact and due == w.NOW.timestamp()
+    rec, x = ws.record_of(league,doc,m,fresh,{})
+    assert rec["scout"]["grade"] == "A"
+    assert rec["event"]["start_utc"] == x["start"] == start
+    assert rec["event"]["lock_utc"] == rec["offer"]["expires_at"] == early
+    assert grade_every.closed(rec, w.NOW.timestamp())
+    assert not grade_every.closed(rec, before.timestamp())
+    old, _ = ws.price_age_hub(league,compact,w.NOW)
+    held, _ = ws.record_of(league,doc,m,old,{})
+    assert not held["scout"]["grade"] and not held["scout"]["units"]
+    assert not grade_every.view(held,now=w.NOW.timestamp())["scout"]["grade"]
+    # Same event, opposite ordering. Neither a later listing nor a missing one can move kickoff.
+    for other in (dict(listed_start_utc=utc(w.NOW+timedelta(hours=1))),
+                  dict(listed_time_kind="expected_expiration"), dict(listed_time_kind="unknown"),
+                  dict(listed_start_utc=None),dict(listed_start_utc="2026-10-23T20:05:00")):
+        sibling, _ = ws.record_of(league,doc,m,snapshots.compact_quote(dict(q,**other)),{})
+        assert sibling["event"]["lock_utc"] == start
+        assert sibling["offer"]["revision"] == rec["offer"]["revision"]
+        if pipeline == "1":
+            assert datetime.fromisoformat(sibling["offer"]["expires_at"]) == before + timedelta(seconds=600)
+    leg = dict(book=book,row_id=x["rid"],side="over",line=o.line,rev=x["rev"],read_rev=x["read_rev"],shown_p=x["po"])
+    snap = dict(index={(book,x["rid"]):x}, feeds={book:dict(state="ok")}, at=before.timestamp())
+    monkeypatch.setattr(ws, "snapshot", lambda *a: snap)
+    monkeypatch.setattr(ws, "live_check", lambda *a: pytest.fail("locked leg reached provider"))
+    result = ws.check_leg(None,leg,league,w.NOW)
+    assert not result["ok"] and result["current"]["lock_utc"] == early
+    assert result["current"]["start_utc"] == start
+    assert any(p["code"] == "locked" for p in result["problems"])
+
+
+@pytest.mark.parametrize("league,stat", [("nba","points"), ("nfl","rec")])
+def test_publication_preserves_only_unlocked_siblings(tmp_path, league, stat):
+    import json
+    from sports import store, sheets
+    from sports.contracts import utc
+    early, game = utc(w.NOW), utc(w.NOW + timedelta(minutes=20))
+    event = w.ev(1, start=game, league=league)
+    with store.opened() as con:
+        store.put(con, event)
+        rows = []
+        for book, listed in (("prizepicks",early),("underdog",game)):
+            o = w.offer(1,"H1",1,stat=stat,platform=book,league=league,start=listed)
+            rid, _ = w.put_leg(con,o,p=.7,grade="A",model="sm-1")
+            rows.append(snapshots.offer_view(rid,o,{"revision":1}))
+        for at, expected in ((utc(w.NOW-timedelta(seconds=1)),{"prizepicks","underdog"}), (early,{"underdog"})):
+            snapshots.build(con,league,now=at,base=tmp_path,history=False,results=False)
+            board = json.loads((tmp_path/league/"board.json").read_text(encoding="utf-8"))
+            rows_at = [(m,q) for m in board["markets"] for q in m["q"]]
+            assert {q["p"] for _,q in rows_at} == expected
+            for m, q in rows_at:
+                rec, x = ws.record_of(league,board,m,q,{})
+                assert rec["event"]["start_utc"] == x["start"] == game
+                assert rec["event"]["lock_utc"] == (early if q["p"]=="prizepicks" else game)
+    row = dict(quotes=rows, event_id=event.event_id, scope="full_game",stat=stat,key=f"{event.event_id}|p1|{stat}|full_game")
+    assert sheets.headline_line(row,early)[0] == "underdog"
+    assert sheets.sheet_markets(dict(markets=[row]), [], "prizepicks",
+                                {event.event_id:dict(start_utc=game)},early)[0] == []

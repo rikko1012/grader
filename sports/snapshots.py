@@ -1127,6 +1127,10 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
         ps["source_time_unknown"] += 1 if o.source_time_unknown else 0
         if not o.player_id or not o.stat:
             continue
+        # Resolve the latest revision first. A provider can stop this exact line
+        # before the ESPN game clock, independently of its siblings.
+        if events[o.event_id][1].start_utc > now and capabilities.pickem_locked(o, now):
+            continue
         key = f"{o.event_id}|{o.player_id}|{o.stat}|{o.scope}"
         if book_list_only(o):
             row_items[key].append((rid, o, m))          # the row's book list reads it; never a row quote / target
@@ -1579,10 +1583,10 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
     sizes["board"] = _write(root / "board.json", {**board_meta, "part": "primary",
                                                     **({"images": images} if images else {}),
                                                     "secondary_markets": len(sec),
-                                                    "markets": [compact_row(r, league) for r in prim],
+                                                    "markets": [compact_row(r, league, events[r["event_id"]][1].start_utc) for r in prim],
                                                     "fc": compact_forecasts(forecasts, prim)})
     sizes["board_more"] = _write(root / "board_more.json", {**board_meta, "part": "secondary",
-                                                              "markets": [compact_row(r, league) for r in sec],
+                                                              "markets": [compact_row(r, league, events[r["event_id"]][1].start_utc) for r in sec],
                                                               "fc": compact_forecasts(forecasts, sec)})
     # sh-2 (Codex decision 2026-12-03 B): what was SERVED - written once the board files above are in place (a build that
     # fails before them leaves no as-shown row for a board nobody saw)
@@ -1642,12 +1646,15 @@ def _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur
         return None
 
 
-def compact_quote(q):
+def compact_quote(q, game_start=None):
     sides = {x["side"]: x for x in q["sides"]}
     o, u = sides.get("over") or {}, sides.get("under") or {}
     out = {"r": q["record_id"], "p": q["platform"], "l": q["line"], "v": q["variant"],
            "o": [1 if o.get("offered") else 0, 1 if u.get("offered") else 0], "t": q["last_seen_at"],
            "su": q["source_updated_at"], "g": 1 if q["gradable"] else 0, "f": q.get("forecast_id")}
+    if ((start := capabilities.pickem_start(q)) and
+            (not game_start or parse_utc(start) < parse_utc(game_start))):
+        out["source_start_utc"] = start
     limit = astra.price_limit(q["platform"])
     if limit is not None:
         out["source_ttl"] = limit
@@ -1686,12 +1693,12 @@ def _ud_quote(cq, q, league):
     return dict(cq, ud=lk) if lk else cq
 
 
-def compact_row(r, league=None):
+def compact_row(r, league=None, game_start=None):
     nv = board_view.contain_reason(league, r["stat"]) if league else None
     return {**({"nv": nv} if nv else {}), "k": r["key"], "e": r["event_id"], "pid": r["player_id"], "n": r["player"], "pos": r["position"],
             **({"ro": r["role"]} if r.get("role") else {}),
             "tm": r["team"], "tid": r.get("team_id"), "st": r["stat"], "pr": 1 if r["primary"] else 0, "cap": r["capability"],
-            "q": [_ud_quote(compact_quote(q), q, league) for q in r["quotes"]],
+            "q": [_ud_quote(compact_quote(q, game_start), q, league) for q in r["quotes"]],
             "kn": [compact_quote(q) for q in r["kalshi_near"]],
             "kr": r["kalshi_rungs"], "alt": r["alternates"], "promo": r["promotional"], "mk": r.get("market"),
             "sc": r.get("sc", 0), "hid": scout_chance.hidden_reason(r)}

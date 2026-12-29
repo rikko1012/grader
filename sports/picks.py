@@ -283,13 +283,13 @@ def check(con, item, now=None):
     if not ok:
         raise Refused("not_gradable", plain_gate_reason(why))
     ev = _event(con, o.event_id)
-    start = ev.start_utc if ev is not None and ev.start_utc else (
-        o.listed_start_utc if o.listed_time_kind == "start" else None)
+    source_start = capabilities.pickem_start(o)
+    start = ev.start_utc if ev is not None and ev.start_utc else source_start
     if not start:
         raise Refused("start_unknown", "The game's start time is not known, so the pick cannot be time-stamped")
     if ev is not None and ev.status in NOT_PLAYING and start > t:     # postponed is not 'started' (same code)
         raise Refused("started", f"The game is {ev.status} - picks are recorded for scheduled games only")
-    if (ev is not None and ev.status != "scheduled") or start <= t:
+    if (ev is not None and ev.status != "scheduled") or start <= t or (source_start and parse_utc(source_start) <= now):
         raise Refused("started", "The game has started - picks are recorded before the start only")
     meta = store.row_meta(con, rid) or {}
     last = max(x for x in (meta.get("last_seen_at"), o.observed_at) if x)

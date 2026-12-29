@@ -132,3 +132,32 @@ def test_decimal_fields_do_not_disappear_when_an_app_multiplier_changes(monkeypa
     o = update(p)["offer"]
     assert [o[k]["price"] for k in ("over", "under")] == p.x["d"]
     assert o["revision"] == ws.offer_rev(dict(p.quote, m=[1.13, .82]))
+
+
+@pytest.mark.parametrize("lg", ["nba", "nfl"])
+@pytest.mark.parametrize("during", [False, True])
+def test_repricing_never_extends_a_native_offer_lock(monkeypatch, lg, during):
+    p = fixture(monkeypatch, lg)
+    current = [p.now]
+    monkeypatch.setattr(ws.time, "time", lambda: current[0])
+    cutoff = p.now + 2
+    p.x["lock_utc"] = wl._iso(cutoff)
+    p.old["event"]["lock_utc"] = p.old["offer"]["expires_at"] = p.x["lock_utc"]
+    p.x["rec"] = json.dumps(p.old, separators=(",", ":")).encode()
+    p.snap["body"] = b'{"records":[' + p.x["rec"] + b']}'
+    r = update(p)
+    assert r["event"]["lock_utc"] == r["offer"]["expires_at"] == wl._iso(cutoff)
+    leg = dict(p.leg, rev=r["offer"]["revision"])
+    ok = ws.check_leg(p.srv, leg, lg, datetime.fromtimestamp(p.now, timezone.utc))
+    assert ok["ok"] and ok["current"]["lock_utc"] == wl._iso(cutoff)
+    assert ok["current"]["start_utc"] == p.x["start"] != wl._iso(cutoff)
+
+    def delayed(*args):
+        current[0] = cutoff
+        return {"ok": True}
+
+    monkeypatch.setattr(ws, "live_check", delayed)
+    current[0] = p.now if during else cutoff
+    closed = ws.check_leg(p.srv, leg, lg, datetime.fromtimestamp(current[0], timezone.utc))
+    assert not closed["ok"]
+    assert any(problem["code"] == "locked" for problem in closed["problems"])

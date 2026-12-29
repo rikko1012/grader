@@ -848,6 +848,14 @@ def _read_of(doc, m, q):
     return one, sc, mkc, lean, held, grade
 
 
+def _pickem_start(q):
+    """Only a typed start compacted by Sports, never an exchange expiry or price timestamp."""
+    value = q.get("source_start_utc")
+    if q.get("p") in PICKEM and isinstance(value, str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z", value):
+        return _ts(value)
+
+
 def record_of(lg, doc, m, q, view):
     """One display record from one quote of one market row: the row's values only, nothing recomputed."""
     ev = (doc.get("events") or {}).get(m.get("e")) or {}
@@ -1026,12 +1034,18 @@ def record_of(lg, doc, m, q, view):
         withhold_record(rec)
     if rec["scout"].get("ga"):
         ga_guard_record(rec)
-    # A source deadline can only shorten this exact offer's usable life.
+    # Keep the ESPN identity (including start) separate from this offer's earlier lock.
+    source = _pickem_start(q)
+    end = None
+    if source and (scheduled := _ts(ev.get("start_utc"))) and source < scheduled:
+        rec["event"]["lock_utc"] = q["source_start_utc"]
+        end = source
     ttl = q.get("source_ttl")
     if type(ttl) is int and ttl > 0 and (seen_at := _ts(q.get("t"))):
         end = seen_at + timedelta(seconds=ttl)
-        if (lock := _ts(ev.get("start_utc"))):
+        if (lock := _ts(rec["event"]["lock_utc"])):
             end = min(lock, end)
+    if end:
         rec["offer"]["expires_at"] = end.isoformat().replace("+00:00", "Z")
     point = v.get("point") or q.get("astra_point")
     if not sc and not wh and held is None and not signal.get("b") and not q.get("f") and point:
@@ -1050,6 +1064,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if rec["event"]["lock_utc"] != x["start"]:
+        x["lock_utc"] = rec["event"]["lock_utc"]
     if p == "underdog" and q.get("d") is not None:
         x["d"] = q["d"]  # Bind a newer multiplier to the original native decimal fields.
     if period_forecast.on(lg) and scope == "full_game" and x["line_type"] == "standard" and m.get("st") in period_forecast.STATS.get(lg, ()):
@@ -1209,6 +1225,10 @@ def price_age_hub(lg, q, now):
     the epoch second this still-fresh quote crosses the limit or None). Only a non-pick'em quote with a Grader view and no
     hold yet; the hold is Sports' own shape ({"b", "t", "v"}, hs on NBA). q itself is never changed."""
     x = q.get("x")
+    source = _pickem_start(q)
+    if source and now >= source:
+        return dict(q, x={"b": PRICE_AGE_CODE, "v": "offer-lock-1", "wh": 1,
+                          "t": "This line is locked."}), None
     ttl = q.get("source_ttl")
     if type(ttl) is int and ttl > 0 and not (isinstance(x, dict) and x.get("b")):
         seen = _ts(q.get("t"))
@@ -1216,7 +1236,10 @@ def price_age_hub(lg, q, now):
             return dict(q, x={"b": PRICE_AGE_CODE, "v": "astra-price-1", "wh": 1,
                               "t": "This price needs a current source check."}), None
         if str(q.get("p") or "").split(":", 1)[0] in PICKEM:
-            return q, seen.timestamp() + ttl
+            due = seen.timestamp() + ttl
+            return q, min(due, source.timestamp()) if source else due
+    if source:
+        return q, source.timestamp()
     if not isinstance(x, dict) or x.get("b") or str(q.get("p") or "").split(":", 1)[0] in PICKEM or not q.get("p"):
         return q, None
     t, lim = _ts(q.get("t")), price_max_age_s()
@@ -1474,7 +1497,15 @@ def _keep_last(s, counts):
     t = _snap_t(s["as_of"], s.get("built_at"))
     if t is None or (datetime.now(timezone.utc) - t).total_seconds() > STALE_S:
         return False
-    return any(n >= KEEP_MIN and not counts.get(p) for p, n in (s.get("counts") or {}).items() if p in PICKEM)
+    for p, n in (s.get("counts") or {}).items():
+        if p in PICKEM and n >= KEEP_MIN and not counts.get(p):
+            if s.get("source_due") is not None and time.time() >= s["source_due"]:
+                # An entirely locked book is not a transient loss of coverage.
+                if not any(not (cutoff := _ts(x.get("lock_utc") or x.get("start"))) or cutoff.timestamp() > time.time()
+                           for (book, _), x in s["index"].items() if book == p):
+                    continue
+            return True
+    return False
 
 
 def _part_or_last(s, name, doc, now):
@@ -1952,6 +1983,7 @@ def _build(srv, lg):
     aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
     aging = aging or (exchanges and s.get("exchange_on") is False)
     # po-1204: a quote on the served board has crossed the price-age limit since that build - read in full and hold it now
+    aging = aging or (s.get("source_due") is not None and time.time() >= s["source_due"])
     aging = aging or (s["body"] is not None and s.get("price_due") is not None and price_age_hub_on() and time.time() >= s["price_due"])
     head, tag = call(srv, "/api/sports/board", {"league": lg, "part": "primary"}, etag=None if aging else s["etags"].get("primary"))    # an unchanged file that aged out is rebuilt to say so
     if head is _NOT_MODIFIED and s["body"] is not None:
@@ -1982,6 +2014,18 @@ def _build(srv, lg):
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     alias = {}                                      # sweep-1212: (platform, dropped duplicate row id) -> kept row id
     cands, seen = _candidates(head, more, alias)
+    # A previously published board can still be current when a single quote locks.
+    # Filter after choosing the latest revision so a duplicate cannot replace it.
+    source_due = None
+    current = []
+    for row in cands:
+        if cut := _pickem_start(row[2]):
+            if now >= cut:
+                continue
+            source_due = cut.timestamp() if source_due is None else min(source_due, cut.timestamp())
+        current.append(row)
+    cands = current
+    del current
     cands = _without_old_books(cands, now)
     price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
     if lg == "nba":
@@ -2058,7 +2102,7 @@ def _build(srv, lg):
                      exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows),
                      av_events=_av_events_of(head),
                      built_at=head.get("built_at"), src=src,
-                     ua=units_all.key(), price_due=price_due,
+                     ua=units_all.key(), price_due=price_due, source_due=source_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut, alias=alias,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     if lg in ("nba", "nfl") and os.environ.get("SCOUT_PREWARM_LISTINGS", "1") != "0" and os.environ.get("SPORTS_SERVICE_URL"):
@@ -2156,10 +2200,12 @@ def check_leg(srv, leg, lg, now, *, automated=False):
     if (snap["feeds"].get(book) or {}).get("state") != "ok" or now.timestamp() - snap["at"] > 120:
         problems.append(_pr(1, "board_failed", f"Grader could not read the {lg.upper()} board just now.", retry=True))
     lock = _ts(x["start"])
+    if lock is not None and (earlier := _ts(x.get("lock_utc"))):
+        lock = min(lock, earlier)
     if lock is None:
         problems.append(_pr(0, "start_unknown", "No start time on the feed for this line."))
     elif lock <= now or x["started"]:
-        problems.append(_pr(0, "locked", "Game started."))
+        problems.append(_pr(0, "locked", "This line is locked." if x.get("lock_utc") else "Game started."))
     if x["rev"] != leg.get("rev") or float(leg["line"]) != float(x["l"]):
         moved = float(leg["line"]) != float(x["l"])
         problems.append(_pr(1, "moved", f"Line moved from {_n(leg['line'])} to {_n(x['l'])}." if moved else f"This offer changed on {label}.", swap=True))
@@ -2192,10 +2238,14 @@ def check_leg(srv, leg, lg, now, *, automated=False):
         final = workspace_listings.current_primary(lg, snap, book, native)
         if final is None or final["rev"] != x["rev"]:
             return {"ok": False, "problems": [_pr(1, "retry", f"The payout changed on {label}. Recheck this pick.", retry=True)], "current": None}
+    # A successful recheck may arrive after the provider stopped this line.
+    # Its new price does not extend the original deadline.
+    if not problems and x.get("lock_utc") and time.time() >= lock.timestamp():
+        return {"ok": False, "problems": [_pr(0, "locked", "This line is locked.")], "current": None}
     offered = (x["m"] or [None, None])[0 if side == "over" else 1]
     return {"ok": not problems, "problems": problems,
             "current": {"row_id": x["rid"], "line": x["l"], "rev": x["rev"], "read_rev": x["read_rev"], "scout_side": x["lean"], "p_side": None if x["po"] is None else (x["po"] if side == "over" else x["pu"]),
-                        "forecast_id": x["fid"], "forecast_at": x["at"], "model_version": x["model"], "start_utc": x["start"], "lock_utc": x["start"]},
+                        "forecast_id": x["fid"], "forecast_at": x["at"], "model_version": x["model"], "start_utc": x["start"], "lock_utc": x.get("lock_utc") or x["start"]},
             "_x": x, "_ident": {"nick": x["pkey"], "prop": x["st"], "scope": x["scope"], "match_slug": x["e"], "match_key": x["e"], "platform": book, "line": x["l"], "side": side},
             "_rule": {"sport": lg, "book": book, "team": f"{lg}:{x['team']}" if x["team"] else "", "nick": x["name"], "side": side, "event": x["e"]},
             "_ev": {"name": x["name"], "sport": lg, "match": x["e"], "line": x["l"], "multiplier": offered, "on_side": side == x["lean"],
