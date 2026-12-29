@@ -91,7 +91,11 @@ def save_stream(path, blocks, at):
         ids.add((k,rid))
         if k=="appearances":
             if r.get("match_type")=="Game":
-                apps[rid]={name:r[name] for name in ("id","match_id","match_type","player_id","team_id")}
+                # Appearances can precede games. Keep the provider's position
+                # evidence until the game identifies the league. Older records
+                # without it must stay readable and cannot prove a goalie.
+                base={name:r[name] for name in ("id","match_id","match_type","player_id","team_id")}
+                apps[rid]=(base, r.get("type"), r.get("position_id"), r.get("sport_id"))
         elif k=="games":
             lid = r["sport_id"]
             games[rid]=lid
@@ -124,12 +128,16 @@ def save_stream(path, blocks, at):
             if lid not in parts:
                 continue
             aid = str(label["appearance_id"])
-            app = apps[aid]
+            app,kind,position,sport = apps[aid]
             if str(app["match_id"])!=str(label["match_id"]):
                 raise ValueError("ambiguous game")
             if (lid,aid) not in users:
                 users.add((lid,aid))
                 needed[lid].add(str(app["player_id"]))
+                if lid == "NHL":
+                    for key,value in (("type",kind),("position_id",position),("sport_id",sport)):
+                        if value is not None:
+                            app[key]=value
                 parts[lid].add("appearances",app)
             parts[lid].add(k,r)
         elif k=="players":
