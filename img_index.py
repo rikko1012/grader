@@ -551,11 +551,13 @@ def _roster_records(snap):
 def preview_roster(sport, snap):
     """Keep only the public bytes. Never discover files or register sources on publication."""
     global _COLD_CFB
-    if snap["index"] and ic.status()["ready"]:
-        cold = [] if sport == "cfb" and sport not in _MEMO else None
+    # A process restart forgets every disk key, including the first one.
+    # Schedule the same bounded local step even if the preview has no hits.
+    cold = [] if sport == "cfb" and sport not in _MEMO else None
+    if snap["index"] and (cold is not None or ic.status()["ready"]):
         preview = _picture_list(sport, _roster_records(snap), snap, memory=True, cold=cold)
         snap["portrait_preview"] = preview
-        if cold and preview != EMPTY:
+        if cold:
             cold.reverse()  # pop the board's primary rows before the alternate-price tail
             _COLD_CFB = (snap["portrait_gen"], cold)
 
@@ -691,6 +693,10 @@ def _picture_list(sport, recs, snap, *, memory=False, cold=None):
         src, dst = p.get(official), p.get(pid)
         if src and src[0] and not (dst and dst[0]):
             p[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else ""]
+    # The empty-list HTTP cache key and the first-page disk fallback both
+    # rely on this sentinel's identity, not just on equivalent JSON.
+    if sport == "cfb" and not p and not tn:
+        return EMPTY
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
     return json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
@@ -793,12 +799,22 @@ def index(srv, sport, wait=False):
                     if sport == "soccer":
                         art, deadlines = _soccer_stamp(snapshot, now)
                         v = (v[0], links, art, deadlines)
+                recheck_cfb = False
                 if h2 and h2[1] == v and h2[0] is not None:
                     current_id = id(snapshot.get("body")) if snapshot is not None else _body_id(srv, sport)
                     if h2[0] == current_id or public:
-                        _MEMO[sport] = (h2[0], v, now, h2[3])
-                        return h2[3]
-                body, out = build(srv, sport) if snapshot is None else build(srv, sport, snapshot=snapshot)
+                        recheck_cfb = sport == "cfb" and publication is not None and h2[3] is EMPTY
+                        if not recheck_cfb:
+                            _MEMO[sport] = (h2[0], v, now, h2[3])
+                            return h2[3]
+                if recheck_cfb:
+                    # Discovering an existing file on the first page does not
+                    # change the write version. Recheck memory only, then let
+                    # the ordinary generation and expiry checks run below.
+                    body = publication["body"]
+                    out = _picture_list(sport, _roster_records(publication), publication, memory=True)
+                else:
+                    body, out = build(srv, sport) if snapshot is None else build(srv, sport, snapshot=snapshot)
                 if major:
                     latest = major_portraits.published(srv, sport, time.time())
                     if (latest and latest["token"]) != token:

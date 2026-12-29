@@ -51,6 +51,69 @@ def visible():
         return json.loads(index.index(None, CFB))["p"]
 
 
+@pytest.mark.parametrize("other_ready", [False, True])
+def test_first_reader_can_recover_from_zero_known_cfb_files(slate, monkeypatch, other_ready):
+    guard(monkeypatch)
+    linked, native = offer(CFB, 1, linked=True), offer(CFB, 2)
+    ids = [linked["link"]["player_id"], native["offer"]["player_id"]]
+    urls = {pid: store(pid)[1] for pid in ids}
+    store("cfb:prizepicks:3")  # not part of this roster
+    cache.reset()
+    if other_ready:
+        add("nhl", "nhl:nhl:501")
+    with monkeypatch.context() as request:
+        request.setattr(cache, "ready", forbid)
+        snap = publish(monkeypatch, CFB, [linked, native])
+        with index._SPORT_LOCKS[CFB]:
+            assert index.index(None, CFB) is index.EMPTY
+    index._warm_cfb_preview()
+    assert visible() == {pid: [url, "", "AAA"] for pid, url in urls.items()}
+    assert not index._COLD_CFB and not cache.status()["queued"] and not cache.status()["registered"]
+    assert not cache.in_memory(("p", CFB, "prizepicks3"))
+    publish(monkeypatch, CFB, [native], pictures=False)
+    assert not visible() and photos.published(CFB) is not snap
+
+
+@pytest.mark.parametrize("changed", ["same", "expired", "replaced"])
+def test_empty_full_list_can_learn_a_current_first_page_without_a_version_bump(slate, monkeypatch, changed):
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    key, url = store(pid)
+    cache.reset()
+    snap = publish(monkeypatch, CFB, [row])
+    record = next(iter(snap["index"].values()))["rec"]
+    with monkeypatch.context() as cold_read:
+        cold_read.setattr(cache, "register", lambda *args: True)
+        cold_read.setattr(cache, "ready", lambda key: None)
+        # The route gives only this exact object a separate, revalidated cache entry.
+        assert index.index(None, CFB, wait=True) is index.EMPTY
+    before = cache.version()
+    assert not cache.in_memory(key)
+    assert index.first(None, CFB, [record], snap)["p"][pid][0] == url
+    assert cache.version() == before
+    guard(monkeypatch)
+    monkeypatch.setattr(cache, "ready", forbid)
+    assert index.index(None, CFB, wait=True) is index.EMPTY
+    slate.now += index.MIN_REBUILD_S
+    original = index._picture_list
+
+    def delayed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if changed == "expired":
+            slate.now += 160
+        elif changed == "replaced":
+            monkeypatch.setattr(index, "_picture_list", original)
+            publish(monkeypatch, CFB, [offer(CFB, 2, linked=True)])
+        return result
+
+    monkeypatch.setattr(index, "_picture_list", delayed)
+    out = index.index(None, CFB, wait=True)
+    if changed == "same":
+        assert json.loads(out)["p"] == {pid: [url, "", "AAA"]}
+    else:
+        assert out is index.EMPTY and index._MEMO[CFB][3] is index.EMPTY
+
+
 @pytest.mark.parametrize("linked", [False, True])
 def test_warmer_finds_the_current_local_key_before_first_full_list(slate, monkeypatch, linked):
     guard(monkeypatch)
