@@ -23,7 +23,7 @@ from dataclasses import fields
 from .. import names, store
 from ..adapters import Batch
 from ..contracts import OfferSnapshot, SideQuote
-from . import heads
+from . import heads, pairing
 from .store import fast_write
 
 RULE = "book house rules (not read)"
@@ -75,25 +75,33 @@ def to_offers(offers, lg, event_key, observed_at, resolver=None):
     for o in offers:
         if o.get("market") is None or o.get("period") not in PERIOD_SCOPE:
             continue
-        groups.setdefault(_pair_key(o), {})[o["side"]] = o
-    for key, sides in groups.items():
-        o = next(iter(sides.values()))
+        groups.setdefault(_pair_key(o), []).append(o)
+    for key, rows in groups.items():
+        sides = pairing.sides(rows)
+        # Keep the original key even for a conflict: a partial read must
+        # close a prior actionable quote rather than silently retaining it.
+        o = sides.get("over") or sides.get("under") or min(
+            rows, key=lambda r: (r["player"], r.get("start") or "", r.get("stat_label") or ""))
+        market_id = o.get("provider_market_id") if sides else None
         pid, why = (resolver.player(o["player"], None, event_id) if resolver and event_id else
                     (None, "event unresolved" if not event_id else "no resolver"))
         quotes = tuple(SideQuote(s, s in sides and sides[s].get("price_decimal") is not None, "decimal",
                                  price=(sides[s].get("price_decimal") if s in sides else None))
                        for s in ("over", "under"))
-        upd = max((x.get("provider_updated_at") for x in sides.values() if x.get("provider_updated_at")), default=None)
-        status = "open" if all(x.get("status") == "open" for x in sides.values()) else "suspended"
+        clocks = sides.values() if sides else rows
+        upd = max((x.get("provider_updated_at") for x in clocks if x.get("provider_updated_at")), default=None)
+        status = "open" if sides and all(x.get("status") == "open" for x in sides.values()) else "suspended"
         extras = (("feed", FEED.get(o["provider"], o["provider"])), ("provider", o["provider"]),
                   ("jurisdiction", o.get("jurisdiction")), ("provider_event_id", o["provider_event_id"]),
-                  ("provider_market_id", o.get("provider_market_id")))
+                  ("provider_market_id", market_id))
+        if not sides:
+            extras += (("pair_conflict", True),)
         if event_id is None:
             extras += (("unresolved_event", "book game not mapped to an ESPN event"),)
         elif pid is None:
             extras += (("unresolved_player", why),)
         b.add(record(
-            platform=platform_of(o), offer_id=key, market_id=o.get("provider_market_id"), league=league,
+            platform=platform_of(o), offer_id=key, market_id=market_id, league=league,
             event_id=event_id, event_ref=o.get("event_name"), player_id=pid, player_name=o["player"],
             player_key=names.key(o["player"]), team=None, stat=o["market"], source_stat=o.get("stat_label") or "",
             scope=PERIOD_SCOPE[o["period"]], line=float(o["line"]), sides=quotes,

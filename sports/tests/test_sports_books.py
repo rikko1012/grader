@@ -165,6 +165,7 @@ def test_blocked_books_are_reported_not_worked_around(monkeypatch, book, sample)
 def _offers(price_over=-110, price_under=-110, line=15.5, status="open", book="fanduel", provider="fanduel",
             player="Payton Pritchard", event="36220759"):
     common = dict(provider=provider, book=book, jurisdiction="oh", league="nba", provider_event_id=event,
+                  provider_market_id=f"{event}:{player}:points:{line}",
                   event_name="New York Knicks @ Boston Celtics", home="Boston Celtics", away="New York Knicks",
                   start="2026-10-23T23:10:00Z", player=player, market="points", stat_label="Points", period="game",
                   line=line, market_type="standard", status=status)

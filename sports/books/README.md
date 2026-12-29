@@ -148,6 +148,9 @@ model's `chance` (`sharp-1`) is **unchanged**: the book consensus is shown and l
 `bridge.sink(con, resolver_for)` is handed to `worker.run_once` by the canonical collector. Per game read:
 - one sc-1 `OfferSnapshot` per (feed, book, game, player, stat, period, market type, **line**); its two sides are
   `SideQuote`s with the book's decimal prices. A side the book does not list is **not offered** (never invented);
+- both sides must belong to the same native market, event, player and start in one read. Conflicting selections or
+  missing market IDs on a pair suspend the existing slot with no actionable prices. A genuine one-sided listing can
+  still stand alone. The legacy consensus reader also requires both sides to have the same last fetch and observation;
 - platform = the book for its own feed (`fanduel`, `betrivers`), `oddspapi:<book>` for OddsPapi;
 - `source_updated_at` = the provider's own change time (BetRivers changedDate, OddsPapi changedAt), else `None` with
   `source_time_unknown`; `observed_at` / `known_at` = our observation time;

@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 from .. import fair
-from . import schedule, store
+from . import pairing, schedule, store
 from .store import dt
 
 MIN_BOOKS = 2
@@ -31,7 +31,7 @@ def _ladder(db, provider):
 
 def current(db, league, now=None, event_key=None, player_key=None, market=None, period="game"):
     now = now or datetime.now(timezone.utc)
-    sql = ("SELECT q.*, s.last_seen_at AS seen_at, s.first_seen_at, q.id AS quote_id FROM sports_book_offer_state s "
+    sql = ("SELECT q.*, s.last_seen_at AS seen_at, s.last_fetch_id, s.first_seen_at, q.id AS quote_id FROM sports_book_offer_state s "
            "JOIN sports_book_quotes q ON q.id = s.last_quote_id WHERE s.league = ? AND s.last_status IN "
            "('open', 'suspended') AND q.start > ?")
     args = [league, store.iso(now)]
@@ -50,19 +50,24 @@ def current(db, league, now=None, event_key=None, player_key=None, market=None, 
 
 
 def two_sided(quotes, fresh_only=True):
-    groups = defaultdict(dict)
+    groups = defaultdict(list)
     for q in quotes:
-        if q["status"] != "open" or (fresh_only and not q["fresh"]) or not q["event_key"] or \
-                q["event_key"].startswith("unmatched:"):
+        if not q["event_key"] or q["event_key"].startswith("unmatched:"):
             continue
         k = (q["provider"], q["book"], q["jurisdiction"], q["event_key"], q["player_key"], q["market"], q["period"],
              q["market_type"], q["line"])
-        groups[k][q["side"]] = q
+        groups[k].append(q)
     out = []
-    for k, sides in groups.items():
+    for k, rows in groups.items():
+        if any(q["status"] != "open" or (fresh_only and not q["fresh"]) for q in rows):
+            continue
+        sides = pairing.sides(rows)
         if set(sides) != {"over", "under"}:
             continue
         o, u = sides["over"], sides["under"]
+        if (o["seen_at"] != u["seen_at"] or o.get("last_fetch_id") is None
+                or o["last_fetch_id"] != u.get("last_fetch_id")):
+            continue
         nv = fair.no_vig(o["price_decimal"], u["price_decimal"])
         if not nv:
             continue

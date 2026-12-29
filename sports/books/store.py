@@ -17,7 +17,7 @@ so a shared database never collides with HLTV / LoL tables. Times are UTC ISO st
   sports_book_archive         finished games' quote + state rows, compressed and verified (quote_archive.py)
 
 Line correctness (sports/LINE_CORRECTNESS.md, same rules as the canonical store):
-  - an offer's CURRENT quote = sports_book_offer_state.last_quote_id; a quote row is written only when price / status
+  - an offer's CURRENT quote = sports_book_offer_state.last_quote_id; a quote row is written when identity / price / status
     differs from that CURRENT quote (A -> B -> A on one line = three rows, the last current; a moved line is another
     offer_key, so A -> B -> A of the line reopens the first offer: open, removed, open)
   - A -> A moves only last_seen_at (MAX: never backwards) and last_provider_updated_at (MAX)
@@ -34,6 +34,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from .. import config
+from . import pairing
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sports_book_quotes (
@@ -286,6 +287,12 @@ _INSERT_LATE = (f"INSERT INTO sports_book_quotes ({', '.join(QUOTE_COLS)}, late)
 
 
 def _price_changed(st, o):
+    # A replacement native market at identical prices is still a new quote.
+    # Provider ids are stored as TEXT even when Kambi supplies numbers.
+    for key in ("provider_market_id", "provider_selection_id", "provider_player_id", "player", "start"):
+        val = o.get(key)
+        if st[key] != (None if val is None else str(val)):
+            return True
     if st["price_american"] != o.get("price_american"):
         return True
     a, b = st["price_decimal"], o.get("price_decimal")
@@ -295,6 +302,7 @@ def _price_changed(st, o):
 
 
 _STATE = ("SELECT s.offer_key, s.last_quote_id, s.last_status, s.last_seen_at, s.last_provider_updated_at, "
+          "q.provider_market_id, q.provider_selection_id, q.provider_player_id, q.player, q.start, "
           "q.price_american, q.price_decimal, q.provider_updated_at FROM sports_book_offer_state s "
           "JOIN sports_book_quotes q ON q.id = s.last_quote_id WHERE s.offer_key ")
 
@@ -310,23 +318,40 @@ def _states(db, offers):
     return out
 
 
+def _unique_sides(offers):
+    """Do not let a duplicate with conflicting terms become the current quote."""
+    first, duplicates = {}, {}
+    for row in offers:
+        key = row["offer_key"]
+        if key in first:
+            duplicates.setdefault(key, [first[key]]).append(row)
+        else:
+            first[key] = row
+    for key, rows in duplicates.items():
+        selected = pairing.sides(rows)
+        if selected:
+            first[key] = selected[rows[0]["side"]]
+        else:
+            first[key] = dict(rows[0], status="suspended", price_decimal=None, price_american=None,
+                              provider_market_id=None, provider_selection_id=None,
+                              provider_updated_at=max((r["provider_updated_at"] for r in rows
+                                                       if r.get("provider_updated_at")), default=None))
+    return first
+
+
 def save_offers(db, fid, provider, league, provider_event_id, event_key, offers, complete, now=None):
     """Store one game's offers from one fetch. -> (new quote rows, removed). A quote row is written only when the offer
-    is new or its price / status differs from its CURRENT quote; last_seen_at moves on every observation (never
+    is new or its identity / price / status differs from its CURRENT quote; last_seen_at moves on every observation (never
     backwards). complete=True (the fetch read the whole game without error) also closes offers this game no longer
     lists with a 'removed' row - only offers not seen after this read. A delayed (older) read is kept as late history
     and changes nothing current. One transaction under the write lock."""
     t = iso(now)
     new = removed = 0
-    seen = set()
+    seen = _unique_sides(offers)
     db.begin_write(f"books:{provider}:{provider_event_id}")
     try:
-        states = _states(db, offers) if fast_write() else None
-        for o in offers:
-            k = o["offer_key"]
-            if k in seen:
-                continue                                   # one offer listed twice in one answer is read once
-            seen.add(k)
+        states = _states(db, seen.values()) if fast_write() else None
+        for k, o in seen.items():
             st = states.get(k) if states is not None else db.one(_STATE + "= ?", (k,))
             src = o.get("provider_updated_at")
             if st is not None:

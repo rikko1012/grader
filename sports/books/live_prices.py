@@ -135,7 +135,7 @@ def _distinct_main(book, league, quotes, by_line):
 
 
 def _rows(league, book, event, at, offers, records):
-    """Pair only within this pull. Detect conflicts before bridge's per-side last-write wins."""
+    """Pair only within this pull. A rejected pair cannot promote a sibling variant."""
     seen, bad = {}, set()
     native_lines, native_quotes = {}, {}
     check_products = book == "fanduel" or (book == "betrivers" and league == "nfl")
@@ -171,10 +171,12 @@ def _rows(league, book, event, at, offers, records):
         ):
             bad.add(k)
         sides[i] = value
-    out = {}
+    out, conflicts = {}, set()
     for q in records:
         if q.platform != book or q.league != league or q.event_id != event or q.observed_at != at:
             return None
+        if q.availability == "suspended" and not q.promotional and dict(q.extras).get("pair_conflict"):
+            conflicts.add((q.player_id, q.stat, q.scope, q.line))
         if q.availability != "open" or q.promotional or not q.player_id:
             continue
         if (
@@ -213,7 +215,7 @@ def _rows(league, book, event, at, offers, records):
     for key, quotes in native_quotes.items():
         if out[key] is None:
             out[key] = _distinct_main(book, league, quotes, native_lines)
-    return [[*k, *out[k][:3]] for k in sorted(out) if out[k] is not None]
+    return [[*k, *out[k][:3]] for k in sorted(out) if out[k] is not None and k not in conflicts]
 
 
 def _encode(obj):
