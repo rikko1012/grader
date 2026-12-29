@@ -136,7 +136,7 @@ def reread(sport):
     return width(sport) is not None or paid(sport) or pays_on() or standard_line.on()
 
 
-def soft(rec, po, both=False, read=None):
+def soft(rec, po, both=False, read=None, now=None):
     """A new sport's own chance of Over as it is shown: drawn to even, or where one side is offered to what that side pays. both: another
     app offers both sides of this very line; then it is read as that one, so one prop never shows two chances at one line. read: the prop's
     other lines, so that a one-sided line never says the reverse of a two-sided one (_in_order)."""
@@ -146,11 +146,12 @@ def soft(rec, po, both=False, read=None):
     one = [s for s in SIDES if _side(rec, s)]
     at = 0.
     if not both and len(one) == 1:
+        now = time.time() if now is None else now
         if read is not None:
-            single = read.fallback(rec["offer"]["line"], rec, one[0], time.time())
+            single = read.fallback(rec["offer"]["line"], rec, one[0], now)
             if single:
                 at = _logit(single[3][0]) * (1 if single[1] == "over" else -1)
-        elif not _unpriced_exchange(rec):
+        elif _price_input(rec, now)[2] and not _unpriced_exchange(rec, now):
             at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
     po = _sig(at + k * (_logit(po) - at))
     return po if both or len(one) != 1 else _in_order(read, rec["offer"]["line"], po)
@@ -1170,7 +1171,7 @@ def chance(rec, read, now=None):
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
     if model and model[1] and (model[2] == line or not price):
-        return soft(rec, _sig(model[0]), both, read), "model", {"weighed": read.holds(line, model[0])}
+        return soft(rec, _sig(model[0]), both, read, now), "model", {"weighed": read.holds(line, model[0])}
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0] * (_longest(stat) or 1.)) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo), read), read.centre()
@@ -1412,7 +1413,7 @@ def as_one(rec, one, now=None):
     return rec
 
 
-def _counted(rec, sc, read=None):
+def _counted(rec, sc, read=None, now=None):
     """ap-3: a new sport's own graded row as members see it: its chance at the measured width, its letter with the payout counted. The side
     stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
     sport, side, po = rec.get("sport"), sc.get("side"), _own(sc, rec.get("sport"))
@@ -1421,10 +1422,19 @@ def _counted(rec, sc, read=None):
         return sc
     new = {}
     if k is not None:
-        line, drawn = rec["offer"]["line"], lambda: (soft(rec, po, read is not None and line in read.both, read), "model", {})
+        line, drawn = rec["offer"]["line"], lambda: (soft(rec, po, read is not None and line in read.both, read, now), "model", {})
         po = (drawn() if read is None else read.once(line, drawn))[0]
         new = {"p_over": round(po, 6), "p_under": round(1 - po, 6), "drawn": True}
         new["p_side"] = new["p_" + side]
+        # A one-way payout can influence the width adjustment independently
+        # of the raw forecast. Recompute without that prior when it expires.
+        if (read is None or line not in read.both) and bool(_side(rec, "over")) != bool(_side(rec, "under")):
+            now = time.time() if now is None else now
+            end = _donor_until(rec, now)
+            if now < end < math.inf:
+                new["donor_until"] = end
+            elif now >= end:
+                pays = False
     was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, ratio(rec, side) if pays else 1.)
     if was in RANK and RANK.index(name) > RANK.index(was):
         new["grade"] = name
@@ -1733,7 +1743,7 @@ def _special_view(rec, read, now):
             sample = (*sample[:4], min(sample[4], proof[1]))
     if matched:
         # Use only an already graded model result on the exact number.
-        po, how = soft(rec, _sig(read.model[line][0]), line in getattr(read, "both", ()), read), "model"
+        po, how = soft(rec, _sig(read.model[line][0]), line in getattr(read, "both", ()), read, t), "model"
     elif sample:
         # Posterior predictive chance conditional on a decision. Symmetric
         # pseudocounts cannot pick a side. Eight pseudo-games overstated
@@ -2689,7 +2699,7 @@ def _view(rec, read=None, now=None):
         return _no_pick(real, read or Read(sport, rec["market"]["stat"]), even=True)
     if graded(rec):
         was = sc
-        sc = _counted(rec, sc, read)
+        sc = _counted(rec, sc, read, now)
         if _short(rec, sc["side"]):
             sc = dict(sc, pays_less=True)                    # std-1: such a pick stands behind the standard-price ones on the board
         proj = None if _measured_point(sc) else _fits(rec, sc)
@@ -2778,7 +2788,7 @@ def _view(rec, read=None, now=None):
         new["projection"] = mid if _measured_point(sc) else round(mid, 2)
     # Even an unfunded price-only grade on a single app can expire before
     # the member offer. Store its actual deadline on every derived copy.
-    if how in ("books", "model+books", "share", "payout"):
+    if how in ("books", "model+books", "share", "payout") or (how == "model" and len(one) == 1):
         due = min(read.donor_until, _donor_until(rec, now))
         if now < due < math.inf:
             new["donor_until"] = due

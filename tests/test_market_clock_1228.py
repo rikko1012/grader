@@ -37,12 +37,12 @@ def _card(target):
 
 
 def _cache_reader(target, surface):
-    raw = body(target)
+    raw = body(target, sport=target["sport"])
     card = _card(target)
     o = target["offer"]
     if surface == "board":
-        return lambda: json.loads(ge.board_body("nba", raw, wait=True))["records"][0]["scout"]
-    return lambda: json.loads(ge.card_body("nba", o["platform"], o["offer_id"], card))["record"]["scout"]
+        return lambda: json.loads(ge.board_body(target["sport"], raw, wait=True))["records"][0]["scout"]
+    return lambda: json.loads(ge.card_body(target["sport"], o["platform"], o["offer_id"], card))["record"]["scout"]
 
 
 @pytest.mark.parametrize("app", ["prizepicks", "underdog"])
@@ -125,3 +125,43 @@ def test_market_expiry_reaches_warm_board_and_first_card_read(sample, market_clo
     first_card = _cache_reader(target, "card")()
     first_member = ge.member_row("nba", target)["scout"]
     assert (ge.shown_row(*key), first_card.get("grade"), first_member.get("grade")) == (None, None, None)
+
+
+@pytest.mark.parametrize("surface", ["board", "card"])
+def test_held_model_using_one_way_payout_expires(sample, surface):
+    r = row(sport="nba", app="underdog", under=None, over=1.65,
+            scout={"p_over": .72, "p_under": .28, "hold": {"short": "Stat not graded"}})
+    r["offer"].update(seen_at=NOW-4, expires_at=NOW+1, revision="own")
+    read = _cache_reader(r, surface)
+    first = read()
+    assert first["ap"] == "model" and first["grade"] == "D" and not first["units"]
+    sample.at += timedelta(seconds=1)
+    second, fresh = read(), ge.view(r)["scout"]
+    assert (second["grade"], second["p_side"]) == (fresh["grade"], fresh["p_side"])
+    assert second["p_side"] != first["p_side"] and not second["units"]
+
+
+@pytest.mark.parametrize("surface", ["board", "card"])
+@pytest.mark.parametrize("native", [False, True])
+def test_cbb_after_payout_expires_old_odds_cannot_change_the_probability(sample, surface, native):
+    def target(payout):
+        r = quote(sport="cbb", app="underdog", p=.72) if native else row(
+            sport="cbb", app="underdog", scout={"p_over": .72, "p_under": .28,
+                                              "hold": {"short": ge.ESTIMATE}})
+        r["offer"]["under"] = {"offered": False, "payout": None, "price": None}
+        r["offer"]["over"]["payout"] = payout
+        r["offer"].update(seen_at=NOW-4, expires_at=NOW+1, revision="own")
+        return r
+    raw = target(1.65)
+    fetch = _cache_reader(raw, surface)
+    old = fetch()
+    assert 0 < old["p_side"] < .5
+    sample.at += timedelta(seconds=1)
+    current = fetch()
+    assert current["p_side"] == pytest.approx(.530656, abs=1e-6)
+    assert not current.get("units")
+    for pay in (.65, 1.65):
+        control = ge.view(target(pay))["scout"]
+        assert current["p_side"] == control["p_side"]
+    if native:
+        assert current["projection"] == raw["scout"]["projection"] == 11.9
