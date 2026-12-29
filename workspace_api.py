@@ -1319,11 +1319,19 @@ def _entry_deadlines(legs, results):
     for leg in legs:
         sport = leg["sport"]
         result = results[leg["id"]]
-        if sport not in ("nba", "nfl") or leg["book"] not in BOOKS or not result["ok"]:
+        if sport not in SLIP_SPORTS + NEW_SPORTS or leg["book"] not in BOOKS or not result["ok"]:
             continue
         current = result.get("current") or {}
         x = result.get("_x")
-        row = (x if "_every" in result else _leg_record(sport, x)) or {}
+        if "_every" in result:
+            row = x or {}
+        elif sport == "cs2":
+            # Native CS2 quotes also carry a separate match_start.  Reuse
+            # the original check without rebuilding this player's entire card.
+            from slip_builder import lock_iso
+            row = {"event": {"lock_utc": lock_iso(x)}} if isinstance(x, dict) else {}
+        else:
+            row = _leg_record(sport, x) or {}
         event = row.get("event") or {}
         starts = (current.get("start_utc"), current.get("lock_utc"), event.get("start_utc"), event.get("lock_utc"))
         lock = min((dt.timestamp() for stamp in starts if stamp and (dt := _ts(stamp))), default=None)
@@ -1430,7 +1438,16 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
     for e in entries.values():
         for p in e["problems"]:
             fails[p["check"]] += 1
-    return {"checked_at": now.isoformat(timespec="seconds"), "snapshot_at": _iso(snap["at"]) if snap else None, "ttl_s": CHECK_TTL_S,
+    # The client measures age from the same whole-second stamp. Nothing
+    # about an expired entry should shorten the life of an unrelated one.
+    checked_at = now.replace(microsecond=0)
+    ttl = CHECK_TTL_S
+    for book, result, cutoff, expiry in deadlines:
+        if result["ok"] and entries[book]["ok"]:
+            for end in (cutoff, expiry):
+                if end is not None:
+                    ttl = min(ttl, max(0, int(end - checked_at.timestamp())))
+    return {"checked_at": checked_at.isoformat(), "snapshot_at": _iso(snap["at"]) if snap else None, "ttl_s": ttl,
             "legs": results, "entries": entries, "fails": fails}
 
 

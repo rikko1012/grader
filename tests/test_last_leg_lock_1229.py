@@ -72,15 +72,18 @@ def test_later_underdog_check_cannot_extend_the_first_native_lock(monkeypatch, l
         assert "open" not in entry and not entry["ev"]["available"]
 
 
+@pytest.mark.parametrize("sport", api.SLIP_SPORTS + api.NEW_SPORTS)
 @pytest.mark.parametrize("during", ["next_leg", "other_link"])
 @pytest.mark.parametrize("source", ["lock_utc", "start_utc", "expires_at"])
-def test_only_affected_entry_expires_in_mixed_draft(monkeypatch, during, source):
+def test_only_affected_entry_expires_in_mixed_draft(monkeypatch, during, source, sport):
     local_checks(monkeypatch)
+    monkeypatch.setattr(api, "snapshot", lambda *_: {"at": t})
     t = 1_800_000_000
     clock = [t]
     monkeypatch.setattr(api.time, "time", lambda: clock[0])
     legs = [dict(id=str(i), book=book, sport="nba", side="over", line=8.5, row_id=str(i))
             for i, book in enumerate(("prizepicks", "prizepicks", "underdog", "underdog"))]
+    legs[0]["sport"] = sport
     calls = []
 
     def check(srv, leg, *args, **kwargs):
@@ -91,7 +94,7 @@ def test_only_affected_entry_expires_in_mixed_draft(monkeypatch, during, source)
         if leg["id"] == "0":
             (offer if source == "expires_at" else current)[source] = wl._iso(t + 2)
         return dict(ok=True, problems=[], current=current, _every={}, _x={"offer": offer},
-                    _rule=dict(sport="nba", book=leg["book"], team="T"+leg["id"],
+                    _rule=dict(sport=leg["sport"], book=leg["book"], team="T"+leg["id"],
                                nick="N"+leg["id"], side="over", event=leg["id"]), _ev={})
 
     def link(srv, platform, *args):
@@ -113,3 +116,35 @@ def test_only_affected_entry_expires_in_mixed_draft(monkeypatch, during, source)
     assert sum(result["fails"]) == 1 and all(result["legs"][i]["ok"] for i in ("1", "2", "3"))
     assert ud["trackable"] and ud["open"]["url"] == "underdog" and ud["slip_header"]
     assert ("prizepicks" in calls) == (during == "other_link")
+
+
+@pytest.mark.parametrize("sport", api.SLIP_SPORTS + api.NEW_SPORTS)
+@pytest.mark.parametrize("raw", [True, False])
+def test_successful_check_cannot_stay_fresh_past_server_deadline(monkeypatch, sport, raw):
+    local_checks(monkeypatch)
+    t = 1_800_000_000
+    monkeypatch.setattr(api, "snapshot", lambda *_: {"at": t})
+    monkeypatch.setattr(api.time, "time", lambda: t)
+    legs = [dict(id=str(i), book="prizepicks", sport=sport, side="over", line=6.5, row_id=str(i),
+                 start_utc=wl._iso(t - 100)) for i in (1, 2)]  # Untrusted draft clocks are ignored.
+
+    def check(srv, leg, *args, **kwargs):
+        current = dict(start_utc=wl._iso(t+500), lock_utc=wl._iso(t+70))
+        event = {"start_utc":wl._iso(t+500)}
+        row = {"event":event,"offer":{"expires_at":wl._iso(t+45)}}
+        if raw and sport == 'cs2':
+            extra = {"_x":{"start":current["start_utc"], "match_start":wl._iso(t+45)}}
+        elif raw:
+            extra = {"_x":{"rec":json.dumps(row).encode()}}
+        else:
+            extra = {"_every":{}, "_x":row}
+        return dict(ok=True, problems=[], current=current, **extra,
+                    _rule=dict(sport=sport, book=leg["book"], team="T"+leg["id"],
+                               nick="N"+leg["id"], side="over", event=leg["id"]), _ev={})
+
+    monkeypatch.setattr(api, "_check_one", check)
+    monkeypatch.setattr(api, "_open_link", lambda *args: {"url":"ok"})
+    monkeypatch.setattr(api, "slip_header_v2_on", lambda *_: False)
+    monkeypatch.setattr(api.rules, "ev_status", lambda *a: {"available":False})
+    checked = api.run_check(None, "member", legs, {}, datetime.fromtimestamp(t, timezone.utc))
+    assert checked['entries']['prizepicks']['ok'] and checked['ttl_s'] == 45
