@@ -1333,3 +1333,11 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn:active{transform:scale(
   html[data-ui-v3] #u-hub.h-focus-board #hub-table .h-c-watch{width:38px!important}
   html[data-ui-v3] #u-hub.h-focus-board #hub-table .h-c-proj{width:56px!important}
 }
+/* The member table reserves the full 202px history column even at laptop
+   widths. The original three-window rule belongs to the 104px classic table. */
+@media (min-width:1101px) and (max-width:1240px) {
+  html[data-ui-v3][data-v3-page] #u-hub.h-focus-board.h-cols #hub-table .h-c-hits .h-strip{
+    grid-template-columns:minmax(0,22fr) minmax(0,31fr) minmax(0,35fr) minmax(0,33fr) minmax(0,45fr)
+  }
+  html[data-ui-v3][data-v3-page] #u-hub.h-focus-board.h-cols #hub-table .h-c-hits .h-strip>:is(.h-strip-cell,.h-strip-th){display:block}
+}

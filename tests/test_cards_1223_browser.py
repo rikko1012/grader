@@ -595,7 +595,7 @@ HEADS = """() => { const mid = n => { const b = n.getBoundingClientRect(); retur
   return [[...document.querySelectorAll('.h-strip-th')].map(mid), [...document.querySelector('#hub-rows>tr[data-record] .h-strip').children].map(mid)]; }"""
 
 
-@pytest.mark.parametrize("width", [1280, 1400, 1401, 1920])
+@pytest.mark.parametrize("width", [1101, 1180, 1181, 1240, 1241, 1280, 1400, 1401, 1920])
 def test_a_season_of_160_games_keeps_clear_of_the_h2h_count(browser, v3, monkeypatch, width):
     """afterreview-1225: on the wide board "124/160" stood on the H2H count beside it"""
     real = board
@@ -614,6 +614,8 @@ def test_a_season_of_160_games_keeps_clear_of_the_h2h_count(browser, v3, monkeyp
             gaps = [b[1] - a[2] for a, b in zip(r, r[1:])]
             assert len(r) == 5 and min(gaps) >= 1.5, (r, gaps)
         head, cells = p.evaluate(HEADS)
+        # Two elements hidden with display:none also have matching centres.
+        assert len(head) == len(cells) == 5 and min(*head, *cells) > 0, (head, cells)
         assert max(abs(a - b) for a, b in zip(head, cells)) < 1, (head, cells)           # each count stays under its own heading
         assert not p.errors
     finally:

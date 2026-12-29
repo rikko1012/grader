@@ -59,7 +59,7 @@ const real=[
   block(hub,'  const legPay=l=>',';\n'),
   block(up,'  const tallies = (rec)', '\n  };\n'),
   block(hub,'  const genRec=l=>{', '\n  };\n'),
-  ...['readRow','legRead1209','appOdds','paintBatch'].map(n=>fn(n,hub)), fn('legStake',v3)
+  ...['readRow','legRead1209','appOdds','teamExposure','teamNotice','paintBatch'].map(n=>fn(n,hub)), fn('legStake',v3)
 ].join('\n');
 const data=JSON.parse(fs.readFileSync(0,'utf8'));
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
