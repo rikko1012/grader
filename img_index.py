@@ -39,6 +39,7 @@ MIN_REBUILD_S = 15
 
 _LOCK = threading.Lock()
 _SPORT_LOCKS = {s: threading.Lock() for s in ic.SPORTS}
+_SEEKING_MAJOR = set()                     # owns the sport lock, no served board yet
 _MEMO = {}                                 # sport -> (body id, picture version, built at, bytes)
 _COLD_CFB = None                           # generation and bounded local keys only, never the board
 
@@ -727,21 +728,36 @@ def _board_token(hit):
     return hit[1][1] if hit and isinstance(hit[1], tuple) and len(hit[1]) == 2 else None
 
 
+def _primary_token(sport, read=None):
+    """Only veto a primary-only result. No new source of records or additional board read."""
+    import workspace_sports as ws
+    snap, now = ws._SNAP.get(sport), time.time()
+    if (snap and (read is None or snap is read) and snap.get("body") and snap.get("gen")
+            and 0 <= now - snap.get("at", 0) < ws.BOARD_TTL and snap.get("ua") == ws.units_all.key()
+            and all(x is None or now < x for x in (snap.get("price_due"), snap.get("source_due"), snap.get("exchange_due")))):
+        return ("primary", snap["gen"], id(snap["body"]), id(snap.get("images")))
+
+
 def member_index(srv, sport):
     """Only the HTTP list can ask a visible device to recheck a cold build."""
     if sport == "cfb":
         return index(srv, sport, warming=True)
-    body = index(srv, sport)
+    cold = (sport in ("nba", "nfl") and behind_on()
+            and os.environ.get("SCOUT_IMG_MAJOR_COLD", "1").strip().lower() not in ("0", "false", "off", "no"))
+    body = index(srv, sport, warming=True) if cold else index(srv, sport)
     if sport not in ("nba", "nfl") or body != EMPTY:
         return body
     # A cold NBA/NFL preview can be empty while the first disk read is
     # running. The worker can also finish or the board turn over before
     # index() returns. Recheck only in memory, against the served roster.
     busy = _SPORT_LOCKS[sport].locked()
+    seeking = cold and sport in _SEEKING_MAJOR
     live = major_portraits.published(srv, sport, time.time())
-    if not live:
-        return EMPTY
     memo = _MEMO.get(sport)
+    if not live:
+        if cold and _board_token(memo) and _board_token(memo) == _primary_token(sport):
+            return EMPTY if memo[3] == EMPTY else memo[3]
+        return WARMING if busy and seeking else EMPTY
     if _board_token(memo) == live["token"]:
         return EMPTY if memo[3] == EMPTY else memo[3]
     preview = live.get("preview", EMPTY)
@@ -757,7 +773,7 @@ def index(srv, sport, wait=False, *, warming=False):
     failed build is remembered for MIN_REBUILD_S too (the last good list, or an empty one), so a sports-service outage never turns
     into one rebuild per waiting member. The one request that starts a rebuild gets the last list too and the build runs on its own
     thread (behind_on); the first list ever, a CS2 list from before a portrait was taken back, and wait=True are built in the call.
-    The CFB HTTP route can also start the first list behind a short-lived warming response."""
+    The CFB, NBA and NFL HTTP routes can also start the first list behind a short-lived warming response."""
     if sport not in ic.SPORTS:
         return None
     ic.start_warmer()
@@ -767,9 +783,12 @@ def index(srv, sport, wait=False, *, warming=False):
     roster = sport in img_newsports.SPORTS
     publication = img_newsports.published(sport) if roster else None
     cold_cfb = warming and sport == "cfb" and not wait and behind_on()
+    cold_major = warming and major and not wait and behind_on()
     if roster and not publication and (publication is not None or _board_token(_MEMO.get(sport))):
         return EMPTY
     token = public["token"] if public else (publication or {}).get("portrait_gen")
+    if cold_major and not public:
+        token = _primary_token(sport)
 
     def current():
         hit = _MEMO.get(sport)
@@ -777,6 +796,8 @@ def index(srv, sport, wait=False, *, warming=False):
             return None
         if cold_cfb and not publication and hit and hit[3] is not EMPTY:
             return None  # A legacy list has no proof for this HTTP roster.
+        if cold_major and not token and hit and hit[3] != EMPTY:
+            return None
         if (major or publication) and _board_token(hit) != token:
             return None
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
@@ -787,7 +808,7 @@ def index(srv, sport, wait=False, *, warming=False):
         hit = _MEMO.get(sport)
         if hit and _expired_soccer(sport, hit):
             return _unexpired_list(hit)
-        if major and (not hit or _board_token(hit) != token):
+        if major and (not hit or _board_token(hit) != token or (cold_major and not token)):
             # Never put an old roster on a new board, even while the old
             # list is warming. The published preview is memory-only.
             return public.get("preview", EMPTY) if public else EMPTY
@@ -817,11 +838,26 @@ def index(srv, sport, wait=False, *, warming=False):
         return WARMING if busy else EMPTY
 
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
+        if cold_major:
+            return EMPTY  # member_index rechecks the served token, preview and active worker together
         return progress() if cold_cfb else last()
 
     def _finish():
-        nonlocal publication, token
+        nonlocal public, publication, token
         try:
+            primary = None
+            if cold_major and not public:
+                # One normal shared read, now off the member thread. A served
+                # listing can arrive while this worker waits for the primary.
+                try:
+                    primary = _snap(srv, sport)
+                except Exception:                  # noqa: BLE001 - the board can still have arrived
+                    pass
+                public = major_portraits.published(srv, sport, time.time())
+                token = public["token"] if public else (primary and _primary_token(sport, primary))
+                if not token:
+                    _MEMO[sport] = (None, ic.version(), time.time(), EMPTY)
+                    return EMPTY
             if cold_cfb and publication is None:
                 # A picture preload may beat the first board publication. Run
                 # the existing single board read here and bind its live roster
@@ -844,13 +880,13 @@ def index(srv, sport, wait=False, *, warming=False):
             v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
             if sport == "cs2":
                 v = (v, stamp)
-            if public or publication:
+            if public or publication or (cold_major and token):
                 v = (v, token)
             try:
                 # These workers deliberately reuse unchanged public board bytes
                 # when the private image map changes. Check the map as well,
                 # using the very same snapshot for a rebuild (one read total).
-                snapshot = public or publication
+                snapshot = public or publication or primary
                 if not publication and (sport in ("soccer", "tennis") or roster):
                     snapshot = _snap(srv, sport) or {}
                     images = snapshot.get("images")
@@ -876,12 +912,13 @@ def index(srv, sport, wait=False, *, warming=False):
                     out = _picture_list(sport, _roster_records(publication), publication, memory=True)
                 else:
                     body, out = build(srv, sport) if snapshot is None else build(srv, sport, snapshot=snapshot)
-                if major:
-                    latest = major_portraits.published(srv, sport, time.time())
-                    if (latest and latest["token"]) != token:
-                        return latest.get("preview", EMPTY) if latest else EMPTY
             except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
                 body, out = None, last()
+            if major:
+                latest = major_portraits.published(srv, sport, time.time())
+                proof = latest["token"] if latest else (_primary_token(sport) if cold_major else None)
+                if proof != token:
+                    return latest.get("preview", EMPTY) if latest else EMPTY
             if publication:
                 # A late success and a late failure must both defer to a
                 # replacement or an expired quote. Never cache either as new.
@@ -893,6 +930,8 @@ def index(srv, sport, wait=False, *, warming=False):
             _MEMO[sport] = (id(body) if body is not None else None, v, now, out)
             return out
         finally:
+            if cold_major:
+                _SEEKING_MAJOR.discard(sport)
             lock.release()
 
     # Warm stale-while-revalidate: when a valid non-empty list is already cached, never block a
@@ -902,11 +941,18 @@ def index(srv, sport, wait=False, *, warming=False):
     changing = major and ((previous and _board_token(previous)) or (public and "preview" in public))
     if publication and previous:
         changing = True
-    if cold_cfb or (not wait and (prev != EMPTY or changing or (previous and _expired_soccer(sport, previous))) and behind_on()):
+    if cold_cfb or cold_major or (not wait and (prev != EMPTY or changing or
+                                              (previous and _expired_soccer(sport, previous))) and behind_on()):
+        if cold_major and not public:
+            _SEEKING_MAJOR.add(sport)
         try:
             threading.Thread(target=_finish, name="img-index", daemon=True).start()
         except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
+            if cold_major:
+                _SEEKING_MAJOR.discard(sport)
             lock.release()
+        if cold_major:
+            return EMPTY  # even a non-empty preview may have been displaced during thread startup
         return progress() if cold_cfb else prev
     return _finish()
 

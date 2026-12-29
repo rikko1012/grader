@@ -397,7 +397,7 @@ def _fake_index(monkeypatch, sport, edit):
     edit(real)
     body = json.dumps(real).encode()
     orig = ix.index
-    monkeypatch.setattr(ix, "index", lambda srv, s: body if s == sport else orig(srv, s))
+    monkeypatch.setattr(ix, "index", lambda srv, s, **kw: body if s == sport else orig(srv, s, **kw))
     return real
 
 

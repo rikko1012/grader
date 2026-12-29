@@ -77,6 +77,158 @@ def listed(srv, sport, wait=True):
 
 
 @pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("source", ["first", "listing"])
+def test_http_does_not_wait_for_a_cold_primary_or_a_listing_without_preview(setup, monkeypatch, sport, source):
+    import server
+    import workspace_api
+
+    snap, book = example(sport)
+    snap.update(ua=ws.units_all.key(), images={})
+    assert ic._write(("p", sport, "77"), png())
+    ic.reset()
+    ws._SNAP[sport] = ws._empty()
+    if source == "listing":
+        ws._SNAP[sport], wl.LIVE[sport] = snap, merge(sport, snap, book)
+    monkeypatch.setattr(wl, "enabled", lambda: True)
+    monkeypatch.setattr(workspace_api, "access", lambda *a: {sport: True})
+    monkeypatch.setattr(ws.supplemental_books, "refresh", lambda *a: None)
+    monkeypatch.setattr(server, "_RESULTS", {})
+    monkeypatch.setattr(server, "_INFLIGHT", {})
+    entered, resume = threading.Event(), threading.Event()
+    calls, replies = [], []
+    read = ic.ready
+
+    def pause():
+        entered.set()
+        resume.wait(3)
+
+    def build(*a):
+        calls.append("primary")
+        pause()
+        ws._SNAP[sport] = snap
+        return 200, snap["body"]
+
+    def disk(key):
+        if key[0] == "p" and not ic.in_memory(key):
+            calls.append("disk")
+            if source == "listing":
+                pause()
+        return read(key)
+
+    monkeypatch.setattr(ws, "_build", build)
+    monkeypatch.setattr(ic, "ready", disk)
+    h = SimpleNamespace(_v3_on=lambda: True, allowed=lambda: True, _upgrade_on=lambda q: True,
+                        send=lambda code, data, headers: replies.append((code, data, headers)),
+                        send_shared=lambda *a, **kw: pytest.fail("cached a pending response"))
+    try:
+        for _ in range(3):
+            assert server.Handler._img_route(h, SimpleNamespace(path=f"/img/index/{sport}.json"), {})
+            assert entered.wait(1)
+        assert replies == [(200, ix.WARMING, {"Cache-Control":"private, no-store"})] * 3
+        assert calls == (["primary"] if source == "first" else ["disk"])
+        assert ix.index(server, sport, wait=True) == ix.EMPTY
+    finally:
+        resume.set()
+        assert ix._SPORT_LOCKS[sport].acquire(timeout=3)
+        ix._SPORT_LOCKS[sport].release()
+    key = sport + (":player:espn:77" if source == "first" else ":prizepicks:20")
+    assert json.loads(ix.member_index(server, sport))["p"][key][0]
+    assert calls == (["primary", "disk"] if source == "first" else ["disk"])
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("replaced", [False, True])
+def test_fast_turnover_discards_even_a_nonempty_preview(setup, monkeypatch, sport, replaced):
+    assert ic._write(("p", sport, "77"), png())
+    snap, book = example(sport)
+    old = publish(setup, sport, snap, merge(sport, snap, book))
+    assert json.loads(old["preview"])["p"][sport + ":prizepicks:20"][0]
+
+    def turn(target, **kw):
+        if replaced:
+            snap, book = example(sport, gen=2, who="30")
+            publish(setup, sport, snap, merge(sport, snap, book))
+        else:
+            wr._READY.clear()
+            wl.LIVE.clear()
+            ws._SNAP.clear()
+        return SimpleNamespace(start=target)
+
+    monkeypatch.setattr(threading, "Thread", turn)
+    body = ix.member_index(setup, sport)
+    assert sport not in ix._MEMO and sport + ":prizepicks:20" not in json.loads(body)["p"]
+    if replaced:
+        assert json.loads(body)["p"][sport + ":prizepicks:30"][0]
+    else:
+        assert body is ix.EMPTY
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("change", ["withdrawn", "expired", "images", "served", "failure", "late"])
+def test_cold_major_worker_never_reuses_a_departed_primary(setup, monkeypatch, sport, change):
+    snap, book = example(sport)
+    snap.update(ua=ws.units_all.key(), images={})
+    assert ic._write(("p", sport, "77"), png())
+    calls = []
+
+    def snapshot(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            ws._SNAP[sport] = snap
+        return ws._SNAP.get(sport)
+
+    monkeypatch.setattr(ws, "snapshot", snapshot)
+    monkeypatch.setattr(threading, "Thread", lambda target, **kw: SimpleNamespace(start=target))
+    pid = sport + ":player:espn:77"
+    if change == "late":
+        original = ix.build
+
+        def late(*a, **kw):
+            data = original(*a, **kw)
+            ws._SNAP.clear()
+            return data
+
+        monkeypatch.setattr(ix, "build", late)
+        assert ix.member_index(setup, sport) is ix.EMPTY and sport not in ix._MEMO
+        return
+    if change == "failure":
+        def fail():
+            raise RuntimeError("worker unavailable")
+
+        monkeypatch.setattr(threading, "Thread", lambda **kw: SimpleNamespace(start=fail))
+        assert ix.member_index(setup, sport) is ix.EMPTY and not calls
+        assert not ix._SPORT_LOCKS[sport].locked() and sport not in ix._SEEKING_MAJOR
+        return
+    assert json.loads(ix.member_index(setup, sport))["p"][pid][0]  # inline finish wins the race
+    if change == "served":
+        publish(setup, sport, snap, merge(sport, snap, book))
+        assert json.loads(ix.member_index(setup, sport))["p"][sport + ":prizepicks:20"][0]
+        assert calls == [1]
+    elif change == "images":
+        ws._SNAP[sport] = dict(snap, images={})
+        with ix._SPORT_LOCKS[sport]:
+            assert ix.member_index(setup, sport) is ix.EMPTY
+    else:
+        if change == "withdrawn":
+            ws._SNAP.clear()
+        else:
+            snap["at"] = time.time() - ws.BOARD_TTL
+        assert ix.member_index(setup, sport) is ix.EMPTY
+        assert ix.member_index(setup, sport) is ix.EMPTY and len(calls) == 2
+
+
+@pytest.mark.parametrize("mode", ["direct", "wait", "SCOUT_IMG_MAJOR_COLD", "SCOUT_IMG_INDEX_BG", "SCOUT_IMG_INDEX_BEHIND"])
+def test_major_initial_blocking_calls_and_rollback(setup, monkeypatch, mode):
+    monkeypatch.setattr(threading, "Thread", lambda **kw: pytest.fail("unexpected background thread"))
+    monkeypatch.setattr(ix, "build", lambda *a, **kw: (b"primary", b"inline"))
+    if mode in ("direct", "wait"):
+        assert ix.index(setup, "nba", wait=mode == "wait") == b"inline"
+    else:
+        monkeypatch.setenv(mode, "0")
+        assert ix.member_index(setup, "nba") == b"inline"
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
 @pytest.mark.parametrize("outcome", ["ready", "empty", "withdrawn", "replaced"])
 def test_only_an_active_empty_first_build_invites_a_member_retry(setup, sport, outcome, monkeypatch):
     import server

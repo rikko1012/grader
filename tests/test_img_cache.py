@@ -358,6 +358,8 @@ def test_img_routes_are_unknown_with_v3_off_and_gated_with_it_on(env, monkeypatc
     monkeypatch.setattr(workspace_api, "access", lambda h, srv, q: {"nba": True})
     assert get(env.base, "/img/index/nba.json", "good-u1")[0] == 404    # SCOUT_UPGRADE=owner: a member has no hub board here
     monkeypatch.setenv("SCOUT_UPGRADE", "1")
+    # Exercise a completed empty list's ETag, distinct from a pending first read (no-store).
+    assert ix.index(None, "nba", wait=True) == ix.EMPTY
     st, body, h = get(env.base, "/img/index/nba.json", "good-u1")
     assert st == 200 and json.loads(body) == {"n": {}, "p": {}, "tn": {}} and h.get("ETag")
     for sport in ("nfl", "soccer"):                                     # sports this member cannot see on the board: 404 here too
