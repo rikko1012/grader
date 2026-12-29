@@ -49,5 +49,18 @@ for (const change of [
 assert.equal(draw({offer:{...r.offer,revision:'changed'}}),'');
 assert.equal(draw({market:{...r.market,period:'first_half'}}),'');
 assert.equal(draw({player:{...r.player,name:'Other Player + Two Kicker'}}),'');
+r.market.period = d.period = 'q1';
+assert.equal(draw(),''); // never show a combined quarter tally
+d.common = [];
+d.players[1].games[0].value = 0;
+assert(draw().includes('First quarter'));
+assert(draw().includes('One Kicker') && draw().includes('Two Kicker') && draw().includes('>0</b>'));
+assert(!draw().includes('Played in the same game'));
+for (const change of [
+    v=>v.period='first_half', v=>v.valid_until=now-1, v=>v.source='ESPN final box scores',
+    v=>v.players[1].games=[], v=>v.revision+='x', v=>v.event+='x'
+]) assert.equal(draw({},change),'');
+r.market.stat = d.market = 'pp_combo_0000000000000000';
+assert.equal(draw(),'');
 """
-    subprocess.run([node, "-"], input=body + code, text=True, capture_output=True, check=True, timeout=12)
+    subprocess.run([node, "-"], input=body + code, encoding="utf-8", capture_output=True, check=True, timeout=12)

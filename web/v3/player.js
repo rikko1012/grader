@@ -1954,20 +1954,21 @@
   function pairGames(r, doc) {
     var d = doc && doc.pair_history, o = r && r.offer, m = r && r.market, raw = doc && doc.record;
     var cfb = r && r.sport === 'cfb', nfl = r && r.sport === 'nfl';
-    var half = nfl && d && d.stat === 'field_goals' && m && ['first_half','second_half'].includes(m.period);
-    var plays = nfl && d && (half || ['fg_yards','fg_short'].includes(d.stat));
+    var split = nfl && d && d.stat === 'field_goals' && m && ['first_half','second_half','q1'].includes(m.period);
+    var plays = nfl && d && (split || ['fg_yards','fg_short'].includes(d.stat));
     if (!d || !o || !m || !raw || !raw.offer || !raw.market || !raw.player || !r.player || (!cfb && !nfl && r.sport !== 'nba')
         || raw.sport !== r.sport || raw.player.id !== r.player.id || !o.offer_id || o.offer_id !== raw.offer.offer_id
         || o.revision !== raw.offer.revision || raw.offer.line !== o.line || raw.offer.platform !== o.platform
         || m.stat !== raw.market.stat || m.period !== raw.market.period ||
           (cfb ? m.stat !== 'combo_' + d.stat : !/^pp_combo_[0-9a-f]{16}$/.test(m.stat))
-        || (!half && m.period !== 'full_game') || d.period !== m.period || o.platform !== 'prizepicks' || d.platform !== o.platform
+        || (!split && m.period !== 'full_game') || d.period !== m.period || o.platform !== 'prizepicks' || d.platform !== o.platform
         || !num(o.line) || d.line !== o.line || d.source !== (plays ? 'ESPN final boxes and plays' : 'ESPN final box scores') || doc.kept
         || !Array.isArray(d.players) || d.players.length !== 2 || !Array.isArray(d.common) || d.common.length > 10) return '';
     if (nfl && (d.offer_id !== o.offer_id || d.revision !== o.revision || d.market !== m.stat ||
+        (m.period === 'q1' && m.stat !== 'pp_combo_36db7a16e2cbb328') ||
         !r.event || d.event !== r.event.id || !raw.event || d.event !== raw.event.id ||
         !num(d.valid_until) || d.valid_until <= Date.now()/1000 ||
-        (['fg_long','fg_short'].includes(d.stat) && d.common.length))) return '';
+        ((m.period === 'q1' || ['fg_long','fg_short'].includes(d.stat)) && d.common.length))) return '';
     var labels = nfl ? {pass_yds:'Pass Yards (Combo)', rush_yds:'Rush Yards (Combo)', rec_yds:'Receiving Yards (Combo)',
       field_goals:'FG Made (Combo)', kicking_points:'Kicking Points (Combo)', punts:'Punts (Combo)',
       punt_touchbacks:'Punt Touchbacks (Combo)', fg_long:'Longest FG Made Yds (Combo)',
@@ -2036,7 +2037,8 @@
     var sample = single ? '1 game each' : ps[0].games.length === ps[1].games.length ? 'Last '+ps[0].games.length+' each' : 'Recent games';
     var both = same.length ? '<div class="v3p-pair__past"><div><strong>Played in the same game</strong><span>Line '+esc(o.line)+'</span></div>'
       +same.map(meeting).join('')+'<small>'+same.length+(same.length===1?' game':' games')+' on file at today’s line</small></div>' : '';
-    var period = half ? (m.period === 'first_half' ? 'First half' : 'Second half') : 'Full game';
+    var period = split ? ({q1:'First quarter',first_half:'First half',second_half:'Second half'})[m.period] : 'Full game';
+    if (nfl && m.period === 'q1') period += ' · Quarters with a recorded kick';
     if (nfl && ['fg_long','fg_short','fg_yards'].includes(d.stat)) period += ' · Games with a made FG';
     return '<section class="v3p-c2 v3p-pair" aria-label="Two-player results"><header><div><h4>Two-player form</h4>'
       +'<p>'+esc(labels[d.stat])+' · '+period+'</p></div><span>'+sample+'</span></header>'

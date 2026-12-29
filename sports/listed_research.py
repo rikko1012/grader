@@ -511,6 +511,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 continue
             if pair_kicks is not None and (ledger := extra.get(pid, {}).get("full_game", {}).get("_fg")):
                 pair_kicks[pid, eid] = ledger
+                if quarter := paired_games.quarter_evidence(g, players[pid], extra[pid]):
+                    pair_kicks[pid, eid, "q1"] = quarter
             if nba_cache is not None:
                 nba_cache.observe(pid, eid, g["start"], opponent, bx)
             for scope, stat in wanted[pid]:

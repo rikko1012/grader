@@ -63,7 +63,7 @@ def parse(league, r, now):
         return
     stat = NFL_TYPES.get((r[8], r[9]))
     if not stat or (r[10] != "full_game" and not (
-            stat == "field_goals" and r[10] in ("first_half", "second_half"))):
+            stat == "field_goals" and r[10] in ("first_half", "second_half", "q1"))):
         return
     if stat in KICKS and r[7] != "K" or stat.startswith("punt") and r[7] != "P":
         return
@@ -233,8 +233,8 @@ def card(row, request, proof, event, members, normalize, league="nba"):
         start, observed, rival, b = logs[1][eid]
         if (t, known, opp, rival) != (start, observed, players[1]["team"], players[0]["team"]):
             return
-        # An extreme is not a sum. Do not infer a joint settlement rule.
-        if stat not in ("fg_long", "fg_short"):
+        # Quarter evidence and extremes are for each athlete only.
+        if stat not in ("fg_long", "fg_short") and row[10] != "q1":
             common.append(dict(date=_date(t), parts=[a, b], value=a + b))
         if len(common) == MEETINGS:
             break

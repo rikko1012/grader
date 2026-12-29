@@ -8,7 +8,7 @@ import os
 import sqlite3
 import time
 
-from history_point import paired, paired_games as contract
+from history_point import fantasy, offer_stats, paired, paired_games as contract
 from . import listed, listed_stats
 
 
@@ -28,7 +28,7 @@ def token(rows, at, league="nba", people=()):
 
 
 SQL = """SELECT g.event_id,g.start,g.ended_at,g.fetched_at,g.home_id,g.away_id,g.home_abbr,g.away_abbr,
-                p.athlete_id,p.team_id,p.opp_id,p.stats
+                p.athlete_id,p.team_id,p.opp_id,p.stats{witness}
        FROM sports_game_players p INDEXED BY sports_game_players_ath
        CROSS JOIN sports_game_games g ON g.league=p.league AND p.event_id=g.event_id
        WHERE p.league=? AND p.athlete_id IN ({}) AND p.played=1
@@ -99,12 +99,73 @@ def _nfl(facts, stat, plays):
         return sum(distances) if stat == "fg_yards" else min(distances)
 
 
+def _appearance(game, player):
+    return (game["event_id"], game["start"], game["ended_at"], game["fetched_at"],
+            game["home_id"], game["away_id"], game["home_abbr"], game["away_abbr"],
+            game["pbp_source"], game["participants"], game["n_plays"],
+            player["athlete_id"], player["team_id"], player["opp_id"])
+
+
+def quarter_evidence(game, player, periods):
+    """Keep the existing verified kick breakdown for this one worker pass."""
+    try:
+        if (game["pbp_source"] == "full" and game["participants"] == 1 and 0 < game["n_plays"] <= 1800
+                and "q1" in periods):
+            parts = tuple((periods[s]["_parts"], periods[s][offer_stats.PP_NFL])
+                          for s in ("full_game", "first_half", "q1"))
+            return _appearance(game, player), parts
+    except (KeyError, TypeError, IndexError):
+        return
+
+
+def _first_quarter(row, facts, ledger, evidence):
+    """Only an observed kicking appearance can supply a quarter, including a zero."""
+    try:
+        if not evidence or not ledger or evidence[0] != _appearance(row, row):
+            return
+        # The full ledger already requires unambiguous unpenalized kicks,
+        # scorer agreement and matching final makes, attempts and PATs.
+        half = _nfl(facts, "first_half", ledger)
+        if type(half) is not int or half < 0:
+            return
+        distances, halves, ot = ledger
+        if (type(ot) is not bool or not isinstance(halves, list) or len(halves) != 2
+                or not isinstance(distances, list)
+                or len(distances) > 100 or any(not contract.valid_value("nfl", "fg_long", d) for d in distances)):
+            return
+        second = 0 if halves[1] is None else halves[1]
+        if (type(second) is not int or second < 0 or half + second > len(distances)
+                or (half + second < len(distances)) != ot):
+            return
+        for counts, score in evidence[1]:
+            if (not isinstance(counts, list) or len(counts) != 6 or not paired.number(score)
+                    or any(type(v) is not int or not 0 <= v <= 100 for v in counts)
+                    or not sum(counts)
+                    or score * 100 != sum(n * rate for n, (_, _, rate) in zip(counts, fantasy.KICKING))):
+                return
+        (full, _), (first, _), (q1, _) = evidence[1]
+        made, attempts, xp, xp_att = (facts[listed_stats.NFL_FIELDS[k]]
+                                       for k in ("field_goals", "fg_att", "extra_points", "xp_att"))
+        longest = facts.get("kicking.longFieldGoalMade")
+        if (len(distances) != made or (made and max(distances) != longest) or (not made and longest not in (0, None))
+                or full[:3] != [sum(d < 40 for d in distances), sum(40 <= d < 50 for d in distances),
+                               sum(d >= 50 for d in distances)]
+                or full[3:] != [xp, attempts - made, xp_att - xp] or sum(first[:3]) != half
+                or any(not a <= b <= c for a, b, c in zip(q1, first, full))):
+            return
+        return sum(q1[:3])
+    except (KeyError, TypeError, IndexError, ValueError):
+        return
+
+
 def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None):
     if not wanted or len(wanted) > (128 if league == "nfl" else 80):
         if report is not None:
             report["pair_state"] = "player_limit" if wanted else "no_players"
         return {}
-    sql = SQL.format(",".join("?" for _ in wanted))
+    quarter = league == "nfl" and any(stat == "q1" for fields in wanted.values() for _, stat in fields)
+    sql = SQL.format(",".join("?" for _ in wanted),
+                     witness=",g.pbp_source,g.participants,g.n_plays" if quarter else "")
     logs = defaultdict(dict)
     # Consecutive rows usually share their exact event timestamps. Reuse
     # parsing only for this cursor, and still enforce every clock below.
@@ -151,7 +212,9 @@ def _read(db, wanted, at, deadline, team, league="nba", kicks=None, report=None)
             if league == "nfl":
                 if not r["ended_at"]:
                     continue
-                v = _nfl(facts, stat, (kicks or {}).get((pid, eid)))
+                ledger = (kicks or {}).get((pid, eid))
+                v = (_first_quarter(r, facts, ledger, (kicks or {}).get((pid, eid, "q1")))
+                     if stat == "q1" else _nfl(facts, stat, ledger))
             else:
                 v = facts.get(listed_stats.NBA_FIELDS[stat])
             if paired.number(v) and int(v) == v and contract.valid_value(league, stat, int(v)):
@@ -219,7 +282,7 @@ def extension(db, rows, series, at, deadline, team, league="nba", kicks=None, pe
                 continue
             # Retrieve earlier common appearances even when one player has
             # logged many more recent games than the other.
-            common = [eid for eid in sides[0] if eid in sides[1]][:contract.MEETINGS]
+            common = [] if stat == "q1" else [eid for eid in sides[0] if eid in sides[1]][:contract.MEETINGS]
             games = [[g for i, (eid, g) in enumerate(side.items()) if i < contract.RECENT or eid in common]
                      for side in sides]
             pairs[k] = contract.pack(k, at, people, games)
