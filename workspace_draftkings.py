@@ -36,6 +36,22 @@ def _cap_reported(r, prices):
 
 
 def build(srv, sport, now=None):
+    return _scan(srv, sport, now, count_only=False)
+
+
+def open_count(srv, sport, now):
+    """Use the current shared inputs. A cached display tab cannot prove a quote is still offered."""
+    if wb.withdrawn('draftkings'):
+        return None
+    status, summary = _scan(srv, sport, now, count_only=True)
+    if status != 200 or wb.withdrawn('draftkings'):
+        return None
+    feed = summary['feed']
+    wb._LINES[(sport, 'draftkings')] = (None, feed['state'], (), feed['at'])
+    return summary['open'] if feed['state'] in wb.HEALTHY else None
+
+
+def _scan(srv, sport, now, *, count_only):
     now = time.time() if now is None else now
     if sport not in ('nba', 'nfl'):
         return 400, {'error': 'unsupported sport'}
@@ -59,6 +75,7 @@ def build(srv, sport, now=None):
         key = (r['event']['id'], r['player']['id'], r['market']['stat'], wb._per(r['market']['period']))
         index.setdefault(key, []).append((start, r))
     out, seen, stale, newest, no_price = [], set(), 0, None, 0
+    opened = 0
     read_at = None                  # health-1 (qa-1210): the newest quote read at all, so a stale board says since when
     for e in doc.get('events', []):
         if not isinstance(e, dict):
@@ -85,6 +102,15 @@ def build(srv, sport, now=None):
             if identity in seen:
                 continue
             seen.add(identity)
+            newest = max(newest or at, at)
+            if count_only:
+                # derive keeps this base's event but replaces its offer entirely.
+                # Its DFS price expiry does not belong to the ESPN reference.
+                base, _ = wb._pick_base(bases, line, nearest=False)
+                end = wb._lock_epoch({'event': base['event']})
+                if end is None or end > now:
+                    opened += 1
+                continue
             unknown = {'offered': False, 'price': None, 'payout': None}
             r = wb.derive('draftkings', 'DraftKings', 'sportsbook', sport, bases, line,
                           unknown, unknown, None, at, identity)
@@ -113,10 +139,12 @@ def build(srv, sport, now=None):
                               revision=str(p.get('revision_id') or r['offer']['revision']))
             r['extra'].update(reference_only=True, price_comparable=False, source='ESPN-supplied DraftKings')
             out.append(r)
-            newest = max(newest or at, at)
+    feed = {'state': 'ok' if seen else 'stale' if stale else 'empty',
+            'at': wb._iso(newest if seen else read_at if stale else newest), 'stale_after_s': 5400}
+    if count_only:
+        return 200, {'open': opened, 'feed': feed}
     return 200, {'sport': sport, 'book': 'draftkings', 'label': 'DraftKings', 'kind': 'sportsbook',
-                 'records': out, 'feed': {'state': 'ok' if out else 'stale' if stale else 'empty',
-                                        'at': wb._iso(newest if out else read_at if stale else newest), 'stale_after_s': 5400},
+                 'records': out, 'feed': feed,
                  'coverage': {'matched': len(out), 'stale': stale, 'no_price': no_price,
                               # feeds-noblock-1221: ESPN publishes these thresholds with no odds at all (line-only
                               # references, e.g. every NFL prop on Dec 21), not a failed read

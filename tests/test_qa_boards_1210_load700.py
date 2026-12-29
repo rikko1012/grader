@@ -6,6 +6,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 import book_providers as bp
 import server
 import workspace_api
@@ -15,8 +17,10 @@ from tests.test_phase4_load700 import big_queue  # noqa: F401
 from tests.test_phase4_books import _sleeper_cs2
 
 
-def test_700_members_read_book_lines_with_a_kept_count(big_queue, env, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("route", ["book-lines", "book-lines?sport=cs2"])
+def test_700_members_read_book_lines_with_a_kept_count(big_queue, env, monkeypatch, route):  # noqa: F811
     import whop_auth
+    monkeypatch.setenv("LOL_PUBLIC", "1")
     monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
     bp.reset(); wb.reset()
     workspace_api._BOOK_LINES_GOOD.clear()
@@ -29,7 +33,7 @@ def test_700_members_read_book_lines_with_a_kept_count(big_queue, env, monkeypat
     def one(i):
         c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=60)
         try:
-            c.request("GET", API + "book-lines", headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}"})
+            c.request("GET", API + route, headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}"})
             r = c.getresponse()
             return r.status, json.loads(r.read() or b"{}")
         finally:
@@ -51,6 +55,9 @@ def test_700_members_read_book_lines_with_a_kept_count(big_queue, env, monkeypat
         out = list(ex.map(one, range(700)))
     took = time.time() - t0
     assert all(st == 200 for st, _ in out), {st for st, _ in out}
+    if "?" in route:
+        assert all(set(v) <= {"cs2"} for _, d in out for v in d["books"].values())
+        assert all(set(v) <= {"cs2"} for _, d in out for v in d["feeds"].values())
     assert all(d["books"].get("sleeper", {}).get("cs2") == 1 and "cs2" in d.get("kept", {}).get("sleeper", []) for _, d in out)
     assert builds[0] <= 2 * len(bp.providers()["sleeper"]["sports"]), builds
     assert not calls

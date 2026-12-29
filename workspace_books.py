@@ -636,6 +636,7 @@ def build(srv, sport, pid, now=None):
     def miss(why):
         cov["reasons"][why] = cov["reasons"].get(why, 0) + 1
     feed_state, feed_at, stale_after = "ok", None, p["feed"]["stale_after_s"]
+    subj = None
     if p["source"] == "direct":
         st = bp.state(pid)
         feed_state = bp.freshness(st, p["feed"], now)
@@ -743,7 +744,11 @@ def build(srv, sport, pid, now=None):
         out, cov, feed_state, feed_at, ages = book_tabs.build(srv, sport, pid, now, recs, s)
     else:
         feed_state = "not_offered"
-    board_subjects = len({(k, sk) for k, v in subjects(recs).items() for sk in v})
+    # Count unique (player/stat/period, event/team) pairs. Direct books
+    # already built this exact index from the current board for matching.
+    if subj is None:
+        subj = subjects(recs)
+    board_subjects = sum(len(group) for group in subj.values())
     covered = len({(r["event"]["id"], r["player"]["key"], r["market"]["stat"], _per(r["market"]["period"])) for r in out})
     cov.update(board_subjects=board_subjects, covered_subjects=covered,
                coverage_pct=round(100.0 * covered / board_subjects, 1) if board_subjects else None,
@@ -1393,6 +1398,9 @@ def open_lines(srv, sport, pid, now=None):
     if _serves(sport, pid):                        # all-props-1222: counted from the matched rows, no 3 MB tab built for a number
         import book_tabs
         return book_tabs.open_count(srv, sport, pid, now)
+    if pid == "draftkings":
+        import workspace_draftkings
+        return workspace_draftkings.open_count(srv, sport, now)
     st, body = board(srv, sport, pid)
     if st != 200:
         return None

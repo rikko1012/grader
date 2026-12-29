@@ -22,7 +22,15 @@ SHOTS = Path(os.environ.get("QA_SHOTS") or "")
 
 # every visible element that owns a text node: its colour against the first opaque background up its ancestors (alpha blended)
 CONTRAST = r"""(sel) => {
-  const P = s => { const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);
+  const P = s => {
+    // Chrome returns color-mix(in srgb, ...) as color(srgb ...). Skipping
+    // that layer measures the label against a hidden ancestor.
+    const space = s.match(/^color\(srgb\s+([^)]+)\)$/);
+    if (space) {
+      const v = space[1].split(/[\s/]+/).filter(Boolean).map(Number);
+      return [v[0]*255,v[1]*255,v[2]*255,v[3] ?? 1];
+    }
+    const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number);
     return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]; };
   const lum = c => { const f = x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); };
     return .2126 * f(c[0]) + .7152 * f(c[1]) + .0722 * f(c[2]); };
@@ -39,10 +47,25 @@ CONTRAST = r"""(sel) => {
     const own = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent.trim()).join(' ');
     if (!own) continue;
     const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
-    let fg = P(cs.color); if (!fg) continue; const bg = bgOf(el); fg = mix(fg, bg);
+    let fg = P(cs.color); if (!fg) continue;
+    // A partially clipped research tab uses a border chevron in place of
+    // its label. Test that visible mark. Focused tabs must show their text.
+    const arrow = fg[3] === 0 && el.matches('.v3p-tabs3__in button[data-v3p-tab][data-tab-edge][aria-selected="false"]:not(:focus-visible)');
+    if (arrow) {
+      const mark = getComputedStyle(el,'::after');
+      const strip = getComputedStyle(el.parentElement);
+      if ((strip.maskImage || strip.webkitMaskImage) !== 'none')
+        throw Error('Navigation mark is faded on ' + own);
+      if (!mark.content || ['none','normal'].includes(mark.content) || mark.display === 'none' ||
+          mark.visibility !== 'visible' || !(parseFloat(mark.borderTopWidth) > 0 && parseFloat(mark.borderRightWidth) > 0) ||
+          !(parseFloat(mark.width) > 0 && parseFloat(mark.height) > 0) || !P(mark.borderTopColor))
+        throw Error('Missing tab chevron on ' + own);
+      fg = P(mark.borderTopColor); fg[3] *= +mark.opacity;
+    }
+    const bg = bgOf(el); fg = mix(fg, bg);
     const L1 = lum(fg), L2 = lum(bg), ratio = (Math.max(L1, L2) + .05) / (Math.min(L1, L2) + .05);
     const px = parseFloat(cs.fontSize), large = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700);
-    if (ratio < (large ? 3 : 4.5)) out.push({text: own.slice(0, 50), tag: el.tagName, cls: String(el.className).slice(0, 60), ratio: +ratio.toFixed(2),
+    if (ratio < (large || arrow ? 3 : 4.5)) out.push({text: own.slice(0, 50), tag: el.tagName, cls: String(el.className).slice(0, 60), ratio: +ratio.toFixed(2),
       fg: cs.color, bg: 'rgb(' + bg.slice(0, 3).map(Math.round).join(',') + ')'});
   }
   return out; }"""

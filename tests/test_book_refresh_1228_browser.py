@@ -16,7 +16,7 @@ PAGE = r"""
   let now=Date.parse('2026-12-28T10:00:00Z'),secondary=0;
   Date.now=()=>now; Math.random=()=>0;
   const setTimeout=(f,ms)=>{timers.set(f,now+ms);return f;},clearTimeout=f=>timers.delete(f);
-  const fetch=path=>new Promise(reply=>calls.push({path,reply}));
+  const fetch=path=>new Promise((reply,reject)=>calls.push({path,reply,reject}));
   const tick=ms=>{
     now+=ms;
     for(const [fn,t] of Array.from(timers))if(t<=now){timers.delete(fn);fn();}
@@ -43,7 +43,7 @@ PAGE = r"""
     HUB, "  const BOOK_LINES_EVERY=", "  // Bound the expensive reads"
 ) + cut(HUB, "  async function loadExtra()", "  function cutNote()") + """
   const choose=(book='a',sport=H.sport)=>{H.book=book;H.sport=sport;loadExtra();};
-  const counts=()=>{loadBookLines(true);};
+  const counts=(force=true)=>{loadBookLines(force);};
   Object.assign(window,{choose,counts,answer,ids,calls,tick,board,H,R,paints,bookCount,iso,
     more:()=>{loadExtraMore();}, comparisons:n=>{secondary=n;}, waits:()=>Array.from(timers.values(),t=>t-now)});
 })();
@@ -68,6 +68,56 @@ def test_old_count_response_cannot_replace_newer_counts_or_reset_throttle(tab):
     assert tab("[bookCount('a','nba'),!!H.bookLinesAt,paints.length,waits()]") == [5, True, 1, []]
     tab("counts();answer(3,{books:{a:{nba:-1}}})")
     assert tab("bookCount('a','nba')") is None
+
+
+def test_first_sport_counts_then_all_books_on_demand(tab):
+    tab("H.book='all';counts(false);counts(false)")
+    assert tab("calls.map(c=>c.path)") == ["book-lines?sport=nba"]
+    tab("answer(0,{books:{a:{nba:17}}})")
+    assert tab("bookCount('a','nba')") == 17
+    tab("H.section='books';counts(false);counts(false)")
+    assert tab("calls[1].path") == "book-lines"
+    tab("answer(1,{books:{a:{nba:16,nhl:22}}});H.sport='nhl';H.section='board'")
+    tab("counts(false)")
+    assert tab("[bookCount('a','nhl'),bookCount('a','nba'),calls.length]") == [22,16,2]
+
+
+def test_late_single_league_response_cannot_overwrite_full_counts(tab):
+    tab("H.book='all';counts(false);H.sport='nhl';counts(false)")
+    assert tab("calls.map(c=>c.path)") == ["book-lines?sport=nba","book-lines"]
+    tab("answer(1,{books:{a:{nhl:5,nba:7}}})")
+    tab("answer(0,{books:{a:{nba:1}}})")
+    assert tab("[bookCount('a','nhl'),bookCount('a','nba')]") == [5,7]
+
+
+def test_cold_count_retries_a_client_timeout_once(tab):
+    tab("counts();calls[0].reject({name:'AbortError'})")
+    assert tab("waits()") == [4000]
+    tab("tick(4000)")
+    assert tab("calls.map(c=>c.path)") == ["book-lines","book-lines"]
+    tab("calls[1].reject({name:'AbortError'})")
+    assert tab("[calls.length,waits(),H.bookLinesAt]") == [2,[],0]
+
+
+def test_headers_arrive_before_timeout_but_counts_body_is_interrupted(tab):
+    tab("H.book='all';counts(false)")
+    tab("calls[0].reply({ok:true,status:200,headers:new Headers(),json:async()=>{throw {name:'AbortError'}}})")
+    assert tab("waits()") == [4000]
+    tab("tick(4000)")
+    assert tab("calls.map(c=>c.path)") == ["book-lines?sport=nba"] * 2
+    tab("answer(1,{books:{a:{nba:9}}})")
+    assert tab("[bookCount('a','nba'),waits()]") == [9,[]]
+
+
+def test_switches_share_retry_after_and_never_retry_another_account(tab):
+    tab("H.book='all';counts(false);answer(0,{},503,{'Retry-After':'22'})")
+    tab("H.section='books';counts(false);tick(21000)")
+    assert tab("calls.length") == 1
+    tab("tick(1000)")
+    assert tab("calls.map(c=>c.path)") == ["book-lines?sport=nba","book-lines"]
+    tab("calls[1].reject({name:'AbortError'})")
+    tab("R.me.member='two';tick(4000)")
+    assert tab("calls.length") == 2
 
 
 @pytest.mark.parametrize("doc", [

@@ -293,7 +293,7 @@ def test_genie_persona_intro(browser, env, monkeypatch, size, persona):
         intro = p.locator('#hub-card .h-genie-intro').filter(has_text='Ask the Genie')
         assert intro.count() == (1 if persona else 0)
         if persona:
-            assert intro.inner_text().startswith('🧞') and 'never a made-up stat' in intro.inner_text()
+            assert intro.inner_text() == 'Ask the Genie about this line.'
         p.locator('#hub-ask-q').fill('What is the projection?')
         p.locator('#hub-ask button[type=submit]').click()
         p.wait_for_function("document.querySelector('#hub-ask-out') && document.querySelector('#hub-ask-out').innerText.includes('projection')", timeout=20000)

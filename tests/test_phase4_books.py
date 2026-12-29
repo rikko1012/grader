@@ -373,6 +373,25 @@ def test_book_lines_count_only_matches_that_have_not_started(env, monkeypatch):
     assert not parsed                                                         # counted from the note beside the build, no re-parse
 
 
+def test_coverage_reuses_only_the_current_match_index(env, monkeypatch):
+    import server
+    monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
+    now = time.time()
+    bp.state("sleeper").update(at=now, offers=_sleeper_cs2(now))
+    calls, original = [], wb.subjects
+
+    def tracked(rows):
+        index = original(rows)
+        calls.append(len({(key, game) for key, group in index.items() for game in group}))
+        return index
+
+    monkeypatch.setattr(wb, "subjects", tracked)
+    for n in (1, 2):
+        status, board = wb.build(server, "cs2", "sleeper", now)
+        assert status == 200 and len(calls) == n
+        assert board["coverage"]["board_subjects"] == calls[-1] > 0
+
+
 def test_book_lines_is_one_shared_build(env, monkeypatch):
     import workspace_api
     monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
@@ -386,3 +405,27 @@ def test_book_lines_is_one_shared_build(env, monkeypatch):
     sports = [s for s, _ in calls]
     assert a == b and "cs2" in sports and len(sports) == len(set(sports))      # one pass, shared by both members
     assert not set(sports) & {"nba", "nfl"}                                    # only the member's own sports: no NBA/NFL board build
+
+
+def test_only_the_requested_visible_sport_is_counted_once_for_members(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
+    monkeypatch.setenv("LOL_PUBLIC", "1")  # two sports visible so the all-sports key differs
+    monkeypatch.setattr(bp, "start", lambda d: False)
+    calls = []
+    monkeypatch.setattr(wb, "open_lines", lambda srv, sport, pid, now: calls.append((sport, pid)) or 7)
+    a = get(env, "book-lines?sport=cs2", user="u1")
+    b = get(env, "book-lines?sport=cs2", user="u2")
+    assert a == b and a[0] == 200
+    assert a[1]["books"]["sleeper"] == {"cs2": 7}
+    assert all(s == "cs2" for s, _ in calls) and len(calls) == len(set(calls))
+    assert all(set(v) <= {"cs2"} for v in a[1]["feeds"].values())
+    assert all(set(v["priced"]) <= {"cs2"} for v in a[1]["about"].values())
+    before = list(calls)
+    for sport in ("nba", "nfl", "bogus", "cs2,nhl", "all"):
+        assert get(env, "book-lines?sport=" + sport)[0] == 404
+    assert calls == before
+    # A preceding one-sport result is never the answer for all leagues.
+    status, full = get(env, "book-lines")
+    assert status == 200 and full["books"]["sleeper"] == {"cs2": 7, "lol": 7}
+    assert ("lol", "sleeper") in calls[len(before):]
+    assert get(env, "book-lines?sport=cs2")[1] == a[1]

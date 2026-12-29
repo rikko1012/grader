@@ -1428,15 +1428,17 @@ export function mount(C) {
   // api() leaves these GETs to one retry budget, including a busy 503.
   // Retain the server's deadline across a refresh or a second visit to this tab.
   async function readBook(path,current,onWait){
+    const counts=path==='book-lines'||path.startsWith('book-lines?');
+    const budget=counts?'book-lines':path;
     for(let n=0;current();n++){
-      const delay=(bookWait.get(path)||0)-Date.now();
+      const delay=(bookWait.get(budget)||0)-Date.now();
       if(delay>0){
         if(delay>2147483600)return null;
         onWait?.();
         await new Promise(done=>setTimeout(done,delay));
         if(!current())return null;
       }
-      bookWait.delete(path);
+      bookWait.delete(budget);
       let after=0;
       try{
         const d=await api(path);
@@ -1446,27 +1448,36 @@ export function mount(C) {
       }catch(e){
         if(!current())return null;
         if(Number.isFinite(e?.retryAt))after=e.retryAt;
-        if(![502,503,504].includes(e?.status)){
-          if(after>Date.now())bookWait.set(path,after);
+        // A cold count can outlive the 15s client deadline. The shared
+        // server build continues. Rejoin once, never retry writes or tabs.
+        const cold=counts&&n===0&&e?.name==='AbortError';
+        if(!cold&&![502,503,504].includes(e?.status)){
+          if(after>Date.now())bookWait.set(budget,after);
           return null;
         }
       }
-      if(after>Date.now())bookWait.set(path,after);
+      if(after>Date.now())bookWait.set(budget,after);
       if(n>=2)return null;
-      bookWait.set(path,Math.max(after,Date.now()+[4000,10000][n]+Math.random()*500));
+      bookWait.set(budget,Math.max(after,Date.now()+[4000,10000][n]+Math.random()*500));
     }
     return null;
   }
   async function loadBookLines(force) {
     if(!EXTRA||!ownBooks())return;
-    if(!force&&H.bookLinesAt&&Date.now()-H.bookLinesAt<BOOK_LINES_EVERY)return;
+    // Count only the first visible league. All, Sportsbooks, a selected
+    // extra book or a switch to a different sport needs the complete set.
+    const here=H.section==='board'&&H.sport!=='all'&&!isExtra(H.book)&&
+      allowed().includes(H.sport)&&EXTRA.some(x=>x.sports?.includes(H.sport))?H.sport:null;
+    const covers=!H.bookScope||H.bookScope===here;
+    if(!force&&covers&&H.bookLinesAt&&Date.now()-H.bookLinesAt<BOOK_LINES_EVERY)return;
+    const scope=!force&&here&&(!H.bookLinesAt||H.bookScope===here)?here:null;
     const run=++linesRead,current=()=>run===linesRead&&ownBooks();
     const redraw=()=>{
       if(H.section==='board')paintBoardSoon();else syncBooks();
       if(H.section==='books')paintBookStrip();
     };
-    H.bookLinesAt=Date.now();
-    const d=await readBook('book-lines',current,()=>{
+    H.bookLinesAt=Date.now();H.bookScope=scope;
+    const d=await readBook(scope?'book-lines?sport='+encodeURIComponent(scope):'book-lines',current,()=>{
       if(H.bookFresh?.size){H.bookFresh.clear();redraw();}
     });
     if(!current())return;
@@ -7630,7 +7641,7 @@ export function mount(C) {
         }
       }
       if(id!==H.book&&H.research?.snapshot?.()?.alts==='include')H.research.toggleAlternates();
-      deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();else loadMore();
+      deferredBook=null;H.book=id;H.page=0;paintBoard();if(isExtra(id)){loadExtra();if(H.bookScope)loadBookLines();}else loadMore();
     },
     'extra-more'(){loadExtraMore();},
     /* qa-1210 tools-2: a sportsbook on the Sportsbooks page opens the board on that book (All sports unless it lists one sport only) */

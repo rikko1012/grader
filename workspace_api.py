@@ -2227,7 +2227,7 @@ def _book_lines(srv, sports):
     import workspace_books
 
     def compute():
-        out, kept, feeds, about, now = {}, {}, {}, {}, time.time()
+        out, kept, feeds, about = {}, {}, {}, {}
         for pid in book_providers.enabled_ids():
             p = book_providers.providers()[pid]
             try:
@@ -2237,6 +2237,9 @@ def _book_lines(srv, sports):
             for sport in p["sports"]:
                 if sport not in sports:
                     continue
+                # Earlier books can take seconds on a cold process. Check
+                # this tab's lines against its own clock and lock times.
+                now = time.time()
                 try:
                     n = workspace_books.open_lines(srv, sport, pid, now)
                 except Exception:                          # noqa: BLE001 - one book failing never hides the others
@@ -2292,6 +2295,13 @@ def get_book_lines(h, srv, q, member, scratch, name):
     allowed = access(h, srv, q)
     listed = {s for pid in book_providers.enabled_ids() for s in book_providers.providers()[pid]["sports"]}   # bl-1222: NHL, soccer, college, ... too
     sports = tuple(s for s in SPORTS if allowed.get(s)) + tuple(sorted(s for s in listed if s not in SPORTS and allowed.get(s)))
+    # A first visit to a single sport does not need to wait for every
+    # other league. Only an existing authorized league may name a new key.
+    if "sport" in q:
+        scope = q["sport"]
+        if not isinstance(scope, str) or scope not in sports:
+            return h.send(404, {"error": "not found"})
+        sports = (scope,)
     try:
         st, body = _book_lines(srv, sports)
         doc = json.loads(body)

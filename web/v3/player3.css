@@ -2059,14 +2059,24 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-support-strip[data-n="3"] {
   }
 }
 
+/* Use the card palette for alerts, including when light mode follows iOS. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-target-open {
+  color:var(--c-blue);
+  border-color:var(--c-line2);
+}
+
 /* Keep the scrolled tab strip legible even when Line Lab occupies the end. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:has(>button[data-tab-edge]){
+  /* Do not fade the navigation mark into the background. */
+  -webkit-mask-image:none;mask-image:none;
+}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][aria-selected="false"]:not(:focus-visible){
   position:relative;color:transparent;
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][aria-selected="false"]:not(:focus-visible)::after{
   content:"";position:absolute;top:calc(50% - 3px);width:6px;height:6px;
-  border:solid var(--c-muted);border-width:1.6px 1.6px 0 0;transform:rotate(45deg);left:7px;
+  border:solid var(--c-muted);border-width:2px 2px 0 0;transform:rotate(45deg);left:3px;
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge="back"][aria-selected="false"]:not(:focus-visible)::after{
-  transform:rotate(-135deg);left:auto;right:7px;
+  transform:rotate(-135deg);left:auto;right:3px;
 }

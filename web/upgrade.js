@@ -117,6 +117,7 @@
     if (SESSION.changed) throw accountChanged();
     if (SESSION.ended) throw sessionError();
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
+    const countRead = body === undefined && (path === "book-lines" || path.startsWith("book-lines?"));
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
@@ -147,7 +148,11 @@
       const receipt = teamClock && { at: Date.now(), served: Date.parse(r.headers.get("X-Served-At") || "") || serverNow() };
       let doc = prefs?.doc ?? null;
       if (!prefs) {
-        try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
+        try { doc = await r.json(); } catch (e) {
+          // The same deadline covers both headers and body. Let the count
+          // reader retry a timed out body, without retrying invalid data.
+          if (r.ok && (priceRead || (countRead && e?.name === "AbortError"))) throw e;
+        }
       }
       if (SESSION.changed || (expected && (expected !== R.me?.member ||
           (r.status === 409 && doc?.error === "account_changed") ||
@@ -156,7 +161,7 @@
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
-        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-board?"))) throw withRetryTime(r, err, true);
+        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?"))) throw withRetryTime(r, err, true);
         throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (hitsMember && isObj(doc?.rows)) {
@@ -197,7 +202,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-board?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }

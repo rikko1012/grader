@@ -153,6 +153,7 @@ const run=new Function('FAST','H','list',`
   const SORT_KEYS=['edge','chance'],WINDOWS=new Set(),boardFilter=()=>({}),boardSource=()=>list;
   const liveOf=x=>x,matches=()=>true,gameKey=()=>'',P=()=>true,evOf=r=>r.ev,mxSide=()=>null;
   const playerAlternate=()=>false,includeAlternates=()=>false;
+  let classicAltScope='';
   const edgeValue=r=>r.v,sortValue=r=>r.v==null?null:.5+r.v/100;
   ${hub.slice(first,hub.indexOf(';',last)+1)}
   return rows().map(r=>r.player.name).join(' ');
