@@ -133,7 +133,7 @@ def test_4_ready_slip_never_takes_a_moved_line_under_the_same_offer_id():
     """A ready slip priced Over 18.5 must not become Over 19.5 in the tray / clipboard because the PP line moved under the same
     offer id; like the hub's genRec it refuses, so the 'line changed' message fires and a fresh slip is read."""
     hub = _src("upgrade-hub.js")
-    fn = _slice(hub, "  function expiredOffer(r){", "  function expirePrices(){")
+    fn = _slice(hub, "  const contractLife=", "  function expirePrices(){")
     fn += _slice(hub, "  const unavailableReason = r =>", "  function matches(r,")
     fn += _slice(hub, "  async function autoSlip(s){", "  async function addEvLeg(")
     js = r"""

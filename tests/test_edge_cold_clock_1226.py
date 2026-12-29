@@ -68,7 +68,7 @@ def test_board_and_form_expire_the_same_offer_at_the_deadline(monkeypatch, tmp_p
     run("const [r,d,row,base]= " + json.dumps([r, doc, row, NOW * 1000]) + ";\n"
         + "const form=require(" + json.dumps(str(ROOT / "web/v3/research-prices.js")) + ");\n"
         + cut(UP, "const locks = new WeakMap()", "const startWord =")
-        + cut(HUB, "function expiredOffer(r)", "function expirePrices()")
+        + cut(HUB, "const contractLife=", "function expirePrices()")
         + cut(HUB, "function unpricedPP(r)", "/* the server sends ev")
         + cut(HUB, "const mxEditions=", "const mxValue =") + """
 let now=base+4000;

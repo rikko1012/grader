@@ -38,7 +38,7 @@ PAGE = r"""
 """ + cut(HUB, "  const EXTRA =", "  // Exchanges use") + cut(
     HUB, "  const allowed =", "\n"
 ) + "\n" + cut(HUB, "  const visibleSports =", "\n") + "\n" + cut(
-    HUB, "  function expiredOffer(r)", "  function expirePrices()"
+    HUB, "  const contractLife=", "  function expirePrices()"
 ) + cut(HUB, "  const primaryBookCount=", "  function bookLinesState") + cut(
     HUB, "  const BOOK_LINES_EVERY=", "  // Bound the expensive reads"
 ) + cut(HUB, "  async function loadExtra()", "  function cutNote()") + """
