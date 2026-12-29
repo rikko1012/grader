@@ -1362,10 +1362,12 @@ def chance(rec, read, now=None):
     if price:
         lo = wb * price[0] + (wm * model[0] if model else .05 * z(form[0] * (_longest(stat) or 1.)) if form else 0.)
         po, mid = _crowded(sport, rec, _sig(lo), read), read.centre()
-        if both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None and mid != line and (mid > line) != (po >= .5):
+        reflected = (both and abs(po - .5) < NEAR and sport not in NEAR_OFF and mid is not None
+                     and mid != line and (mid > line) != (po >= .5))
+        if reflected:
             po = 1 - po                                      # a price this even names no side: the projection does
         return po, "model+books" if model else "books", {
-            "books": price[1], "at": price[2], "book": price[2] in read.books, "against": bool(model) and model[0] * (po - .5) <= 0}
+            "reflected": reflected, "books": price[1], "at": price[2], "book": price[2] in read.books, "against": bool(model) and model[0] * (po - .5) <= 0}
     single = None if both else read.fallback(line, rec, one[0], time.time() if now is None else now)
     if model:                                                # the model held this chance back: its own projection counts as much
         x, at = model[0], 0.
@@ -2360,7 +2362,8 @@ def _proof_stamp(sport):
     flags = tuple(os.environ.get(k) for k in (
         "SCOUT_GEN_ALL_SPORTS", "SCOUT_GEN_BOARD_LETTERS", "SCOUT_GEN_SOURCE_HOLDS",
         "SCOUT_EVERY_TRACK", "SLIP_QUALITY_V2", "SLIP_BOOK_CHECK", "SLIP_SKIP_MARKETS",
-        "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_GRADE_VALUE", "SCOUT_UNITS_ALL"))
+        "SCOUT_PRICE_GUARD", "SCOUT_SELECTION_PRICE", "SCOUT_GRADE_VALUE", "SCOUT_UNITS_ALL",
+        "SCOUT_CURVE_ORDER", "SCOUT_EXCHANGE_FORM"))
     import self_audit
     listings = clocks = None
     if sport in ("nba", "nfl"):
@@ -2401,6 +2404,8 @@ def _unchanged_poll(proof, current, now):
 
 
 def _proof_fresh(hit):
+    if "curve_order" in hit and hit["curve_order"] != _on("SCOUT_CURVE_ORDER"):
+        return False
     if "listing_panel" in hit:
         import nfl_listing_prices as lp
         if lp.token(time.time(), hit.get("listing_sport", "nfl")) != hit["listing_panel"]:
@@ -2800,6 +2805,88 @@ def view(rec, read=None, now=None):
     return _funded_until(_bound_result(out, rec, lock), now)
 
 
+def _near_price_neighbor(read, line, po):
+    """An even price can switch sides to match the projection. Limit that
+    reflection only where it crosses a directly priced, unreflected neighbor."""
+    mid = read.centre()
+    if mid is None or mid == line or not read.form or read.model or abs(po - .5) >= NEAR:
+        return None
+    direction = 1 if line > mid else -1
+    other = line + direction
+    if other not in read.both or other not in read.books:
+        return None
+    # No interpolation through a third price. Adjust the outer rung only.
+    for known in (read.both, read.own, read.books, read._singles, read._payouts, read.modifiers, read.one):
+        if known and any((x - line) * direction < 1 for x in known if x != line):
+            return None
+    z = (read.form[0] - other) / spread("nba", read.stat, max(other, .3), read.label)
+    ref = _sig(WEIGHTS["nba"][0] * read.books[other][0] + .05 * max(-CLAMP, min(CLAMP, z)))
+    distance = abs(mid - line) / spread("nba", read.stat, max(.3, mid, line), read.label)
+    candidate = round(.5 - direction * (_phi(distance) - .5), 6)
+    if 0 < (.5 - candidate) * direction < (.5 - round(ref, 6)) * direction < (.5 - po) * direction:
+        return candidate, other
+    return None
+
+
+def _native_price_neighbor(read, line, po, now):
+    """Attenuating both inputs can invert a pair even though each input
+    agrees with the model. Use its actual adjacent forecast as a bound."""
+    model = read.model_at(line)
+    if not model or not model[1] or abs(model[2] - line) != 1:
+        return None
+    moved, _, other = model
+    src = read.one.get(other)
+    book, count, _ = read.books[line]
+    if (not src or now >= src[3] or other not in read.both or count < 2
+            or src[1][ONE.index("p_push")] != 0):
+        return None
+    anchor = src[1][ONE.index("p_over")]
+    if not _num(anchor) or not .005 < anchor < .995:
+        return None
+    wb, wm, _ = WEIGHTS["nba"]
+    if round(_sig(wb * book + wm * moved), 6) != po:
+        return None                          # Never undo a cap, side change or payout restriction.
+    direction = other - line
+    if (0 < direction * (po - .5) < direction * (anchor - .5)
+            and min(direction * book, direction * moved) >= direction * _logit(anchor)):
+        return round(anchor, 6), other
+    return None
+
+
+def _ordered_aside(out, raw, read, now):
+    """Member display only, after removing all grade and stake fields.
+    Leave the native model, shared calculation, and draft proof untouched."""
+    if raw.get("sport") != "nba" or not read or not one_on() or not standard_line.on() or not _on("SCOUT_CURVE_ORDER"):
+        return out
+    sc = out.get("scout") or {}
+    line = raw["offer"]["line"]
+    how = sc.get("ap")
+    if (how not in ("model+books", "books") or (sc.get("hold") or {}).get("code") != "std_line"
+            or out.get("slip_ok") or not out.get("research_only") or sc.get("side") not in SIDES
+            or sc.get("grade") or sc.get("units") or sc.get("p_push") != 0 or read.period
+            or not _num(line) or line % 1 != .5 or line in read.one or line not in read.both
+            or line not in read.books or line in read.lines.numbers() or now >= _donor_until(raw, now)
+            or not all(_num(sc.get(k)) for k in ("p_over", "p_under"))):
+        return out
+    said = read.said.get(line)
+    po = sc["p_over"]
+    if not said or said[1] != how or said[2].get("at") != line or not _num(said[0]) or round(said[0], 6) != po:
+        return out
+    if how == "model+books":
+        bound = _native_price_neighbor(read, line, po, now)
+    else:
+        bound = _near_price_neighbor(read, line, po) if said[2].get("reflected") else None
+    if not bound:
+        return out
+    better, other = bound
+    detail = sc.get("validation") or {}
+    text = (f" This estimate matches the model at {other:g} because both inputs favor the easier line."
+            if how == "model+books" else f" This line is closer to the projection than {other:g}, so the estimate is closer to even.")
+    return dict(out, scout=dict(sc, p_over=better, p_under=round(1 - better, 6),
+                               p_side=better if sc["side"] == "over" else round(1 - better, 6),
+                               validation=dict(detail, adjacent_line=other, detail=detail.get("detail", "") + text)))
+
+
 def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
@@ -2850,7 +2937,7 @@ def _member_view(rec, read=None, now=None):
         if kind in ("alternate", "alt") and lines.at is not None and x is not None and not lines.side(x):
             out = dict(out, market=dict(out["market"], line_type="standard"))       # its number is the prop's standard one: it reads as that
     if lines.side(x) and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
-        return _aside(out, lines, read.given)
+        return _ordered_aside(_aside(out, lines, read.given), raw, read, now)
     if x is not None and lines.at == x[:2] and read.given is None:
         sc = out.get("scout") or {}
         read.given = None if sc.get("hold") else sc.get("grade")
@@ -3691,7 +3778,7 @@ def _make(key, body, cut=0, hold_rev=0):
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(), "lean_guard": offer_sizing.selection_enabled(),
-              "value_guard": offer_sizing.value_enabled(),
+              "value_guard": offer_sizing.value_enabled(), "curve_order": _on("SCOUT_CURVE_ORDER"),
               "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
     if key in (("nfl", None), ("nba", None)):
