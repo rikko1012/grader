@@ -346,14 +346,26 @@ def test_v3_mobile_initials_until_first_party_photo_arrives(browser, env, monkey
 def test_v3_a_picture_that_fails_is_removed(browser, env, monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     seed_pictures(monkeypatch, tmp_path)
-    pid = next(k for k, v in nba_index()["p"].items() if v[0])
-    ix._MEMO.clear()
-    ic.path_of(("p", "nba", pid.rsplit(":", 1)[1])).unlink()   # listed as ready, gone by the time the browser asks
-    ic.reset()
-    c, p = board(browser, env, DESK, "dark", "nba")
+    pictures = nba_index()["p"]
+    pid = next(k for k, v in pictures.items() if v[0])
+    target = env.url + pictures[pid][0].partition("?")[0]
+    missing = []
+
+    def lose_file(route):
+        # First let the browser see this exact ready portrait. Removing it
+        # before navigation can yield a cold empty preview and no failed GET.
+        if route.request.url.partition("?")[0] == target:
+            if not missing:
+                ic.path_of(("p", "nba", pid.rsplit(":", 1)[1])).unlink()
+                ic.reset()  # evict the in-memory copy so the real handler sees the missing file
+            missing.append(route.request)
+        route.continue_()
+
+    c, p = board(browser, env, DESK, "dark", "nba", delay_nba=lose_file)
     try:
         p.wait_for_selector("#hub-rows .u-face .v3f-img.is-in", state="attached", timeout=15000)
         p.wait_for_timeout(500)
+        assert missing and missing[0].response().status == 404
         got = p.evaluate(f"""[...document.querySelectorAll('#hub-rows td.h-c-player')].filter(td => td.querySelector('.u-face[data-v3f-pid="{pid}"]'))
             .map(td => [!!td.querySelector('.v3f-img'), !!td.querySelector('.h-player')])""")
         assert got and all(g == [False, True] for g in got), got        # the failed picture is gone; the row is whole

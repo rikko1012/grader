@@ -34,7 +34,7 @@ const U = new Function("pct", "isNum", "R", "offerKey", helpers + "\nreturn {cha
 const stub = new Proxy({}, {has: (t, k) => !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : t[k] !== undefined ? t[k] : () => "")});
 const env = (o) => new Proxy(o, {has: (t, k) => k in t || !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : stub[k])});
 // The display now calls the real book ordering helper, which must return an array.
-const code = block(hub, "  function myBooks(rows,r){", "}\n") + block(hub, "  function decisionHtml(r) {", "\n  }\n") + block(hub, "  function whyFacts(r) {", "\n  }\n");
+const code = block(hub, "  function visibleSiblings(r){", "\n  }\n") + block(hub, "  function myBooks(rows,r){", "}\n") + block(hub, "  function decisionHtml(r) {", "\n  }\n") + block(hub, "  function whyFacts(r) {", "\n  }\n");
 const make = new Function("E", "with (E) {\n" + code + "\nreturn {decisionHtml, whyFacts};\n}");
 const out = recs.map(r => {
   const boards = {nba: {recs: new Map([["k", r]])}, nfl: {recs: new Map([["k", r]])}};
@@ -43,7 +43,7 @@ const out = recs.map(r => {
              oneSided: () => null, started: () => false, lineLabel: () => "Standard", tallies: () => ({}), SPORTS: {}};
   const side = r.scout.side || "over";
   const E = env({H: {histSide: side, detailState: "ready", detailDoc: null}, C, pct, esc, num: isNum, R: {me: {features: {}}}, ctxRows: () => [], windowTally: () => null,
-                 sideWord: s => (s === "over" ? "Over" : "Under"), key: () => "k",
+                 retiredContract: () => false, displayStake: s => s, sideWord: s => (s === "over" ? "Over" : "Under"), key: () => "k",
                  gradeChip: x => (x.scout.grade ? `<span class="h-grade">${x.scout.grade}</span>` : "")});
   const H = make(E);
   let why = null;
