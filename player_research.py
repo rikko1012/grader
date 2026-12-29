@@ -607,13 +607,85 @@ def _logs(x, sport, now):
         return adapter.member_games(research)
     import workspace_newsports as adapter
     raw = x["row"]
-    if adapter._row_problem(raw, sport, now):
+    for item, key in ((x, "until"), (raw, "period_until")):
+        if key in item:
+            stop = item[key]
+            if type(stop) not in (int, float) or not now < stop < math.inf:
+                return []
+    if raw.get("price_ladder_only"):
+        # line_doc admitted this exact alternative. Recheck the same quote
+        # (including its source lock) without treating it as a standard line.
+        if (adapter._bare_problem(raw, sport, now, alternative=True)
+                or not adapter.prices.public(x.get("price_data"), raw["offer"], now, adapter._tab_deadline(raw))):
+            return []
+    elif adapter._row_problem(raw, sport, now):
         return []
     if "forecast" not in raw:
         games = adapter._past_games(raw, sport)
-        return [dict(g, event_id=data[0]) for g, data in zip(games, (raw.get("research_log") or {}).get("games") or [])]
+        return [dict(g, event_id=data[0], start=data[1]) for g, data in zip(games, (raw.get("research_log") or {}).get("games") or [])]
     return [dict(g, date=game_day(g.get("start"), sport)) for g in (raw.get("history") or {}).get("games", [])[:20]
             if num(g.get("value"))]
+
+
+def _opportunity_source(raw, ident):
+    """Only a linked, full-game athlete can supply an extra box-score observation."""
+    sport = ident["sport"]
+    if (sport not in ("wnba", "cbb", "nhl", "mlb") or ident["period"] != "full_game"
+            or raw.get("_nhl_reference") or (raw.get("research_log") or {}).get("prior_only")):
+        return None
+    offer = raw.get("offer") or {}
+    if (offer.get("scope"), offer.get("stat"), offer.get("revision")) != (ident["period"], ident["stat"], ident["revision"]):
+        return None
+    proof = raw.get("identity") if "forecast" in raw else raw.get("link")
+    if (not proof or proof.get("event_id") != ident["event_id"] or proof.get("player_id") != ident["player"]
+            or not _series_id(sport, ident["event_id"]) or not _series_id(sport, ident["player"])):
+        return None
+    return raw["offer"].get("start")
+
+
+def _observed_context(sport, boxes, item, games, starts, by, signals):
+    """Reuse already authorized game observations. Never look up a player by name or day."""
+    raw = item["row"]
+    if len({g.get("event_id") for g in games}) != len(games):
+        return
+    boxed = {}
+    if raw.get("row_id") in boxes:
+        from offer_contracts import research_boxes
+        boxed = {g["event_id"]: {"series_id": g["event_id"], "value": g["value"]} for g in games}
+        research_boxes.merge(sport, boxes, raw, boxed)
+    for game in games:
+        eid = game.get("event_id")
+        if eid not in by or by[eid].get("series_id") != eid or not starts.get(eid) or starts[eid] != game.get("start"):
+            continue
+        more = boxed.get(eid) or {}
+        extras = dict(more.get("stats") or {})
+        _exposure(game, extras)
+        for key, value in extras.items():
+            signals[eid]["stats", key].add(value)
+        for key in ("home", "starter", "role"):
+            if key in more:
+                signals[eid]["row", key].add(more[key])
+        if opponent := text(game.get("opponent")):
+            signals[eid]["row", "opponent"].add(opponent)
+
+
+def _fill_context(by, signals, stat, seen):
+    for eid, items in signals.items():
+        row = by[eid]
+        observed = dict(row.get("stats") or {})
+        observed[stat] = row["value"]
+        # Keep the original game if any known field disagrees, including the selected result.
+        for (dest, key), values in items.items():
+            v = (row if dest == "row" else observed).get(key)
+            if len(values) != 1 or (v not in (None, "") and v not in values):
+                break
+            if dest == "stats" and len(seen.get((eid, key), ())) > 1:
+                break
+        else:
+            for (dest, key), values in items.items():
+                target = row if dest == "row" else row.setdefault("stats", {})
+                if target.get(key) in (None, ""):
+                    target[key] = next(iter(values))
 
 
 def _other(rec, result, original):
@@ -653,12 +725,17 @@ def _other(rec, result, original):
     if sport in ("valorant", "cod") and result["comparable"] and snap.get("research_maps"):
         from offer_contracts import research_maps
         research_maps.merge(sport, snap["research_maps"], x["row"], by)
+    here = _opportunity_source(x.get("row") or {}, ident) if result["comparable"] else None
+    starts = {g["event_id"]: g["start"] for g in raw
+              if (at := ts(g.get("start"))) and at.timestamp() < now} if here else {}
+    signals = defaultdict(lambda: defaultdict(set))
     seen = defaultdict(set)
     for stat in BOX - {ident["stat"]}:
         key = (ident["event_id"], ident["player"], stat, ident["period"])
         for item in (snap.get("props") or {}).get(key, ())[:3]:
             other = snap["index"].get(item)
-            if other is None:
+            # Price ladders are display targets only, never sibling evidence.
+            if other is None or (other.get("row") or {}).get("price_ladder_only"):
                 continue
             alt = identity(other["rec"])
             if tuple(alt[k] for k in ("event_id", "player", "stat", "period")) != key or alt["sport"] != sport:
@@ -666,7 +743,10 @@ def _other(rec, result, original):
             scope = (other.get("research") or {}).get("scope") or alt["period"]
             if result["history_scope"] != scope:
                 continue
-            for g in _logs(other, sport, now):
+            games = _logs(other, sport, now)
+            if here and games and _opportunity_source(other["row"], alt) == here:
+                _observed_context(sport, snap.get("research_boxes") or {}, other, games, starts, by, signals)
+            for g in games:
                 eid = g.get("event_id")
                 if (eid in by and num(g.get("value")) and day(g.get("date")) == day(by[eid]["date"])
                         and (not g.get("opponent") or not by[eid].get("opponent")
@@ -678,6 +758,8 @@ def _other(rec, result, original):
     if sport in ("wnba","cbb","nhl","mlb","cfb") and result["comparable"] and snap.get("research_boxes"):
         from offer_contracts import research_boxes
         research_boxes.merge(sport, snap["research_boxes"], x["row"], by)
+    if signals:
+        _fill_context(by, signals, ident["stat"], seen)
     for row in rows:
         stats = row.setdefault("stats", {})
         if ident["stat"] in BOX:
