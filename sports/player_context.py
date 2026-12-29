@@ -64,6 +64,40 @@ def _games_db():
     return gstore.connect()
 
 
+class _ReportReads:
+    """Share only the reports read by this league build, never player-specific results."""
+
+    def __init__(self):
+        self.revision = None
+        self.rows = {}
+
+    def __call__(self, db, load, *args):
+        con = getattr(db, "con", None)
+        revision = None
+        try:
+            # data_version covers other writers. total_changes covers this
+            # connection. A transaction could expose results later rolled back.
+            if isinstance(con, sqlite3.Connection) and not con.in_transaction:
+                version = con.execute("PRAGMA main.data_version").fetchone()
+                if version and type(version[0]) is int:
+                    revision = (con, con.total_changes, version[0])
+        except (sqlite3.Error, IndexError, KeyError, TypeError):
+            pass
+        if revision != self.revision:
+            self.rows.clear()
+            self.revision = revision
+        if revision is None:
+            return load(db, *args)
+        # All callers include the league and exact as-of time. Keep data for
+        # a bounded slate and never retain a failed read.
+        key = (load, *args)
+        if key not in self.rows:
+            if len(self.rows) >= 64:
+                self.rows.clear()
+            self.rows[key] = load(db, *args)
+        return self.rows[key]
+
+
 def _snap_share(hist_path, athlete_ids, as_of):
     """{espn athlete id: {"snap_share_l3", "snap_share_season", "games", "through"}} from nflverse snap counts."""
     out = {}
@@ -119,6 +153,8 @@ def build(league, fam, now, wanted, hist_path=None):
         try:
             from .games import contract, factors
             data = factors.LeagueData(db, league, parse_utc(now))      # ONE load per board
+            if isinstance(getattr(db, "con", None), sqlite3.Connection):
+                data.context_read = _ReportReads()
             reg = contract.REGISTRY[league]
         except Exception as e:                                   # noqa: BLE001
             summ["state"] = f"engine failed: {type(e).__name__}: {str(e)[:120]}"

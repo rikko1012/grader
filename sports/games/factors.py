@@ -254,8 +254,21 @@ def _snapshot(db, league, event_id, kind, as_of):
     return (json.loads(r["data"]), r["observed_at"]) if r else (None, None)
 
 
-def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, missing):
-    pc, _ = _snapshot(db, league, event_id, "pickcenter", as_of)
+def _context_read(data, db, load, *args):
+    """Only the player-context builder supplies a build-local report reader."""
+    read = getattr(data, "context_read", None)
+    return read(db, load, *args) if read is not None else load(db, *args)
+
+
+def _implied_lines(db, league, event_id, home_id, away_id, as_of):
+    rows = db.all("SELECT m.* FROM sports_game_market_lines m JOIN (SELECT provider_market_id, MAX(id) AS id FROM "
+                  "sports_game_market_lines WHERE league = ? AND event_id = ? AND observed_at <= ? AND late = 0 GROUP BY "
+                  "provider_market_id) z ON z.id = m.id", (league, event_id, iso(as_of)))
+    return kalshi_lines.implied(rows, home_id, away_id) if rows else None
+
+
+def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, missing, data=None):
+    pc, _ = _context_read(data, db, _snapshot, league, event_id, "pickcenter", as_of)
     home = team_id == home_id
     if pc and pc[0].get("spread") is not None and pc[0].get("total") is not None:
         sp, tot = float(pc[0]["spread"]), float(pc[0]["total"])
@@ -266,10 +279,7 @@ def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, mis
     else:
         for k in ("spread", "game_total", "team_total"):
             missing[k] = "no ESPN pickcenter line before as_of"
-    rows = db.all("SELECT m.* FROM sports_game_market_lines m JOIN (SELECT provider_market_id, MAX(id) AS id FROM "
-                  "sports_game_market_lines WHERE league = ? AND event_id = ? AND observed_at <= ? AND late = 0 GROUP BY "
-                  "provider_market_id) z ON z.id = m.id", (league, event_id, iso(as_of)))
-    imp = kalshi_lines.implied(rows, home_id, away_id) if rows else None
+    imp = _context_read(data, db, _implied_lines, league, event_id, home_id, away_id, as_of)
     if imp and imp["home_win"] is not None:
         out["win_prob"] = imp["home_win"] if home else 1 - imp["home_win"]
     else:
@@ -326,22 +336,27 @@ def _recent_team_events(data, team_id):
     return set(seen)
 
 
-def _injuries(db, league, team_id, as_of):
-    """One team's definite outs in the newest league report before as_of -> list, or None when no report is held or
-    the held report is one written before the collector fix of 2026-12-04 (every athlete_id stored as "None"): its
-    rows cannot be joined, so nothing is claimed from it (not "none") until the next injuries pass replaces it."""
+def _injury_report(db, league, as_of):
+    """Group verified IDs once. A pre-2026-12-04 report with no usable IDs remains unknown."""
     inj, _ = _snapshot(db, league, "league", "injuries", as_of)
     if inj is None:
         return None
-    ok = [i for i in inj if str(i.get("athlete_id") or "").isdigit()]
-    if inj and not ok:
+    teams = defaultdict(list)
+    for row in inj:
+        if str(row.get("athlete_id") or "").isdigit():
+            teams[str(row.get("team_id"))].append(row)
+    return None if inj and not teams else teams
+
+
+def _injuries(db, league, team_id, as_of, data=None):
+    teams = _context_read(data, db, _injury_report, league, as_of)
+    if teams is None:
         return None
-    return [i for i in ok if str(i.get("team_id")) == str(team_id)
-            and (i.get("status") or "").strip().lower() in DEFINITE_OUT]
+    return [i for i in teams.get(str(team_id), ()) if (i.get("status") or "").strip().lower() in DEFINITE_OUT]
 
 
-def _power(db, league, team_id, as_of):
-    rows, _ = _snapshot(db, league, "league", "powerindex", as_of)
+def _power(db, league, team_id, as_of, data=None):
+    rows, _ = _context_read(data, db, _snapshot, league, "league", "powerindex", as_of)
     return next((r.get("rating") for r in rows or [] if str(r.get("team_id")) == str(team_id)), None)
 
 
@@ -498,7 +513,7 @@ def _not_listed(out_list, not_out):
 
 
 def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min, not_out=None):
-    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of, data), not_out)
     names_, vac_min, vac_use, top = [], 0.0, 0.0, None
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] >= data.season - 1]
     recent = _recent_team_events(data, team_id)
@@ -638,7 +653,7 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_start
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
-    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of, data), not_out)
     if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
         missing["teammates_out"] = "no injury report with player ids before as_of"
         return
@@ -722,8 +737,8 @@ def _dvp_rank(data, ath, opp_id, market, out, missing):
         out["dvp_rank"] = row["rank"]
 
 
-def _weather(db, league, event_id, as_of, out, missing):
-    w, _ = _snapshot(db, league, event_id, "weather", as_of)
+def _weather(db, league, event_id, as_of, out, missing, data=None):
+    w, _ = _context_read(data, db, _snapshot, league, event_id, "weather", as_of)
     if not w:
         for k in ("indoor", "weather_temp_f", "weather_wind_mph", "weather_precip_pct", "weather_sky"):
             missing[k] = "no venue / forecast snapshot before as_of (NWS covers outdoor US venues only)"
@@ -762,13 +777,13 @@ def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home
         _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started, not_out)
         days, _ = _rest(data, team_id, start, team_started)
         out["rest_days"] = _r(days, 2)
-        _weather(db, league, event_id, data.as_of, out, missing)
+        _weather(db, league, event_id, data.as_of, out, missing, data)
     if data.games:
         _form(data, data.player_games(athlete_id), market, home, out)
         _dvp_rank(data, athlete_id, opp_id, market, out, missing)
-    _game_lines(db, league, event_id, team_id, home_id, away_id, data.as_of, out, missing)
-    out["team_rating"] = _power(db, league, team_id, data.as_of)
-    out["opp_rating"] = _power(db, league, opp_id, data.as_of)
+    _game_lines(db, league, event_id, team_id, home_id, away_id, data.as_of, out, missing, data)
+    out["team_rating"] = _power(db, league, team_id, data.as_of, data)
+    out["opp_rating"] = _power(db, league, opp_id, data.as_of, data)
     line, opened = _dk(db, league, event_id, athlete_id, market, data.as_of)
     out["dk_line"], out["dk_line_open"] = line, opened
     out["dk_line_move"] = _r(line - opened, 2) if line is not None and opened is not None else None
