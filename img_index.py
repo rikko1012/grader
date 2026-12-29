@@ -712,7 +712,7 @@ def _body_id(srv, sport):
 
 
 EMPTY = b'{"n":{},"p":{},"tn":{}}'
-CFB_WARMING = b'{"n":{},"p":{},"tn":{},"warming":true}'
+WARMING = b'{"n":{},"p":{},"tn":{},"warming":true}'
 
 
 def behind_on():
@@ -725,6 +725,29 @@ def behind_on():
 def _board_token(hit):
     """Bound boards carry (file version, publication). Legacy maps have three or four fields."""
     return hit[1][1] if hit and isinstance(hit[1], tuple) and len(hit[1]) == 2 else None
+
+
+def member_index(srv, sport):
+    """Only the HTTP list can ask a visible device to recheck a cold build."""
+    if sport == "cfb":
+        return index(srv, sport, warming=True)
+    body = index(srv, sport)
+    if sport not in ("nba", "nfl") or body != EMPTY:
+        return body
+    # A cold NBA/NFL preview can be empty while the first disk read is
+    # running. The worker can also finish or the board turn over before
+    # index() returns. Recheck only in memory, against the served roster.
+    busy = _SPORT_LOCKS[sport].locked()
+    live = major_portraits.published(srv, sport, time.time())
+    if not live:
+        return EMPTY
+    memo = _MEMO.get(sport)
+    if _board_token(memo) == live["token"]:
+        return EMPTY if memo[3] == EMPTY else memo[3]
+    preview = live.get("preview", EMPTY)
+    if preview != EMPTY:
+        return preview
+    return WARMING if busy else EMPTY
 
 
 def index(srv, sport, wait=False, *, warming=False):
@@ -791,7 +814,7 @@ def index(srv, sport, wait=False, *, warming=False):
                 return preview
         elif live is not None or publication or _board_token(memo):
             return EMPTY
-        return CFB_WARMING if busy else EMPTY
+        return WARMING if busy else EMPTY
 
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
         return progress() if cold_cfb else last()

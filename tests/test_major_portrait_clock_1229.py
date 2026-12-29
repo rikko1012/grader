@@ -1,5 +1,6 @@
 """NBA/NFL portraits must follow the finished board even during a league refresh."""
 import json
+import threading
 import time
 from copy import deepcopy
 from types import SimpleNamespace
@@ -73,6 +74,84 @@ def publish(srv, sport, snap, view):
 
 def listed(srv, sport, wait=True):
     return json.loads(ix.index(srv, sport, wait=wait))["p"]
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("outcome", ["ready", "empty", "withdrawn", "replaced"])
+def test_only_an_active_empty_first_build_invites_a_member_retry(setup, sport, outcome, monkeypatch):
+    import server
+    import workspace_api
+
+    queued = []
+    monkeypatch.setenv("SCOUT_IMG_INDEX_BG", "1")
+    monkeypatch.setattr(threading, "Thread", lambda target, **kw: SimpleNamespace(start=lambda: queued.append(target)))
+    monkeypatch.setattr(ws, "snapshot", lambda *a: pytest.fail("another primary read"))
+    monkeypatch.setattr(workspace_api, "access", lambda *a: {sport: True})
+    monkeypatch.setattr(server, "_board_stale", setup._board_stale)
+    key = "p", sport, "77"
+    if outcome != "empty":
+        assert ic._write(key, png())
+        ic.reset()  # first process read has to find the local file on disk
+    snap, book = example(sport)
+    pub = publish(setup, sport, snap, merge(sport, snap, book))
+    assert pub["preview"] == ix.EMPTY
+    route = SimpleNamespace(path=f"/img/index/{sport}.json")
+    replies = []
+    h = SimpleNamespace(_v3_on=lambda: True, allowed=lambda: True, _upgrade_on=lambda q: True,
+                        send=lambda code, data, headers: replies.append((code, data, headers)),
+                        send_shared=lambda *a, **kw: pytest.fail("cached a pending response"))
+    try:
+        for _ in range(2):
+            assert server.Handler._img_route(h, route, {})
+        assert replies == [(200, ix.WARMING, {"Cache-Control":"private, no-store"})] * 2
+        assert len(queued) == 1
+        assert ix.index(setup, sport) == ix.EMPTY and ix.index(setup, sport, wait=True) == ix.EMPTY
+        if outcome == "withdrawn":
+            wr._READY.clear()
+            wl.LIVE.clear()
+            assert ix.member_index(setup, sport) is ix.EMPTY
+        elif outcome == "replaced":
+            ic.ready(key)
+            snap, book = example(sport, gen=2, who="30")
+            publish(setup, sport, snap, merge(sport, snap, book))
+            preview = json.loads(ix.member_index(setup, sport))
+            assert "warming" not in preview and preview["p"][sport + ":prizepicks:30"][0]
+            assert sport + ":prizepicks:20" not in preview["p"]
+    finally:
+        for run in queued:
+            run()
+    if outcome in ("withdrawn", "replaced"):
+        assert sport not in ix._MEMO
+        return
+    body = ix.member_index(setup, sport)
+    assert "warming" not in json.loads(body) and len(queued) == 1
+    if outcome == "empty":
+        assert body is ix.EMPTY
+    else:
+        assert json.loads(body)["p"][sport + ":prizepicks:20"][0]
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("started", [True, False])
+def test_a_fast_finish_or_failed_start_never_leaves_a_warming_marker(setup, sport, started, monkeypatch):
+    monkeypatch.setenv("SCOUT_IMG_INDEX_BG", "1")
+    assert ic._write(("p", sport, "77"), png())
+    ic.reset()
+    snap, book = example(sport)
+    publish(setup, sport, snap, merge(sport, snap, book))
+
+    def worker(target, **kw):
+        if not started:
+            raise RuntimeError("no worker available")
+        return SimpleNamespace(start=target)
+
+    monkeypatch.setattr(threading, "Thread", worker)
+    body = ix.member_index(setup, sport)
+    assert not ix._SPORT_LOCKS[sport].locked()
+    if started:
+        assert json.loads(body)["p"][sport + ":prizepicks:20"][0]
+    else:
+        assert body is ix.EMPTY
 
 
 @pytest.mark.parametrize("sport", ["nba", "nfl"])

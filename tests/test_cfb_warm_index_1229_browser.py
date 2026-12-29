@@ -8,11 +8,13 @@ from tests.test_upgrade_browser import browser  # noqa: F401
 
 
 @pytest.mark.parametrize("mode", ["quick", "cold", "early", "hidden", "away", "still_building"])
-def test_only_visible_missing_cfb_faces_follow_cold_build(browser, mode):
+@pytest.mark.parametrize("sport", ["cfb", "nba", "nfl"])
+def test_only_visible_missing_faces_follow_cold_build(browser, mode, sport):
     assets = Path(__file__).resolve().parents[1] / "web" / "v3"
     ctx = browser.new_context(viewport={"width": 320, "height": 710})
     app = "http://127.0.0.1:8123"
-    url = app + "/img/index/cfb.json"
+    url = f"{app}/img/index/{sport}.json"
+    portrait = f"/img/p/{sport}/espn501.webp"
     p = ctx.new_page()
     errors, calls, files = [], [], []
     p.on("pageerror", lambda err: errors.append(str(err)))
@@ -21,19 +23,19 @@ def test_only_visible_missing_cfb_faces_follow_cold_build(browser, mode):
     def serve(route):
         req = route.request.url
         if req == app + "/":
-            route.fulfill(content_type="text/html", body="""
+            route.fulfill(content_type="text/html", body=f"""
               <html data-ui-v3="1" data-v3-page="member"><body><main id="u-hub"><table><tbody id="hub-rows">
-              <tr data-record="cfb|underdog|1" data-face-id="cfb:espn:501"><td class="h-c-player">
+              <tr data-record="{sport}|underdog|1" data-face-id="{sport}:espn:501"><td class="h-c-player">
               <span class="u-face">SN</span><button class="h-player"><b>Same Name</b></button></td></tr>
               </tbody></table><div class="rx-body">
-              <span class="u-face" data-rx-portrait="cfb" data-face-id="cfb:espn:501">SN</span>
+              <span class="u-face" data-rx-portrait="{sport}" data-face-id="{sport}:espn:501">SN</span>
               </div></main></body></html>""")
         elif req == url:
             calls.append(req)
             if len(calls) <= ready_after:
                 route.fulfill(json={"p": {}, "n": {}, "tn": {}, "warming": True})
             else:
-                route.fulfill(json={"p": {"cfb:espn:501": ["/img/p/cfb/espn501.webp", "", "AAA"]}, "n": {}, "tn": {}})
+                route.fulfill(json={"p": {f"{sport}:espn:501": [portrait, "", "AAA"]}, "n": {}, "tn": {}})
         elif req.startswith(app + "/img/"):
             files.append(req)
             route.fulfill(content_type="image/png", body=png(40, 40))
@@ -48,7 +50,7 @@ def test_only_visible_missing_cfb_faces_follow_cold_build(browser, mode):
         p.add_style_tag(path=str(assets / "faces.css"))
         p.add_style_tag(content=".u-face{display:inline-block;width:36px;height:36px}")
         if mode == "early":
-            p.evaluate("window.scoutEarlyImg={cfb:Promise.resolve({n:{},p:{},tn:{},warming:true})}")
+            p.evaluate("sport => {window.scoutEarlyImg={[sport]:Promise.resolve({n:{},p:{},tn:{},warming:true})}}", sport)
             p.add_script_tag(path=str(assets / "faces.js"))
         else:
             with p.expect_response(url) as first:
@@ -74,7 +76,7 @@ def test_only_visible_missing_cfb_faces_follow_cold_build(browser, mode):
         else:
             for parent in ("#hub-rows", ".rx-body"):
                 p.locator(parent + " .v3f-img.is-in").wait_for(timeout=3000)
-            assert set(files) == {app + "/img/p/cfb/espn501.webp"}
+            assert set(files) == {app + portrait}
         p.clock.fast_forward(25500)
         p.wait_for_timeout(100)
         assert len(calls) == n + (mode != "early")

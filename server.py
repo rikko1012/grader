@@ -8920,14 +8920,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(404, {"error": "not found"})
                 return True
             import img_index
-            sport = m.group(1)
-            if sport == "cfb":
-                body = img_index.index(sys.modules[__name__], sport, warming=True)
-                if body is img_index.CFB_WARMING:
-                    self.send(200, body, headers={"Cache-Control": "private, no-store"})
-                    return True
-            else:
-                body = img_index.index(sys.modules[__name__], sport)
+            body = img_index.member_index(sys.modules[__name__], m.group(1))
+            if body is img_index.WARMING:
+                self.send(200, body, headers={"Cache-Control": "private, no-store"})
+                return True
             # the empty list (sent while the first build runs) has its own key: it never replaces the real list's ETag / gzip copy
             cc = None if body is img_index.EMPTY else {"Cache-Control": "private, max-age=15, stale-while-revalidate=60"}
             self.send_shared(("img_index", m.group(1)) + (("empty",) if body is img_index.EMPTY else ()), 200, body, headers=cc, keep=60)

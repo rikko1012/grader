@@ -43,9 +43,9 @@
   // A restart can return a team logo minutes before its player's photo. Only
   // recheck a visible missing CS2 face, never fetch an unverified file by name.
   var csCheck = 0, csRechecks = 0, retry = {}, attempts = {};
-  // Only a confirmed cold CFB build can bring the existing four retries
+  // Only a confirmed cold portrait build can bring the existing four retries
   // forward. No new polling budget or retry for another player's old tab.
-  var cfbBuilding = false, cfbDelays = [2400, 5200, 8900];
+  var building = Object.create(null), warmDelays = [2400, 5200, 8900];
   function missingCS2Photo() {
     var selector = '#hub-detail[data-id^="cs2|"] .v3p-avatar, ' +
       '#hub-detail[data-id^="cs2|"] .h-card-head > .u-face, ' +
@@ -69,7 +69,7 @@
   // A new index can contain badges before portraits. Retry only while a visible player is missing.
   function retryVisible(sport) {
     if (D.hidden || sport === 'cs2' || retry[sport] || attempts[sport] >= 4) return;
-    var delay = sport === 'cfb' && cfbBuilding && cfbDelays[attempts[sport] || 0];
+    var delay = building[sport] && warmDelays[attempts[sport] || 0];
     retry[sport] = setTimeout(function () {
       retry[sport] = 0;
       if (D.hidden || LOADING[sport]) return;
@@ -89,9 +89,9 @@
     if (sport === 'cs2' && !csCheck && csRechecks < 4 && !D.hidden) {
       csCheck = setTimeout(checkCS2, 22500);
     }
-    var refresh = visibleMissing === true ? (sport === 'cfb' && cfbBuilding ? 0 : EMPTY_RETRY_MS) : REFRESH_MS;
+    var refresh = visibleMissing === true ? (building[sport] ? 0 : EMPTY_RETRY_MS) : REFRESH_MS;
     if (LOADING[sport] || (LAST[sport] && Date.now() - LAST[sport] < refresh)) return;
-    if (sport === 'cfb') cfbBuilding = false;
+    delete building[sport];
     LOADING[sport] = 1; retryVisible(sport);
     var early = window.scoutEarlyImg && window.scoutEarlyImg[sport];
     if (early) delete window.scoutEarlyImg[sport];
@@ -121,8 +121,8 @@
     req.then(function (d) {
       if (!finish(d && d.p && d.n)) return;
       if (d && d.p && d.n) {
-        if (sport === 'cfb' && d.warming === true && !Object.keys(d.p).length) {
-          cfbBuilding = true;
+        if ((sport === 'cfb' || sport === 'nba' || sport === 'nfl') && d.warming === true && !Object.keys(d.p).length) {
+          building[sport] = true;
           clearTimeout(retry[sport]);
           retry[sport] = 0;
           retryVisible(sport);

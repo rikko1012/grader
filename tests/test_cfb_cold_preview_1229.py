@@ -300,7 +300,7 @@ def test_queued_cfb_result_cannot_cross_its_roster_or_deadline(request_list, sla
     with monkeypatch.context() as worker:
         worker.setattr(index, "build", delayed)
         try:
-            assert request_list()[1] is index.CFB_WARMING
+            assert request_list()[1] is index.WARMING
             assert built.wait(2)
             if change == "rebind":
                 linked = offer(CFB, 1, linked=True)
@@ -343,7 +343,7 @@ def test_no_roster_throttles_misses_but_does_not_hide_the_next_publication(reque
     attempts = []
     monkeypatch.setattr(index, "_snap", lambda *a: attempts.append(1))
     index._MEMO[CFB] = (1, (1, (), ()), NOW, b'{"p":{"legacy":["bad"]}}')
-    assert request_list()[1] in (index.CFB_WARMING, index.EMPTY)
+    assert request_list()[1] in (index.WARMING, index.EMPTY)
     drained()
     assert request_list()[1] is index.EMPTY
     assert attempts == [1]
@@ -364,14 +364,14 @@ def test_worker_reuses_a_new_publication_and_can_retry_a_completed_empty_list(re
     monkeypatch.setattr(index, "_snap", forbid)
     row = offer(CFB, 1, linked=True)
     pid = row["link"]["player_id"]
-    assert request_list()[1] is index.CFB_WARMING
+    assert request_list()[1] is index.WARMING
     snap = publish(monkeypatch, CFB, [row])
     queued.pop()()
     assert request_list()[1] is index.EMPTY and not queued
     assert index._board_token(index._MEMO[CFB]) == snap["portrait_gen"]
     url = store(pid)[1]
     slate.now += index.MIN_REBUILD_S
-    assert request_list()[1] is index.CFB_WARMING
+    assert request_list()[1] is index.WARMING
     queued.pop()()
     assert json.loads(request_list()[1])["p"] == {pid: [url, "", "AAA"]}
     assert not queued
