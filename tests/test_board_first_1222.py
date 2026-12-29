@@ -259,6 +259,46 @@ def test_inventory_opens_at_the_observation_and_closes_at_the_first_deadline(fla
             assert deadline == (bf._ts(fractional) if offset == 0 else now+5)
 
 
+@pytest.mark.parametrize("platform,seconds", [("novig", 300), ("polymarket", 900), ("polymarket_us", 900), ("kalshi", 900)])
+def test_first_page_contract_uses_remaining_display_time_and_no_new_price_clock(flags, platform, seconds):
+    now = int(time.time())
+    main = line(1, now)
+    q = line(2, now, book=platform, offer__seen_at=stamp(now - 5), offer__age_s=seconds - 6.5, offer__moved_from=2.5)
+    for offset, visible in [(0, True), (1.49, True), (1.5, False)]:
+        _, doc, deadline = cut([main, q], now=now + offset)
+        counts = doc["first"]["counts"]
+        assert counts["players"] == counts["lines"] == counts["grade_a"] == 1 + visible
+        assert counts["moved"] == int(visible) and counts["books"].get(platform, 0) == int(visible)
+        assert doc["records"] == ([main, q] if visible else [main])
+        assert deadline == now + (1.5 if visible else 7200)
+
+
+@pytest.mark.parametrize("source", ["market", "event", "offer", "state", "over", "under"])
+def test_first_page_uses_earliest_contract_or_offered_side_expiry(flags, source):
+    now = int(time.time())
+    main = line(1, now)
+    q = line(2, now, book="polymarket")
+    target = q["offer"][source] if source in ("over", "under") else q[source]
+    target["expires_at"] = stamp(now + 3)
+    assert cut([main, q], now=now)[2] == now + 3
+    assert cut([main, q], now=now + 3)[1]["records"] == [main]
+    if source in ("over", "under"):
+        target["offered"] = False
+        assert cut([main, q], now=now + 3)[1]["records"] == [main, q]
+
+
+def test_untimed_or_invalid_contract_never_counts_and_does_not_hide_good_prices(flags):
+    now = int(time.time())
+    live = line(1, now)
+    rows = [live] + [line(i, now, book="polymarket", **kw) for i, kw in enumerate([
+        {"offer__seen_at": None}, {"offer__seen_at": "bad"}, {"offer__seen_at": stamp(now - 900)},
+        {"offer__age_s": -1}, {"offer__age_s": "1"}, {"offer__age_s": True}, {"offer__age_s": None},
+        {"market__expires_at": "bad"}, {"offer__seen_at": stamp(now + 2)}], 2)]
+    _, doc, deadline = cut(rows, now=now)
+    assert doc["records"] == [live] and deadline == now + 2
+    assert cut(rows, now=now + 2)[1]["records"] == [live, rows[-1]]
+
+
 @pytest.fixture
 def kept(flags, monkeypatch):
     """The store alone, on a small NBA board; `st` is what the board and its sources are at this moment."""

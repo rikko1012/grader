@@ -41,6 +41,7 @@ COPY = ("sport", "version", "board_at", "feeds", "platforms", "coverage", "omitt
 TAIL = ("exchange_rows", "novig_rows", "comparison_rows")        # always last in a board body, never in a pack
 NOT_OFFERED = ("nba", "nfl", "cs2", "lol", "soccer", "tennis", "dota")     # upgrade-hub.js NOT_OFFERED_SPORTS
 GRADES = ("B-", "B", "B+", "A-", "A", "A+")
+CONTRACT_LIFE = {"novig": 300, "polymarket": 900, "polymarket_us": 900, "kalshi": 900}  # upgrade-hub.js contractLife (display only)
 MAPS = {"maps13": 0, "maps12": 1, "map1": 2}
 MAP_SPORTS = ("cs2", "lol", "dota")
 _LOCK = threading.Lock()
@@ -182,6 +183,24 @@ def _player_alternate(r, s, o, m):
     return kind in ("alt", "alternate", "ladder rung") or (pickem and bool(s.get("std")))
 
 
+def _contract_window(r, o, life):
+    """Mirror contractEnd on exchange quotes inside records. The grade can have an earlier, separate deadline."""
+    age = o.get("age_s", 0)
+    if not _num(age) or age < 0:
+        return math.inf, -math.inf
+    try:
+        seen = _ts(o["seen_at"])
+        end = seen + life - age
+        over, under = _d(o.get("over")), _d(o.get("under"))
+        for part in (o, r["market"], r["event"], r["state"], over if over.get("offered") else None,
+                     under if under.get("offered") else None):
+            if part and part.get("expires_at") is not None:
+                end = min(end, _ts(part["expires_at"]))
+        return seen, end
+    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+        return math.inf, -math.inf  # an unknown clock hides only the affected quote
+
+
 def _read(r, a, b, use_ev, ud_be, hits):
     """One record's sort and count fields (the record itself is dropped). ok: True / False, or None = its feed's state decides."""
     s, o, e, m, st = r["scout"], r["offer"], r["event"], r["market"], r["state"]
@@ -200,9 +219,13 @@ def _read(r, a, b, use_ev, ud_be, hits):
     # join a first page before the full board would accept it.
     timed = r.get("price_ladder_only") or r.get("inventory_only")
     x.seen = x.expires = None
-    if timed or o.get("expires_at") or x.platform == "dabble":
+    life = CONTRACT_LIFE.get(x.platform)
+    if life:
+        x.seen, x.expires = _contract_window(r, o, life)
+    elif timed or o.get("expires_at") or x.platform == "dabble":
         x.seen = _ts(o["seen_at"]) if o.get("seen_at") else math.inf
         x.expires = _ts(o["expires_at"]) if o.get("expires_at") is not None else math.inf
+    if x.seen is not None:
         if timed and _num(r.get("inventory_until")):
             x.expires = min(r["inventory_until"], x.expires)
         elif timed and (r.get("inventory_only") or r.get("inventory_until") is not None or not o.get("expires_at")):
