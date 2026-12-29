@@ -12,7 +12,7 @@ from tests.test_tennis_baseline_wording_1227 import listing
 from tests.test_ui_v3_board_browser import ROW
 
 
-def open_row(phone, monkeypatch, width, *, model=False, clock=False):
+def open_row(phone, monkeypatch, width, *, model=False, clock=False, legacy=False):
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     monkeypatch.setenv("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1")
     monkeypatch.setenv("SCOUT_UNITS_ALL", "1" if width == 390 else "0")
@@ -24,7 +24,15 @@ def open_row(phone, monkeypatch, width, *, model=False, clock=False):
     r["offer"].update(offer_id="e-307fe7079c39236f76803b44", revision="r1", seen_at=stamp(now-1), platform_label="PrizePicks")
     r = grade_every.view(r, now=now)
     r['manual_track'] = False  # A research listing without a manual tracking contract.
-    assert r["scout"]["validation"]["label"] == "Tennis baseline" and not r["slip_ok"]
+    assert r["scout"]["validation"]["label"] == "Research only" and not r["slip_ok"]
+    assert r["scout"]["side"] is None and r["scout"]["p_side"] is None and r["scout"]["units"] == 0
+    # Existing service-worker tabs can still have a pre-18e1683c2 record.
+    # Explicitly test those old responses independently of fresh API output.
+    if legacy or model:
+        r["scout"].update(side="under", p_side=.51, p_under=.51, p_over=.49, grade="Lean",
+                          hold=None, chance_withheld=False, projection=None, ap="usual",
+                          validation={"kind": "every_prop", "label": "Tennis baseline",
+                                      "detail": "This grade uses the overall tennis rate. Player history is separate from the grade."})
     if model:
         r["scout"].update(projection=22.1, read_rev="model1", ap="model", no_stake=None,
                           forecast_at=stamp(now-2), validation={"kind": "forecast", "label": "Match model"})
@@ -52,8 +60,8 @@ def open_row(phone, monkeypatch, width, *, model=False, clock=False):
 
 
 @pytest.mark.parametrize("width", [320, 390, 1300])
-def test_baseline_is_named_before_and_after_a_side_tap(phone, expansion, monkeypatch, width):  # noqa: F811
-    p, block, _ = open_row(phone, monkeypatch, width)
+def test_legacy_baseline_is_named_before_and_after_a_side_tap(phone, expansion, monkeypatch, width):  # noqa: F811
+    p, block, _ = open_row(phone, monkeypatch, width, legacy=True)
     # A second board paint can replace the row between wait_for() and
     # inner_text(). Inspect the visible badge and its row in the same frame.
     text = p.wait_for_function("""selector => {
@@ -96,8 +104,23 @@ def test_model_estimate_with_same_percent_is_not_a_baseline(phone, expansion, mo
 
 
 def test_sample_expires_on_open_board_without_rerequest(phone, expansion, monkeypatch):  # noqa: F811
-    p, block, seen = open_row(phone, monkeypatch, 390, clock=True)
+    p, block, seen = open_row(phone, monkeypatch, 390, clock=True, legacy=True)
     assert "Player only" in block.inner_text() and "22.9" in block.inner_text()
     p.wait_for_function("!document.querySelector('#hub-rows').innerText.includes('Player only')", timeout=7000)
     assert "22.9" not in block.inner_text() and "Baseline" in block.inner_text()
     assert len(seen) == 1 and not p.errors
+
+
+@pytest.mark.parametrize("width", [320, 390, 1300])
+def test_current_unsupported_tennis_row_has_no_sport_prior_on_screen(phone, expansion, monkeypatch, width):
+    p, block, _ = open_row(phone, monkeypatch, width)
+    text = block.inner_text()
+    assert "51.0%" not in text and "Baseline" not in text
+    if width < 1000:
+        assert "Player only" in text and "22.9" in text
+    block.locator(".h-player").first.click()
+    detail = p.locator("#hub-decision")
+    detail.wait_for(state="visible", timeout=7000)
+    text = detail.inner_text()
+    assert "51.0%" not in text and "Tennis baseline" not in text
+    assert not detail.locator("[data-hub='detail-add']").count() and not p.errors
