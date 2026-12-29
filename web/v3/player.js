@@ -2695,7 +2695,8 @@
       : '';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
-      + (r.sport === 'soccer' && doc.history && typeof doc.history.research_note === 'string'
+      + (doc.history && typeof doc.history.research_note === 'string' && (r.sport === 'soccer'
+        || (r.sport === 'tennis' && r.market.period === 'set1' && doc.history.competition === 'atp_challenger'))
         ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'

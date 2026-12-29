@@ -161,6 +161,9 @@ def games(o, block, now):
     try:
         if not isinstance(block, dict):
             return []
+        if block.get("competition") == "atp_challenger":
+            from . import tennis_challenger_log
+            return tennis_challenger_log.games(o, block, now)
         stamp = _stamp(block["as_of"])
         pid = athlete(o, block.get("proof"), stamp)
         if not pid or pid != block.get("athlete"):

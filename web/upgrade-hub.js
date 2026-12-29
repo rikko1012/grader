@@ -1927,10 +1927,13 @@ export function mount(C) {
     return p;
   }
   const shownWindow=(r,w)=>C.tallies(r)[w]||researchWindows(r)?.[w];
+  const challengerHistory=(r,p)=>r.sport==='tennis'&&r.market?.period==='set1'&&p?.kind==='player'&&p.competition==='atp_challenger';
+  const historyScope=(r,p)=>challengerHistory(r,p)?'ATP Challenger first sets only. ITF results excluded.':
+    p.kind==='player'?'Player history only. Matchup unverified.':'First half in verified starts only.';
   function stripCell(r,w,label) {
     const own=C.tallies(r)[w], alt=!own&&researchWindows(r);
     const t=own||alt?.[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
-    const scope=alt?(alt.kind==='player'?'Player history only. Matchup unverified. ':'First half in verified starts only. '):'';
+    const scope=alt?historyScope(r,alt)+' ':'';
     const what=n=>w==='h2h'?`of the last ${n} ${n===1?'meeting':'meetings'} with ${opp}`:w==='season'?`of ${n} ${t?.season?t.season+' ':''}season ${n===1?'result':'results'}`:`of the last ${n} at this line`;
     if(!t||!t.n) {
       // the shared CS2 pass has not reached this row yet: a quiet placeholder that fills in when it arrives
@@ -3055,7 +3058,7 @@ export function mount(C) {
     const n=shownWindow(r,'l10')?.n;
     const recent=n===1?'Last':n>1&&n<10?'L'+n+' avg':'L10 avg';
     const own=[edge,s.ap==='payout'?figure('Basis','<b>Payout</b>','','Estimate based on payout only'):v!=null?figure(s.ap==='history'&&s.alternate_until?'Form proj.':'Proj',`<b>${v.toFixed(1)}</b>`):est?figure(esc(est[2]),`<b>${Number(est[1]).toFixed(1)}</b>`).replace('<span ',`<span title="${est[0]}" `):'',num(f?.avg)?figure(recent,`<b>${f.avg.toFixed(1)}</b>`):sample&&num(sample.avg10)?figure(avgLabel,`<b>${sample.avg10.toFixed(1)}</b>`):'',
-      sample?figure('History',sample.kind==='player'?'<b>Player only</b>':'<b>1H starts</b>','',sample.kind==='player'?'Player history only. Matchup unverified.':'First half in verified starts only.'):'',books].filter(Boolean);
+      sample?figure('History',challengerHistory(r,sample)?'<b>Challenger</b>':sample.kind==='player'?'<b>Player only</b>':'<b>1H starts</b>','',historyScope(r,sample)):'',books].filter(Boolean);
     const take=n=>facts.splice(0,Math.max(0,n)).sort((x,y)=>/pc-n-opp/.test(x)-/pc-n-opp/.test(y));   /* the opponent's place stands last, where its words have room */
     if(past.length)past.push(...take(6-past.length));
     // The compact card footer is only one line. Give each available quote its

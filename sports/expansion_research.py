@@ -122,6 +122,12 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     total = sum(sizes.values())
     if total <= limit:
         return players
+    # Supplementary Challenger scores cannot displace another player log.
+    extra = {k for k, p in players.items() if isinstance(p.get("athlete_log"), dict)
+             and p["athlete_log"].get("competition") == "atp_challenger"}
+    if extra:
+        return fit({k: ({a:b for a,b in p.items() if a != "athlete_log"} if k in extra else p)
+                    for k, p in players.items()}, starts, limit=limit, priority=priority)
     # Drop optional serve boxes before set scores, then ordinary samples.
     for field in ('serve_breaks', 'final_sets'):
         if any(isinstance(p.get('athlete_log'), dict) and field in p['athlete_log'] for p in players.values()):
@@ -710,6 +716,52 @@ def _finish_tennis_breaks(unique, players, members, protected, checked, deadline
             continue
 
 
+def _finish_challenger_logs(offers, members, active, players, protected, checked, catalogs, ramps, deadline):
+    """Use spare worker time only. Never give the ITF listing a fixture identity."""
+    from offer_contracts import tennis_challenger_log as log
+    from . import expansion_history as history, expansion_ingest as ingest
+    from .contracts import parse_utc
+    until = min(deadline - .1, time.monotonic() + .75)
+    if ramps is not None and ingest.incomplete(ramps, log.LEVEL):
+        return
+    for k, o in members.items():
+        if time.monotonic() >= until:
+            break
+        entry, player = players.get(k), log.athlete(o)
+        if (not player or not entry or k not in active or k in protected or entry.get("scope") != "set1"
+                or entry.get("fixture_binding") != expansion_context.binding(o)
+                or any(entry.get(f) for f in ("identity", "error", "games", "doubles", "draw_withdrawn",
+                                               "schedule_history", "athlete_log"))):
+            continue
+        # Do not use a reviewed ID if this edition of the slate contradicts
+        # its full name or if two IDs claim the same provider player.
+        if any((v.get("player_id") == o["player_id"]) != (v.get("player") == o["player"])
+               for v in offers if v.get("platform") == "underdog"):
+            continue
+        try:
+            now = now_utc()
+            when = parse_utc(now)
+            if not 0 <= (when - parse_utc(o["observed_at"])).total_seconds() < 300 or parse_utc(o["start"]) <= when:
+                continue
+            path = checked(log.LEVEL)
+            if log.LEVEL not in catalogs:
+                catalog = path.parent / "matches.json"
+                catalogs[log.LEVEL] = json.loads(catalog.read_text(encoding="utf-8")) if (
+                    catalog.is_file() and catalog.stat().st_size <= 5_000_000) else {}
+            if not catalogs[log.LEVEL] or time.monotonic() >= until:
+                continue
+            signature = history._file_signature(path)
+            sets = history.history_games(str(path), signature, player, "games_won", "set1", now)
+            if not sets or time.monotonic() >= until:
+                continue
+            totals = history.history_games(str(path), signature, player, "games_won", "full_game", now)
+            block = log.collect(o, catalogs[log.LEVEL], sets, totals, now)
+            if block and time.monotonic() < until:
+                players[k] = dict(entry, athlete_log=block)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+            continue
+
+
 def _athlete_log_count(live, members, players, now):
     """Current card-only singles history, separate from verified fixture samples."""
     from offer_contracts import tennis_player_log
@@ -885,7 +937,8 @@ def _publish(sport, budget_s=20, results_at=None):
         from . import tennis_draw_links
         # A dynamic log needs a fresh conflict check even on a budget-limited pass.
         previous = {k: ({n: x for n, x in v.items() if n != "athlete_log"}
-                        if isinstance(v.get("athlete_log"), dict) and v["athlete_log"].get("proof") else v)
+                        if isinstance(v.get("athlete_log"), dict) and (v["athlete_log"].get("proof")
+                            or v["athlete_log"].get("competition") == "atp_challenger") else v)
                     for k, v in previous.items()}
         members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
         draw_links = tennis_draw_links.checked(board["offers"], matches, now_utc())
@@ -1399,6 +1452,8 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == 'tennis':
         finished_logs = _finish_tennis_logs(deferred_logs, players, members, protected, checked, catalogs, ramps, deadline)
         _finish_tennis_breaks(unique, players, members, protected, checked, deadline, ramps)
+        _finish_challenger_logs(board["offers"], members, active_keys, players, protected,
+                                checked, catalogs, ramps, deadline)
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)

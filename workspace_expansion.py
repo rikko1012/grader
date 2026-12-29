@@ -581,10 +581,16 @@ def _record(o, research, forecast=None):
     role = research.get('role') or o.get('role') or ''
     if o['sport'] == 'soccer' and role == 'Midfielider':
         role = 'Midfielder'
+    competition_label = expansion_leagues.label(identity['competition'])
+    if (o['sport'] == 'tennis' and not identity['competition'] and identity['event_id'] == o.get('event_id')
+            and identity['player_id'] == o.get('player_id')):
+        from offer_contracts import tennis_challenger_log
+        if tennis_challenger_log.listed(o):
+            competition_label = "Men's ITF singles"
     record = {'sport': o['sport'], 'key': '|'.join([identity['event_id'], identity['player_id'], o['stat'], period, str(o['line'])]),
         'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': label,
                   'teams': [v for v in (o.get('team'), opponent) if v],
-                  'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
+                  'competition': identity['competition'], 'competition_label': competition_label,
                   'best_of': expansion_context.best_of(o, research, time.time()),
                   'start_utc': o['start'], 'lock_utc': o['start'], 'status': 'scheduled'},
         'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown,
@@ -1164,10 +1170,12 @@ def _board_samples(records, index, sources, now, cards=None):
             sample = {"kind":kind, "until":int(until * 1000), "line":o["line"],
                       "avg10":round(sum(g["value"] for g in games[:10]) / min(len(games), 10), 3),
                       **{"l"+str(n):_tally(games, o["line"], n) for n in (5, 10, 20)}}
+            if kind == "player" and not extra and item["athlete_log"].get("competition") == "atp_challenger":
+                sample["competition"] = "atp_challenger"
             if shown is None:
                 shown = records.copy()
             shown[i] = dict(r, research_sample=sample)
-            if kind == "player":
+            if kind == "player" and "competition" not in sample:
                 import form_projection
                 import grade_every
                 if grade_every.enabled():
@@ -1806,9 +1814,11 @@ def line_doc(srv, sport, book, rid, snap=None):
                  if sport == 'soccer' and not research.get('games') else [])
     if sport == 'soccer' and x.get('retry_log'):
         recovered = x['retry_log'][2]
+    challenger = False
     if sport == 'tennis' and x.get('athlete_log') and not x.get('forecast') and not research.get('games'):
         from offer_contracts import tennis_player_log
         recovered = tennis_player_log.games(x['offer'], x['athlete_log'], now)
+        challenger = bool(recovered) and x['athlete_log'].get('competition') == 'atp_challenger'
     elif sport == 'tennis' and x.get('score_log') and not x.get('forecast') and not research.get('games'):
         from offer_contracts import tennis_score_log
         recovered, _ = tennis_score_log.read(x, now)
@@ -1824,6 +1834,16 @@ def line_doc(srv, sport, book, rid, snap=None):
     context = [{'label': 'History period', 'value': PERIODS.get(research['scope'], research['scope']), 'group': 'Game log'},
                {'label': 'Verified results', 'value': len(games), 'group': 'Game log'},
                {'label': 'Sources', 'value': ', '.join(sorted({g['source'] for g in games})), 'group': 'Game log'}]
+    itf = False
+    if sport == 'tennis' and r.get('view_only') and r['event'].get('id_kind') == 'underdog':
+        from offer_contracts import tennis_challenger_log
+        itf = tennis_challenger_log.listed(x['offer'])
+        if itf:
+            if not games:
+                context.pop()  # No empty source label for a player without an eligible scorecard.
+            context.append({'label': 'Competition', 'value': "Men's ITF singles", 'group': 'Match'})
+            if challenger:
+                context.append({'label': 'History competition', 'value': 'ATP Challenger', 'group': 'Game log'})
     if r['player']['role']:
         context.append({'label': 'Role', 'value': r['player']['role'], 'group': 'Player'})
     context.extend({k:v for k,v in row.items() if k not in ("starter", "player_id", "event_id")}
@@ -1870,13 +1890,18 @@ def line_doc(srv, sport, book, rid, snap=None):
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
     hist = {'series': games, 'tally': r['history']['l10'], 'avg': r['history']['avg'], 'scope': research['scope']}
+    if itf and not games:
+        hist["unavailable"] = "Men's ITF singles. No verified first-set results are on file for this player."
     if recovered:
         hist.update(tally=_tally(games, x['offer']['line'], 10),
                     avg=sum(g['value'] for g in games[:10]) / len(games[:10]),
                     research_note='Recent games are shown for research only.')
         if half:
             hist['research_note'] = "First-half goals in verified starts only. Some matches may be missing."
-        if sport == 'tennis':
+        if challenger:
+            from offer_contracts import tennis_challenger_log
+            hist.update(competition=tennis_challenger_log.LEVEL, research_note=tennis_challenger_log.NOTE)
+        elif sport == 'tennis':
             hist['research_note'] = ("Past tour matches for this player. The upcoming match and format "
                                      "are unverified, so these results do not feed a projection.")
             if recovered and x.get("form_until") and now < x["form_until"] and not x.get("forecast"):
