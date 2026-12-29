@@ -60,6 +60,7 @@ class Pages:
         self.hit = self.exact = self.changed = self.saved = 0
         self.ready = set()
         self.validated = set()  # actual reads, never populated by a planning hint
+        self.direct = {}  # successful primary reads only, never persisted as pages
         self.batched = self.read_marks = 0
         self.shared = {}
         self.room = self.capacity = 0
@@ -232,8 +233,12 @@ class Pages:
         return rows
 
     def keep(self, pid, rows, stop):
-        if (pid in self.slots or len(self.slots) >= MAX_PLAYERS or not self.source.alive()
-                or not valid(rows, pid, self.at)):
+        """Return 'full' for storage pressure only. A failed proof is never a capacity miss."""
+        if pid in self.slots:
+            return
+        if len(self.slots) >= MAX_PLAYERS:
+            return "full"
+        if not self.source.alive() or not valid(rows, pid, self.at):
             return
         complete = False
         if self.source.stamp:
@@ -256,7 +261,7 @@ class Pages:
             return
         blob = zlib.compress(raw, 1)
         if self.used + len(blob) > LIMIT - 4096 - 256*MAX_PLAYERS:
-            return
+            return "full"
         self.slots[pid] = self.now, mark, self.source.stamp, blob
         self.validated.add(pid)
         self.used += len(blob)
@@ -303,6 +308,9 @@ class Slate:
     def __init__(self, history, at, end, *, share=False):
         self.history, self.at, self.end = history, at, end
         self.share = share
+        self.direct = (share and os.getenv("SPORTS_NHL_BOARD_PRIMARY_1229", "1") == "1"
+                       and os.getenv("SPORTS_NHL_BOARD_MARKS_1229", "1") == "1"
+                       and os.getenv("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1")
         self.files = {}
         self.left = CHECK_SECONDS
         self.errors = 0
@@ -408,6 +416,7 @@ class Slate:
                     self.files[path] = self._open(path)
                 active = self.files[path]
                 if active:
+                    active.direct.pop(pid, None)
                     rows = active.get(pid, min(self.end, start + self.left))
                     if rows is not None:
                         if self.share and time.monotonic() < min(self.end, start + self.left):
@@ -427,9 +436,22 @@ class Slate:
         # Cold-prefix writes must not use all the time for checking loaded
         # players later in this pass. Nothing is reserved on an empty cache.
         reserve = CHECK_SECONDS / 2 if any(p and p.pending for p in self.files.values()) else 0
-        if active and self.left > reserve and start < self.end:
+        if active and self.left > 0 and start < self.end and (self.left > reserve or self.direct):
             try:
-                active.keep(pid, rows, min(self.end, start + self.left))
+                stop = min(self.end, start + self.left)
+                pressure = self.left <= reserve
+                if not pressure:
+                    pressure = active.keep(pid, rows, stop) == "full"
+                # A complete primary read may not fit the compressed page
+                # cache. Record only actual deliveries, never primed hints.
+                # Board.capture still checks both exhaustive marks, cutoffs
+                # and physical pins. A failed/expired read cannot enter here.
+                if (self.direct and active.source.stamp and active.source.alive()
+                        and pid in getattr(self.history, "nhl_board_marks", {}).get(path, {})
+                        and (pid in active.validated
+                             or pressure and pid not in active.slots and valid(rows, pid, self.at))
+                        and time.monotonic() < stop):
+                    active.direct[pid] = len(rows)
             except ERRORS:
                 self.errors += 1
             finally:

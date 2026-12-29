@@ -55,13 +55,58 @@ def _pins(slate, paths, pid, *, capture):
         active = slate.files.get(path)
         if not active or not active.source.stamp or not active.source.alive():
             return
-        if capture and pid not in active.validated:
+        if pid not in active.slots or capture and pid not in active.validated:
             return
         stamp, mark, snapshot, frame = active.slots[pid]
         if snapshot != active.source.stamp or not 0 <= active.now - stamp < pages.LIFE:
             return
         stamps.append([stamp, mark, snapshot, active.origin, hashlib.sha256(frame).hexdigest()])
     return stamps
+
+
+def _primary_prefix(slate, paths):
+    # No additional reader, SQL, or change to the prime. Both existing
+    # snapshots (including WAL and import corrections) must still match.
+    if not slate.direct:
+        return
+    pins = []
+    for path in paths:
+        page = slate.files.get(path)
+        if not page or not page.source.stamp or not page.source.alive():
+            return
+        pins.append([page.source.stamp, page.origin])
+    return b"P" + wire.digest(pins).encode("ascii") + b" "
+
+
+def _primary_pins(slate, paths, pid, at, *, saved=None):
+    """Only a terminal primary read on BOTH files can stand in for a frame."""
+    if not slate.direct or len(paths) != 2 or saved is not None and len(saved) != 2:
+        return
+    result = []
+    for i, path in enumerate(paths):
+        page = slate.files.get(path)
+        if (not page or not page.source.stamp or not page.source.alive()
+                or not 0 <= page.now - at < pages.LIFE):
+            return
+        marks = slate.history.nhl_board_marks.get(path, {})
+        if saved is None:
+            count = page.direct.get(pid)
+            if not count or pid not in marks or page.now != at:
+                return
+            view = slate.history.nhl_fact_source(path, slate.at)
+            if (not view or view[3] is not page.source.con or not view[2]()
+                    or view[1].get(pid) != page.cutoff or wire.digest(view[0]) != page.source.stamp):
+                return
+            mark = marks[pid]
+        else:
+            count, mark = 1, saved[i]
+        total, last, observed = mark
+        if (type(total) is not int or total < count or type(last) is not int or last < 1
+                or wire.ts(observed) > at or marks.get(pid, mark) != mark
+                or page.source.marks.get(pid, mark) != mark):
+            return
+        result.append([at, mark, page.source.stamp, page.origin, "primary"])
+    return result
 
 
 def _selected(row):
@@ -107,6 +152,7 @@ class Board:
         self.at, self.now = at, wire.ts(at)
         self.when = m._instant(at)
         self.used, self.out, self.saved = {}, {}, {}
+        self.has_primary = False
         self.free = LIMIT - 2048
         self.left = .25
         try:
@@ -128,6 +174,7 @@ class Board:
                 rid, encoded = line.split(b" ", 1)
                 if len(line) > PER_ROW or rid in lookup or len(rid) != 26:
                     return
+                self.has_primary |= encoded.startswith(b"P")
                 lookup[rid] = encoded
             self.saved = {rid.decode("ascii"): raw for rid, raw in lookup.items()}
         except BAD:
@@ -142,15 +189,22 @@ class Board:
             ready = set.intersection(*(
                 {pid for pid, slot in page.slots.items() if slot[2] and slot[2] == page.source.stamp}
                 for page in (slate.files[path] for path in paths)))
+            primary = _primary_prefix(slate, paths) if self.has_primary else None
             for row in ordered:
-                if not ready or time.monotonic() >= stop:
+                if (not ready and not primary) or time.monotonic() >= stop:
                     break
-                if row.get("row_id") not in self.saved or not _selected(row):
+                encoded = self.saved.get(row.get("row_id"))
+                if not encoded or not _selected(row):
+                    continue
+                if encoded.startswith(b"P"):
+                    if not primary or not encoded.startswith(primary):
+                        continue
+                elif row["link"]["player_id"] not in ready:
                     continue
                 # Do not skip a read needed by pending or position siblings.
                 o = row["offer"]
                 key = o["event_id"], o["player_id"]
-                if (row["link"]["player_id"] not in ready or row["link"]["player_id"] in pending.wait
+                if (row["link"]["player_id"] in pending.wait
                         or siblings and (key in siblings.wanted or key in siblings.first)):
                     continue
                 yield 0, row, "board"
@@ -181,15 +235,25 @@ class Board:
 
     def lookup(self, row, proof, players, events, proofs, slate, paths):
         try:
-            pins = _pins(slate, paths, proof["player_id"], capture=False)
+            rid = row["row_id"]
+            encoded = self.saved[rid]
+            if encoded.startswith(b"P"):
+                prefix = _primary_prefix(slate, paths)
+                if not prefix or not encoded.startswith(prefix):
+                    return
+                binding, stop, games, marks = json.loads(encoded[len(prefix):])
+                if not isinstance(marks, list):
+                    return
+                pins = _primary_pins(slate, paths, proof["player_id"], self.previous, saved=marks)
+            else:
+                binding, stop, games = json.loads(encoded)
+                pins = _pins(slate, paths, proof["player_id"], capture=False)
             key = self._bind(row, proof, players, events, proofs, pins)
             if not key:
                 return
-            rid = row["row_id"]
             checked = nhl_refresh.Proofs()
             checked.observe(row, proof, self.at)
             _, oldest, _ = checked.verified[rid]
-            binding, stop, games = json.loads(self.saved[rid])
             if (key != binding or not self.now + WINDOW < stop <= min(
                     self.previous + nhl_refresh.LIFE, min(self.source, oldest) + m.SOURCE_MAX_AGE_S,
                     *(stamp + pages.LIFE for stamp, *_ in pins))):
@@ -212,6 +276,14 @@ class Board:
             if not _selected(bare):
                 return
             pins = _pins(slate, paths, proof["player_id"], capture=True)
+            prefix = b""
+            if not pins:
+                pins = _primary_pins(slate, paths, proof["player_id"], self.now)
+                if not pins:
+                    return
+                prefix = _primary_prefix(slate, paths)
+                if not prefix:
+                    return
             key = self._bind(bare, proof, players, events, proofs, pins)
             if not key:
                 return
@@ -220,7 +292,10 @@ class Board:
             if stop <= self.now + WINDOW:
                 return
             items = _pack(games)
-            line = rid.encode("ascii") + b" " + _raw([key, stop, items])
+            entry = [key, stop, items]
+            if prefix:
+                entry.append([p[1] for p in pins])
+            line = rid.encode("ascii") + b" " + prefix + _raw(entry)
             if len(line) <= min(self.free - 1, PER_ROW):
                 if [g[:4] for g in items[:m.HISTORY_MAX]] != row["research_log"]["games"]:
                     return
