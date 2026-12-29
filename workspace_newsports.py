@@ -985,6 +985,10 @@ def _price_rows(doc, sport, index, now):
             continue
         covered = {key(v["offer"]) for (p, _), v in index.items() if p == app}
         room = workspace_ladders.MAX_BOARD
+        prior = {}
+        if sport == "nhl":
+            import workspace_nhl_return
+            prior = workspace_nhl_return.prepare(doc, index, now)
         for item in prices.groups(sport, block["other"]):
             if len(index) >= MAX_ROWS:
                 break
@@ -995,6 +999,8 @@ def _price_rows(doc, sport, index, now):
             o, rid = row["offer"], row["row_id"]
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
                 continue
+            if prior:
+                row = workspace_nhl_return.attach(row, prior, doc["feeds"], now)
             try:
                 rec = _ladder_record(row, sport, len(opts[1]), now=now)
                 room -= len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
@@ -1593,6 +1599,9 @@ def price_state(snap, book, rid):
     if now < row.get("period_until", 0):
         if row.get("_nhl_reference"):
             key += (("position", row.get("_peer_stamp") or row["nhl_position_form"][0]),)
+        elif (row.get("research_log") or {}).get("prior_only"):
+            # A still-open full-game alternative can outlive either standard source.
+            key += (("prior", row["period_until"], prices.digest(row["research_log"])),)
         elif x.get("price_data"):
             key += (("period", row["research_log"]["nhl_1p"][0]),)
     return key
