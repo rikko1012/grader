@@ -96,7 +96,7 @@
     const r = p ? await p : null;
     // The preloaded GET already counts as the first attempt. Keep its receipt time.
     const initial = path === "me" || path === "board" || path.startsWith("board?");
-    if (r && (r.ok || (initial && [429, 502, 503].includes(r.status)))) return r;
+    if (r && (r.ok || (initial && [429, 502, 503, 504].includes(r.status)))) return r;
     discardBody(r);
     return null;
   };

@@ -71,7 +71,7 @@ def test_twenty_second_gateway_outage_does_not_consume_extra_member_reads_or_sig
 """)
 
 
-@pytest.mark.parametrize('status', [429, 502, 503])
+@pytest.mark.parametrize('status', [429, 502, 503, 504])
 def test_member_retry_obeys_the_original_deadline_even_on_manual_or_online_wake(tmp_path, status):
     check(tmp_path, f"const status={status};" + """
   const deadline=start+16000;
@@ -119,12 +119,13 @@ def test_unhinted_busy_member_reply_has_one_visible_retry_queue(tmp_path):
 """)
 
 
-def test_gateway_board_and_hint_keep_the_real_retry_after(tmp_path):
-    check(tmp_path, """
+@pytest.mark.parametrize('status', [502, 503, 504])
+def test_gateway_board_and_hint_keep_the_real_retry_after(tmp_path, status):
+    check(tmp_path, f"const status={status};" + """
   const path='board?sport=nhl';
-  earlyReplies.set(path,Object.assign(reply(502,null,'12'),{scoutAt:start-2000}));
-  send=()=>reply(502,null,'12');
-  await assert.rejects(boardRead(path),e=>e.status===502&&e.retryAt===start+10000);
+  earlyReplies.set(path,Object.assign(reply(status,null,'12'),{scoutAt:start-2000}));
+  send=()=>reply(status,null,'12');
+  await assert.rejects(boardRead(path),e=>e.status===status&&e.retryAt===start+10000);
   assert.equal(seen.length,0);
   R.boards.nhl={};refreshHints();await advance(11999);assert.equal(seen.length,1);
   send=()=>reply(200,{sport:'nhl',books:['underdog']});await advance(21);
