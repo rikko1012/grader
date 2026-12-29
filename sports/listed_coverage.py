@@ -17,6 +17,9 @@ from . import jsonstream, listed, pp_wager
 PP, UD = listed.APPS
 MAX_CHOICES = 24000                 # per league, including optional prices
 MAX_STATUS = 4096
+GAP_TTL = 6 * 3600
+GAP_OBSERVATIONS = frozenset({"live_fixture", "fixture_due", "quote_later", "quote_earlier",
+                              "missing_link", "standard", "alternate", "unknown"})
 FIELDS = ("received","inactive","no_side","disabled","invalid","duplicate","truncated",
           "expected","published","same","missing","unexpected","changed","incomplete","started_fixture","locked_fixture")
 FAILURES = ("invalid","duplicate","truncated","missing","unexpected","changed","incomplete","source_gap")
@@ -24,6 +27,33 @@ FAILURES = ("invalid","duplicate","truncated","missing","unexpected","changed","
 
 def enabled():
     return listed.enabled() and os.getenv("SCOUT_MAJOR_INVENTORY_AUDIT","1") == "1"
+
+
+def _recent(report, lg, at):
+    """Never copy vendor data or arbitrary keys from a previous audit."""
+    try:
+        proof = report["last_gap"][lg]
+        stamp, n, counts = proof["at"], proof["missing"], proof["observations"]
+        if (type(stamp) in (int, float) and 0 < stamp <= report["at"] <= at and at - stamp <= GAP_TTL
+                and type(n) is int and 0 < n <= MAX_CHOICES and isinstance(counts, dict)
+                and all(k in GAP_OBSERVATIONS and type(v) is int and 0 < v <= n for k,v in counts.items())
+                and sum(counts.values()) == n):
+            return dict(at=stamp, missing=n, observations=counts)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+
+
+def _previous(path, book):
+    try:
+        with path.open("rb") as f:
+            raw = f.read(MAX_STATUS + 1)
+        if len(raw) <= MAX_STATUS:
+            doc = json.loads(raw)
+            if isinstance(doc, dict) and doc.get("book") == book:
+                return doc
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
 
 
 def expected():
@@ -353,6 +383,30 @@ class Read:
             raise ValueError("different read")
         self.counts[lg]["missing"] = len(self.pending[lg])
 
+    def _observation(self, terms):
+        # An observation is not a new eligibility rule. Rows with ambiguous
+        # clock evidence remain missing and the current alert still fires.
+        if self.book == UD:
+            return "standard"
+        try:
+            kind, gid, pid, duration = terms[:4]
+            refs = self.obs.refs if kind == "standard" else self.obs.ladder_refs
+            game = refs.get(("game", gid))
+            if not game or not refs.get(("new_player", pid)) or not refs.get(("duration", duration)):
+                return "missing_link"
+            if game[1] in ("in-progress", "halftime"):
+                return "live_fixture"
+            start = listed.timestamp(game[0])
+            if not start:
+                return "missing_link"
+            if start <= self.at:
+                return "fixture_due"
+            if start != terms[-1]:
+                return "quote_later" if terms[-1] > start else "quote_earlier"
+            return "standard" if kind == "standard" else "alternate"
+        except (TypeError, ValueError, IndexError, AttributeError, OverflowError):
+            return "unknown"
+
     def finish(self, root):
         """Diagnostics cannot fail a committed stream or retain partial rows as current."""
         for lg in listed.LEAGUES:
@@ -363,8 +417,16 @@ class Read:
         try:
             report = {lg:{key:values[key] for key in FIELDS} for lg,values in self.counts.items()}
             path = _path(root,self.book)
+            before = _previous(path, self.book)
+            last_gap = {}
+            for lg, row in report.items():
+                if row["missing"] and not row["incomplete"]:
+                    observations = Counter(self._observation(t) for t in self.pending[lg].values())
+                    last_gap[lg] = dict(at=self.at, missing=row["missing"], observations=observations)
+                elif proof := _recent(before, lg, self.at):
+                    last_gap[lg] = proof
             temp = path.with_suffix(".part")
-            temp.write_bytes(json.dumps(dict(at=self.at,book=self.book,sports=report),separators=(",",":")).encode())
+            temp.write_bytes(json.dumps(dict(at=self.at,book=self.book,sports=report,last_gap=last_gap),separators=(",",":")).encode())
             os.replace(temp,path)
         except OSError:
             pass
@@ -414,6 +476,8 @@ def status(root, sources, now=None):
                 if type(raw) is not int or not 0 <= raw <= 100000:
                     raise ValueError("invalid source total")
                 c["source_gap"] = abs(raw-c["received"])
+                if proof := _recent(d, lg, now):
+                    c["last_gap"] = proof
                 rows.append(dict(book=app,sport=lg,at=at,source_rows=raw,state="partial" if any(c[k] for k in FAILURES) else "ok",**c))
         except (OSError, AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
             rows = [r for r in rows if r["book"]!=app]
