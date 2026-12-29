@@ -20,10 +20,50 @@ _ID = ("event_id", "player_id", "team_id", "opponent_id", "role")
 _BAD = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
 
 
+def _guard_forward(o, expected, rows, now):
+    """Two fresh independent joins must corroborate a split guard/forward label.
+
+    Current worker rows only. Neither join supplies a game value or a prediction.
+    A second owner or conflicting fixture is a veto, even after two matches.
+    """
+    from .cbb_roster import renewable
+    direct, hybrid = False, False
+    for row in rows:
+        if "forecast" not in row:
+            continue
+        other = row["offer"]
+        same = (other["platform"] == "underdog" and other["player_id"] == o["player_id"]
+                and other["event_id"] == o["event_id"])
+        if any(other.get(k) != o.get(k) for k in
+               ("sport", "player", "team", "opponent", "teams", "match", "start", "scope", "variant")):
+            if same:
+                return False
+            continue
+        proof, join = row["identity"], row["join"]
+        if ((proof["event_id"], proof["player_id"]) != expected[:2] or proof["source"] != "espn"
+                or row.get("source_lock") or row.get("inferred_roster") or row.get("price_ladder_only")
+                or join["quote_fresh"] is not True or join["offer_revision"] != other["revision"]
+                or join["quote_observed_at"] != other["observed_at"]
+                or not identity.instant(other["observed_at"]) <= now == identity.instant(join["evaluated_at"])
+                   < identity.instant(join["expires_at"])):
+            return False
+        if other["platform"] == "underdog":
+            if (not same or other["role"] != o["role"] or other["observed_at"] != o["observed_at"]
+                    or other["team_name"] != o["team_name"] or other["opponent_name"] != o["opponent_name"]
+                    or not renewable(other, row, False)):
+                return False
+            if other["offer_id"] != o["offer_id"] and other["stat"] != o["stat"]:
+                direct = True
+        elif other["platform"] == "prizepicks" and other["role"] == "G-F":
+            hybrid = True
+    return direct and hybrid
+
+
 class Pending:
     def __init__(self, now, proofs=None):
         self.now = now
         self.wait = {}
+        self.hybrid = []
         self.proofs = proofs
         self.joined = {}
         self.exact = set()
@@ -31,7 +71,7 @@ class Pending:
 
     def stage(self, rid, offer, receipt, *, joined=False):
         queue = self.joined if joined else self.wait
-        if len(queue) >= 384:
+        if len(queue) >= 384 and (joined or not self.hybrid):
             return
         try:
             old, proof = receipt["shadow"]["offer"], receipt["identity"]
@@ -49,13 +89,21 @@ class Pending:
                     or len(offer["teams"]) != 2 or set(offer["teams"]) != {offer["team"], offer["opponent"]}
                     or proof["source"] != "espn" or proof["team_id"] == proof["opponent_id"]
                     or not _ESPN.fullmatch(proof["event_id"]) or not _ESPN.fullmatch(proof["player_id"])
-                    or offer.get("role") not in ("C", "G", "F", "G-F", "F-C") or proof["role"] != offer["role"]
+                    or offer.get("role") not in ("C", "G", "F", "G-F", "F-C")
                     or identity.instant(proof["source_start"]) != identity.instant(offer["start"])
                     or not identity.instant(receipt["forecast_at"]) <= identity.instant(receipt["captured_at"])
                        <= identity.instant(offer["observed_at"]) <= self.now
                     or receipt["quote"].get("fresh") is not True or member.join_problem(old, receipt, self.now)
                     or proof["proof"].get("roster_basis") or "cbb_number" in proof["proof"]):
                 return
+            if proof["role"] != offer["role"]:
+                # ESPN's own role must still agree exactly across the two resolutions below.
+                if (joined or platform != "underdog" or offer["role"] != "G" or proof["role"] not in ("F", "G-F")
+                        or len(self.hybrid) >= 16 or len(queue) >= 384 or not member.quote_matches(offer, receipt)):
+                    return
+                self.hybrid.append(rid)
+            elif len(queue) >= 384:
+                queue.pop(self.hybrid.pop())  # Always make room for the original exact-role work.
             if self.proofs is not None and platform == "prizepicks" and member.quote_matches(offer, receipt):
                 self.exact.add(rid)
             if not joined or rid in self.exact:
@@ -63,7 +111,7 @@ class Pending:
         except _BAD:
             return
 
-    def collect(self, events, players, at, memo, prior_games, end, *, metrics=None):
+    def collect(self, events, players, at, memo, prior_games, end, *, metrics=None, rows=()):
         # Existing offers and optional research go first. Share the worker's
         # reader and its original cutoff, including all corrections and DNPs.
         # A cold first page can take the entire 750 ms without doing much
@@ -71,7 +119,7 @@ class Pending:
         # this pass. Neither a renewal nor a later worker gets a longer clock.
         started, cpu = time.monotonic(), process_time()
         stop = started + .75
-        waiting = len(self.wait)
+        waiting = len(self.wait) - len(self.hybrid)
 
         def expired(i):
             tick = time.monotonic()
@@ -86,11 +134,17 @@ class Pending:
         roster = {(p["id"], p["team_id"]): p for p in players}
         # Never spend an existing pending row's time on a future renewal.
         by_player = lambda item: item[1][1][1]  # noqa: E731
-        queue = sorted(self.wait.items(), key=by_player) + sorted(self.joined.items(), key=by_player)
+        # Check the small group of split labels only after all ordinary
+        # pending and renewal checks, inside the original wall-clock limit.
+        queue = sorted((item for item in self.wait.items() if item[0] not in self.hybrid), key=by_player)
+        queue.extend(sorted(self.joined.items(), key=by_player))
+        queue.extend(sorted(((rid, self.wait[rid]) for rid in self.hybrid), key=by_player))
         for i, (rid, (o, expected)) in enumerate(queue):
             if expired(i):
                 break
             try:
+                if rid in self.hybrid and not _guard_forward(o, expected, rows, self.now):
+                    continue
                 proof = identity.resolve(o, events, players, now=at, memo=memo)
                 if (not proof["resolved"] or proof["source"] != "espn"
                         or tuple(proof[k] for k in _ID) != expected

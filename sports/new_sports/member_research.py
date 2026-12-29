@@ -1123,5 +1123,5 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if pending_cbb is not None and sport == "cbb" and room >= 512:
         # member.build needs a quarter second left to publish the rows.
         pending_cbb.collect(events, players, as_of, memo, prior_games,
-                            min(end, started + seconds - .25), metrics=metrics)
+                            min(end, started + seconds - .25), metrics=metrics, rows=rows)
     return attached
