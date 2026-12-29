@@ -219,6 +219,8 @@ class Observer:
         self.closed_prices = {lg: {} for lg in LEAGUES}
         self.minute_repeats = None
         self.nba_single_ids = set()
+        self.nba_flagged_ids = {}
+        self.nba_stat_tips = set()
         self.nba_flagged_clocks = {}
         self.punter_refs = {}
         self.punter_slots = []
@@ -402,6 +404,7 @@ class Observer:
                         and re.fullmatch(r"NBA_player_[A-Za-z0-9]{6,64}", str(a.get("ppid", "")))
                         and a.get("name") and (a.get("display_name") or a["name"]) == a["name"]):
                     self.nba_single_ids.add(pair)
+                    self.nba_flagged_ids[pair] = a["ppid"]
                 value = (
                     a.get("display_name") or a["name"],
                     a.get("team"),
@@ -634,6 +637,10 @@ class Observer:
         # Some NBA props carry the tip clock instead of the fixture clock.
         # Lock at the earlier verified fixture time in this one observed case.
         scheduled = timestamp(begins)
+        if key in self.nba_stat_tips:
+            # Only the exact same-slate player and market passed pp_stat_clock.
+            # Keep the earlier posted start even if the prop has a later tip.
+            start = scheduled
         # Some scheduled NBA combo projections carry tipoff, ten minutes
         # after the fixture. Hold them until BOTH singles are verified below.
         if (tips is not None and status == "scheduled" and scheduled and start == scheduled + 600
@@ -982,7 +989,8 @@ class Observer:
         anchors = {}
         for key, league, person, game, *rest in self.buffer:
             r = rows.get(key)
-            if (not r or occurrences[key] != 1 or key in tips or r[14] or r[10] != "full_game" or not rest[-1]
+            if (not r or occurrences[key] != 1 or key in tips or key in self.nba_stat_tips
+                    or r[14] or r[10] != "full_game" or not rest[-1]
                     or self.refs[league] != "NBA" or self.refs[person][3] is not False
                     or self.refs[person][4] != "NBA" or not self.nba_clocks.get(game)
                     or self.nba_clocks.get(key) != (self.nba_clocks[game], r[6])):
@@ -1006,7 +1014,8 @@ class Observer:
         for key, league, person, game, *rest in self.buffer:
             r = rows.get(key)
             player = self.refs.get(person)
-            if (not r or key in self.nba_openers or r[14] or r[10] != "full_game" or not rest[-1] or not player
+            if (not r or key in self.nba_openers or key in self.nba_stat_tips or r[14]
+                    or r[10] != "full_game" or not rest[-1] or not player
                     or player[4] != "NBA" or self.refs[league] != "NBA"):
                 continue
             who = (r[2], r[1], r[4], r[5])
@@ -1091,6 +1100,10 @@ class Observer:
         self.nba_period_tips.clear()
         tips = set() if pp and os.getenv("SPORTS_PP_NBA_COMBO_TIP", "1") == "1" else None
         single_tips = set() if pp and os.getenv("SPORTS_PP_NBA_SINGLE_TIP", "1") == "1" else None
+        self.nba_stat_tips.clear()
+        if single_tips is not None and self.nba_clocks:
+            from . import pp_stat_clock
+            self.nba_stat_tips = pp_stat_clock.confirmed(self)
         halves = set() if pp and os.getenv("SPORTS_PP_NFL_2H_COMBO", "1") == "1" else None
         groups = {k: {} for k in LEAGUES}
         for t in self.buffer:
