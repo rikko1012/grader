@@ -271,6 +271,23 @@ def _draft_result(book, entry_type, results):
             "leg_counts": counts, "legs_complete": complete, "all_hit_result": all_hit}
 
 
+def _cs2_offer(leg, platform):
+    """Carry exact Auto-build identity to the existing mixed-rule resolver only."""
+    if (leg.get("sport") != "cs2" or platform not in ("prizepicks", "underdog")
+            or leg.get("book") != platform or not leg.get("row_id") or not leg.get("line_type")
+            or leg.get("period") not in _PERIOD_SCOPE or _side(leg.get("side")) not in ("More", "Less")):
+        # _leg's legacy default of Maps 1-2 is not evidence for a held group.
+        return {}
+    event, slug = leg.get("event"), leg.get("match_slug")
+    if not event or (slug and slug != event and not (
+            str(event).startswith("hltv:") and slug == event.replace("hltv:", "hltv-", 1))):
+        return {}
+    # Never discard a conflicting identifier. for_leg checks all supplied
+    # identifiers, line type and line against a single nonpending native row.
+    keys = ("book", "row_id", "line_type", "platform", "market_id", "offer_id", "market_type", "pick_id")
+    return {"_cs2_offer": {k: leg[k] for k in keys if k in leg}}
+
+
 def _settle(slips, role, settlers=None):
     """Each CS2 leg's result from the pick log (exact match slug; an hltv:<id> event id also tries hltv-<id>), every other leg's from
     its sport's reader when its settle ref was logged (_settle_other), and the slip's."""
@@ -285,8 +302,10 @@ def _settle(slips, role, settlers=None):
     res, act = slip_batches.leg_result_from_picks(rows), slip_batches.leg_actual_from_picks(rows)
     for l in cs2:
         r = a = None
+        offer = l.pop("_cs2_offer", {})
         for slug in l.pop("_slugs"):
-            q = {"nick": l["nick"], "prop": l["prop"], "scope": l["scope"], "match_slug": slug, "line": l["line"], "side": l["side"]}
+            q = {"nick": l["nick"], "prop": l["prop"], "scope": l["scope"], "match_slug": slug,
+                 "line": l["line"], "side": l["side"], **offer}
             try:
                 r = res(q)
                 a = act(q) if r else None
@@ -361,7 +380,7 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),
                    **{k: l[k] for k in ("model", *autobuild_log.EVIDENCE, *autobuild_log.ORDER_EVIDENCE) if k in l},
-                   **autobuild_log.quote_proof(l), **_record(l),
+                   **autobuild_log.quote_proof(l), **_record(l), **_cs2_offer(l, r.get("platform")),
                    "book": l.get("book"), **({"awper_hs": True} if l.get("awper_hs") else {}),
                    **({"_settle": l["settle"]} if l.get("settle") else {})}) for l in r.get("legs") or []])], dedupe=True)
     elif source == "tracked":

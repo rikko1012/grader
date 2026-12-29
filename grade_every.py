@@ -108,6 +108,9 @@ def one_on():
 # what a row takes over from the row its line is read from: the pick, its chance, letter and stake. Its price, payout and break-even stay
 ONE = ("side", "p_side", "p_over", "p_under", "p_push", "shown", "chance_basis", "uncalibrated", "grade", "letter_held", "model_grade", "units",
        "units_model", "no_stake", "stake_reason", "validation")
+# CS2 ranks the shared pick in the original model's P1 band. An uncalibrated
+# donor must also clear the recipient's old raw chance, even for equal displays.
+_CS2_ONE = ONE + ("p_raw",)
 _FIRST = {"prizepicks": 0, "underdog": 1}
 _NONE, _TEXTS = object(), {}
 _LETTER = ONE.index("grade")
@@ -1031,7 +1034,8 @@ class Read:
             return False
         sc = rec["scout"]
         proof = _alternate_native(rec, now) if now is not None and self.sport in _ALT_STATS else None
-        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in ONE), proof, until
+        fields = _CS2_ONE if self.sport == "cs2" and rec.get("sport") == "cs2" else ONE
+        self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in fields), proof, until
         self.donor_until = min(self.donor_until, until)
         return True
 
@@ -1390,10 +1394,12 @@ def as_one(rec, one, now=None):
     """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
     sc = rec.get("scout") or {}
     if (not one or (time.time() if now is None else now) >= one[3] or not graded(rec)
-            or _soccer_decision(rec) or _binding_offer(rec)
-            or all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(ONE, one[1]))):
+            or _soccer_decision(rec) or _binding_offer(rec)):
         return rec
-    new = {**{k: v for k, v in sc.items() if k not in ONE}, **{k: v for k, v in zip(ONE, one[1]) if v is not _NONE}}
+    fields = _CS2_ONE if rec.get("sport") == "cs2" and len(one[1]) == len(_CS2_ONE) else ONE
+    if all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(fields, one[1])):
+        return rec
+    new = {**{k: v for k, v in sc.items() if k not in fields}, **{k: v for k, v in zip(fields, one[1]) if v is not _NONE}}
     if math.isfinite(one[3]):
         new["donor_until"] = min(one[3], sc.get("donor_until", math.inf))
     if rec.get("sport") == "cs2" or sc.get("no_stake") or new.get("no_stake"):
