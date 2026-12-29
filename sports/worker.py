@@ -592,14 +592,51 @@ def _one_tx_on():
     return os.environ.get("SPORTS_OFFERS_ONE_TX_1223", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def _owns_ingest_write(con, league):
+    # Only the scheduled serial worker owns this connection between sources.
+    return (league in ("nba", "nfl") and CONCURRENCY <= 1 and _isolate_on()
+            and os.environ.get("SPORTS_INGEST_BUSY_1229", "1") == "1"
+            and isinstance(con, sqlite3.Connection) and not con.in_transaction)
+
+
+def _capture_write(con, league, report, save, *args, **kw):
+    """One nonblocking retry of an unchanged database batch, never a feed read."""
+    if report is None or report or not _owns_ingest_write(con, league):
+        return save(con, *args, **kw)
+    with store._WRITE_LOCK:
+        before = con.total_changes
+        try:
+            return save(con, *args, **kw)
+        except sqlite3.OperationalError as exc:
+            # A quarantine write can implicitly BEGIN even on SQLITE_BUSY.
+            # Never repeat a batch that wrote anything, including sightings.
+            if (getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_BUSY
+                    or con.total_changes != before):
+                raise
+            if con.in_transaction:
+                con.rollback()
+        # The original attempt already had the full SQLite wait allowance.
+        timeout = con.execute("PRAGMA busy_timeout").fetchone()[0]
+        con.execute("PRAGMA busy_timeout=0")
+        try:
+            result = save(con, *args, **kw)
+            report["sqlite_busy_recovered"] = 1
+            return result
+        finally:
+            con.execute(f"PRAGMA busy_timeout={int(timeout)}")
+
+
 def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
     """Store a board read; offers seen before, still in the future and missing from a SUCCESSFUL read get a 'removed'
     revision (never on a failed read). Both in one transaction (_one_tx_on): a board build that reads the store in between
     would show the new lines beside those the same read withdrew."""
+    retry = {} if platform_prefix in ("prizepicks", "underdog") else None
+    def write(save, *args, **kw):
+        return _capture_write(con, league, retry, save, *args, **kw)
     one = read_ok and _one_tx_on()
-    res = None if one else store.put_many(con, batch.records)
+    res = None if one else write(store.put_many, batch.records)
     if not one:
-        store.quarantine_many(con, batch.quarantine, league, observed_at)
+        write(store.quarantine_many, batch.quarantine, league, observed_at)
     removed = 0
     if read_ok:
         seen = {r.offer_id for r in batch.records}
@@ -612,12 +649,13 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
             stale.append(store.withdrawn(o, observed_at))
         # what is withdrawn does not depend on the batch being stored: an offer of the batch is in `seen` either way
         if one:
-            res = store.put_many(con, batch.records, then=stale)
-            store.quarantine_many(con, batch.quarantine, league, observed_at)
+            res = write(store.put_many, batch.records, then=stale)
+            write(store.quarantine_many, batch.quarantine, league, observed_at)
             removed = res["then"]["revision"]
         else:
-            removed = store.put_many(con, stale)["revision"]
+            removed = write(store.put_many, stale)["revision"]
     return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | {
+        **(retry or {}),
         "quarantined": len(batch.quarantine), "removed": removed,
         "quarantine_reasons": {f"{s}:{r}": n for (s, r), n in batch.reason_counts().items()}}
 
@@ -731,18 +769,31 @@ def _give_back():
         pass
 
 
-def _source(out, name, step):
+def _source(out, name, step, *, con=None):
     """out[name] = step(). A failed source is that source's own entry; a stopped or switched-off collection still ends the pass."""
+    owned = _owns_ingest_write(con, out.get("league"))
     try:
         out[name] = step()
-    except (BudgetExceeded, flags.FlagOff):
-        raise
-    except (net.HttpError, ValueError) as e:
-        out[name] = {"ok": False, "error": str(e)[:200]}
     except Exception as e:                              # noqa: BLE001 - recorded; the sources after it still run
-        if not _isolate_on():
+        # An interrupted implicit transaction pins the next source's SELECT.
+        # Another writer committing then breaks every write, including Jobs.
+        # Only roll back this source's uncommitted work, never a caller's.
+        rolled_back = owned and con.in_transaction
+        if rolled_back:
+            with store._WRITE_LOCK:
+                con.rollback()
+        if isinstance(e, (BudgetExceeded, flags.FlagOff)):
             raise
-        out[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}", "unexpected": True}
+        if isinstance(e, (net.HttpError, ValueError)):
+            out[name] = {"ok": False, "error": str(e)[:200]}
+        elif not _isolate_on():
+            raise
+        else:
+            out[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}", "unexpected": True}
+        if isinstance(e, sqlite3.Error) and getattr(e, "sqlite_errorname", None):
+            out[name]["sqlite_errorname"] = e.sqlite_errorname
+        if rolled_back:
+            out[name]["sqlite_rolled_back"] = 1
     _give_back()
 
 
@@ -756,7 +807,8 @@ def _write_outcomes(league, out):
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             doc = {}
-        keep = ("ok", "error", "unexpected", "inserted", "duplicate", "revision", "removed", "quarantined", "offers", "events")
+        keep = ("ok", "error", "unexpected", "inserted", "duplicate", "revision", "removed", "quarantined", "offers", "events",
+                "sqlite_errorname", "sqlite_rolled_back", "sqlite_busy_recovered")
         rows = {k: {x: v[x] for x in keep if x in v} for k, v in out.items() if isinstance(v, dict) and k != "games"}
         games = out.get("games")
         if isinstance(games, dict):
@@ -810,9 +862,10 @@ def _read_injuries(con, lg):
     report = _espn_injuries_raw(lg)
     received = now_utc()
     ib = adapters.espn_injuries(report, lg, received)
-    res = store.put_many(con, ib.records)
-    store.quarantine_many(con, ib.quarantine, lg["key"], received)
-    return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
+    retry = {}
+    res = _capture_write(con, lg["key"], retry, store.put_many, ib.records)
+    _capture_write(con, lg["key"], retry, store.quarantine_many, ib.quarantine, lg["key"], received)
+    return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | retry
 
 
 def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
@@ -822,9 +875,9 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
     out = {"league": league, "observed_at": observed_at}
     resolver = build_resolver(con, lg, observed_at, out)
     if "pp" in sources:
-        _source(out, "prizepicks", lambda: _read_pp(con, lg, resolver))
+        _source(out, "prizepicks", lambda: _read_pp(con, lg, resolver), con=con)
     if "ud" in sources:
-        _source(out, "underdog", lambda: _read_ud(con, lg, resolver))
+        _source(out, "underdog", lambda: _read_ud(con, lg, resolver), con=con)
     if "kalshi" in sources and kalshi.SERIES.get(league):
         from . import kalshi_cycle, kalshi_window
         kb, failed, progress = adapters.Batch(), [], []
@@ -914,13 +967,13 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         if failed:
             out["kalshi"]["errors"] = failed[:5]
     if "injuries" in sources:
-        _source(out, "injuries", lambda: _read_injuries(con, lg))
+        _source(out, "injuries", lambda: _read_injuries(con, lg), con=con)
     if "oddsapi" in sources:                        # the one Odds API path (ledger; events / players resolved)
         from .books import sources as book_sources
-        _source(out, "oddsapi", lambda: book_sources.oddsapi_ingest(con, league, observed_at, resolver, _espn_teams(lg)))
+        _source(out, "oddsapi", lambda: book_sources.oddsapi_ingest(con, league, observed_at, resolver, _espn_teams(lg)), con=con)
     if "polymarket" in sources:
         from .books import sources as book_sources
-        _source(out, "polymarket", lambda: book_sources.polymarket_ingest(con, league, observed_at, resolver))
+        _source(out, "polymarket", lambda: book_sources.polymarket_ingest(con, league, observed_at, resolver), con=con)
     if "books" in sources:
         _source(out, "books", lambda: _ingest_books(con, lg, resolver))
     if "games" in sources:
