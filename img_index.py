@@ -76,6 +76,8 @@ def _snapshot_records(snap):
     body = snap["body"]
     if snap.get("token") and "portrait_rows" in snap:
         return body, major_portraits.records(snap["portrait_rows"]), snap
+    if snap.get("portrait_gen"):
+        return body, _roster_records(snap), snap
     try:
         recs = json.loads(body).get("records") or []
     except ValueError:
@@ -455,6 +457,26 @@ def preview(sport, pictures):
     return _picture_list(sport, major_portraits.records(pictures["portrait_rows"]), pictures, memory=True)
 
 
+def _roster_records(snap):
+    """The adapter has already indexed every visible quote, including the retained ladder.
+
+    Source validation still examines all quotes. Only the final display loop
+    needs one record per ID, name and team.
+    """
+    distinct = {}
+    for item in snap["index"].values():
+        record = item["rec"]
+        p = record["player"]
+        distinct.setdefault((p["id"], p["name"], p["team"]), record)
+    return distinct.values()
+
+
+def preview_roster(sport, snap):
+    """Keep only the public bytes. Never discover files or register sources on publication."""
+    if snap["index"] and ic.status()["ready"]:
+        snap["portrait_preview"] = _picture_list(sport, _roster_records(snap), snap, memory=True)
+
+
 def _picture_list(sport, recs, snap, *, memory=False):
     ready = ic.in_memory if memory else ic.ready
     if sport == "soccer":
@@ -498,6 +520,14 @@ def _picture_list(sport, recs, snap, *, memory=False):
                 tn.setdefault(opp, set()).add(opp_logo)
             if pid and (img or logo):
                 p[pid] = [img, logo, tname]
+            if name:
+                names.setdefault(name, set()).add(pid or ("?" + name))
+            continue
+        if memory and sport in img_newsports.SPORTS:
+            key = img_newsports.ready_key(sport, pid, extra)
+            meta = ready(key) if key else None
+            if meta:
+                p[pid] = [ic.url_path(key, meta[0]), "", pl.get("team") or ""]
             if name:
                 names.setdefault(name, set()).add(pid or ("?" + name))
             continue
@@ -557,7 +587,8 @@ def behind_on():
 
 
 def _board_token(hit):
-    return hit[1][1] if isinstance(hit[1], tuple) else None
+    """Bound boards carry (file version, publication). Legacy maps have three or four fields."""
+    return hit[1][1] if hit and isinstance(hit[1], tuple) and len(hit[1]) == 2 else None
 
 
 def index(srv, sport, wait=False):
@@ -573,13 +604,17 @@ def index(srv, sport, wait=False):
     stamp = (img_restart.version(), img_restart.removals()) if sport == "cs2" else None
     major = sport in ("nba", "nfl")
     public = major_portraits.published(srv, sport, time.time()) if major else None
-    token = public and public["token"]
+    roster = sport in img_newsports.SPORTS
+    publication = img_newsports.published(sport) if roster else None
+    if roster and not publication and (publication is not None or _board_token(_MEMO.get(sport))):
+        return EMPTY
+    token = public["token"] if public else (publication or {}).get("portrait_gen")
 
     def current():
         hit = _MEMO.get(sport)
         if hit and _expired_soccer(sport, hit):
             return None
-        if major and hit and _board_token(hit) != token:
+        if (major or publication) and _board_token(hit) != token:
             return None
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
 
@@ -593,6 +628,8 @@ def index(srv, sport, wait=False):
             # Never put an old roster on a new board, even while the old
             # list is warming. The published preview is memory-only.
             return public.get("preview", EMPTY) if public else EMPTY
+        if publication and _board_token(hit) != token:
+            return publication.get("portrait_preview", EMPTY)
         return hit[3] if hit and (sport != "cs2" or hit[1][1][1] == stamp[1]) else EMPTY
 
     hit = current()
@@ -611,14 +648,14 @@ def index(srv, sport, wait=False):
             v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
             if sport == "cs2":
                 v = (v, stamp)
-            if public:
+            if public or publication:
                 v = (v, token)
             try:
                 # These workers deliberately reuse unchanged public board bytes
                 # when the private image map changes. Check the map as well,
                 # using the very same snapshot for a rebuild (one read total).
-                snapshot = public
-                if sport in ("soccer", "tennis") or sport in img_newsports.SPORTS:
+                snapshot = public or publication
+                if not publication and (sport in ("soccer", "tennis") or roster):
                     snapshot = _snap(srv, sport) or {}
                     images = snapshot.get("images")
                     links = (frozenset((k, u) for k, u in images.items() if isinstance(u, str))
@@ -638,9 +675,13 @@ def index(srv, sport, wait=False):
                     if (latest and latest["token"]) != token:
                         return latest.get("preview", EMPTY) if latest else EMPTY
             except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
-                out = last()
-                _MEMO[sport] = (None, v, now, out)
-                return out
+                body, out = None, last()
+            if publication:
+                # A late success and a late failure must both defer to a
+                # replacement or an expired quote. Never cache either as new.
+                latest = img_newsports.published(sport) or {}
+                if latest.get("portrait_gen") != token:
+                    return latest.get("portrait_preview", EMPTY)
             if h2 and h2[3] == out:
                 out = h2[3]                                # same bytes, same object: send_shared keeps its ETag / gzip copy
             _MEMO[sport] = (id(body) if body is not None else None, v, now, out)
@@ -653,6 +694,8 @@ def index(srv, sport, wait=False):
     prev = last()
     previous = _MEMO.get(sport)
     changing = major and ((previous and _board_token(previous)) or (public and "preview" in public))
+    if publication and previous:
+        changing = True
     if not wait and (prev != EMPTY or changing or (previous and _expired_soccer(sport, previous))) and behind_on():
         try:
             threading.Thread(target=_finish, name="img-index", daemon=True).start()
@@ -680,6 +723,14 @@ def first(srv, sport, records, snap):
     if not faces_first_on() or sport not in ic.SPORTS or not records:
         return {}
     try:
+        if sport in img_newsports.SPORTS and (snap or {}).get("portrait_gen"):
+            live = img_newsports.published(sport) or {}
+            if live.get("portrait_gen") != snap["portrait_gen"]:
+                return {}
+            snap = live
+            records = [r for r in records if img_newsports.retained(snap, r)]
+            if not records:
+                return {}
         out = _first_listed(sport, records, snap)
         if out is None:
             out = _first_disk(sport, records, snap)
@@ -691,6 +742,8 @@ def first(srv, sport, records, snap):
 def _first_listed(sport, records, snap=None):
     hit = _MEMO.get(sport)
     if not hit or hit[3] is EMPTY or _expired_soccer(sport, hit):
+        return None
+    if sport in img_newsports.SPORTS and _board_token(hit) != (snap or {}).get("portrait_gen"):
         return None
     if sport == "soccer" and isinstance(hit[1], tuple) and len(hit[1]) == 4 and snap:
         if hit[1][2:] != _soccer_stamp(snap, time.time()):
@@ -779,10 +832,9 @@ def _first_disk(sport, records, snap):
         if r.get("sport") and r["sport"] != sport:
             continue
         pid = str((r.get("player") or {}).get("id") or "")
-        if sport in ("valorant", "cod"):               # candidates() would queue a profile lookup for the same key
-            who, team = img_newsports._identity(sport, pid), (None, None, (r.get("player") or {}).get("team") or "")
-            known = who and (who[0] == img_newsports.SPORTS[sport] or (extra or {}).get(pid))
-            pkey = ("p", sport, who[0] + who[1]) if known else None
+        if sport in img_newsports.SPORTS:
+            team = (None, None, (r.get("player") or {}).get("team") or "")
+            pkey = img_newsports.ready_key(sport, pid, extra)
         else:
             (pkey, purls), team = _candidates(sport, r, extra)
             pkey = pkey if purls else None

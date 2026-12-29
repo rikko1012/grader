@@ -411,6 +411,48 @@ def college_siblings(sport, snap, sources):
     return {pid: joined[pid][0] for pid in (pending & proven) - blocked}
 
 
+def published(sport):
+    """The exact retained board, without refreshing the shared result or opening a connection.
+
+    None means no bound publication. An empty dict withdraws a previously published list.
+    """
+    import workspace_newsports as board
+    snap = board._SNAP.get(sport)
+    if not snap or "portrait_gen" not in snap:
+        return None
+    now = board.time.time()
+    limit = min(snap["built_at"] + board.SNAPSHOT_MAX_AGE_S, snap["open_until"],
+                snap.get("price_due", snap["good_until"]), snap.get("history_until", float("inf")))
+    if sport not in board.enabled() or not snap["built_at"] <= now < limit or not snap["index"]:
+        return {}
+    prices = board.prices
+    if snap["price_flags"] != (prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()):
+        return {}
+    return snap
+
+
+def retained(snap, record):
+    """A delayed first page cannot borrow a different quote's local file."""
+    offer = record.get("offer") or {}
+    match = snap["index"].get((offer.get("platform"), offer.get("offer_id")))
+    if not match:
+        return False
+    current = match["rec"]
+    return (all(offer.get(k) == current["offer"].get(k) for k in ("revision", "seen_at", "line"))
+            and all((record.get("event") or {}).get(k) == current["event"].get(k)
+                    for k in ("id", "start_utc", "lock_utc"))
+            and all((record.get("player") or {}).get(k) == current["player"].get(k)
+                    for k in ("id", "name", "team", "role", "opponent")))
+
+
+def ready_key(sport, pid, extra):
+    """Exact local key only. Do not run any profile discovery on the publication path."""
+    who = _identity(sport, pid)
+    if who and (who[0] == SPORTS[sport] or (extra or {}).get(pid)):
+        return "p", sport, who[0] + who[1]
+    return None
+
+
 def candidates(sport, pid, extra, name=None):
     identity = _identity(sport, pid)
     if not identity:

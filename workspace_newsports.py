@@ -21,6 +21,7 @@ estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone
 description of a shown probability. SCOUT_MODEL_BANDS=0 on either service rolls it back.
 """
 import hashlib
+import itertools
 import json
 import research_trends
 import math
@@ -63,6 +64,7 @@ FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half",
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
 DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999   # = gradecore.dota_policy.DISPLAY_MIN / DISPLAY_MAX (pinned by a test)
 _SNAP = {}
+_PORTRAIT_GENERATIONS = itertools.count(1)
 _PERIOD_LOCK = threading.Lock()
 
 
@@ -1258,6 +1260,20 @@ def _clock_records(index, built):
     return due
 
 
+def _bind_portraits(sport, snap):
+    """A new board can change provider IDs to roster IDs without changing any of its prices."""
+    snap.pop("portrait_preview", None)
+    snap.pop("portrait_gen", None)
+    if sport not in enabled():
+        return
+    snap["portrait_gen"] = next(_PORTRAIT_GENERATIONS)
+    try:
+        import img_index
+        img_index.preview_roster(sport, snap)
+    except Exception:  # Artwork is optional. Never hold up a publication for it.
+        pass
+
+
 def _retire_quotes(srv, sport):
     """Prune an elapsed per-line proof once, even if a refresh is late.
 
@@ -1295,6 +1311,7 @@ def _retire_quotes(srv, sport):
                      rows=len(index), left=left, price_due=due, etag=None,
                      open_until=max((i["until"] for i in index.values()), default=0))
         _bind_research(s, fresh)
+        _bind_portraits(sport, fresh)
         _swap_shared(srv, sport, s["body"], body)
         _SNAP[sport] = fresh
         return fresh
@@ -1340,6 +1357,7 @@ def _retire_periods(srv):
         fresh = dict(s, index=index, body=body, coverage=coverage)
         _period_limit(fresh, due)
         _bind_research(s, fresh)
+        _bind_portraits("nhl", fresh)
         _swap_shared(srv, "nhl", s["body"], body)
         _SNAP["nhl"] = fresh
         return fresh
@@ -1472,6 +1490,7 @@ def _build(srv, sport):
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)
+    _bind_portraits(sport, publication)
     with _PERIOD_LOCK:
         _bind_research(_SNAP.get(sport), publication)
         _SNAP[sport] = publication
