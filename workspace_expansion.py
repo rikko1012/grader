@@ -1691,7 +1691,10 @@ def _soccer_log_binding(item, now):
 def _soccer_log_games(q, ident, stat, earliest, latest):
     checked = _soccer_stamp(q['checked_at'])
     games = member_games(q)
-    if (not earliest <= checked <= latest or not _history_ok(q) or len(games) != len(q['games'])):
+    # Match the source's microsecond precision at the wall clock boundary,
+    # as _eligible does. Keep the older publication cutoff exact.
+    if (checked < earliest or round(checked - latest, 6) > 0
+            or not _history_ok(q) or len(games) != len(q['games'])):
         raise ValueError
     seen = {ident['event_id']}
     previous = checked

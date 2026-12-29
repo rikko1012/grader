@@ -125,6 +125,20 @@ def test_research_never_crosses_the_identity_or_time_boundary(case, monkeypatch)
     assert not hist['series'] and not hist['tally']['n'] and 'research_note' not in hist
 
 
+def test_soccer_recovery_compares_the_clock_at_source_precision(monkeypatch):
+    from math import nextafter
+    snap = fixture()
+    target, donor = snap['index'].values()
+    checked = wx._soccer_stamp(target['research']['checked_at'])
+    # time.time() and datetime.timestamp() can disagree within one microsecond.
+    monkeypatch.setattr(wx.time, 'time', lambda: nextafter(checked, 0.0))
+    assert card(snap)['history']['tally']['n'] == 10
+    # Even the smallest representable future source timestamp is rejected.
+    future = datetime.fromisoformat(donor['research']['checked_at']) + timedelta(microseconds=1)
+    donor['research']['checked_at'] = future.isoformat()
+    assert not card(snap)['history']['series']
+
+
 def test_recovered_log_without_prior_never_claims_position_average():
     snap = fixture()
     target = snap['index']['prizepicks', 'a']
