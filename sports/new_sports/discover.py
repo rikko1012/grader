@@ -465,7 +465,7 @@ def batch(sport,day,root,max_details=4,client=None):
           'done_teams':[] if fresh else sorted(done),'checked_at':at})
 
     # Price-only teams may use spare slots on this existing turn only.
-    added, fcs = 0, None
+    added, fcs, skater_reads = 0, None, 0
     if sport == "nhl" and pp and stamp == _cfb_stamp(directory / "offers.json"):
         from . import nhl_price_rosters
         # An unfinished primary roster or unseen primary date can still revalidate local
@@ -475,6 +475,14 @@ def batch(sport,day,root,max_details=4,client=None):
             directory, pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'), client,
             spare, spare_deadline, lambda: datetime.now(timezone.utc))
         completed += fetched
+        # Keep a late team roster from blanking an otherwise proven game
+        # log. Only unspent official discovery turns, after price rosters.
+        room = max(0, spare - fetched)
+        if (room >= 2 and not (had_retry and not getattr(client, "retry_slot", False))
+                and stamp == _cfb_stamp(directory / "offers.json")):
+            from . import nhl_recalled
+            skater_reads = nhl_recalled.collect(directory, offers, events, client, room, spare_deadline,
+                                                lambda: datetime.now(timezone.utc))
     else:
         nhl_added = 0
     if sport == "cfb" and fresh and pp and stamp == _cfb_stamp(directory / "offers.json"):
@@ -491,6 +499,7 @@ def batch(sport,day,root,max_details=4,client=None):
         completed += fetched
     return {'sport':sport,'cycle_complete':fresh,'events':len(events)+added,'rosters_fetched':completed,'date':str(date),
             **({'nhl_pp_events': nhl_added} if nhl_added else {}),
+            **({'nhl_skater_reads': skater_reads} if skater_reads else {}),
             **({'cfb_fcs_scorers': fcs} if fcs else {}),
             **({'needs_calendar_followup':True} if followup else {})}
 

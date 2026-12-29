@@ -531,9 +531,9 @@ def _bare_record(row, sport):
             rec["pair_verified"] = [pid for pid,_ in proof[2]]
         else:
             rec["view_only"] = True
-    # VLR can identify a player's past results without verifying the current lineup.
+    # A prior NHL game or VLR series is not proof of today's lineup.
     # Carry that restriction into the shared adapter for both pick'em apps.
-    if games and sport == "valorant" and row["research_log"].get("prior_only"):
+    if games and sport in ("valorant", "nhl") and (row.get("research_log") or {}).get("prior_only"):
         rec["history"]["prior_only"] = True
     if games and sport == "nhl" and row.get("_nhl_reference"):
         rec["history"]["nhl_position_reference"] = True
@@ -1674,6 +1674,9 @@ def line_doc(srv, sport, book, rid, snap=None):
                     context.append({"label":"Forward position", "group":"Game log",
                                     "value":"The NHL and Underdog list different forward positions. "
                                             "These shots are shown for comparison only."})
+        if games and sport == "nhl" and (row.get("research_log") or {}).get("prior_only"):
+            context.append({"label": "NHL game log", "group": "Game log",
+                            "value": "Previous games only. Tonight’s lineup is unconfirmed."})
         if games and sport == "cod":
             if row["research_log"].get("active_series"):
                 context.append({"label":"Series in progress","group":"Game log",

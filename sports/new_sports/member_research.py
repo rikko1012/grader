@@ -543,6 +543,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     pending_turn = (sport == "nhl" and pending_hockey is not None and not nhl_prices
                     and os.getenv("SPORTS_NHL_PENDING_TURN_1227", "1") == "1")
     pending_end = end
+    recalled = None
 
     def read_prior(pid):
         try:
@@ -898,6 +899,23 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if not proof:
                     continue
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
+            if (sport == "nhl" and not nhl_prices and not proof["resolved"]
+                    and proof.get("reason") == "unverified_player_event_team" and "forecast" not in row
+                    and o.get("scope") == "full_game" and set(row.get("link") or {}) == {"event_id"}):
+                from . import nhl_recalled
+                if recalled is None:
+                    recalled = nhl_recalled.lookup(directory, rows, events, players, as_of)
+                if id(row) in recalled:
+                    past = nhl_recalled.history(row, recalled[id(row)], prior_games, split_games, as_of)
+                    if past:
+                        cost = len(json.dumps(past, allow_nan=False).encode()) + 40
+                        if cost <= room:
+                            row["research_log"] = past
+                            room -= cost
+                            attached += 1
+                            if metrics is not None:
+                                metrics["nhl_recent_form"] = metrics.get("nhl_recent_form", 0) + 1
+                    continue
             if (fcs_teams and o.get("team") in fcs_teams and o.get("stat") == "pp_anytime_td" and not proof["resolved"]
                     and proof.get("reason") == "unverified_player_event_team"):
                 if fcs is None:
