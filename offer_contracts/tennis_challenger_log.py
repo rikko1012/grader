@@ -17,6 +17,11 @@ NOTE = "ATP Challenger first sets only. ITF results excluded."
 _PLAYERS = {
     "tennis:underdog:9afb52bd-805b-4265-9b04-5e2682d3132d": ("Pawit Sornlaksup", "atp:player:365scores:75015"),
     "tennis:underdog:ecf74cab-9e8c-49da-8dfc-62ad114ba006": ("Oleg Prihodko", "atp:player:365scores:66436"),
+    # Reviewed Dec 29 against archived pregame revisions, both names, scheduled
+    # starts and finals in Nonthaburi (7862), Dec 14-15. Underdog -> 365Scores
+    # Bax 353207 -> 4921423, Delage 353435 -> 4921471 and 353800 -> 4922022.
+    "tennis:underdog:25dee281-95fe-4900-84c0-4c39f47302f6": ("Florent Bax", "atp:player:365scores:74554"),
+    "tennis:underdog:1406482c-e677-4889-b111-336314c7a78f": ("Pierre Delage", "atp:player:365scores:56531"),
 }
 _EVENT = re.compile(r"atp:365scores:atp_challenger:[1-9][0-9]{0,19}:([1-9][0-9]{0,19})")
 _PLAYER = re.compile(r"atp:player:365scores:[1-9][0-9]{0,19}")

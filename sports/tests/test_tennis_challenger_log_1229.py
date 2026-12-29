@@ -187,3 +187,49 @@ def test_member_card_labels_the_level_and_cannot_create_a_form_grade_or_slip(dra
         changed = dict(o, competition=competition)
         assert not log.listed(changed)
         assert web._waiting(changed)["rec"]["event"]["competition_label"] != "Men's ITF singles"
+
+
+@pytest.mark.parametrize("uid,name,opponent,game,athlete,final,start,rival,past,left,right", [
+    ("25dee281-95fe-4900-84c0-4c39f47302f6", "Florent Bax", "Ryuki Matsuda", 356581,
+     74554, 4921423, "08:22:27", 76290, "Thijs Boogaard", [2, 6], [6, 7]),
+    ("1406482c-e677-4889-b111-336314c7a78f", "Pierre Delage", "Alexander Chang", 356580,
+     56531, 4921471, "03:12:54", 73913, "Julien De Cuyper", [6, 3, 6], [1, 6, 2]),
+])
+def test_nonthaburi_review_binds_only_the_listed_player_and_complete_first_set(
+        uid, name, opponent, game, athlete, final, start, rival, past, left, right):
+    # The current Underdog draw is unrelated to the archived Dec 14 Challenger final.
+    o = dict(offer("underdog"), player=name, opponent=opponent, player_id="tennis:underdog:" + uid,
+             event_id=f"tennis:underdog:{game}", tour=None, competition="ITF (M)",
+             scope="set1", label="1st Set Games Won", line=5.5)
+    me, other = (f"atp:player:365scores:{i}" for i in (athlete, rival))
+    assert log.athlete(o) == me and not tour.athlete(o) and not tour.singles(o)
+    eid = f"atp:365scores:atp_challenger:7862:{final}"
+    date = f"2026-12-14T{start}Z"
+    match = dict(event_id=eid, source_event_id=final, competition=log.LEVEL, name="Nonthaburi",
+                 start=date, status="final", set_scores={me: left, other: right},
+                 participants=[dict(id=me, name=name), dict(id=other, name=past)])
+    row = dict(event_id=eid, date=date, player_id=me, source="365scores", opponent=past,
+               known_at="2026-12-14T20:01:14Z", scope="set1", value=left[0])
+    total = dict(row, scope="full_game", value=sum(left))
+    block = log.collect(o, {eid: match}, [row], [total], at())
+    checked, = tour.games(o, block, NOW)
+    assert (checked["event_id"], checked["opponent"], checked["value"]) == (eid, past, left[0])
+    assert not log.collect(o, {eid: match}, [row], [], at())
+    assert not log.collect(o, {eid: dict(match, retired=True)}, [row], [total], at())
+    assert not log.collect(o, {eid: dict(match, competition="atp")}, [row], [total], at())
+    for change in (dict(player="Other Player"), dict(player_id=offer("underdog")["player_id"]),
+                   dict(scope="full_game"), dict(competition="ATP Challenger Nonthaburi 4"),
+                   dict(competition="ITF (W)"), dict(variant="standard")):
+        assert not log.athlete(dict(o, **change))
+    assert not tour.games(dict(o, opponent=past), block, NOW)
+    assert not tour.games(dict(o, observed_at=at(-300)), block, NOW)
+    assert not tour.games(dict(o, observed_at=at(1200)), block, NOW + 1200)
+
+
+def test_similar_but_conflicting_nonthaburi_names_are_unreviewed():
+    o = dict(offer("underdog"), opponent="Nicholas David Ionel",
+             player_id="tennis:underdog:fd869b87-cb04-45b3-b0d5-932c24723487",
+             tour=None, competition="ITF (M)", scope="set1", label="1st Set Games Won")
+    for name in ("M Rifqi Fitriadi", "M Rifki Fitriadi", "Florent Bax", "Pierre Delage"):
+        candidate = dict(o, player=name)
+        assert log.listed(candidate) and not log.athlete(candidate)
