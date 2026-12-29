@@ -202,6 +202,8 @@ class Observer:
         self.nfl_clocks = {}
         self.nfl_quarters = {}
         self.nfl_kickers = {}
+        self.nfl_q1_singles = {}
+        self.nfl_q1_started = set()
         self.confirmed_quarters = set()
         self.nba_clocks = {}
         self.nba_period_clocks = {}
@@ -347,13 +349,20 @@ class Observer:
                         and len(self.nfl_quarters) < 64):
                     self.nfl_quarters[offer[0]] = (a["game_id"], a["description"])
             else:
-                # Retain the independent external game reference for the
-                # second-half FG market and its full-game corroboration.
+                # Keep the native fixture link for kicker pairs. An individual
+                # field goal can corroborate Q1 only, never a second-half lock.
                 if (a.get("league_ppid") == "NFL" and offer[-1] and a.get("is_promo") is False
                         and a.get("projection_type") == "Single Stat" and offer[5] == offer[6]
-                        and (a.get("event_type"), offer[5]) in (("combo", "FG Made (Combo)"), ("team", "Kicking Points"))
+                        and (a.get("event_type"), offer[5]) in (("combo", "FG Made (Combo)"), ("team", "Kicking Points"), ("team", "FG Made"))
                         and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
-                    self.nfl_clocks[offer[0]] = a.get("game_id")
+                    if offer[5] != "FG Made":
+                        self.nfl_clocks[offer[0]] = a.get("game_id")
+                    if (a.get("event_type") == "team" and a.get("allowed_wager_types") == "under_or_over"
+                            and a.get("discount") is None and isinstance(a.get("description"), str)
+                            and re.fullmatch(r"[A-Z]{2,3}", a["description"])
+                            and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
+                            and len(self.nfl_q1_singles) < 256):
+                        self.nfl_q1_singles[offer[0]] = (a["game_id"], a["description"])
                 if (a.get("league_ppid") == "NBA" and offer[-1] and a.get("is_promo") is False
                         and a.get("event_type") in ("team", "combo") and a.get("projection_type") == "Single Stat"
                         and isinstance(a.get("description"), str) and len(a["description"]) <= 48
@@ -410,6 +419,9 @@ class Observer:
                 )
                 if value[-1] == "NFL":
                     self.nfl_clocks[pair] = a["external_game_id"]
+                    timing = a["metadata"].get("timing")
+                    if timing is not None and (not isinstance(timing, dict) or timing.get("started_at") is not None):
+                        self.nfl_q1_started.add(pair)
                 if value[-1] == "NBA":
                     self.nba_clocks[pair] = a["external_game_id"]
             else:
@@ -772,26 +784,38 @@ class Observer:
         # _pregame_league already requires matching game and metadata
         # states, an NFL external ID, and a non-live, unended fixture.
         states = ("scheduled", "created") if self.created else ("scheduled",)
-        full, actors = {}, {}
-        occurrences = Counter(t[0] for _, t in self.ladder_buffer
-                              if t[0] in self.nfl_quarters or t[0] in self.nfl_clocks)
-        occurrences.update(t[0] for t in self.buffer if t[0] in self.nfl_quarters or t[0] in self.nfl_clocks)
+        full, actors, goals = {}, {}, {}
+        singles = self.nfl_q1_singles if os.getenv("SPORTS_PP_NFL_Q1_GOAL_SINGLE_1229", "1") == "1" else {}
+        exact, repeated = set(), set()
+        proof_ids = self.nfl_quarters.keys() | self.nfl_clocks.keys() | singles.keys()
+        occurrences = Counter(t[0] for _, t in self.ladder_buffer if t[0] in proof_ids)
+        occurrences.update(t[0] for t in self.buffer if t[0] in proof_ids)
         for t in self.buffer:
             key, league, person, game = t[:4]
-            if key not in self.nfl_clocks or occurrences[key] != 1:
+            if key not in self.nfl_clocks and key not in singles:
+                continue
+            if occurrences[key] != 1:
+                repeated.add(game)
                 continue
             try:
                 player, pid = self.refs[person], self.nfl_kickers.get(person, "")
+                clock, opponent = singles.get(key, (self.nfl_clocks.get(key), None))
                 if (self.refs[league] != "NFL" or player[4] != "NFL" or not self.nfl_clocks.get(game)
-                        or self.nfl_clocks[game] != self.nfl_clocks[key] or self.refs[game][1] not in states
+                        or self.nfl_clocks[game] != clock or self.refs[game][1] not in states
                         or t[8] != self.refs[game][0] or not player[1]):
                     continue
                 _, row = self._pp_row(t, at)
                 if row[10] != "full_game" or row[7] != "K":
                     continue
-                if (player[3] is False and not row[14] and row[8] == "kicking_points"
-                        and pid.startswith("NFL_player_")):
-                    actors.setdefault((game, row[4], row[5]), []).append((person, pid))
+                if player[3] is False and not row[14] and pid.startswith("NFL_player_"):
+                    actor = game, row[4], row[5]
+                    if row[8] == "kicking_points":
+                        actors.setdefault(actor, []).append((person, pid))
+                    if opponent == row[6] and 0 < row[11] < 5000 and row[12] is True and row[13] is True:
+                        if row[8] == "field_goals":
+                            goals.setdefault(actor, []).append((person, pid))
+                        elif row[8] == "kicking_points":
+                            exact.add(actor)
                 elif player[3] is True and row[14] and pid.startswith("CMBO_group_"):
                     pair = paired.parse("nfl", row, at)
                     if pair and pair[0] == "field_goals":
@@ -821,6 +845,15 @@ class Observer:
                 if sibling == person or pid != self.nfl_kickers.get(person):
                     continue
                 ids = [actors.get((game, who, club), ()) for who, club in components]
+                # A separate Kicking Points price may already be in-game.
+                # Never read it. Permit one missing identity from a current
+                # two-sided full-game FG single on the exact opposite team.
+                if (len(ids) == 2 and bool(ids[0]) != bool(ids[1])
+                        and game not in self.nfl_q1_started and game not in repeated):
+                    i = 0 if not ids[0] else 1
+                    other = game, *components[1-i]
+                    if other in exact and goals.get(other, ids[1-i]) == ids[1-i]:
+                        ids[i] = goals.get((game, *components[i]), ())
                 if (len(ids) == 2 and all(len(a) == 1 for a in ids) and ids[0][0][1] != ids[1][0][1]
                         and len({sibling, person, ids[0][0][0], ids[1][0][0]}) == 4):
                     self.confirmed_quarters.add(key)
