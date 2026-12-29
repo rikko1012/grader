@@ -4,6 +4,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 import community_slips as cs
 import server
 import whop_auth
+import workspace_listings as listings
 from tests.test_research_views_browser import select_view
 from tests.test_ui_v3_board_browser import PROD_FLAGS, ROW
 from tests.test_upgrade_browser import browser, context, env, no_h_scroll  # noqa: F401
@@ -278,29 +280,60 @@ def toast(p):
     return " ".join(" ".join(t.split()) for t in p.locator(".u-toast").all_inner_texts() if t.strip())
 
 
-def app_changed(p, monkeypatch, *names):
+def app_changed(p, monkeypatch, *names, replacement="only", wait=True):
     """The app has these players one higher since the last full board: members' board has that row to look at only (workspace_listings), and
     the server says so about a shared pick. On NBA and NFL this is every moved line until the next full board."""
     real = cs._leg_now
+    at = int(time.time()) - 2
+    view = {"cards": {}, "stop": at + listings.FRESH}
 
     def leg_now(leg, *a):
-        return {"st": "moved", "now": leg["line"] + 1, "nid": "i-" + leg["player"], "wait": True} if leg["player"] in names else real(leg, *a)
+        if leg["player"] not in names:
+            return real(leg, *a)
+        state = {"st": "moved", "now": leg["line"] + 1, "wait": wait}
+        if replacement != "reused":
+            state["nid"] = "i-" + leg["player"]
+        return state
 
     def board(route):
         if "/board-first" in route.request.url:                    # the small first page: the whole board follows and says what moved
             return route.fallback()
-        r = route.fetch()
+        r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k != "if-none-match"})
         d = r.json()
         for x in list(d["records"]):
             if x["player"]["name"] in names and x["offer"]["platform"] == "underdog":
+                if replacement in ("missing", "reused"):
+                    continue
                 y = json.loads(json.dumps(x))
-                y["offer"].update(offer_id="i-" + x["player"]["name"], line=x["offer"]["line"] + 1)
-                y.update(key=y["key"] + "-i", inventory_only=True, research_only=True, slip_ok=False)
-                d["records"][d["records"].index(x)] = y
+                rid = "i-" + x["player"]["name"]
+                y["offer"].update(offer_id=rid, line=x["offer"]["line"] + (2 if replacement == "different" else 1),
+                                  revision="moved-" + rid, seen_at=listings._iso(at))
+                y.update(key=y["key"] + "-i", inventory_only=True, inventory_until=at if replacement == "expired" else view["stop"],
+                         view_only=True, research_only=True, slip_ok=False)
+                if replacement == "undated":
+                    y.pop("inventory_until")
+                y["scout"].update(side=None, p_side=None, grade=None, units=0, read_rev="line-only")
+                y["player"].setdefault("role", "")
+                view["cards"]["underdog", rid] = (listings._dump(y), b"[]")
+                i = d["records"].index(x)
+                if replacement == "only":
+                    d["records"][i] = y
+                else:
+                    d["records"].insert(i + (1 if replacement == "last" else 0), y)
         route.fulfill(response=r, body=json.dumps(d))
+
+    def line(route):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(route.request.url).query)
+        key = query["book"][0], query["id"][0]
+        if key not in view["cards"]:
+            return route.fallback()
+        status, data = listings.line(view, *key)
+        route.fulfill(status=status, body=data, content_type="application/json")
+
     monkeypatch.setattr(cs, "_leg_now", leg_now)
     cs._state().feed = None
     p.route("**/api/upgrade/board*", board)
+    p.route("**/api/upgrade/line?*", line)
     p.reload()
     p.wait_for_selector(ROW)
     p.wait_for_function("!!window.ScoutV3 && !!document.querySelector('.rx-bar')")
@@ -321,9 +354,63 @@ def test_a_slip_whose_lines_the_app_changed_says_when_they_can_be_added(browser,
         card.locator("[data-cs=add]").click()
         assert toast(p) == "vargo is now 39.5, orlo is now 34.5. The new lines can be added after the next board update."
         shot(p, "changed-lines")
-        card.locator("[data-cs=leg]").first.click()                                             # the pick itself still opens its line of now
+        with p.expect_response("**/api/upgrade/line?*id=i-vargo*") as detail:
+            card.locator("[data-cs=leg]").first.click()                                         # the pick itself still opens its line of now
+        assert detail.value.ok and detail.value.json()["record"]["offer"]["line"] == 39.5
         p.locator("#hub-card:visible").wait_for()
         assert "39.5" in p.locator("#hub-card").inner_text() and not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("order", ["first", "last"])
+def test_community_leg_opens_only_the_linked_replacement_in_either_order(browser, site, monkeypatch, order):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo", replacement=order)
+        select_view(p, "community")
+        leg = p.locator(f".cs-card[data-slip='{sid}'] [data-cs=leg][data-st=moved]")
+        with p.expect_response("**/api/upgrade/line?*id=i-vargo*") as detail:
+            leg.click()
+        assert detail.value.ok and detail.value.json()["record"]["offer"]["line"] == 39.5
+        p.locator("#hub-card:visible").wait_for()
+        assert "39.5" in p.locator("#hub-card").inner_text() and not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("replacement", ["missing", "expired", "undated", "different", "reused"])
+def test_a_stale_community_link_cannot_substitute_the_old_line(browser, site, monkeypatch, replacement):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo", replacement=replacement)
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        opened = []
+        p.on("request", lambda r: opened.append(r.url) if "/api/upgrade/line?" in r.url else None)
+        card.locator("[data-cs=leg][data-st=moved]").click()
+        p.wait_for_function("""() => !document.getElementById('hub-card').hidden ||
+            Array.from(document.querySelectorAll('.u-toast')).some(t=>t.textContent.trim())""", timeout=3000)
+        assert not p.locator("#hub-card").is_visible() and not opened
+        assert "vargo’s updated line isn’t available" in toast(p) and not p.errors
+    finally:
+        c.close()
+
+
+def test_community_add_cannot_copy_an_old_price_while_a_linked_line_is_missing(browser, site, monkeypatch):
+    sid = seed(site, "u1", "vargo", "orlo")
+    c, p = open_as(browser, site, "ben", ua=APP)
+    try:
+        app_changed(p, monkeypatch, "vargo", replacement="missing", wait=False)
+        select_view(p, "community")
+        p.locator(f".cs-card[data-slip='{sid}'] [data-cs=add]").click()
+        assert toast(p).startswith("Added 1 pick to your slip.")
+        open_slip(p)
+        picks = p.locator("#hub-studio-body .u-leg")
+        assert picks.count() == 1 and "orlo" in picks.inner_text().lower() and not p.errors
     finally:
         c.close()
 
@@ -417,13 +504,21 @@ def test_the_more_row_opens_the_tab(browser, site):
     c, p = open_as(browser, site, "ben", ua=APP)
     try:
         assert p.locator(".cs").count() == 0
+        tab = p.locator(".rx-bar [data-rx=pane][data-rid=community]")
+        assert tab.is_visible() and p.asked == []
         p.locator("[data-v3=more]:visible").first.click()
         row = p.locator(".sc-v3-more:not([hidden])").get_by_text("Community slips", exact=True)
         shot(p, "more")
         row.click()
         p.locator(".cs-feed").wait_for()
+        p.locator(".sc-v3-more").wait_for(state="hidden")
         shot(p, "empty")
         assert "No open slips" in p.locator(".cs").inner_text() or p.locator(".cs-ours").count()   # never a blank page
+        select_view(p, "board")
+        p.locator(".cs-feed").wait_for(state="hidden")
+        tab.tap()
+        p.locator(".cs-feed").wait_for()
+        assert p.asked
         assert not p.errors
     finally:
         c.close()

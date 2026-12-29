@@ -101,7 +101,9 @@
      el.style.setProperty('--cs-strip',strip(s.legs));el.innerHTML=cardHtml(s,o);
      return el;
    }
-   const isOn=(s,l)=>T.legs.some(x=>x.sport===l.sport&&x.book===s.app&&x.side===l.side&&(x.row_id===(l.nid||l.id)||x.row_id===l.id));
+   const changedOffer=l=>l.nid!=null||l.st==='moved'||l.wait;
+   const matchesOffer=(l,id,line)=>id===(l.nid??l.id)&&(!changedOffer(l)||line===(l.st==='moved'?l.now:l.line));
+   const isOn=(s,l)=>T.legs.some(x=>x.sport===l.sport&&x.book===s.app&&x.side===l.side&&matchesOffer(l,x.row_id,x.line));
    const openLegs=s=>s.legs.filter(l=>!['started','closed'].includes(l.st)), left=s=>openLegs(s).filter(l=>!isOn(s,l));      // left: to add
    // l.wait: the app changed this line since the last full board. Its new line is there to look at and is a pick once the next board has it.
    const changed=legs=>legs.map(l=>l.st==='moved'?l.player+' is now '+l.now:l.player+'’s line changed').join(', ')+
@@ -283,8 +285,20 @@
    const find=id=>[S.doc?.linked,S.doc?.ours,...(S.doc?.slips||[])].find(s=>s&&s.id===id);
    const known=sport=>{const b=R.boards[sport];return b&&b.at&&!b.error?b:null;};       // a board this page has really read
    async function record(l,app,asked=new Set()){
-     const b=R.boards[l.sport], key=x=>x?b?.recs.get(C.offerKey(app,x)):null, look=()=>key(l.nid)||key(l.id)||null;
-     if(!look()&&b&&!asked.has(l.sport)&&(l.st!=='closed'||!known(l.sport))){asked.add(l.sport);await C.loadBoard(l.sport,true);}
+     // A replacement is authoritative. The previous ID can still be on a
+     // cached board and a provider can reuse the new ID at another number.
+     const key=C.offerKey(app,l.nid??l.id), look=()=>{
+       const r=R.boards[l.sport]?.recs.get(key);
+       if(!r||!changedOffer(l))return r||null;
+       if(!matchesOffer(l,r.offer.offer_id,r.offer.line)||r.offer.platform!==app||r.sport!==l.sport||
+          r.market.stat!==l.stat||r.market.period!==l.period||String(r.event.id)!==l.event||
+          (r.player.key!==l.pkey&&r.player.name!==l.player)||!r.offer[l.side]?.offered||
+          C.started(r)||env.unavailableReason(r))return null;
+       return r;
+     };
+     const current=look();
+     if(current||!R.boards[l.sport]||asked.has(l.sport)||(l.st==='closed'&&known(l.sport)))return current;
+     asked.add(l.sport);await C.loadBoard(l.sport,true);
      return look();
    }
    async function add(s){
@@ -327,7 +341,7 @@
      const l=s.legs[i];if(!l)return;
      let r=null;
      try{r=await record(l,s.app);}catch{}
-     if(!r&&l.wait)return C.say(changed([l]));
+     if(!r&&changedOffer(l))return C.say(l.player+'’s updated line isn’t available. Try again after the next board update.');
      if(!r)return C.say(l.player+(l.st==='started'?' has started.':known(l.sport)?' is off the board now.':' could not be read just now. Try again.'));
      env.openCard([l.sport,s.app,r.offer.offer_id].join('|'),'overview');
    }
