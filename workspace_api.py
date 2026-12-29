@@ -3087,7 +3087,9 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                     if single and (result := read_single(single)):
                         return result
         if published:
-            focus = focus or listed
+            # A virtual PrizePicks lead must pass current_line's full ladder
+            # resolver. Never try one on the early pair-renewal path above.
+            focus = focus or listed or (foreground and book == "prizepicks" and rid.startswith("i-v-"))
             result = _line_once(srv, sport, book, rid, published, focus=focus)
             # A player read or a grading wait can span a move, hold, or expiry.
             # Discard that answer. Retry once on a verified replacement only.

@@ -4201,8 +4201,15 @@ def regrading(sport):
     return bool(enabled() and standard_line.on() and _OUT.get((sport, None)) and mark(sport) is None)
 
 
+def _other_tab_reads(sport, prop):
+    """An alternate without a primary can still have a standard on another app.
+    The normal card path owns that lookup, including its expiry checks."""
+    return any(key[0] == sport and key[1] not in (None, "+")
+               and prop in ((_OUT.get(key) or {}).get("reads") or {}) for key in list(_OUT))
+
+
 def current_player_card(sport, book, rid, body, board, groups, rejected=None):
-    """A foreground primary card during a league regrade. Repeat both grading
+    """A foreground card during a league regrade. Repeat both grading
     passes on the same player's complete, audited input in board order. Never
     consult the previous publication's grades or install the partial result.
     Return None to wait for the full board whenever the join is uncertain.
@@ -4221,8 +4228,18 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
         doc = json.loads(body)
         rec = doc["record"]
         pl = rec["player"]
+        alternate = rid.startswith("i-v-")
+        if alternate:
+            from history_point import ladders
+            if (not _on("SCOUT_FOREGROUND_ALT_1229") or book != "prizepicks"
+                    or rec["market"]["line_type"] not in ladders.TYPES
+                    or not all(rec.get(k) is True for k in ("price_ladder_only", "inventory_only", "research_only", "view_only"))
+                    or rec.get("slip_ok") is not False or rec.get("pair_form") or rec["scout"].get("units") != 0
+                    or len(doc["books"]) != 1 or doc["books"][0]["row_id"] != rid
+                    or doc["books"][0]["platform"] != book):
+                return decline("alternate")
         if (rec["sport"] != sport or not _person_id(sport, pl) or " + " in pl["name"]
-                or rec["market"]["period"] != "full_game" or rec["market"]["line_type"] != "standard"
+                or rec["market"]["period"] != "full_game" or (not alternate and rec["market"]["line_type"] != "standard")
                 or (rec["offer"]["platform"], rec["offer"]["offer_id"]) != (book, rid)):
             return decline("identity")
         spans = groups[1].get(_name(sport, pl["name"]))
@@ -4248,13 +4265,28 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             o = sibling["offer"]
             if any(k in q and q[k] != o.get(k) for k in ("line", "revision", "over", "under")):
                 return decline("terms")
+        prop = prop_key(rec)
+        if alternate:
+            # Only a visible, standalone rung. A second app's line or a
+            # different entry in this prop still needs the complete join.
+            if _other_tab_reads(sport, prop) or sum(prop_key(r) == prop for r in indexed.values()) != 1:
+                return decline("sibling")
+            end = min(end, rec["inventory_until"], _donor_until(rec, now))
+            if "history_until" in rec:
+                end = min(end, rec["history_until"])
+            if not now < end:
+                return decline("clock")
         proof = {}
         _, reads, rows = build(sport, subset, now=now, funding=proof, report=False)
-        read = reads.get(prop_key(rec))
-        if read is None:
+        read = reads.get(prop)
+        if alternate and (read is not None or (book, rid) not in rows):
+            return decline("alternate")
+        if not alternate and read is None:
             return decline("read")
-        deadlines = [end, read.donor_until]
+        deadlines = [end] if alternate else [end, read.donor_until]
         out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
+        if alternate and (not out or _other_tab_reads(sport, prop) or not _on("SCOUT_FOREGROUND_ALT_1229")):
+            return decline("changed")
         if stamp != controls():
             return decline("changed")
         # Recheck the same sport's price panel, as the full pass does. A
@@ -4354,13 +4386,20 @@ def _card(sport, body, deadlines=None, *, prepared=None):
             doc["record"] = view(rec)
             return json.dumps(doc, default=str, separators=(",", ":")).encode()
         base = prepared if prepared is not None else (_OUT.get((sport, None)) or {})
-        read, period = _member_read(sport, rec, base)
+        if prepared is not None and rec.get("price_ladder_only"):
+            # No primary in this exact player group is a real result. Do not
+            # fall back to a previous league publication via _read_of.
+            read, period = base["reads"].get(prop_key(rec)), False
+        else:
+            read, period = _member_read(sport, rec, base)
         if read is not None and (time.time() >= read.donor_until or read.expired_pair(rec, time.time())):
             base = {}  # The secondary book list must not restore the expired grade.
         new = view(rec, read)
         if deadlines is not None and _num(end := (new.get("scout") or {}).get("donor_until")):
             deadlines.append(end)
         if deadlines is not None and _num(end := (new.get("scout") or {}).get("stake_until")):
+            deadlines.append(end)
+        if prepared is not None and deadlines is not None and _num(end := (new.get("scout") or {}).get("alternate_until")):
             deadlines.append(end)
         hit = new is not rec
         if offer_sizing.value_enabled():
