@@ -1260,18 +1260,41 @@ def _recommendation_scout(sport, raw, side, now):
     return sc if research or units_all.approved(sc) else None
 
 
+def _expansion_model_hold(sport, raw):
+    """A native letter can have an explicit model hold only on its member copy.
+    Rolling back the optional selection check must not reopen that offer. A
+    zero alone is not a hold under the independent letter and reserve rules.
+    """
+    if sport not in sq.EXPANSION_SPORTS or not isinstance(raw, dict):
+        return False
+    s = raw.get("scout") or {}
+    if s.get("no_stake") == "model_hold":
+        return True
+    if (not offer_sizing.value_enabled() or s.get("ga") or s.get("ap")
+            or s.get("grade") not in sq.EXPANSION_GRADES):
+        return False
+    member = grade_every.member_row(sport, raw)
+    return (member.get("scout") or {}).get("no_stake") == "model_hold"
+
+
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
     """Reapply the price decision to the checked record, even on a sport's own fallback route."""
     result = _check_sport(srv, l, snap, feeds, now, allowed, automated=automated, generated=generated)
     if not automated:
         return result
     import offer_sizing
-    if not offer_sizing.selection_enabled() or not result.get("ok"):
+    priced = offer_sizing.selection_enabled()
+    if (not priced and l["sport"] not in sq.EXPANSION_SPORTS) or not result.get("ok"):
         return result
     x = result.get("_x")
     try:
         rec = x if "_every" in result else _leg_record(l["sport"], x)
-        sc = _recommendation_scout(l["sport"], rec, l["side"], now)
+        if not priced:
+            if not _expansion_model_hold(l["sport"], rec):
+                return result
+            sc = None
+        else:
+            sc = _recommendation_scout(l["sport"], rec, l["side"], now)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         sc = None
     if not sc:
@@ -4260,6 +4283,10 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                     x, raw = rows[i]
                     original = x["rec"] if sport in NEW_SPORTS else raw
                 recs[i] = offer_sizing.for_selection(candidate, original)
+        elif sport in sq.EXPANSION_SPORTS:
+            for i, (_, raw) in enumerate(rows):
+                if _expansion_model_hold(sport, raw):
+                    recs[i] = dict(recs[i], gen_why="no_stake")
         del rows
         feed_states = _gen_feeds(snap)
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per, reserve=spare)

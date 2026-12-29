@@ -315,15 +315,17 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
                      "shown_letters", "_frozen", "std_ready", "_first_board",
                      "get_market_more",                        # read-only, unstaked pregame alternate groups
+                     "_expansion_model_hold",                  # only vetoes a held soccer or tennis letter
                      "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
                      "_gen_publication", "_gen_batch",          # Recheck the same grade revision at slip publication and on subsequent reads.
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
     guard = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_recommendation_scout")
+    hold = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_expansion_model_hold")
     page = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "get_market_more")
     research = ast.parse((ROOT / "workspace_market_research.py").read_text(encoding="utf-8"))
     caches = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in ("_gen_publication", "_gen_batch")]
-    for scope, expected in (*((fn, {"mark"}) for fn in caches), (guard, {"closed", "member_row"}), (page, {"member_row"}),
+    for scope, expected in (*((fn, {"mark"}) for fn in caches), (guard, {"closed", "member_row"}), (hold, {"member_row"}), (page, {"member_row"}),
                             (research, {"closed", "_fantasy", "_listed"})):
         assert {n.attr for n in ast.walk(scope) if isinstance(n, ast.Attribute)
                 and isinstance(n.value, ast.Name) and n.value.id == "grade_every"} == expected
