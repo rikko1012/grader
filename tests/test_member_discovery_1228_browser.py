@@ -12,7 +12,7 @@ from tests.test_tour5_1225_browser import READY, SEE, press
 from tests.test_upgrade_browser import env, no_h_scroll  # noqa: F401
 
 
-def open_board(phone, monkeypatch, ua, width, *, first=False, basis="guide", reference=False, genie=True):
+def open_board(phone, monkeypatch, ua, width, *, first=False, basis="guide", reference=False, genie=True, clocks=False):
     monkeypatch.setenv("SCOUT_BOOKS_ON_CARDS", "0")
     monkeypatch.setenv("SCOUT_TOUR", "1")
     monkeypatch.setenv("SCOUT_GENIE", "1" if genie else "0")
@@ -24,15 +24,18 @@ def open_board(phone, monkeypatch, ua, width, *, first=False, basis="guide", ref
     if basis == "board":
         scout.update(stake_basis="board", stake_until=clock.timestamp() + 600)
     records = [
-        record(11, "Test Guard", p=.66, scout=scout, offer=dict(seen_at=stamp(3))),
+        record(11, "Test Guard", p=.66, scout=scout, offer=dict(seen_at=stamp(3.6 if clocks else 3))),
         record(11, "Test Guard", p=.65, app="underdog", scout=scout,
-               offer=dict(offer_id="o11ud", seen_at=stamp(2), over=dict(offered=True, payout=1.12), under=dict(offered=False))),
+               offer=dict(offer_id="o11ud", seen_at=stamp(.2 if clocks else 2), over=dict(offered=True, payout=1.12), under=dict(offered=False))),
         record(12, "Other Guard", p=.58, scout=scout),
     ]
     monkeypatch.setattr("tests.test_cards_1223_browser.board", lambda: records)
     def card(route):
         query = parse_qs(urlsplit(route.request.url).query)
         chosen = next(r for r in records if r["offer"]["offer_id"] == query["id"][0])
+        if clocks:
+            detail = stamp(.5 if chosen["offer"]["platform"] == "prizepicks" else 4)
+            chosen = dict(chosen, offer=dict(chosen["offer"], seen_at=detail))
         # The board and the older player document have independent clocks.
         books = [dict(r["offer"], row_id=r["offer"]["offer_id"], line_type="standard",
                       seen_at=stamp(12), over=dict(offered=True), under=dict(offered=True)) for r in records[:2]]
@@ -42,10 +45,48 @@ def open_board(phone, monkeypatch, ua, width, *, first=False, basis="guide", ref
         return route.fulfill(json=dict(record=chosen, books=books, history={}, sports_card={"quotes": quotes},
                                        market=dict(available=False, reason="No market price at this exact line.")))
     def setup(p):
+        if clocks:
+            p.clock.set_fixed_time(clock)
         p.route("**/api/upgrade/line?*", card)
         p.route("**/api/upgrade/market-edge?*", lambda r: r.fulfill(json={"rows": {}, "props": {}}))
     p = phone((ua, width, 780), setup=setup, tour=first)
     return p, records, stamp
+
+
+@pytest.mark.parametrize("ua,width", [(APP, 320), (SAFARI, 390)], ids=["app-320", "site-390"])
+def test_selected_clock_follows_the_actionable_offer_on_switch(phone, monkeypatch, ua, width):
+    p, records, stamp = open_board(phone, monkeypatch, ua, width, clocks=True)
+    tap(p, CARD + " .h-compare")
+    pane = p.locator('#hub-detail[data-v3tab="lines"]')
+    rows = pane.locator('.h-line-shop [data-hub="detail-line"]')
+    rows.first.wait_for()
+    for i, expected in enumerate(("3 min ago", "just now")):
+        if i:
+            rows.locator('xpath=self::*[@aria-pressed="false"]').first.tap()
+        offer = records[i]["offer"]
+        selected = rows.locator('xpath=self::*[@aria-pressed="true"]').locator('xpath=ancestor::tr')
+        p.wait_for_function("""name => document.querySelector('#hub-detail .v3p-lmeta span')
+            ?.textContent.startsWith(name)""", arg=offer["platform_label"])
+        label = pane.locator('.v3p-lmeta span').first.inner_text()
+        assert label == offer["platform_label"] + " · checked " + expected
+        seen = selected.locator('td').last
+        assert seen.get_attribute("title") == offer["seen_at"]
+        assert seen.inner_text().lower().replace("3m ago", "3 min ago") == expected
+        # Both readings remain intact. Neither clock can renew the other.
+        assert pane.locator(':scope > .h-card-head').evaluate("""head => {
+            const c=head.__v3Card;return [c.row.offer.seen_at,c.doc.record.offer.seen_at];
+        }""") == [offer["seen_at"], stamp(.5 if not i else 4)]
+    # A repaint alone can cross a minute. The existing table keeps each
+    # original timestamp and counts forward on the same clock as the header.
+    p.clock.set_fixed_time(datetime.fromisoformat(stamp(-1)))
+    pane.evaluate("box => box.__paint()")
+    p.wait_for_function("""() => document.querySelector('#hub-detail .v3p-lmeta span')
+        ?.textContent.endsWith('checked 1 min ago')""")
+    for label, expected in (("Underdog", 1), ("PrizePicks", 4)):
+        seen = rows.locator('xpath=ancestor::tr').filter(has_text=label).locator('td').last
+        assert seen.inner_text() == (f"{expected}m ago" if width == 320 else f"{expected} min ago")
+    no_h_scroll(p)
+    assert not p.errors
 
 
 @pytest.mark.parametrize("ua,width,reference", [(APP, 320, False), (SAFARI, 390, False), (APP, 390, True), (SAFARI, 320, True)],

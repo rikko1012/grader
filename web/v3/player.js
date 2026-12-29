@@ -451,8 +451,19 @@
   var raw = function (v) { return num(v) ? String(Math.round(v * 100) / 100) : '—'; };
   /* the line as a number; no line (LoL no-line state) is null, never 0 (+null is 0) */
   var lineNum = function (l) { return l == null || l === '' || !num(+l) ? null : +l; };
-  /* "Book · checked N min ago", the check time only when it parses */
-  var bookAge = function (o) { var a = o && o.seen_at ? age(o.seen_at) : ''; return o && o.platform_label ? o.platform_label + (a ? ' · checked ' + a : '') : ''; };
+  /* A detail can be read again without a revision change. Show the check
+     for the board offer behind Add and Lines. Keep both receipts intact. */
+  function bookAge(o) {
+    if (!o || !o.platform_label) return '';
+    var head = document.querySelector('#hub-detail > .h-card-head'), model = head && head.__v3Card;
+    var row = model && model.row, detail = model && model.doc && model.doc.record;
+    var seen = o.seen_at;
+    if (row && detail && o === detail.offer && o.revision && detail.event && detail.player && detail.market &&
+        sameQuote(row, detail)) seen = row.offer.seen_at;
+    var a = !isFinite(Date.parse(seen || '')) ? '' : model && model.offerAge ?
+      wordAge(model.offerAge(seen)).replace(/^Just now$/, 'just now') : age(seen);
+    return o.platform_label + (a ? ' · checked ' + a : '');
+  }
   function delta(d, dp, unit) {
     if (!num(d)) return '';
     var r = Math.round(Math.abs(d) * Math.pow(10, dp));
@@ -1774,12 +1785,14 @@
     var h = body.querySelector('.h-best-lines h4');
     /* qa-boards-1210 (boards-16): only when a sportsbook price is in it - a CS2 card with only pick'em apps keeps 'Best line per side' */
     if (h && h.textContent === 'Best line per side' && h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';
-    /* On the narrowest phones use the board's minute abbreviation. The cell's
-       title still carries the exact board check, independently of the card. */
+    /* A card repaint can cross a minute without rebuilding the hub table.
+       Recompute each selectable row from its own original offer timestamp. */
     var compactAge = matchMedia('(max-width: 360px)').matches;
+    var head = box.querySelector(':scope > .h-card-head'), card = head && head.__v3Card;
     body.querySelectorAll('.h-line-shop tbody td:last-child').forEach(function (n) {
       if (n.children.length) return;
-      var w = wordAge(n.textContent);
+      var seen = card && card.offerAge && n.title && n.parentNode.querySelector('[data-hub="detail-line"]');
+      var w = wordAge(seen ? card.offerAge(n.title) : n.textContent);
       if (compactAge) w = w.replace(/(\d+) min ago$/, '$1m ago');
       if (n.textContent !== w) n.textContent = w;
     });

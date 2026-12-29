@@ -5532,7 +5532,7 @@ export function mount(C) {
     // Use only the document accepted by researchRead for this open card. A hover
     // or rejected revision of the same offer can also reach the fetch observers.
     if(V3UI()){
-      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r};      /* row: the board's own record, for the card's first look (player.js) */
+      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r,offerAge:age};
       if(SWITCH()){model.card=who;model.rec=r;model.wait=!!H.cardWait;}
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
