@@ -755,32 +755,39 @@
    let lastSport='', alignFrame=0;
    // A count update is not a request to move the strip. Avoid measuring layout
    // during mutation delivery, especially while a board is still being built.
-   function anchorSport(shown){
+   function anchorSport(shown,resized=false){
      if(!sportsBar||H.section!=='board'||!matchMedia('(max-width:780px)').matches)return;
      const current=shown.find(x=>x.on);
-     if(!current)return;
+     if(!current){lastSport='';cancelAnimationFrame(alignFrame);return;}
      const key=current.id+'|'+shown.map(o=>o.id).join('+');
      if(key===lastSport)return;
      lastSport=key;
      cancelAnimationFrame(alignFrame);
-     alignFrame=requestAnimationFrame(()=>{
-       if(!sportsBar.isConnected||H.section!=='board'||!sportsBar.clientWidth){lastSport='';return;}
-       if(sportsBar.scrollWidth<=sportsBar.clientWidth)return;
-       const entries=Array.from(sportsBar.querySelectorAll('button[data-hub=sport][data-id]:not([hidden]):not(:disabled)')),index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
-       if(index<0)return;
-       // Show the selected sport next to its peers. Reserve room for the
-       // whole label at either extreme and leave member-initiated scroll alone.
-       const bounds=sportsBar.getBoundingClientRect(),selected=entries[index],type=digital.has(selected.dataset.id);
-       let first=selected;
-       for(let i=index-1;i>=0;i--){
-         const b=entries[i];
-         if(b.dataset.id!=='all'&&digital.has(b.dataset.id)!==type)break;
-         if(selected.getBoundingClientRect().right-b.getBoundingClientRect().left>bounds.width-26)break;
-         first=b;
-       }
-       const margin=first===entries[0]?0:9;
-       sportsBar.scrollLeft+=first.getBoundingClientRect().left-bounds.left-margin;
-     });
+     // ResizeObserver already runs after layout, before the new width is
+     // painted. Waiting a frame here could leave a selected tab under Apps
+     // while WebKit finishes building the board. Scrolling changes no sizes.
+     if(resized)alignSport();
+     else alignFrame=requestAnimationFrame(alignSport);
+   }
+   function alignSport(){
+     if(!sportsBar.isConnected||H.section!=='board'||!sportsBar.clientWidth){lastSport='';return;}
+     if(sportsBar.scrollWidth<=sportsBar.clientWidth)return;
+     const entries=Array.from(sportsBar.querySelectorAll('button[data-hub=sport][data-id]:not([hidden]):not(:disabled)'))
+       .filter(b=>b.getClientRects().length);
+     const index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
+     if(index<0)return;
+     // Show the selected sport next to its peers. Reserve room for the
+     // whole label at either extreme and leave member-initiated scroll alone.
+     const bounds=sportsBar.getBoundingClientRect(),selected=entries[index],type=digital.has(selected.dataset.id);
+     let first=selected;
+     for(let i=index-1;i>=0;i--){
+       const b=entries[i];
+       if(b.dataset.id!=='all'&&digital.has(b.dataset.id)!==type)break;
+       if(selected.getBoundingClientRect().right-b.getBoundingClientRect().left>bounds.width-26)break;
+       first=b;
+     }
+     const margin=first===entries[0]?0:9;
+     sportsBar.scrollLeft+=first.getBoundingClientRect().left-bounds.left-margin;
    }
    function paintSports(){
      const all=sportsNow(),rows=all.filter(x=>x.id!=='all'),checking=!!sportsBar?.querySelector('[data-reserving]');
@@ -817,7 +824,7 @@
          const w=entries[0].contentRect.width;
          if(w===lastWidth)return;
          lastWidth=w;lastSport='';
-         if(w)anchorSport(sportsNow());
+         if(w)anchorSport(sportsNow(),true);
        }).observe(sportsBar);
      }else window.addEventListener('resize',()=>{lastSport='';anchorSport(sportsNow());});
      new MutationObserver(paintSports).observe(sportsBar,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['disabled','aria-pressed','hidden']});

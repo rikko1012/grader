@@ -1,0 +1,160 @@
+"""Phone sports strip in WebKit with the real UI and local-only inventory."""
+import re
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from tests.test_app_native_1223_browser import env, phone, webkit  # noqa: F401
+from tests.test_board_first_1222 import board_of, line, stamp
+from tests.test_ui_v3_board_browser import ROW
+
+GAMES = ('nba', 'nfl', 'soccer', 'cbb', 'cfb', 'nhl', 'cs2', 'dota')
+STRIP = '#hub-sports'
+SHEET = 'dialog[open] .rx-sports-menu [data-rx=chooseSport]'
+
+
+@pytest.fixture
+def slate(phone, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('SCOUT_BOARD_FIRST', '0')
+    monkeypatch.setenv('SCOUT_MY_SPORTS', '1')
+    now = time.time()
+    data = {s: [line(i, now, s)] for i, s in enumerate(GAMES, 1)}
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        key = url.path.rsplit('/', 1)[-1]
+        sport = parse_qs(url.query).get('sport', ['cs2'])[0]
+        if key == 'me':
+            me = route.fetch().json()
+            me['sports'] = dict.fromkeys(data, True)
+            me['features']['new_sports'] = {s: s.upper() for s in ('cbb', 'cfb', 'nhl')}
+            return route.fulfill(json=me)
+        if key == 'sport-lines' and sport in data:
+            return route.fulfill(json={'sport': sport, 'books': ['underdog'] if data[sport] else []})
+        if key == 'board' and sport in data:
+            return route.fulfill(content_type='application/json', body=board_of(data[sport], sport, board_at=stamp(now)))
+        route.fallback()
+
+    def launch(sport='nhl', width=320):
+        def setup(p):
+            p.route(re.compile(r'/api/upgrade/(?:me|board|sport-lines)(?:[?]|$)'), serve)
+        p = phone(path='/#/board?sport=' + sport, w=width, h=844, setup=setup, wait=None)
+        p.locator(ROW if data[sport] else '#hub-empty .h-empty-title').first.wait_for()
+        p.wait_for_selector('#hub-sports[aria-busy=false] [aria-pressed=true]')
+        return p
+    return launch, data
+
+
+# The strip fades 8 px on the left, 14 on the right. Check the label, the
+# whole button and its actual tap target. Page overflow alone misses clipping.
+POSITION = """() => {
+  const bar = document.querySelector('#hub-sports'), on = bar.querySelector('[aria-pressed=true]');
+  if (!on || !on.getClientRects().length) return null;
+  const range = document.createRange();
+  range.selectNodeContents(on.firstChild);
+  const r = range.getBoundingClientRect(), b = on.getBoundingClientRect(), strip = bar.getBoundingClientRect();
+  const hit = document.elementFromPoint(b.left + b.width/2, b.top + b.height/2);
+  const clear = bar.classList.contains('h-sports-mine') || (r.left >= strip.left+7 && r.right <= strip.right-13);
+  return {id:on.dataset.id, left:b.left-strip.left, right:strip.right-b.right, clear, tap:on.contains(hit),
+          fits:b.width>0 && b.left>=strip.left-1 && b.right<=strip.right+1 && clear && on.contains(hit)};
+}"""
+
+
+def selected(p, sport):
+    p.wait_for_function("s => {const x = (" + POSITION + ")(); return x?.id === s && x.fits}", arg=sport)
+    assert not p.errors
+
+
+@pytest.mark.parametrize('sport', ['nhl', 'cbb'])
+def test_selected_label_visible_on_first_narrow_paint(slate, sport):
+    launch, _ = slate
+    p = launch(sport, 390)
+    selected(p, sport)
+    # Measure in the first width-change delivery. The next frame can be
+    # delayed while WebKit finishes building the rest of a large board.
+    p.evaluate("""() => {
+      const bar = document.querySelector('#hub-sports'), old = bar.clientWidth;
+      const observer = new ResizeObserver(() => {
+        if (bar.clientWidth >= old) return;
+        observer.disconnect();
+        queueMicrotask(() => {window.firstNarrow = (""" + POSITION + """)()});
+      });
+      observer.observe(bar);
+    }""")
+    p.set_viewport_size({'width': 320, 'height': 844})
+    p.wait_for_function('window.firstNarrow')
+    first = p.evaluate('window.firstNarrow')
+    assert first['id'] == sport and first['fits'], first
+    for width in (390, 812, 320):
+        p.set_viewport_size({'width': width, 'height': 844})
+        selected(p, sport)
+
+
+def choose(p, name):
+    p.locator('.rx-sport-list').tap()
+    ids = p.locator(SHEET).evaluate_all("nodes => nodes.map(b => b.dataset.rid)")
+    assert sorted(ids) == sorted(('all', *GAMES))
+    p.locator(f'{SHEET}[data-rid="{name}"]').tap()
+    selected(p, name)
+    p.locator(f'{ROW}[data-record^="{name}|"]').first.wait_for()
+
+
+def refresh(p, sport):
+    with p.expect_response('**/api/upgrade/board?sport=' + sport + '*'):
+        p.locator('#u-hub .h-refresh').first.dispatch_event('click')
+    p.locator('#u-hub .h-refresh[aria-busy=false]').first.wait_for(state='attached')
+
+
+def test_startup_taps_refresh_and_member_scroll(slate):
+    launch, data = slate
+    p = launch()
+    selected(p, 'nhl')
+    p.locator('#hub-sports [data-id=cfb]').tap()
+    selected(p, 'cfb')
+    for name in ('dota', 'nba', 'nhl'):
+        choose(p, name)
+    data['nhl'].append(line(100, time.time(), 'nhl'))
+    refresh(p, 'nhl')
+    p.locator(ROW).nth(1).wait_for()
+    selected(p, 'nhl')
+    # A manual swipe to the start stays put across a count-only refresh.
+    p.locator(STRIP).evaluate('bar => bar.scrollLeft = 0')
+    data['nhl'].pop()
+    refresh(p, 'nhl')
+    p.locator(ROW).nth(1).wait_for(state='detached')
+    assert p.locator(STRIP).evaluate('bar => bar.scrollLeft') == 0
+    p.locator('#hub-sports [data-id=all]').tap()
+    selected(p, 'all')
+    assert not p.errors
+
+
+def test_favorites_leave_hidden_sports_available_in_picker(slate):
+    launch, _ = slate
+    p = launch()
+    selected(p, 'nhl')
+    p.locator('.rx-sport-list').tap()
+    p.locator('dialog[open] .my-open').tap()
+    for s in ('nba', 'nfl', 'nhl'):
+        p.locator(f'dialog.my-sheet [data-my=pick][data-id="{s}"]').tap()
+    p.locator('dialog.my-sheet [data-my=save]').tap()
+    p.locator('#hub-sports.h-sports-mine').wait_for()
+    assert p.locator('#hub-sports [data-id=dota]').is_hidden()
+    choose(p, 'dota')
+    choose(p, 'cs2')
+    p.set_viewport_size({'width': 390, 'height': 844})
+    selected(p, 'cs2')
+
+
+def test_empty_selected_sport_recovers_in_place(slate):
+    launch, data = slate
+    nhl = data['nhl']
+    data['nhl'] = []
+    p = launch()
+    selected(p, 'nhl')
+    assert 'No NHL lines right now' in p.locator('#hub-empty').inner_text()
+    data['nhl'] = nhl
+    refresh(p, 'nhl')
+    p.locator(f'{ROW}[data-record^="nhl|"]').first.wait_for()
+    selected(p, 'nhl')
+    assert p.locator('#hub-empty').is_hidden()
