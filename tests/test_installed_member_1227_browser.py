@@ -40,6 +40,15 @@ def test_installed_controls_match_their_touch_areas(engines, env, expansion, mon
         check_targets(page.locator(".sc-v3-tabs a:visible"), 5)
         row = page.locator("#hub-rows tr.pg-card:not(.is-sub):has(.h-prop-toggle)").first
         check_targets(row.locator(".h-c-compare button"), 5)
+        # On a full comparison the age can reach the button's right edge.
+        # Measure the remaining space to the props text in screen points.
+        gap = row.evaluate("""row => {
+          const label = document.createRange();
+          label.selectNodeContents(row.querySelector('.h-prop-toggle'));
+          const books = row.querySelector('.h-compare').getBoundingClientRect();
+          return (label.getBoundingClientRect().left - books.right) * visualViewport.scale;
+        }""")
+        assert round(gap, 1) >= 6, gap
         assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
         toggle, star = row.locator(".h-prop-toggle"), row.locator(".h-star")
         tap(page, toggle, edge=True)

@@ -118,7 +118,8 @@ html[data-app-feel][data-fe-fit] #sc-v3-more .sc-more__a svg{width:21px;height:2
    information chevron share their original button and remain centred. */
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_)>td.h-c-compare{height:60px!important}
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-c-compare button{height:60px!important;min-width:60px!important;margin-block:0!important;box-sizing:border-box!important}
-html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle{font-size:14px!important;line-height:60px!important;padding-inline:4px!important;text-align:center!important}
+/* Keep all eight pixels of padding next to the quote age. The next icon has its own inset. */
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle{font-size:14px!important;line-height:60px!important;padding-inline:8px 0!important;text-align:center!important}
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-ask-btn{font-size:19px!important}
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-ask-btn::before{inset:12px!important}
 html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-star::after{-webkit-mask-size:26px!important;mask-size:26px!important}
