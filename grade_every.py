@@ -808,12 +808,12 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "both", "mid", "lines", "given", "one", "said", "_quotes", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
         self.books, self.own, self.model, self.form, self.both, self.mid = {}, {}, {}, None, set(), ()
-        self._quotes = self._singles = None
+        self._quotes = self._singles = self._form_key = self._payouts = None
         self.exchange_until, self._paired = math.inf, None
         self.donor_until, self.inputs = math.inf, 0
         self.from_full = False
@@ -877,13 +877,42 @@ class Read:
         self.mid = got = got if got is None or _signed(self.sport, self.stat) else max(0., got)
         return got
 
-    def _quote(self, line, rec, book, at, current):
-        """One current pair per book, then one vote per pricing family at this line."""
+    def _market(self, line, latest):
+        """Pick one upstream report. Overlapping leave-one-out estimates are not votes.
+
+        The most complete report still wins. Break equal coverage the same
+        way as a published chance, independent of fetch order. Preserve each
+        native forecast's own price count for its explanation.
+        """
+        best = holds = None
+        for _, _, vote, _ in latest.values():
+            if vote is None:
+                continue
+            rank, value, model, held = vote
+            if best is None or rank < best[0]:
+                best = rank, value
+            if held and model is not None:
+                if holds is None:
+                    holds = {}
+                holds[model] = min(held, holds.get(model, held))
+        if best is None:
+            self.books.pop(line, None)
+        else:
+            self.books[line] = best[1], -best[0][0], holds
+
+    def _quote(self, line, rec, book, at, current, vote=None):
+        """Track a two-way pair and its separate market report on the same source clock."""
         from market_column import family
-        if not book or book == "prizepicks" or at is None:
+        if not book or at is None:
             return
         op = _two_sided_price(rec, book) if current else None
-        if not op and not at:                              # no dated revision to supersede another
+        payout = None
+        if (self.sport in CROWDED and current
+                and (op or (book in _FIRST and _side(rec, "over") and _side(rec, "under")))):
+            # Both posted sides are required, even on a neutral app line.
+            # These determine the common adjustment only, never a price vote.
+            payout = (standard_line.named(rec), ratio(rec, "over"), ratio(rec, "under"))
+        if not op and vote is None and payout is None and not at:
             return
         if self._quotes is None:
             self._quotes = {}
@@ -895,9 +924,18 @@ class Read:
         if op:
             terms = tuple(_side(rec, s).get("payout") if book == "underdog" else _decimal(rec, s) for s in SIDES)
             pair = (_logit(op[0]), terms)
-        if previous and previous[0] == at and previous[1] != pair:
-            pair = None                                   # tied contradictory prices stay out in either order
-        latest[book] = (at, pair)
+        if previous and previous[0] == at:
+            if previous[3] != payout:
+                payout = None
+            if previous[1] != pair:
+                pair = vote = payout = None                        # same-clock conflicting quote
+            elif previous[2] != vote:
+                vote = None                               # two incompatible reports for one receipt
+        latest[book] = (at, pair, vote, payout)
+        if vote is not None or (previous and previous[2] is not None):
+            self._market(line, latest)
+        if book == "prizepicks":
+            return
         if book == "underdog":
             if pair:
                 if self.modifiers is None:
@@ -907,7 +945,7 @@ class Read:
                 self.modifiers.pop(line, None)
             return
         by = {}
-        for source, (_, value) in latest.items():
+        for source, (_, value, _, _) in latest.items():
             if source != "underdog" and value is not None:
                 by.setdefault(family(source), []).append(value[0])
         if by:
@@ -915,6 +953,25 @@ class Read:
         else:
             self.own.pop(line, None)
         return pair is not None
+
+    @staticmethod
+    def _reference(quotes, i):
+        ref = min(((terms[0], _FIRST.get(src, 2), src, terms[i])
+                   for src, (_, _, _, terms) in quotes.items()
+                   if terms and terms[i] is not None), default=None)
+        return ref[3] if ref else None
+
+    def finish(self):
+        """The build has seen every source. Keep the chosen payouts, not a copy
+        of all quotes and intermediate votes for every cached player card.
+        """
+        self._form_key = None
+        if self._quotes and self.sport in CROWDED:
+            if not one_on():
+                return  # the old per-app exchange path still reads its pair
+            self._payouts = {line: (self._reference(by, 1), self._reference(by, 2))
+                             for line, by in self._quotes.items()}
+        self._quotes = None
 
     def _single(self, line, rec, book, at, current):
         """A payout prior belongs to its own line. It never enters the two-way book table."""
@@ -978,9 +1035,15 @@ class Read:
         if self.period is None and sc.get("period_forecast") and period_forecast.on(self.sport):
             self.period = period_forecast.read(sc["period_forecast"])
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
-        if f and (self.form is None or f[2:] + f[1:2] > self.form[2:] + self.form[1:2]):
-            self.form = f
-            self.from_full = False
+        if f:
+            # A listing-only recovery can have a different sample for the
+            # same player. Prefer the primary history at equal quality.
+            app = standard_line.app_of(rec)
+            key = (-f[2], -f[1], bool(rec.get("inventory_only")), standard_line.named(rec),
+                   _FIRST.get(app, 2), app, str(rec["offer"].get("offer_id") or ""))
+            if self._form_key is None or key < self._form_key:
+                self.form, self._form_key = f, key
+                self.from_full = False
         both = _side(rec, "over") and _side(rec, "under")
         if both:
             self.both.add(line)
@@ -989,26 +1052,25 @@ class Read:
             self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
         market_end = _price_deadline(mc, now, sport=self.sport)[1] if isinstance(mc, dict) else 0.
-        market_vote = (now < market_end and _num(mc.get("p_over")) and _num(mc.get("p_under"))
-                       and mc["p_over"] + mc["p_under"] > 0)
-        if market_vote:
-            self.donor_until = min(self.donor_until, market_end)
-            n = mc.get("sources") if type(mc.get("sources")) is int else 1
-            had, own, held = self.books.get(line, (0, 0, None)), None if protected(sc) else _own(sc, self.sport), _weighed_in(sc.get("validation"))
-            x = (_logit(mc["p_over"] / (mc["p_over"] + mc["p_under"])), n) if n >= had[1] else had[:2]
-            holds = had[2]                                   # {a published chance here: the prices in it}: each app's row leaves its own price
-            if held and own is not None:                     # out, so one line has several chances, each with its own count
-                holds = holds or {}
-                holds.setdefault(_logit(own), held)
-            self.books[line] = x + (holds,)
-        paired = self._quote(line, rec, book, at, current)
-        if current and book in EXCHANGES and both and (paired or market_vote):
+        p = None if protected(sc) else _own(sc, self.sport)
+        vote = None
+        if now < market_end:
+            po, pu, n = mc.get("p_over"), mc.get("p_under"), mc.get("sources", 1)
+            # Rounded to four decimals upstream. Whole lines may carry
+            # push mass, so compare the conditional probability.
+            if (type(n) is int and n > 0 and _num(po) and _num(pu)
+                    and 0 < po < 1 and 0 < pu < 1 and po + pu <= 1.00011):
+                self.donor_until = min(self.donor_until, market_end)
+                rank = (-n, standard_line.named(rec), _FIRST.get(book, 2), book)
+                vote = (rank, _logit(po / (po + pu)), _logit(p) if p is not None else None,
+                        _weighed_in(sc.get("validation")))
+        paired = self._quote(line, rec, book, at, current, vote)
+        if current and book in EXCHANGES and both and (paired or vote is not None):
             o = rec["offer"]
             if self._paired is None:
                 self._paired = {}
             self._paired[o.get("platform"), o.get("offer_id")] = self._receipt(rec)
             self.exchange_until = _poll_horizon(rec, now, self.exchange_until)
-        p = None if protected(sc) else _own(sc, self.sport)
         if p is not None:
             hold = sc.get("hold")                            # "Model estimate": the model's chance at this very line, one side offered
             sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
@@ -1050,7 +1112,7 @@ class Read:
 
     def _moved(self, table, line):
         """The nearest known line's chance moved to this line."""
-        best = min(table, key=lambda x: abs(x - line))
+        best = min(table, key=lambda x: (abs(x - line), x))
         p = _sig(table[best])
         got = _over(_centre(p, best, self.sport, self.stat, self.label), line, self.sport, self.stat, self.label)
         return _logit(got), best
@@ -1140,14 +1202,22 @@ def _crowded(sport, rec, po, read=None, single=None):
     if not lim or p <= lim[0]:
         return po
     r = ratio(rec, side) if single is None else (single[2] if single[1] == side else None)
-    if read is not None and read._singles:
+    if read is not None:
         line = rec["offer"]["line"]
-        by = read._singles.get(line, {})
-        if any(src in by for src in EXCHANGES):
-            # The first row's lone ask must not trigger the payout adjustment
-            # on a different book's paired estimate. Use that pair's terms.
-            quotes = (read._quotes or {}).get(line, {})
-            book = min((src for src, (_, pair) in quotes.items() if pair),
+        by = (read._singles or {}).get(line, {})
+        lone_exchange = any(src in by for src in EXCHANGES)
+        quotes = (read._quotes or {}).get(line, {})
+        if one_on() and (quotes or (read._payouts and line in read._payouts)):
+            # Read.once shares this probability across every app. Use one
+            # deterministic payout for its adjustment too. Each offer still
+            # gets its own letter and price test after that shared step.
+            i = SIDES.index(side)
+            r = read._reference(quotes, i + 1) if quotes else read._payouts[line][i]
+            if r is None:
+                pick = min((x for src, (_, x) in by.items() if src not in EXCHANGES and x), default=None)
+                r = pick[2] if pick and pick[1] == side else None
+        elif lone_exchange:
+            book = min((src for src, (_, pair, _, _) in quotes.items() if pair),
                        key=lambda src: (_FIRST.get(src, 2), src), default=None)
             if book:
                 r = quotes[book][1][1][SIDES.index(side)] / (1. if book == "underdog" else STANDARD_DECIMAL)
@@ -3061,6 +3131,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
             i += 1
     if not retry and None in bindings.values():
         return None
+    for key, read in reads.items():
+        if key not in known:
+            read.finish()
     _standard(found)
     _parts(sport, people)
     for k, rec in pairs:
@@ -3512,6 +3585,8 @@ def _joined(rows, base, sport, now):
             found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
+    for read in own.values():
+        read.finish()
     _standard(found)
     return {**(base or {}), **own} if own else base
 
