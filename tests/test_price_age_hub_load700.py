@@ -20,6 +20,7 @@ import hashlib
 import http.client
 import json
 import math
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -164,9 +165,17 @@ class Probe:
 
 def _read(port, cookie, etag):
     """(start, end, status, ETag without -gz, connection retries). A new connection per read, as the other load harnesses."""
+    # Give each simulated member a stable local source on Windows. With 11,200
+    # fresh TCP connections per test the single loopback client can exhaust
+    # its TIME_WAIT ports (10048) before an HTTP request even reaches the server.
+    # Preserve all 16 waves, real timings, request counts and failure checks.
+    source = None
+    if sys.platform == "win32":
+        member = int(cookie.rsplit("good-m", 1)[1])
+        source = (f"127.0.{member // 250 + 1}.{member % 250 + 1}", 0)
     t0, tries = time.time(), 0
     while True:
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=120, source_address=source)
         try:
             h = {"Cookie": cookie, "Accept-Encoding": "gzip"}
             if etag:
