@@ -2927,13 +2927,15 @@ def _ready_board(srv, sport):
 
 _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)
 STD_AGAIN_S = 5
+_CARD_RENEWED = object()
 
 
 def std_ready(srv, sport, newest=False, card=None, published=None):
     """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
     board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
     copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word.
-    False means the pinned card changed while waiting. Its caller owns the verified replacement read."""
+    False means the pinned card changed while waiting. An unpinned foreground card can receive _CARD_RENEWED
+    when these required reads complete a fresh pin. Its caller must read the player again outside the lock."""
     if not grade_every.enabled() or not grade_every.standard_line.on() or (grade_every.mark(sport) is not None and not newest):
         return
     try:
@@ -2968,6 +2970,13 @@ def std_ready(srv, sport, newest=False, card=None, published=None):
                 listing = workspace_listings.view(srv, sport, snap)
             elif not current and snap:
                 snap = dict(snap)
+            if card and not newest and snap and listing and grade_every.regrading(sport):
+                # The in-flight renewal can finish during the normal snapshot or merge.
+                # Never start a player read while holding the league-wide grading lock.
+                live = _adapter(sport).current_line(sport, *card)
+                if live and live[0] is snap and live[1] is listing:
+                    _STD_FAILED.pop(sport, None)
+                    return _CARD_RENEWED
             if listing or snap:
                 grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
                 _STD_FAILED.pop(sport, None)
@@ -3131,6 +3140,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
         # Decide whether the grade needs renewal *after* the player read. A
         # proof that is current at entry can expire during that read or retry.
         focus = foreground and current is not None and rid.startswith("s-")
+        pinned_primary = focus and published is not None
         listed = foreground and current is not None and rid.startswith("i-") and not rid.startswith("i-v-")
         single = None
 
@@ -3214,6 +3224,12 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                     return None
                 workspace_listings.view(srv, sport, snap)
                 still = current(sport, book, rid)
+                # A verified tap can outlast a publication during the audit
+                # grade. Both shared reads may return while renewing. Join
+                # only existing work, once, then require a fresh pair below.
+                if (not still and pinned_primary and not workspace_listings.gone(sport, book, rid)
+                        and _join_card_refresh(srv, sport)):
+                    still = current(sport, book, rid)
                 if not still:
                     return None
             result = _line_once(srv, sport, book, rid, still, focus=focus)
@@ -3225,9 +3241,11 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             # proofs once before queuing for a full league grade. Never use the
             # unpinned response in the fast path, even if the IDs still match.
             def after_read():
+                nonlocal single
                 if grade_every.regrading(sport):
                     fresh = current(sport, book, rid, player_only=True)
                     if fresh and (not single or fresh[0] is not single[0] or fresh[1] is not single[1]):
+                        single = fresh
                         return read_single(fresh)
             return _line_once(srv, sport, book, rid, focus=True, after_read=after_read)
     return _line_once(srv, sport, book, rid, focus=focus)
@@ -3264,10 +3282,10 @@ def _line_once(srv, sport, book, rid, published=None, *, focus=False, after_read
         result = after_read()
         if result:
             return result
-    return _finish_line(srv, sport, book, rid, got, published, focus=focus)
+    return _finish_line(srv, sport, book, rid, got, published, focus=focus, after_read=after_read)
 
 
-def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, player_only=False):
+def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, player_only=False, after_read=None):
     _line_stage(sport, "detail_slow")
     if got is not None and sport in ("nba", "nfl") and book == "prizepicks" and str(rid).startswith("s-"):
         # The base card cache can outlive a set of special offers. Only attach
@@ -3287,6 +3305,12 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, pla
             return None  # failed subset checks: restart through the ordinary snapshot and hold gates
         if published:
             ready = std_ready(srv, sport, card=(book, rid), published=published)
+        elif after_read and fallback == "unverified" and sport == "nba" and book == "prizepicks" and rid.startswith("s-"):
+            ready = std_ready(srv, sport, card=(book, rid))
+            if ready is _CARD_RENEWED:
+                # The signal is not proof. Re-pin, re-read and recheck. On a miss
+                # use the ordinary full path once, discarding the unpinned bytes.
+                return after_read() or _line_answer(srv, sport, book, rid)
         else:
             ready = std_ready(srv, sport)
         _line_stage(sport, "standard_slow", fallback)

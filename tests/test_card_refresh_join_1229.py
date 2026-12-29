@@ -1,16 +1,20 @@
-"""Only already running shared publications may delay an unpinned member detail."""
+"""Only already running shared publications may delay a member detail."""
+import json
 import threading
+import time
 
 import pytest
 
 import board_handoff
 import grade_every as grades
+import self_audit
 import smoke_ns
 import workspace_api as api
 import workspace_listings as listings
 import workspace_sports as sports
 from tests.test_current_player_grades_1229 import _expired, _get, _never_wait
 from tests.test_listed_ud_renewal_1229 import _slate
+from tests.test_member_inventory_1213 import Response
 from tests.test_single_player_renewal_1229 import _single
 
 
@@ -37,6 +41,98 @@ class Turn:
 
 def key(sport, gen, *suffix):
     return smoke_ns.shared_key(("ws_period_listings", sport, gen, *suffix))
+
+
+@pytest.mark.parametrize("mode", ["listing", "primary", "both", "research", "revision",
+                                  "withdrawn", "missing", "expired", "lock", "mismatched",
+                                  "superseded", "timeout", "flag", "background", "already_gone"])
+def test_verified_primary_ages_during_audit_grade(monkeypatch, mode):
+    # A previously pinned tap can spend longer in the full audit-backed
+    # grade than the remaining snapshot / listing TTL. shared() returns
+    # the old result while refreshing it. Only a fresh pair can answer.
+    p = _expired(monkeypatch, "nfl", "prizepicks")
+    std_ready, make, read = api.std_ready, grades._make, api._line_for
+    active = install(monkeypatch, p)
+    monkeypatch.setattr(api, "std_ready", std_ready)
+    monkeypatch.setattr(self_audit, "holds_of", lambda lg: {p.key: {"player": p.x["name"]}})
+    monkeypatch.setattr(grades, "current_player_card", lambda *a: pytest.fail("bypassed audit"))
+    if mode == "flag":
+        monkeypatch.setenv("SCOUT_FOREGROUND_JOIN_1229", "0")
+    if mode == "lock":
+        rec = json.loads(p.x["rec"])
+        rec["event"]["lock_utc"] = listings._iso(p.now + 6)
+        p.x["rec"] = listings._dump(rec)
+    if mode in ("primary", "both"):
+        p.snap["at"] = p.now - sports.BOARD_TTL + 5
+    if mode != "primary":
+        p.view["at"] = p.now - listings.READ_TTL + 5
+    assert sports.current_line(p.lg, *p.key)
+    builds, reads = [], []
+
+    def grade(*args):
+        builds.append(1)
+        answer = make(*args)
+        monkeypatch.setattr(time, "time", lambda: p.now + 6)
+        if mode == "already_gone":
+            listings.LIVE[p.lg] = dict(p.view, omit={p.key})
+        return answer
+
+    def detail(*args):
+        reads.append(args[-1])
+        answer = read(*args)
+        if mode == "superseded" and len(reads) == 2:
+            listings.LIVE[p.lg] = dict(p.view, omit={p.key})
+        return answer
+
+    def primary():
+        sports._SNAP[p.lg] = dict(p.snap, at=time.time())
+        return True
+
+    def listing():
+        if mode == "timeout":
+            return False
+        fresh = dict(p.view, at=time.time())
+        if mode == "withdrawn":
+            fresh["omit"] = {p.key}
+        if mode == "missing":
+            fresh["missing"] = {p.key: time.time()}
+        if mode == "expired":
+            fresh["proof_until"] = time.time()
+        if mode == "mismatched":
+            fresh["gen"] += 1
+        listings.LIVE[p.lg] = fresh
+        return True
+
+    monkeypatch.setattr(grades, "_make", grade)
+    monkeypatch.setattr(api, "_line_for", detail)
+    if mode in ("primary", "both"):
+        active[board_handoff.primary_key(p.lg)] = Turn(p.srv, primary)
+    if mode != "primary":
+        active[key(p.lg, p.snap["gen"])] = Turn(p.srv, listing)
+    if mode == "background":
+        assert api._line_answer(p.srv, p.lg, *p.key) is None
+    elif mode in ("research", "revision"):
+        shared = p.srv.shared
+        p.srv.shared = lambda key, fn, ttl, wait=None: shared(key, fn, ttl)
+        q = dict(sport=p.lg, book=p.book, id=p.key[1], rev=p.x["rev"] if mode == "research" else "old")
+        status, raw = api.get_player_research(Response(), p.srv, q, None, None, None)
+        if mode == "research":
+            assert status == 200 and json.loads(raw)["identity"]["revision"] == p.x["rev"]
+        else:
+            assert (status, raw) == (409, {"error": "offer_changed"})
+    else:
+        status, raw = _get(p)
+        if mode in ("primary", "listing", "both"):
+            assert status == 200
+            shown = json.loads(raw)["record"]["scout"]
+            assert shown["source_hold"] == "chance_withheld" and shown["units"] == 0
+            assert reads[-1][0] is sports._SNAP[p.lg] and reads[-1][1] is listings.LIVE[p.lg]
+        else:
+            assert status == 404
+    assert builds == [1]
+    assert len(reads) == (2 if mode in ("primary", "listing", "both", "research", "revision", "superseded") else 1)
+    assert all(len(event.budgets) == (0 if mode in ("flag", "background", "already_gone") else 1)
+               for event in active.values())
 
 
 @pytest.mark.parametrize("lg", ["nba", "nfl"])
