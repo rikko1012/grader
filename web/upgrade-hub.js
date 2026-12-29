@@ -4186,7 +4186,12 @@ export function mount(C) {
           closeCard();C.say('This line changed. Open it again from the latest board.');
         }else if(H.detailReload!==want){
           clearPendingLine();H.awaitingHistory=waitingHistory(current);H.detailReload=want;const seq=++H.detailSeq,id=H.detail;
-          if(!shown)H.detailRev=want;
+          // A new inventory estimate must not paint beside the old detail,
+          // even while a background board update waits for its line.
+          if(shown&&C.lineOnlyRead?.(shown)!==C.lineOnlyRead?.(current)){
+            H.detailDoc=null;H.detailState='loading';H.detailIssue=null;
+          }
+          if(!shown||!H.detailDoc)H.detailRev=want;
           paintDetail();
           cardRead(C.researchDoc(current),current,seq,()=>H.detail===id).then(doc=>{
             const fresh=rec(id);
@@ -4617,7 +4622,7 @@ export function mount(C) {
     if(issue==='limit')return 'Research request limit reached. Retry in a minute.';
     return 'Research unavailable for this line.';
   }
-  const detailRev = r => r?.offer&&r?.scout?r.offer.revision+'|'+r.scout.read_rev:null;
+  const detailRev = r => r?.offer&&r?.scout?r.offer.revision+'|'+r.scout.read_rev+(C.lineOnlyRead?.(r)||''):null;
   const waitingHistory=r=>r.sport==='dota'&&!r.history?.l5?.n;
   // A transient failure on an actively viewed card only: four tries more, over about 25 s (start-1223: the length of a restart).
   async function cardRead(promise,r,seq,selected){

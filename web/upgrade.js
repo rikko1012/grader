@@ -2935,6 +2935,15 @@
   function researchDoc(rec, alone) {
     try { return researchShared(rec, false, alone === true); } catch (e) { return Promise.reject(e); }   /* always a promise, as when it was async */
   }
+  // Inventory estimates can change under the literal "line-only" read revision.
+  // This key belongs to the card, never to a quote, slip or saved pick.
+  function lineOnlyRead(r) {
+    const s = r?.scout;
+    if (s?.read_rev !== "line-only" || !["nba", "nfl"].includes(r.sport) || r.extra || r.price_ladder_only ||
+        r.inventory_only !== true || r.research_only !== true || r.slip_ok !== false ||
+        !["prizepicks", "underdog"].includes(r.offer.platform) || !["standard", "over only"].includes(r.market.line_type)) return "";
+    return "|" + JSON.stringify([r.market.line_type, s.side, s.grade, s.projection, s.p_side, s.p_over, s.p_under, s.p_push]);
+  }
   // Same exact identity for prefetched, in-flight and already returned cards.
   const researchKey = rec => JSON.stringify([rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision,
     rec.scout.read_rev, rec.event.id, rec.player.key, rec.market.stat, rec.market.period, rec.offer.line,
@@ -2942,7 +2951,7 @@
     rec.sport === "dota" && !!rec.history?.l5?.n, ...(rec.history_until == null ? [] : [rec.history_until]),
     ...(rec.scout.alternate_until == null ? [] : ["form", rec.scout.alternate_until]),
     ...(rec.scout.exchange_until == null ? [] : ["exchange", rec.scout.exchange_until]),
-    ...(rec.scout.donor_until == null && !rec.scout.donor_expired ? [] : ["donor", rec.scout.donor_until])]);
+    ...(rec.scout.donor_until == null && !rec.scout.donor_expired ? [] : ["donor", rec.scout.donor_until])]) + lineOnlyRead(rec);
   function cachedResearch(rec, k = researchKey(rec)) {
     const had = R.lines[k], age = had && Date.now() - had.at;
     return had && age >= 0 && age < (had.early && cardsReady() ? BOARD_KEEP : 15000) && researchKey(had.doc.record) === k
@@ -2957,8 +2966,9 @@
   function researchShared(rec, again, alone) {              /* alone: the line only, without the research that leaves beside a tap */
     const k = researchKey(rec), doc = again ? null : cachedResearch(rec, k);
     if (doc) return Promise.resolve(doc);
+    if (!again && LINE_INFLIGHT[k]) LINE_INFLIGHT[k].opened = true;
     if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
-    const p = researchRead(rec, k, again);
+    const p = researchRead(rec, k, again, () => p.opened);
     if (!rec.cs2_research_only && cardsReady() && !again && !alone) try { window.scoutCards.beside(rec, stillRow(rec)); } catch (e) { /* the card asks for it itself */ }
     LINE_INFLIGHT[k] = p;
     const clear = () => { if (LINE_INFLIGHT[k] === p) delete LINE_INFLIGHT[k]; };
@@ -2970,7 +2980,7 @@
     });
     return p;
   }
-  async function researchRead(rec, k, ahead) {
+  async function researchRead(rec, k, ahead, opened) {
     const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}${rec.cs2_research_only ? "&facts=1" : ""}`);
     // A refresh may return a different revision. Never chart/add it as the selected offer.
     const now = doc.record, on = cardsReady();
@@ -2993,11 +3003,18 @@
         now.market.line_type === rec.market.line_type && (now.inventory_only === true) !== (rec.inventory_only === true));
       throw changed;
     }
-    if (now.scout.read_rev !== rec.scout.read_rev) {
+    const lineOnly = rec.scout.read_rev === "line-only" && now.scout.read_rev === "line-only";
+    const before = lineOnly && lineOnlyRead(rec), after = lineOnly && lineOnlyRead(now);
+    if (now.scout.read_rev !== rec.scout.read_rev || before !== after) {
       // Both records describe the exact same quote. This response is still
       // invalid for the row. Let a foreground tap refresh that sport once.
       const changed = new Error('offer_changed');
-      changed.researchUpdated = !!(!ahead && now.scout.read_rev && rec.scout.read_rev && rec.offer.revision);
+      // A tap can share an in-flight early read. Only the active selection
+      // handles this signal. An early read alone cannot request a board.
+      const active = !ahead || (opened?.() && ["nba", "nfl"].includes(rec.sport) &&
+        ["prizepicks", "underdog"].includes(rec.offer.platform) && !rec.extra && !rec.price_ladder_only);
+      const recheck = active && (!lineOnly || (before && after && now.market.line_type === rec.market.line_type));
+      changed.researchUpdated = !!(recheck && now.scout.read_rev && rec.scout.read_rev && rec.offer.revision);
       throw changed;
     }
     if (ahead && !sameShown(now, rec)) throw Error("offer_changed");      /* read early and not what the row says: never kept, the tap reads */
@@ -3725,7 +3742,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

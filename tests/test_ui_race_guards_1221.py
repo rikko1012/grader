@@ -419,6 +419,134 @@ const rec={sport:'nba',player:{key:'player'},event:{id:'game'},market:{stat:'pts
     assert _node(js,tmp_path,'same_quote.js')['ok']
 
 
+def test_line_only_score_change_rechecks_once_and_retires_the_old_card(tmp_path):
+    """Exercise the real detail tap, quiet prefetch, cache keys and refresh response together."""
+    up, hub = _src("upgrade.js"), _src("upgrade-hub.js")
+    js = """
+const assert = require('node:assert/strict');
+const R={lines:{},boards:{nba:{}}}, boardRequests=new Set(), document={}, navigator={onLine:true};
+const queue=[], api=()=>new Promise(resolve=>queue.push(record=>resolve({record})));
+let ready=false;
+const tick=()=>new Promise(resolve=>setImmediate(resolve)), formExpiry=()=>{}, cardsReady=()=>ready;
+const window={scoutCards:{drop:()=>false,beside:()=>{}}}, BOARD_KEEP=15000;
+const propKey=r=>[r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
+const key=r=>[r.sport,r.offer.platform,r.offer.offer_id].join('|');
+const row=Object.freeze({sport:'nba',inventory_only:true,research_only:true,slip_ok:false,
+  player:{key:'one'},event:{id:'game'},market:{period:'q1',stat:'rebounds',line_type:'standard'},
+  offer:{platform:'prizepicks',offer_id:'i-one',revision:'price',line:1.5},
+  scout:Object.freeze({read_rev:'line-only',side:'under',grade:'Lean',projection:1.19,p_side:.531746,units:0})});
+const fresh={...row,scout:{...row.scout,grade:'C',projection:1.07,p_side:.54656}};
+const id=key(row), H={expanded:id,detailSeq:0,cardTab:'stats',book:'all'};
+let live=row, next=fresh, boards=0, mixed=false;
+const rec=k=>k===id?live:null, $=()=>({dataset:{},querySelectorAll:()=>[]});
+const cardOpen=()=>true,markOpen=()=>true,retiredContract=()=>false,visibleSiblings=r=>[r];
+const isExtra=()=>false,ppCardOption=()=>false,keepPast=()=>false;
+const paintDetail=()=>{if(H.detailDoc&&detailRev(H.detailDoc.record)!==detailRev(live))mixed=true;};
+""" + _slice(up, '  const rowSig = ', '  /* true while the board still carries') + """
+const C={researchDoc, cachedResearch, lineOnlyRead};
+""" + _slice(hub, '  function researchIssue(e) {', '  /* card helpers: windows, head-to-head') + """
+function refresh(){
+""" + _slice(hub, '    // An old completion cannot close or reload an unrelated open card.',
+             '    if(!unchanged)paintBoard();') + """
+}
+async function load(force,sports){
+  boards++;
+  if(!force||String(sports)!=='nba')mixed=true;
+  live=next;refresh();
+}
+(async()=>{
+  const was=researchKey(row), now=researchKey(fresh);
+  assert.notEqual(was,now);
+  assert.notEqual(detailRev(row),detailRev(fresh));
+  for(const change of [{grade:'C'},{projection:1.2},{p_side:.54},{side:'over'}])
+    assert.notEqual(researchKey({...row,scout:{...row.scout,...change}}),was);
+  const cosmetic={...row,scout:{...row.scout,hold:{short:'New copy'},forecast_at:'later'}};
+  assert.equal(detailRev(cosmetic),detailRev(row));
+  assert.equal(researchKey(cosmetic),was);
+  assert.ok(lineOnlyRead({...row,sport:'nfl',offer:{...row.offer,platform:'underdog'}}));
+  for(const other of [{sport:'cbb'},{extra:{kind:'sportsbook'}},{inventory_only:false},
+     {offer:{...row.offer,platform:'fanduel'}},{market:{...row.market,line_type:'demon'}},
+     {scout:{...row.scout,read_rev:'normal'}},{slip_ok:true}])
+    assert.equal(lineOnlyRead({...row,...other}),'');
+
+  // A tap shares the ahead read. Only the active selection requests one board.
+  const early=researchShared(row,true);
+  const tap=selectDetail(id);
+  assert.equal(queue.length,1);
+  queue.shift()(fresh);
+  await assert.rejects(early,e=>e.message==='offer_changed'&&e.researchUpdated===true);
+  await tap;
+  assert.equal(boards,1);
+  assert.ok(!R.lines[was]&&!LINE_INFLIGHT[was]&&LINE_INFLIGHT[now]);
+  assert.equal(H.detailDoc,null);
+  assert.equal(queue.length,1);
+  queue.shift()(fresh);await tick();
+  assert.equal(H.detailDoc.record,fresh);
+  assert.equal(cachedResearch(fresh).record,fresh);
+  assert.ok(!cachedResearch(row)&&!keptResearch(row));
+  await selectDetail(id);
+  assert.equal(queue.length,0);
+
+  // An open card cannot mix the old result with the new board during a reload.
+  live=row;refresh();
+  assert.equal(H.detailDoc,null);
+  assert.equal(queue.length,1);
+  const late=queue.shift();
+  live=fresh;refresh();await tick();
+  assert.equal(H.detailDoc.record,fresh);
+  late(fresh);await tick();
+  assert.equal(H.detailDoc.record,fresh);
+  assert.equal(boards,1);
+
+  // A background recheck can evict its own stale copy but cannot read the board.
+  const quiet=researchShared(fresh,true);
+  queue.shift()(row);
+  await assert.rejects(quiet,/offer_changed/);
+  assert.ok(!R.lines[now]&&!LINE_INFLIGHT[now]);
+  assert.equal(boards,1);
+  // A still-lagging board leaves retry available and never loops.
+  const lag=selectDetail(id);
+  queue.shift()(row);await lag;await tick();
+  assert.equal(boards,2);
+  assert.equal(queue.length,0);
+  assert.equal(H.detailIssue,'changed');
+  assert.equal(H.detailDoc,null);
+  // A manual retry can now succeed. Earlier quotes and other players
+  // still cannot trigger a board check on an unchanged offer ID.
+  ready=true;
+  for(const other of [{...row,player:{key:'two'}},{...row,offer:{...row.offer,line:2.5}},
+                       {...row,market:{...row.market,line_type:'over only'}}]){
+    const stale=selectDetail(id);
+    queue.shift()(other);await stale;
+    assert.equal(boards,2);
+    assert.equal(H.detailDoc,null);
+  }
+  const retry=selectDetail(id);
+  queue.shift()(fresh);await retry;
+  assert.equal(H.detailDoc.record,fresh);
+  assert.equal(boards,2);
+  assert.ok(!queue.length&&!Object.keys(LINE_INFLIGHT).length);
+  assert.ok(!mixed);
+  assert.equal(row.scout.read_rev,'line-only');
+  // A changed primary can arrive on a hover read that the tap joins.
+  // A quiet read alone never requests a recheck or alters this selection.
+  const primary={...row,inventory_only:false,offer:{...row.offer,offer_id:'s-1'},scout:{read_rev:'r-v1'}};
+  const replacement={...primary,scout:{read_rev:'r-v2'}};
+  const alone=researchShared(primary,true);
+  queue.shift()(replacement);
+  await assert.rejects(alone,e=>e.message==='offer_changed'&&!e.researchUpdated);
+  const ahead=researchShared(primary,true);
+  assert.equal(researchDoc(primary),ahead);
+  queue.shift()(replacement);
+  await assert.rejects(ahead,e=>e.message==='offer_changed'&&e.researchUpdated===true);
+  assert.equal(boards,2);
+  assert.ok(!queue.length&&!Object.keys(LINE_INFLIGHT).length);
+  console.log(JSON.stringify({ok:true}));
+})();
+"""
+    assert _node(js, tmp_path, 'line_only_refresh.js')['ok']
+
+
 def test_inventory_identity_change_never_validates_an_old_card_or_another_price(tmp_path):
     source = _src("upgrade.js")
     js = """
