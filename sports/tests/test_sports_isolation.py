@@ -146,6 +146,11 @@ _CONTRACTS = {
     "tests/test_nhl_named_art_1229_web.py": {
         "sports.tests.test_nhl_named_art_1229.NAMES", "sports.tests.test_nhl_named_art_1229.named_pair",
         "sports.tests.test_nhl_named_art_1229.switches"},
+    # Full-game price ladder portrait contracts use the same verified period
+    # source and exercise the worker's actual pre-forecast record.
+    "tests/test_nhl_full_portrait_1229.py": {
+        "sports.new_sports.member", "sports.tests.test_period_portraits_1228.BEFORE",
+        "sports.tests.test_period_portraits_1228.NOW", "sports.tests.test_period_portraits_1228.switches"},
     "tests/test_period_portraits_1228_web.py": {
         "sports.new_sports.member", "sports.new_sports.player_images", "sports.tests.test_new_sports_member_1211",
         "sports.tests.test_period_portraits_1228.BEFORE", "sports.tests.test_period_portraits_1228.NOW",

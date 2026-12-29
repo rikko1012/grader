@@ -59,6 +59,7 @@ class Pages:
         self.dirty = False
         self.hit = self.exact = self.changed = self.saved = 0
         self.ready = set()
+        self.validated = set()  # actual reads, never populated by a planning hint
         self.batched = 0
         self.shared = {}
         self.room = self.capacity = 0
@@ -227,6 +228,7 @@ class Pages:
             self.slots[pid] = stamp, mark, self.source.stamp, blob
             self.dirty = True
         self.hit += 1
+        self.validated.add(pid)
         return rows
 
     def keep(self, pid, rows, stop):
@@ -249,6 +251,7 @@ class Pages:
         if self.used + len(blob) > LIMIT - 4096 - 256*MAX_PLAYERS:
             return
         self.slots[pid] = self.now, mark, self.source.stamp, blob
+        self.validated.add(pid)
         self.used += len(blob)
         self.saved += 1
         self.dirty = True

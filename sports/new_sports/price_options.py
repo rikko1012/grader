@@ -195,7 +195,8 @@ def _locks(doc):
     return locks
 
 
-def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None):
+def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
+            nhl_finish=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -206,6 +207,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     period_count = 0
     remember = (sport == "nhl" and directory is not None and
                 os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1")
+    # wire.extra already built a fully checked, fresh quote. On the large
+    # worker pass share only the block clock and fixed coverage decisions.
+    # No price, identity, side or expiry check is skipped.
+    reuse = (remember and previous is None and len(block["other"]) >= 400
+             and member.QUOTE_MAX_AGE_S == wire.LIFE
+             and set(member.OFFER_KEYS) == set(wire.OFFER) | {"sport", "platform", "observed_at", "sides"})
+    if reuse:
+        evaluated, age = member._iso(now), round((now - member._instant(at)).total_seconds(), 1)
+        coverage = {}
+    now_ts = now.timestamp()
     if sport == "cfb" and directory is not None and len(block["other"]) >= 400:
         from . import cfb_window
         remember = cfb_window.enabled() and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1"
@@ -226,7 +237,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
 
     for item in wire.groups(sport, block["other"]):
         compact, prices, _ = item
-        result = wire.extra(sport, at, [compact, prices, None], now.timestamp())
+        result = wire.extra(sport, at, [compact, prices, None], now_ts)
         if not result:
             continue
         row = result[0]
@@ -238,7 +249,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         prior = past.get(o["offer_id"])
         eid = o["event_id"]
         lock = min((m[eid] for m in (prior_locks, locks) if eid in m), default=None, key=wire.ts)
-        if lock and wire.ts(lock) <= now.timestamp():
+        if lock and wire.ts(lock) <= now_ts:
             continue
         checked, log = at, None
         if prior and prior[0] == compact and prior[1] == prices[1]:
@@ -253,7 +264,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if log or lock:
             stamp = wire.digest([sport, at, compact, checked, lock, log])
             fresh[2] = [stamp, checked, lock, log]
-        size = len(_encode(fresh)) + 2
+        size = (_size(fresh) if reuse else len(_encode(fresh))) + 2
         if size > room:
             break
         primary.add(group)
@@ -262,7 +273,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         room -= size
         if directory is not None and (not period or nhl_period.eligible(o)):
             refs.append(fresh)
-            tmp = member._bare_row(sport, rid, o, now)
+            if reuse:
+                tmp = row
+                tmp.pop("price_ladder_only", None)  # the history reader uses this marker for 1P only
+                tmp["quote"].update(age_s=age, evaluated_at=evaluated)
+                key = o["stat"], o["scope"]
+                if key not in coverage:
+                    coverage[key] = member.coverage(sport, *key)
+                tmp["no_forecast"] = coverage[key]
+            else:
+                tmp = member._bare_row(sport, rid, o, now)
             if remember:
                 # Local scratch only. The log is the only output per offer.
                 tmp["_ladder_key"] = wire.digest([compact, prices[1]])
@@ -294,6 +314,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     from . import member_research
     try:
         metrics = {}
+        if (reuse and nhl_finish is not None and len(bare) >= 400 and room >= len(bare) * 2048
+                and os.getenv("SPORTS_NHL_PP_FINISH_1229", "1") == "1"):
+            # Private to this one worker call. Only allowlisted counts leave it.
+            metrics["_nhl_pp_finish_at"] = nhl_finish
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -315,7 +339,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                          "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
                          "nhl_1p_no_score_packet", "nhl_1p_warm", "nhl_fact_hits", "nhl_1p_fact_hits",
                          "nhl_facts_kept", "nhl_fact_errors", "nhl_unstamped_box", "nhl_unstamped_detail", "nhl_no_box_pin",
-                         "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried"):
+                         "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried", "nhl_finish_ms"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
             if period_count:
@@ -390,7 +414,11 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
     if not sources and not (previous or {}).get("research_prices"):
         return
     try:
-        deadline = time.monotonic() + max(0.0, min(seconds, 3.0))
+        started = time.monotonic()
+        deadline = started + max(0.0, min(seconds, 3.0))
+        # Leave at least three seconds of the caller's remaining budget for
+        # closing, serializing and publishing. Cold reads keep the old limit.
+        nhl_finish = min(deadline + 1.25, started + seconds - 3.0) if seconds > 6 and doc["sport"] == "nhl" else None
         available = max_bytes - _size(doc)
         # Only the worker owns this document. During this call the price pass
         # reads the base rows and changes only counts and the two new fields.
@@ -446,7 +474,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     current["other"] = list(wire.groups(doc["sport"],block["other"]))
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
-                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages)
+                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish)
             block_bytes = len(_encode(current))
             size = block_bytes + 32
             if size <= room and (main or current["other"]):

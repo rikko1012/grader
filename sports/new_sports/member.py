@@ -761,6 +761,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         from .nhl_pending import Pending
         pending_hockey = Pending(now)
         pending_hockey.game_proofs = nhl_proofs
+        if nhl_proofs is not None and env.get("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1":
+            nhl_proofs.board_source = (src, (feeds.get("underdog") or {}).copy())
         if env.get("SPORTS_NHL_POSITION_FORM_1227", "1") == "1":
             pending_hockey.position_links = {}
     src_why = None if src_ok else "source_unknown" if src is None else "source_stale"

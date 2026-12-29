@@ -14,6 +14,7 @@ still resolves its own skater, team, role, event and start in this pass, exactly
 No quote, projection, grade or period proof is stored. A game without a value for a market stays absent, never zero.
 
 SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
+SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
 """
 import hashlib
 import json
@@ -134,6 +135,7 @@ class Kept(Facts):
 
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
+        self.read_until = None
         self.box = self.rink = None
         self.unchecked = [False, False]
         self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
@@ -222,8 +224,32 @@ class Kept(Facts):
                     self.stale += 1
         self.sound = True
 
+    def finish(self, rows, end, metrics):
+        """Under pressure allow only current, already pinned facts to finish.
+
+        Use the caller's spare time once. No second comparison, roster read,
+        unverified prefix, new box/split lookup or change to the evidence clock.
+        """
+        limit = metrics.pop("_nhl_pp_finish_at", None)
+        if (limit is None or limit <= end or not self.sound or self.spare or self.stale
+                or len(self.ready) < 400 or not self.rink or not self.box
+                or not 0 <= wire.ts(self.at) - self.seen < LIFE):
+            return end
+        now = time.monotonic()
+        if (now >= limit or end - now >= 1 or not self.pinned[0]() or not self.pinned[1]()
+                or sum(r.get("_ladder_key") in self.ready for r in rows) * 4 < len(rows) * 3):
+            return end
+        self.read_until = end
+        stop = min(limit, now + 1.25, end + 1.25)
+        metrics["nhl_finish_ms"] = int(1000 * (stop - end))
+        return stop
+
     def lookup(self, row, proof, detail, warm):
         card = super().lookup(row, proof, detail, warm)
+        if card is None and self.read_until is not None and time.monotonic() >= self.read_until:
+            # None asks the caller to open a cold page. An empty game list
+            # publishes nothing and leaves this line for its next normal turn.
+            return []
         if card is None and "_game_binding" in row:
             self.again[row["_game_binding"]] = proof["player_id"]
         return card

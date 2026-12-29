@@ -82,6 +82,7 @@ class Proofs:
     def __init__(self):
         self.verified = {}
         self.links = {}
+        self.board_source = self.board = None
 
     def observe(self, row, proof, at, receipt=None):
         from .settle import identity_problem
@@ -146,6 +147,9 @@ class Proofs:
                 log = _games(row, link, at)
                 if log:
                     stop = min(at + LIFE, min(oldest, source_at) + m.SOURCE_MAX_AGE_S)
+                    if self.board:
+                        # Re-observing the same price cannot restart the independent game clock.
+                        stop = min(stop, self.board.used.get(rid, stop))
                     # Preserve exactly the official identifiers visible on the
                     # original card. A provider-only ID stays provider-only.
                     linked = IDS if "forecast" in row else [k for k in IDS if k in row.get("link", {})]
@@ -158,6 +162,8 @@ class Proofs:
             except BAD:
                 continue
         _publish(directory / NAME, m._canon([doc["built_at"], records]).encode())
+        if self.board:
+            self.board.save(directory, doc, records)
         return len(records)
 
 

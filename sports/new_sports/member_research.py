@@ -662,6 +662,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             todo = [r for r in ordered if r.get("_ladder_key") not in archived_games.ready]
         if todo:
             history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases), as_of, end)
+    if (large_nhl and nhl_prices and form_deadline is None and metrics is not None
+            and archived_games and archived_games.first_reads and archived_games.ready):
+        # After all read plans have their original deadlines. Only the
+        # already verified PrizePicks rows can use this worker's spare time.
+        end = archived_games.finish(ordered, end, metrics)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
@@ -780,12 +785,23 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # A price-only pass used to repeat hundreds of box reads before its
     # first period. Stage exact companions, reserving bytes for full games.
     staged = {}
+    board = None
+    proofs = getattr(pending_hockey, "game_proofs", None)
+    if (slate and check_primed and getattr(proofs, "board_source", None) and slate.left > 0
+            and time.monotonic() + .25 < end and os.getenv("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1"):
+        try:
+            from . import nhl_board_facts
+            board = proofs.board = nhl_board_facts.Board(directory, as_of, proofs.board_source)
+        except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError):
+            pass
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
         if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready, nhl_tail)
         else:
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, late=nhl_tail)
+    elif board:
+        turns = board.turns(ordered, pending_hockey, siblings, slate, (path, split_db), end)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
     for offset, row, warm in turns:
@@ -800,7 +816,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
-        if (check_primed and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
+        if (check_primed and warm != "board" and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
                 and (not offset or _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row))):
             # A slow bulk read or early disk stall. Only the unvisited
             # history prefix can move. Keep all forecast and wire positions.
@@ -815,6 +831,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 row = ordered[offset]
                 del tail
             tick = time.monotonic()
+            if board and row.get("row_id") in board.used:
+                continue
         if (aliases and not warm and tick + .025 < cutoff
                 and tick >= started + (end - started) / 3 and offset * 3 < len(aliases)):
             # Less than a third of the full-game hints reached after a third
@@ -855,7 +873,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if metrics is not None:
                 if save_prefix:
                     metrics["cfb_fact_reserve_ms"] = int(1000 * (end - tick))
-                remaining = sum("forecast" not in r and id(r) not in staged for r in ordered[offset:])
+                remaining = sum("forecast" not in r and id(r) not in staged
+                                and (not board or r.get("row_id") not in board.used) for r in ordered[offset:])
                 if remaining:
                     metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
                     if large_nhl and room >= 200:
@@ -990,6 +1009,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                     position_stop = finish_end if finishing else wait_end
                             continue
             current = archived_games.lookup(row, proof, detail, warm is True) if archived_games else None
+            board_stop = None
+            if warm == "board":
+                # This prefix may only hit both pinned databases. A miss
+                # gets its ordinary turn in the unchanged skater order.
+                if room < (len(ordered) - len(board.used)) * 2048 + nhl_board_facts.PER_ROW:
+                    continue
+                hit = detail and board.lookup(row, proof, players, events, proofs, slate, (path, split_db))
+                if not hit:
+                    continue
+                current, board_stop = hit
+                warm = False
             if current is not None:
                 card = {"games": current}
             elif warm == "saved":
@@ -1106,6 +1136,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     row["link"] = link
                 if sport == "nhl" and not nhl_prices and getattr(pending_hockey, "game_proofs", None) is not None:
                     pending_hockey.game_proofs.observe(row, proof, as_of)
+                    if board and detail:
+                        if board_stop is not None:
+                            board.used[row["row_id"]] = board_stop
+                        elif current is None:
+                            board.capture(row, proof, card["games"], players, events, proofs, slate, (path, split_db))
                 room -= needed
                 attached += 1
                 if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
@@ -1156,6 +1191,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if metrics is not None:
                 metrics[sport + "_fact_errors"] = 1
     if large_nhl and metrics is not None:
+        if board:
+            metrics["nhl_board_fact_hits"] = len(board.used)
+            metrics["nhl_board_fact_candidates"] = len(board.out)
         metrics["nhl_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_cpu_ms"] = int(1000 * (process_time() - cpu_start))
         metrics["nhl_box_reads"] = sum(read.cache_info().misses for read in box_reads)
