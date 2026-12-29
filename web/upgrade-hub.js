@@ -4670,6 +4670,15 @@ export function mount(C) {
     } catch(e){
       const fresh=rec(id);
       if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
+      // If only the research changed during this tap, ask for its board.
+      // load() will start a separate verified read if the row actually
+      // advanced. Its reload handler never enters selectDetail, so a race
+      // cannot loop. Neither the rejected card nor its grade is displayed.
+      if(e?.researchUpdated&&!document.hidden&&navigator.onLine!==false&&
+          !isExtra(H.book)&&!ppCardOption(r)&&!H.going&&!pendingLine){
+        try{await load(true,[r.sport],false,true);}catch{/* keep the normal retry control */}
+        if(seq!==H.detailSeq||H.detail!==id||!cardOpen())return;
+      }
       H.detailDoc=null;H.detailIssue=researchIssue(e);H.detailState='error';
     }
     paintDetail();

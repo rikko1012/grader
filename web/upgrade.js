@@ -2968,8 +2968,15 @@
     if (on && !ahead && !(now && now.scout && now.offer && now.offer.revision === rec.offer.revision && now.scout.read_rev === rec.scout.read_rev && sameShown(now, rec))
       && window.scoutCards.drop(rec)) return researchRead(rec, k, ahead);
     if (!now || now.sport !== rec.sport || propKey(now) !== propKey(rec) || now.offer.platform !== rec.offer.platform
-      || now.offer.offer_id !== rec.offer.offer_id || now.offer.revision !== rec.offer.revision || now.offer.line !== rec.offer.line
-      || now.scout.read_rev !== rec.scout.read_rev) throw new Error('offer_changed');
+      || now.offer.offer_id !== rec.offer.offer_id || now.offer.revision !== rec.offer.revision || now.offer.line !== rec.offer.line)
+      throw new Error('offer_changed');
+    if (now.scout.read_rev !== rec.scout.read_rev) {
+      // Both records describe the exact same quote. This response is still
+      // invalid for the row. Let a foreground tap refresh that sport once.
+      const changed = new Error('offer_changed');
+      changed.researchUpdated = !!(!ahead && now.scout.read_rev && rec.scout.read_rev && rec.offer.revision);
+      throw changed;
+    }
     if (ahead && !sameShown(now, rec)) throw Error("offer_changed");      /* read early and not what the row says: never kept, the tap reads */
     delete R.lines[k];                                            /* the newest read goes last: the oldest leaves first */
     R.lines[k] = {doc, at: Date.now(), sig: on ? rowSig(rec) : null, early: on && sameShown(now, rec)};

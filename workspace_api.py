@@ -2936,16 +2936,21 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
         # proof that is current at entry can expire during that read or retry.
         focus = foreground and current is not None and rid.startswith("s-")
         listed = foreground and current is not None and rid.startswith("i-") and not rid.startswith("i-v-")
-        if not published and (focus or listed) and grade_every.regrading(sport):
+        single = None
+
+        def read_single(pin):
             # A pair starts refreshing before it expires. This narrower pin
             # can authorize one verified player only, never a full grade.
+            got = _line_for(srv, sport, book, rid, pin)
+            result = _finish_line(srv, sport, book, rid, got, pin, focus=True, player_only=True)
+            still = current(sport, book, rid, player_only=True)
+            if result and still and still[0] is pin[0] and still[1] is pin[1]:
+                return result
+
+        if not published and (focus or listed) and grade_every.regrading(sport):
             single = current(sport, book, rid, player_only=True)
-            if single:
-                got = _line_for(srv, sport, book, rid, single)
-                result = _finish_line(srv, sport, book, rid, got, single, focus=True, player_only=True)
-                still = current(sport, book, rid, player_only=True)
-                if result and still and still[0] is single[0] and still[1] is single[1]:
-                    return result
+            if single and (result := read_single(single)):
+                return result
         if focus and not published:
             if not grade_every.regrading(sport):
                 # An ordinary unpinned detail may itself refresh an aged
@@ -2962,6 +2967,12 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             if snap and (book, rid) in snap["index"]:
                 workspace_listings.view(srv, sport, snap)
                 published = current(sport, book, rid)
+                # A stale listing at entry could not authorize any shortcut. Its replacement may already
+                # be renewing an unrelated pair. Verify the new single before joining a full league build.
+                if not published and single is None and grade_every.regrading(sport):
+                    single = current(sport, book, rid, player_only=True)
+                    if single and (result := read_single(single)):
+                        return result
         if published:
             focus = focus or listed
             result = _line_once(srv, sport, book, rid, published, focus=focus)
@@ -2982,6 +2993,17 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             result = _line_once(srv, sport, book, rid, still, focus=focus)
             after = current(sport, book, rid)
             return result if after and after[0] is still[0] and after[1] is still[1] else None
+        if focus and single is None:
+            # Shared reads can return immediately while either publication is
+            # rebuilt. A player lookup can span that refresh. Reacquire both
+            # proofs once before queuing for a full league grade. Never use the
+            # unpinned response in the fast path, even if the IDs still match.
+            def after_read():
+                if grade_every.regrading(sport):
+                    fresh = current(sport, book, rid, player_only=True)
+                    if fresh:
+                        return read_single(fresh)
+            return _line_once(srv, sport, book, rid, focus=True, after_read=after_read)
     return _line_once(srv, sport, book, rid, focus=focus)
 
 
@@ -3010,8 +3032,12 @@ def _member_player_card(sport, book, rid, body, published):
     return result, reasons[0] if reasons else None
 
 
-def _line_once(srv, sport, book, rid, published=None, *, focus=False):
+def _line_once(srv, sport, book, rid, published=None, *, focus=False, after_read=None):
     got = _line_for(srv, sport, book, rid, published) if published else _line_for(srv, sport, book, rid)
+    if after_read and got and got[0] == 200:
+        result = after_read()
+        if result:
+            return result
     return _finish_line(srv, sport, book, rid, got, published, focus=focus)
 
 

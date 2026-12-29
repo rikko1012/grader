@@ -65,6 +65,17 @@ const paintBoard = () => {};
 const paintDetail = () => { paints++; };
 const requestAnimationFrame = fn => { rafs.push(fn); };
 const document = { activeElement: null };
+const navigator = { onLine: true };
+const contractLife = () => null;
+const isExtra = b => b === 'extra', ppCardOption = r => !!r.price_ladder_only;
+let boardReads=0, onBoard=()=>{};
+async function load(force, sports) {
+  assert.equal(force, true);
+  assert.deepEqual(sports, ['nba']);
+  boardReads++;
+  onBoard();
+  runRefresh();
+}
 
 function makeButton(id) {
   const attrs = new Map([['data-id', id]]);
@@ -110,6 +121,7 @@ const C = {
 };
 
 """
+        + _slice(hub, '  const retiredContract=', '  function expirePrices()')
         + detail_fns
         + """
 function runRefresh() {
@@ -273,6 +285,40 @@ function makeOffer(id, rev, readRev, grade) {
   assert.equal(H.detailState, 'error');
   assert.equal(H.detailIssue, 'changed');
   assert.equal(H.detailDoc, null);
+  assert.equal(boardReads, 0);
+
+  // Same offer during a grade refresh. Fetch the board exactly once, then
+  // wait for the new detail. A mismatch never enters the displayed card.
+  const gradeChange = Object.assign(new Error('offer_changed'), {researchUpdated:true});
+  const rA4 = makeOffer(idA, rA3.offer.revision, 'rr-4', 'A+');
+  onBoard = () => records.set(idA,rA4);
+  const refreshed = selectDetail(idA);
+  queue.at(-1).d.reject(gradeChange);
+  await refreshed;
+  assert.equal(boardReads,1);
+  assert.equal(H.detailDoc,null);
+  assert.equal(queue.at(-1).read_rev,'rr-4');
+  queue.at(-1).d.resolve({record:rA4});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(H.detailState,'ready');
+  assert.equal(H.detailDoc.record,rA4);
+
+  // A lagging board stays closed and offers a manual retry. Do not loop.
+  const lag = selectDetail(idA);
+  queue.at(-1).d.reject(gradeChange);
+  await lag;
+  assert.equal(boardReads,2);
+  assert.equal(H.detailDoc,null);
+  assert.equal(H.detailState,'error');
+  assert.equal(H.detailIssue,'changed');
+  for(const guard of [()=>document.hidden=true,()=>navigator.onLine=false,()=>H.book='extra',()=>openFlag=false]){
+    document.hidden=false;navigator.onLine=true;H.book='all';openFlag=true;
+    const stopped = selectDetail(idA);
+    guard();
+    queue.at(-1).d.reject(gradeChange);
+    await stopped;
+    assert.equal(boardReads,2);
+  }
 
   console.log(JSON.stringify({ ok: true, says }));
 })();
@@ -280,6 +326,36 @@ function makeOffer(id, rev, readRev, grade) {
     )
     got = _node(js, tmp_path, "detail_refresh.js")
     assert got["ok"] is True
+
+
+def test_only_same_quote_research_update_can_request_board(tmp_path):
+    source = _src('upgrade.js')
+    read = _slice(source, '  async function researchRead(', '  /* true while the board still carries')
+    js = """
+const assert = require('node:assert/strict');
+let reply;
+const R = {lines:{}}, api = async()=>({record:reply}), cardsReady=()=>false, formExpiry=()=>{};
+const propKey=r=>[r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
+const rec={sport:'nba',player:{key:'player'},event:{id:'game'},market:{stat:'pts',period:'fg'},
+  offer:{platform:'prizepicks',offer_id:'s-1',revision:'r1',line:17.5},scout:{read_rev:'v1'}};
+""" + read + """
+(async()=>{
+  for(const [field,value] of Object.entries({sport:'nfl',player:{key:'other'},event:{id:'other'},
+        market:{stat:'fg',period:'fg'},platform:'underdog',offer_id:'s-2',revision:'r2',line:18.5,read_rev:null,
+        same:true,early:true})){
+    reply=JSON.parse(JSON.stringify(rec));
+    reply.scout.read_rev='v2';
+    if(field in reply)reply[field]=value;
+    if(field in reply.offer)reply.offer[field]=value;
+    if(field==='read_rev')reply.scout.read_rev=value;
+    await assert.rejects(researchRead(rec,'key',field==='early'),
+      e=>e.message==='offer_changed'&&!!e.researchUpdated===(field==='same'));
+    assert.deepEqual(R.lines,{});
+  }
+  console.log(JSON.stringify({ok:true}));
+})();
+"""
+    assert _node(js,tmp_path,'same_quote.js')['ok']
 
 
 def test_generated_batch_replacement_guards_hub_and_upgrade_side_effects(tmp_path):

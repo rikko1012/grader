@@ -161,3 +161,93 @@ def test_member_timings_survive_a_full_ring_of_background_reads(monkeypatch):
     timings = card_ready.stats()["ms"]
     assert timings["nfl"]["line"]["n"] == 400
     assert timings["nfl member"]["standard_slow"]["max"] == 1587.3
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+def test_fresh_pair_window_after_initial_stale_listing_is_rechecked(monkeypatch, sport):
+    p = _single(monkeypatch, sport)
+    monkeypatch.setattr(time, "time", lambda: p.now + 4)
+    lists.LIVE[sport] = dict(p.view, at=p.now - lists.READ_TTL)
+    assert sports.current_line(sport, *p.key, player_only=True) is None
+    refreshes = []
+
+    def renew(*args):
+        refreshes.append(1)
+        lists.LIVE[sport] = p.view
+        return p.view
+
+    monkeypatch.setattr(sports, "snapshot", lambda *a: p.snap)
+    monkeypatch.setattr(lists, "view", renew)
+    monkeypatch.setattr(api, "std_ready", _never_wait)
+    status, card = _get(p)
+    assert status == 200 and refreshes == [1]
+    assert grades._OUT[sport, None] is p.old
+    raw = api._line_for(p.srv, sport, *p.key, (p.snap, p.view))[1]
+    grades.board_body(sport, p.view["body"], wait=True)
+    assert card == grades.card_body(sport, *p.key, raw)
+
+
+@pytest.mark.parametrize("reason", ["withdrawn", "expired", "mixed", "price"])
+def test_renewed_pin_never_grants_a_card_with_invalid_evidence(monkeypatch, reason):
+    p = _single(monkeypatch)
+    now = p.now + 4
+    monkeypatch.setattr(time, "time", lambda: now)
+    lists.LIVE[p.lg] = dict(p.view, at=p.now - lists.READ_TTL)
+    if reason == "withdrawn":
+        p.view["omit"].add(p.key)
+    elif reason == "expired":
+        p.view["proof_until"] = now
+    elif reason == "mixed":
+        p.view["gen"] += 1
+    else:
+        p.snap["price_due"] = now
+
+    def renew(*args):
+        lists.LIVE[p.lg] = p.view
+        return p.view
+
+    monkeypatch.setattr(sports, "snapshot", lambda *a: p.snap)
+    monkeypatch.setattr(lists, "view", renew)
+    monkeypatch.setattr(grades, "current_player_card", lambda *a: pytest.fail("unsafe partial grade"))
+    monkeypatch.setattr(api, "_line_once", lambda *a, **kw: None)
+    assert _get(p)[0] == 404
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+@pytest.mark.parametrize("book", ["prizepicks", "underdog"])
+@pytest.mark.parametrize("reason", ["fresh", "stale", "expired", "price", "withdrawn"])
+def test_listing_arrives_during_player_read(monkeypatch, sport, book, reason):
+    p = _expired(monkeypatch, sport, book)
+    stale = dict(p.view, at=p.now - lists.READ_TTL)
+    lists.LIVE[sport] = stale
+    monkeypatch.setattr(sports, "snapshot", lambda *a: p.snap)
+    monkeypatch.setattr(lists, "view", lambda *a: lists.LIVE[sport])
+    actual = api._line_for
+    reads, waited = [], []
+
+    def detail(srv, sport, book, rid, published=None):
+        reads.append(published is not None)
+        result = actual(srv, sport, book, rid, published)
+        if not published:
+            if reason == "expired":
+                p.view["proof_until"] = p.now
+            if reason == "price":
+                p.snap["price_due"] = p.now
+            if reason == "withdrawn":
+                p.view["omit"].add(p.key)
+            if reason != "stale":
+                lists.LIVE[sport] = p.view
+        return result
+
+    monkeypatch.setattr(api, "_line_for", detail)
+    monkeypatch.setattr(api, "std_ready", lambda *a, **kw: waited.append(True) or False)
+    assert sports.current_line(sport, *p.key, player_only=True) is None
+    status, body = _get(p)
+    if reason != "fresh":
+        assert status == 404 and reads == [False]
+        return
+    assert status == 200 and not waited and reads == [False, True]
+    assert grades._OUT[sport, None] is p.old
+    raw = actual(p.srv, sport, *p.key, (p.snap, p.view))[1]
+    grades.board_body(sport, p.view["body"], wait=True)
+    assert body == grades.card_body(sport, *p.key, raw)
