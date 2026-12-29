@@ -158,3 +158,87 @@ def test_empty_selected_sport_recovers_in_place(slate):
     p.locator(f'{ROW}[data-record^="nhl|"]').first.wait_for()
     selected(p, 'nhl')
     assert p.locator('#hub-empty').is_hidden()
+    assert p.locator('.rx-sport-list').get_attribute('aria-label') == 'Choose a sport, 8 sports with lines'
+
+
+def test_empty_current_sport_is_listed_but_not_counted_as_having_lines(slate):
+    launch, data = slate
+    data['nhl'] = []
+    p = launch()
+    selected(p, 'nhl')
+    picker = p.locator('.rx-sport-list')
+    assert picker.inner_text().strip() == '7 sports'
+    assert picker.get_attribute('aria-label') == 'Choose a sport, 7 sports with lines'
+    picker.tap()
+    option = p.locator(SHEET + '[data-rid=nhl]')
+    assert option.get_attribute('aria-pressed') == 'true'
+    assert 'No lines' in option.inner_text()
+    assert '7 sports with lines' in p.locator('dialog[open] .rx-sports-menu p').inner_text()
+    p.locator(SHEET + '[data-rid=all]').tap()
+    selected(p, 'all')
+    p.locator(ROW).first.wait_for()
+    assert p.locator('#hub-sports [data-id=nhl]').count() == 0
+
+
+@pytest.mark.parametrize('resolution', ['empty', 'unavailable', 'chosen', 'disabled'])
+def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkeypatch, resolution):  # noqa: F811
+    monkeypatch.setenv('SCOUT_BOARD_FIRST', '0')
+    now = time.time()
+    calls = []
+
+    def setup(p):
+        # Use a controlled discovery turn. The initial speculative board
+        # request cannot create a new league or authorize a selection.
+        p.add_init_script("""const schedule = window.setTimeout;
+          window.setTimeout = (fn, ms, ...args) => {
+            if (ms === 4100 && !window.discover) {window.discover = fn; return -501;}
+            return schedule(fn, ms, ...args);
+          };""")
+
+        def serve(route):
+            url = urlsplit(route.request.url)
+            key = url.path.rsplit('/', 1)[-1]
+            sport = parse_qs(url.query).get('sport', ['cs2'])[0]
+            if key == 'me':
+                calls.append(key)
+                me = route.fetch().json()
+                ready = len(calls) > 1
+                allow = ready and resolution != 'unavailable'
+                me['sports'] = {'nba': True, 'nfl': True, 'mlb': allow}
+                me['features'].update(sport_discovery=True, discovery_pending=not ready and resolution != 'disabled',
+                                      new_sports={'mlb': 'MLB'} if allow else {})
+                return route.fulfill(json=me)
+            if key == 'sport-lines':
+                return route.fulfill(json={'sport': sport, 'books': [] if sport == 'mlb' else ['underdog']})
+            data = [] if sport == 'mlb' else [line(1, now, sport)]
+            return route.fulfill(content_type='application/json', body=board_of(data, sport, board_at=stamp(now)))
+
+        p.route(re.compile(r'/api/upgrade/(?:me|board|sport-lines)(?:[?]|$)'), serve)
+
+    p = phone(path='/#/board?sport=mlb&view=props', w=320, h=844, setup=setup)
+    selected(p, 'all')
+    assert p.locator('#hub-sports [data-id=mlb]').count() == 0
+    if resolution == 'disabled':
+        assert 'MLB is unavailable' in p.locator('#u-toast').text_content()
+        assert p.evaluate('location.hash') == '#/board?sport=all&view=props'
+        assert len(calls) == 1 and not p.errors
+        return
+    assert 'Checking MLB' in p.locator('#u-toast').text_content()
+    if resolution == 'chosen':
+        p.locator('#hub-sports [data-id=nfl]').tap()
+        selected(p, 'nfl')
+    with p.expect_response('**/api/upgrade/me'):
+        p.evaluate("() => { const now = Date.now; Date.now = () => now() + 5000; window.discover(); }")
+    if resolution == 'empty':
+        p.locator('#hub-empty .h-empty-title').filter(has_text='No MLB lines right now').wait_for()
+        selected(p, 'mlb')
+        assert p.locator('.rx-sport-list').inner_text().strip() == '2 sports'
+        assert 'sport=mlb' in p.url
+    elif resolution == 'unavailable':
+        p.wait_for_function("location.hash === '#/board?sport=all&view=props'")
+        assert 'MLB is unavailable' in p.locator('#u-toast').text_content()
+        assert p.locator('#hub-sports [data-id=mlb]').count() == 0
+        selected(p, 'all')
+    else:
+        selected(p, 'nfl')
+    assert len(calls) == 2 and not p.errors

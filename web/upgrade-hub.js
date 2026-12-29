@@ -1562,6 +1562,7 @@ export function mount(C) {
         syncFields();
       }
       if(!next.features?.discovery_pending&&waitingSport){
+        if(H.sport==='all'&&!H.detail&&!H.pendingOpen&&!H.pendingShare)sportLinkStatus(waitingSport,false);
         waitingSport=null;
         openPending();
       }
@@ -1727,12 +1728,24 @@ export function mount(C) {
       if(s===H.sport&&(!b?.at&&!b?.error||keepsEmpty()))return true;
       /* my-sports-1223: their own sport, open, and its board did not come: it is still the one that is open */
       if(s===H.sport&&b?.error&&mySports().includes(s))return true;
-      if(!b?.at||b.error)return false;
-      for(const r of b.recs.values()){
-        if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
-      }
-      return false;
+      return hasSportLines(b);
     });
+  }
+  function hasSportLines(b){
+    if(!b?.at||b.error)return false;
+    for(const r of b.recs.values()){
+      if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
+    }
+    return false;
+  }
+  // Only the requested tab can be retained without inventory. The picker
+  // counts sports with lines, independent of search and other row filters.
+  function sportNote(s){
+    if(s==='all'||s!==H.sport||isExchange(H.book)||isExtra(H.book)||firstOf(s))return '';
+    const b=R.boards[s];
+    if(hasSportLines(b))return '';
+    const note=b?.error||b?.refreshFailed?'Unavailable':!b?.at||warmingSports.has(s)?'Checking':'No lines';
+    return ` data-inventory="${note}" aria-label="${esc(SPORTS[s])}, ${note}"`;
   }
   function syncSportTabs(){
     /* #29: counts for every tab or for none. A tab showed its count only once its sport had been opened ("NFL 4957", LoL and NBA blank),
@@ -1787,7 +1800,7 @@ export function mount(C) {
     const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
     const markup=['all',...grouped].map(s=>group(s)+(pending.has(s)
       ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
-      :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
+      :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}"${sportNote(s)}>${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
     const ours=my.length>0, turned=!!strip.__mine!==ours;
@@ -7313,6 +7326,19 @@ export function mount(C) {
     const q=new URLSearchParams(m[2]||''),lg=q.get('lg');
     return q.get('sport')||(['nba','nfl'].includes(lg)?lg:null)||(location.pathname==='/sports'&&m[1]==='board'?'nba':null)||H.sport;
   }
+  function sportLinkStatus(s,checking){
+    if(!launched('empty')||s==='all'||!location.hash.startsWith('#/board?'))return;
+    const query=new URLSearchParams(location.hash.slice('#/board?'.length));
+    if((query.get('sport')||query.get('lg'))!==s||query.has('open'))return;
+    // A label is not a permission. Only a confirmed /me response can
+    // register this sport. Do not report an unresolved board as empty.
+    const name=Object.hasOwn(SPORTS,s)?SPORTS[s]:H.research?.sportLabel?.(s);
+    if(!name)return;
+    if(checking){C.say(`Checking ${name} availability. Showing all sports for now.`);return;}
+    C.say(`${name} is unavailable on this board. Showing all sports.`);
+    query.delete('lg');query.set('sport','all');
+    history.replaceState(history.state,'','#/board?'+query);H.routeHash=location.pathname+location.hash;
+  }
   function hubLayer(open) {
     $('u-hub').hidden=!open; document.documentElement.classList.toggle('hub-open',open);
     // Original content remains mounted, but keyboard/screen readers cannot enter the hidden layer.
@@ -7342,14 +7368,12 @@ export function mount(C) {
         /* my-sports-1223: their first sport is out of season: the next one that is on */
         const want=H.sport!=='all'&&H.sport===window.scoutOpenSport&&!waitingSport&&mySports().find(s=>allowed().includes(s));
         /* launch 2.4: a sport that is not on: the board says so once and the address names what is on screen */
-        if(launched('empty')&&!want&&!waitingSport&&modern?.[1]==='board'&&Object.hasOwn(SPORTS,H.sport)){
-          C.say(`No ${SPORTS[H.sport]} lines right now.`);history.replaceState(history.state,'','#/board?sport=all');H.routeHash=location.pathname+location.hash;
-        }
+        if(!want&&modern?.[1]==='board')sportLinkStatus(H.sport,!!waitingSport);
         H.sport=want||'all';
         if(want){window.scoutOpenSport=want;history.replaceState(history.state,'','#/board?sport='+want);H.routeHash=location.pathname+location.hash;}
       }
       if(!H.routed)H.mySport=window.scoutOpenSport===H.sport?H.sport:null;
-      askedSport=/[?&](?:sport|lg)=/.test(location.hash)&&(H.routed||!window.scoutPlainOpen)&&!H.mySport?H.sport:null;
+      askedSport=/[?&](?:sport|lg)=/.test(location.hash)&&(H.routed||!window.scoutPlainOpen)&&!H.mySport?(waitingSport||H.sport):null;
       /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
          the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;

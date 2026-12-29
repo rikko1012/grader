@@ -750,7 +750,8 @@
    sportsBar?.before(sportMenu);
    function sportsNow(){
      return Array.from(sportsBar?.querySelectorAll('button[data-hub="sport"][data-id]:not([hidden]):not(:disabled)')||[])
-       .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
+       .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',note:el.dataset.inventory,
+         amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
    }
    let lastSport='', alignFrame=0;
    // A count update is not a request to move the strip. Avoid measuring layout
@@ -790,21 +791,22 @@
      sportsBar.scrollLeft+=first.getBoundingClientRect().left-bounds.left-margin;
    }
    function paintSports(){
-     const all=sportsNow(),rows=all.filter(x=>x.id!=='all'),checking=!!sportsBar?.querySelector('[data-reserving]');
-     const count=rows.length,open=dlg.open&&dlg.dataset.kind==='sports';
-     sportMenu.hidden=!open&&!count;
+     const all=sportsNow(),rows=all.filter(x=>x.id!=='all');
+     const checking=!!sportsBar?.querySelector('[data-reserving]')||rows.some(x=>x.note==='Checking');
+     const count=rows.filter(x=>!x.note).length,open=dlg.open&&dlg.dataset.kind==='sports';
+     sportMenu.hidden=!open&&!rows.length;
      sportMenu.setAttribute('aria-expanded',String(open));
      const label=count+(count===1?' sport':' sports');
      sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
-     const content='<span>'+label+'</span>'+icon('down',15);
+     const content='<span>'+(count?label:'Sports')+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
      anchorSport(all);
      if(!open)return;
-     const pick=({id,on,amount})=>{
+     const pick=({id,on,amount,note})=>{
        const [title,sub,symbol]=id==='all'?['All sports','','board']:competitions[id]||[SPORTS[id]||id.toUpperCase(),'','board'];
-       const total=/^\d+$/.test(amount)?Number(amount).toLocaleString('en-US'):'';
+       const total=!note&&/^\d+$/.test(amount)?Number(amount).toLocaleString('en-US'):'';
        return button('chooseSport','<span class="rx-game-icon">'+icon(symbol,21)+'</span><span class="rx-game-name"><strong>'+e(title)+'</strong>'+
-         (sub?'<small>'+e(sub)+'</small>':'')+'</span>'+
+         (note||sub?'<small>'+e(note||sub)+'</small>':'')+'</span>'+
          (total?'<span class="rx-game-count">'+e(total)+'</span>':'')+
          (on?'<span class="rx-game-check">'+icon('check',15)+'</span>':''),id,'aria-pressed="'+on+'"');
      };
@@ -2253,7 +2255,8 @@
    return {matches,prepare,includeAlternates,toggleAlternates,sorted,paint,home,sport,route,clear,resetOrder,exchange,bookLogo,backToMore,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(currentFilters()),restore:x=>{update(x,true);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
      tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
-     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,pane:()=>pane};
+     setApps,ordered,preference,gradeLink,card,startBoard,sportPriority,awaitingDiscovery:()=>discovery&&entry.pending,
+     sportLabel:s=>Object.hasOwn(competitions,s)?competitions[s][0]:'',pane:()=>pane};
  }
  // Register the optional mark with the shared shell. Its base board also ships without research.
  if (W.ScoutV3) W.ScoutV3.bookLogo=bookLogo;
