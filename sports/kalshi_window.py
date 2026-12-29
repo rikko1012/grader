@@ -125,6 +125,7 @@ def scheduled(leagues, now):
     After a completely held sweep, combine both leagues' existing one-shot recovery
     into a single read. Once the hourly retry credit is spent, use only the normal
     scheduled sweep, replacing one discovery request if both leagues have known events.
+    A due one-shot with no usable targets must not fall back to normal discovery.
     """
     if not pace.player_window() or len(leagues) != 2 or set(leagues) != {"nba", "nfl"}:
         return None
@@ -151,20 +152,25 @@ def scheduled(leagues, now):
     limits = cycle._read("SELECT last_limit FROM kalshi_gate WHERE id=1", [])
     if (not limits or type(limits[0][0]) not in (float, int)
             or not 0 < limits[0][0] <= now or limits[0][0] < previous["checked_at"] - 900):
+        if recovery:
+            return {"wanted": {}, "recovery_only": True, "blocked": True, "error": "missing recent limit"}
         return None
     if state == "partial" and pace.resume_enabled():
-        # Other workers can reprice both leagues after the last sweep. If the
-        # first league has no completed series in six hours, leave its first
-        # normal turn for discovery. Never trade away an earned one-shot retry.
+        # Both leagues can be repriced by later game workers or by one
+        # response in the previous short sweep. In the latter case the
+        # identical persisted receive times precede the finish stamp. A
+        # normal discovery turn moves that stamp out of the two-minute
+        # window so one shared response can only yield the lead once.
         sports = cycle.summary().get("sports", {})
         completed = sports.get(leagues[0], {}).get("last_series_ok")
         prices = [sports.get(lg, {}).get("last_player_price") for lg in leagues]
+        finished = previous["checked_at"]
         # MAX(complete) can be recent because one series succeeded while
         # the rest are still waiting. Preserve the existing retry, price
         # and pacing guards, and inspect only the next normal request.
         if (type(completed) in (int, float) and 0 < completed <= now
-                and all(type(t) in (int, float) and previous["checked_at"] < t <= now
-                        and now - t < 7200 for t in prices)
+                and all(type(t) in (int, float) and 0 < t <= now and now - t < 7200 for t in prices)
+                and (min(prices) > finished or (prices[0] == prices[1] and 0 <= finished - prices[0] <= 120))
                 and (completed < now - 6 * 3600 or cycle.overdue_first(leagues[0], now))):
             return None
     # At dispatch only the first league's resolver will be available. Keep
@@ -172,8 +178,10 @@ def scheduled(leagues, now):
     matchups = {}
     pools = [list(listed(lg, now, matchups=matchups if not i and pace.resume_enabled() else None).items())
              for i, lg in enumerate(leagues)]
-    if not all(pools):
+    if not recovery and not all(pools):
         return None
+    if not any(pools):
+        return {"wanted": {}, "recovery_only": True, "blocked": True, "error": "no eligible player event IDs"}
     wanted = {}
     for i in range(20):
         for pool in pools:

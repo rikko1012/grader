@@ -1580,6 +1580,7 @@ def cmd_ingest(a, con):
     fair=srcs==("kalshi",) and kalshi_cycle.enabled()
     started=time.time()
     ordering=kalshi_cycle.leagues(a.leagues) if fair else a.leagues
+    plan = None
     with ThreadPoolExecutor(max_workers=max(1, CONCURRENCY)) as ex:
         if CONCURRENCY <= 1:
             # audit-1215 #34: one league at a time, and nothing runs beside a timed-out league's thread (still writing
@@ -1589,6 +1590,9 @@ def cmd_ingest(a, con):
             plan = kalshi_window.scheduled(ordering, started) if fair else None
             kwargs = {"prop_plan": plan} if plan else {}
             for i, lg in enumerate(ordering):
+                if plan and plan.get("recovery_only") and not plan["wanted"]:
+                    results[lg] = {"state": "not_run", "error": plan["error"]}
+                    continue
                 results[lg] = ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
                                         lambda ctx, lg=lg: ingest_league(con, lg, srcs, **kwargs)).result()
                 if results[lg].get("still_running"):
@@ -1603,7 +1607,8 @@ def cmd_ingest(a, con):
     if fair and not any((results.get(k) or {}).get("state")=="failed" for k in ordering):
         refreshed = any((row.get("result") or {}).get("kalshi", {}).get("repriced")
                         for row in results.values() if row.get("state") == "done")
-        kalshi_cycle.finish(started, sum(len(kalshi.SERIES.get(k, {})) for k in ordering), refreshed=refreshed)
+        kalshi_cycle.finish(started, sum(len(kalshi.SERIES.get(k, {})) for k in ordering), refreshed=refreshed,
+                            recovery_only=bool(plan and plan.get("recovery_only")))
     results["rss_mb"] = rss_mb()
     results["store_mb"] = round(store.size_mb(), 1)
     _print(results)

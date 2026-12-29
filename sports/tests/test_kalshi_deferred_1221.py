@@ -78,7 +78,8 @@ def test_no_second_recovery_request_on_denial(clk, monkeypatch):
     player = captures()[0]
     stub_cache(monkeypatch, player)
     leagues = ["nba", "nfl"]
-    assert not window.scheduled(leagues, clk.t)
+    one = window.scheduled(leagues, clk.t)
+    assert one["recovery_only"] and one["wanted"] == {player["event_ticker"]: "KXNBAPTS"}
     stub_cache(monkeypatch, player, nfl=True)
     assert not window.scheduled(leagues, clk.t - 60)
     plan = window.scheduled(leagues, clk.t)

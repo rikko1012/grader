@@ -144,7 +144,7 @@ def record(lg, results):
         pass  # A diagnostics fault cannot touch an offer or change the rate gate.
 
 
-def finish(start, total, *, refreshed=False):
+def finish(start, total, *, refreshed=False, recovery_only=False):
     """One early recovery in a rolling hour, only after a completely blocked pass.
 
     Gate the request again in the transport. Do not occupy a heavy slot sleeping
@@ -166,6 +166,11 @@ def finish(start, total, *, refreshed=False):
             retry=0
             if refreshed and not matched:
                 state = "partial"     # updated known offers only, no series advanced
+            elif recovery_only and not matched:
+                # An unused, empty or held retry produced no UI input. Consume
+                # its credit and wait for ordinary discovery, even if the
+                # provider's previous Retry-After lasted over an hour.
+                state = "deferred"
             elif not matched and (limited or stop>now):
                 state="deferred"
                 if not previous or now-previous>=3600:
