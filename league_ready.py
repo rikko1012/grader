@@ -396,6 +396,24 @@ def _feeds_due(srv):
             or now - max(p._S["at"], p._S["tried"]) >= p.next_wait(now) - 1)
 
 
+def _nhl_replacement(e, now):
+    """A foreground answer overtook this warmer. Verify it without renewing any clock."""
+    snap = _slot("nhl")
+    if (not snap or not snap.get("built_at") or snap["built_at"] > now
+            or not now - WARM_S < e["snap_at"] <= e["at"] <= now
+            or snap["at"] != e["snap_at"] or snap.get("hold_rev", 0) != e.get("hold_rev", 0)
+            or snap.get("body") is None or hash(snap["body"]) != e["src"]):
+        return None
+    hard = _hard("nhl", snap)
+    if e.get("proof_until") is not None:
+        hard = min(hard, e["proof_until"])
+    if (hard != e["hard"] or min(hard, e["until"]) <= now + wr.LEAD_S
+            or _why_not("nhl", e, now) or _sources("nhl", now) != (e["same"], e["have"], e["prices"])
+            or _READY.get("nhl") is not e or _slot("nhl") is not snap or snap["at"] != e["snap_at"]):
+        return None
+    return snap
+
+
 def refresh(srv, sport, make, snapshot):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
@@ -422,8 +440,15 @@ def refresh(srv, sport, make, snapshot):
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)
-            if (e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
-                    and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
+            # A member can finish newer hockey research while this warmer waits
+            # for ONE. Never stamp the earlier snapshot onto that answer.
+            older = sport == "nhl" and e is not None and snap["at"] < e["snap_at"]
+            covered = _nhl_replacement(e, now) if older and e["at"] >= t0 else None
+            if covered is not None:
+                _first_page(srv, sport, None, covered, (e["same"], e["have"]), e["hard"])
+                STATS["unchanged"] += 1
+            elif (not older and e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
+                  and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
                 # An unchanged upstream body does not renew the price behind its grade.
                 hard = _hard(sport, snap)
                 if e.get("proof_until") is not None:

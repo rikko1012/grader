@@ -3393,20 +3393,20 @@ def _above(seen):
     return list({id(r): r for r in bad}.values())
 
 
-def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=True):
+def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=True, checkpoint=None):
     """(answer body, {prop: Read}, {(app, offer id): member scout block}) from one board body. Two passes over the rows: first
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
     board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
     now = time.time() if now is None else now
     bindings = {}
-    result = _build(sport, body, base, now, drop, bindings, False, funding, report)
+    result = _build(sport, body, base, now, drop, bindings, False, funding, report, checkpoint)
     # A namesake found late must not let an earlier provider-only row inherit
     # either athlete. Only ambiguous boards repeat the read pass, after its
     # first allocations have been released. No snapshot is kept for retries.
-    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report)
+    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint)
 
 
-def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True):
+def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True, checkpoint=None):
     text = body.decode("utf-8")
     start = _rows(text)
     if start is None:
@@ -3427,6 +3427,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
+        # A confirmed pull can arrive during either long pass. A bare None
+        # means a namesake retry, so distinguish a cancelled board explicitly.
+        if checkpoint and spans and len(spans) % 512 == 0 and not checkpoint():
+            return None, {}, {}
         spans.append((i, j))
         rec = as_offered(rec) if isinstance(rec, dict) else rec
         if horizon is not None and isinstance(rec, dict):
@@ -3468,6 +3472,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
+    if checkpoint and not checkpoint():
+        return None, {}, {}
     if not retry and None in bindings.values():
         return None
     for key, read in reads.items():
@@ -3487,7 +3493,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     shares = sport in period_forecast.STATS and any(r.period for r in reads.values())
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
-    for a, b in spans:
+    for index, (a, b) in enumerate(spans):
+        if checkpoint and index % 512 == 0 and not checkpoint():
+            return None, {}, {}
         rec, _ = dec(text, a)
         new = rec
         try:
@@ -3539,6 +3547,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
             funding.update(age=MAX_AGE_S, until=min(funding.get("until", s["stake_until"]), s["stake_until"]))
         rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
+    if checkpoint and not checkpoint():
+        return None, {}, {}
     if priced:
         # A withdrawal may arrive while serializing. Discard only these
         # prices, reusing the original form reads, never a second board.
@@ -3782,7 +3792,7 @@ def _joined_views(sport, recs, bindings, targets):
     return out
 
 
-def _make(key, body, cut=0, hold_rev=0):
+def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     period_switch = (sport, period_forecast.on(sport)) if sport in period_forecast.STATS else None
@@ -3805,7 +3815,9 @@ def _make(key, body, cut=0, hold_rev=0):
             if _swap(sport, body, out):
                 body = out
         else:
-            out, reads, rows = build(sport, body, base, drop=book is None, funding=funding)
+            out, reads, rows = build(sport, body, base, drop=book is None, funding=funding, checkpoint=checkpoint)
+            if out is None:
+                return None  # release the lock without publishing a partial grade or starting failure backoff
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
         STATS["errors"] += 1
         last = _OUT.get(key) or {}
@@ -4016,7 +4028,7 @@ def _made(hit, body, key=None):
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
 
-def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_current=None):
+def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_current=None, watch=False):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
     last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a pass that needs this very board.
     A waiting card may cancel a superseded build with still_current. None asks the card reader to recheck its publication."""
@@ -4081,6 +4093,16 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
             # Another grading pass can publish a replacement while this card
             # waits. Never spend a full pass overwriting it with the old board.
             return None
+        # Only the ready-board caller owns a bounded replacement and a
+        # cheap withdrawal check. Never poll a pinned player or a tab here.
+        if watch and still_current and key in (("nba", None), ("nfl", None)) and _on("SCOUT_GRADE_INTERRUPT_1229"):
+            def checkpoint():
+                try:
+                    return still_current()
+                except Exception:  # No evidence of a current board. Do not cache raw fallback bytes.
+                    return False
+
+            return _make(key, body, cut, hold_rev, checkpoint)
         return _make(key, body, cut, hold_rev)
 
 

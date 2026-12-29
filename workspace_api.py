@@ -3007,7 +3007,7 @@ def _league_board(srv, sport):
     if not still_current():
         raise workspace_ready.Superseded()
     body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap),
-                                  wait=True, still_current=still_current)
+                                  wait=True, still_current=still_current, watch=True)
     if body is None or not still_current():  # A cache hit can skip the callback.
         raise workspace_ready.Superseded()
     import member_coverage
