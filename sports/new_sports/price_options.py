@@ -223,8 +223,59 @@ def _locks(doc):
     return locks
 
 
+def _nhl_size_room(available, pending, measured, current):
+    """Protect pending Underdog rows before using spare compact bytes."""
+    if pending is None:
+        if measured:
+            return False
+    else:
+        try:
+            if not measured or pending.done or pending.peers or len(pending.position_forms) > 8:
+                return False
+            # Even the entire price wire must leave room for these forms.
+            need = sum(_size({"nhl_position_form": v}) for _, v in pending.position_forms)
+            if available < wire.MAX_WIRE + 16_384 + need:
+                return False
+        except ERRORS:
+            return False
+    # This branch opens only before any 1P attempt. The flag identifies
+    # the optional receipts for a later reprice, never an authority to read.
+    current["size_tail_1p"] = True
+    return True
+
+
+def _nhl_rebase(doc, previous, block, available, room):
+    """A changed inventory may need the worker's spare bytes for primary logs."""
+    # nhl_refresh.restore runs after pricing. Every restored history must
+    # derive from the matching original row, or be a link-only addition.
+    # Charge its whole row plus space for IDs, history_at and object framing.
+    left = available - wire.MAX_WIRE - 16_384
+    if left >= 0 and room >= wire.MAX_WIRE:
+        waiting = [r["row_id"] for r in doc["rows"] if (r.get("quote") or {}).get("missing_reason") == "refresh_pending"]
+        ids = set(waiting)
+        if len(ids) == len(waiting) <= 64:
+            left -= len(ids) * 1024
+            for r in previous["rows"]:
+                if r["row_id"] in ids:
+                    left -= _size(r)
+                    if left < 0:
+                        break
+            if left >= 0:
+                return previous
+    # Preserve prices, full games, locks, and the original publication.
+    scope = wire.OFFER.index("scope")
+    other = []
+    for item in wire.groups("nhl", block["other"]):
+        terms, prices, receipt = item
+        if (terms[scope] == "first_period" and isinstance(receipt, list)
+                and len(receipt) == 4 and receipt[2] is None and receipt[3]):
+            item = [terms, prices, None]
+        other.append(item)
+    return dict(previous, research_prices={**previous["research_prices"], wire.PP: dict(block, other=other)})
+
+
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None, nhl_pages=None):
+            nhl_finish=None, nhl_pages=None, nhl_size_room=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -399,6 +450,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 # Both the log builder and the final envelope still charge bytes.
                 metrics["_nhl_pp_finish_at"] = nhl_finish
                 metrics["_nhl_pp_finish_mixed"] = True
+                if nhl_size_room is not None:
+                    metrics["_nhl_pp_size_room"] = nhl_size_room
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -516,7 +569,7 @@ def _nhl_base(doc):
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None, nhl_pending=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -541,6 +594,9 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
         result = {}
         for app in (wire.UD, wire.PP):
             old = (previous or {}).get("research_prices", {}).get(app)
+            if app == wire.PP and doc["sport"] == "nhl" and old and old.get("size_tail_1p") is True:
+                previous = _nhl_rebase(doc, previous, old, available, room)
+                old = previous["research_prices"][app]
             block = sources.get(app, old)
             feed = doc["feeds"].get(app) or {}
             if (not block or not wire.enabled(app) or block["platform"] != app
@@ -585,7 +641,11 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                         current["other"] = [item for item in current["other"] if item[0][pos] not in CBB_PRICE_ONLY]
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
-                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages)
+                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
+                                               **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
+                                                  if doc["sport"] == "nhl" else {}))
+                    if current.get("size_tail_1p") and not doc["counts"].get("nhl_pp_1p_logs"):
+                        current.pop("size_tail_1p")
             block_bytes = len(_encode(current))
             size = block_bytes + 32
             panel_cost = 0

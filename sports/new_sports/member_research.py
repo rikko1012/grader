@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 from functools import lru_cache
-from itertools import groupby
+from itertools import chain, groupby
 from time import process_time
 
 from offer_contracts import nhl_period, pp_final
@@ -901,6 +901,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError):
             pass
     reserves = {}
+    size_tail = None
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
         if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
@@ -908,6 +909,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                              and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1"
                              and os.getenv("SPORTS_NHL_PP_SAVED_TAIL_1229", "1") == "1" else None)
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready, nhl_tail, reserve_until)
+            if (mixed and reserve_until and metrics.get("_nhl_pp_size_room")
+                    and os.getenv("SPORTS_NHL_PP_SIZE_TAIL_1229", "1") == "1"):
+                size_tail = []
         else:
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, late=nhl_tail)
     elif board:
@@ -917,7 +921,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         turns = cbb_groups.turns(ordered, box_logs)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
-    for offset, row, warm in turns:
+    for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
         if (siblings and (siblings.anchor_due or siblings.separate) and offset and room > 512
@@ -986,7 +990,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics[field] = metrics.get(field, 0) + 1
         save_prefix = (cfb_write_at is not None and cfb_write_at <= tick < end and offset * 10 < len(ordered) * 9
                        and attached > archived_games.hits and bool(archived_games.main[1]))
-        if (tick >= cutoff and not waiting) or room < 200 or save_prefix:
+        if size_tail:
+            if tick >= reserve_until or process_time() >= size_cpu:
+                break
+        elif (tick >= cutoff and not waiting) or room < 200 or save_prefix:
             if warm:
                 continue
             if metrics is not None:
@@ -1006,6 +1013,29 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 meetings_left = sum("forecast" in r for r in ordered[offset:])
                 if meetings_left:
                     metrics["meetings_deferred"] = meetings_left
+            # Only after an actual size stop, before any 1P attempt. Leave
+            # prior logs and the original cutoff intact. These tentative
+            # previews cannot touch SQL, change a lock or consume a late turn.
+            if (size_tail is not None and room < 200 and tick + .04 < reserve_until
+                    and not staged and not reserves and not compact and not archived_games.first
+                    and not metrics.get("nhl_1p_attempted") and not metrics.get("history_time_deferred")
+                    and not any(read.cache_info().misses for read in (*box_reads, *detail_reads))):
+                size_cpu = process_time() + .012
+                if not metrics["_nhl_pp_size_room"]() or not all(pin() for pin in archived_games.pinned):
+                    break
+                turns.close()
+                reserve_until = tick + .025
+                for i in range(offset, len(ordered)):
+                    if i % 64 == 0 and (time.monotonic() >= reserve_until or process_time() >= size_cpu):
+                        break
+                    other = ordered[i]
+                    if (other.get("price_ladder_only") and other.get("_ladder_key") in archived_games.ready
+                            and other["offer"]["scope"] == "first_period" and id(other) not in nhl_tail):
+                        size_tail.append((i, other, "reserve"))
+                        if len(size_tail) == 64:
+                            break
+                if size_tail:
+                    continue
             break
         if mixed and tick >= mixed.read_until and (warm is True or not mixed.late_ready(row, tick)):
             # Once the standard pass ends, skip even the identity work for
@@ -1272,7 +1302,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 link = {"event_id": eid, "player_id": pid}
                 needed += len(json.dumps(link).encode()) + 12
             if warm == "reserve":
-                if needed <= 4096 and not row.get("source_lock") and time.monotonic() < reserve_until:
+                if (needed <= 4096 and not row.get("source_lock") and time.monotonic() < reserve_until
+                        and (not size_tail or process_time() < size_cpu)):
                     reserves[id(row)] = record
                 continue
             if warm:
@@ -1336,15 +1367,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             metrics["nhl_1p_warm"] = kept
             if kept < len(staged):
                 metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + len(staged) - kept
-    # Only a real time cutoff may offer these extra already verified
-    # matches to compact sealing. Never displace a normal or saved game.
-    if (reserves and not compact and metrics.get("history_time_deferred", 0) >= len(reserves)
-            and not metrics.get("history_size_deferred") and all(pin() for pin in archived_games.pinned)):
+    # A size stop may only use the separate in-memory preview above.
+    # All other previews retain the original time-only cutoff requirement.
+    deferred = "history_size_deferred" if size_tail else "history_time_deferred"
+    if (reserves and not compact and metrics.get(deferred, 0) >= len(reserves)
+            and (size_tail or not metrics.get("history_size_deferred")) and all(pin() for pin in archived_games.pinned)):
         compact.update(reserves)
         archived_games.hits += len(reserves)
         archived_games.first += len(reserves)
         metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + len(reserves)
-        metrics["history_time_deferred"] -= len(reserves)
+        metrics[deferred] -= len(reserves)
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
         pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)

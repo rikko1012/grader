@@ -1147,9 +1147,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     if price_sources and env.get("SCOUT_RESEARCH_1220") != "0" and budget_s - (clock()-t0) > .25:
         from . import price_options
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
-        if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
-                and env.get("SPORTS_NHL_PENDING_BYTES_1229", "1") == "1"):
-            research_scope["nhl_publish"] = publish_hockey
+        if pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers):
+            research_scope["nhl_pending"] = pending_hockey
+            if env.get("SPORTS_NHL_PENDING_BYTES_1229", "1") == "1":
+                research_scope["nhl_publish"] = publish_hockey
         if measure is not _size:
             research_scope["base_size"] = measure
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
