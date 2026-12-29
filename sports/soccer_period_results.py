@@ -122,9 +122,10 @@ def first_half(summary, match):
         beneficiary = _digits(item["team"]["id"])
         half = item["period"]["number"]
         kind = item["type"]["type"]
-        # ESPN 401878738, 401878739 and 401879204 report a headed goal
-        # as 137. Both source tokens and the ordinary scoring checks apply.
-        if kind == "goal---header" and item["type"].get("id") == "137":
+        # ESPN 401878738 and 401879204 record headers as 137.
+        # 401878733 and 401878734 record volleys as 173.
+        # Require both source tokens and still reconcile every team and player.
+        if (kind, item["type"].get("id")) in (("goal---header", "137"), ("goal---volley", "173")):
             kind = "goal"
         if (
             key in seen

@@ -791,6 +791,8 @@ def _publish(sport, budget_s=20, results_at=None):
     previous = prior.get('players', {})
     half_logs = {}
     half_pages = {}
+    half_checked = set()
+    half_restored = half_errors = 0
     prior_halves = prior.get("soccer_first_half") if sport == "soccer" else None
     previous_events = prior.get('events') or {}
     lineups = {}
@@ -998,7 +1000,13 @@ def _publish(sport, budget_s=20, results_at=None):
             if sig is not None and old_sigs.get(k) == sig:
                 players[k] = old
                 if isinstance(prior_halves, dict) and k in prior_halves:
-                    half_logs[k] = prior_halves[k]
+                    old_half = prior_halves[k]
+                    # Later observations must be checked against the current
+                    # final again even if the player database is unchanged.
+                    if (isinstance(old_half, dict) and isinstance(old_half.get("rows"), list)
+                            and old_half["rows"] and all(isinstance(row, list) and len(row) == 3
+                                                         for row in old_half["rows"])):
+                        half_logs[k] = old_half
                 new_sigs[k] = sig
                 continue
         queues[model_of(unique[k]) is not None].append(k)
@@ -1372,6 +1380,8 @@ def _publish(sport, budget_s=20, results_at=None):
             if k in active_keys and not entry.get("error") and len(half_logs) < 128:
                 from . import soccer_starter_log
                 page = history._PLAYER_ROWS.get((str(path), signature, identity["player_id"], before))
+                if page and soccer_starter_log.FIRST in page:
+                    half_checked.add(k)
                 if page and comp not in half_pages and len(half_pages) < 4:
                     half_pages[comp] = soccer_starter_log.read(path.parent)
                 block = soccer_starter_log.collect(offer, entry, page, catalogs[comp], half_pages.get(comp))
@@ -1468,9 +1478,16 @@ def _publish(sport, budget_s=20, results_at=None):
                                                min(deadline, time.monotonic() + .18))
         except Exception:
             pass  # Optional regulation team boxes never block player history.
-    if sport == "soccer" and half_logs:
+    if sport == "soccer":
         from . import soccer_starter_log
-        soccer_starter_log.append(doc, players, unique, half_logs, parse_utc(now_utc()).timestamp(), READ_LIMIT)
+        half_now = parse_utc(now_utc()).timestamp()
+        try:
+            before_restore = len(half_logs)
+            soccer_starter_log.restore(root, unique, players, active_keys - half_checked, catalogs, half_logs, half_now)
+            half_restored = len(half_logs) - before_restore
+        except Exception:
+            half_errors = 1  # Optional rechecks never block a board publication.
+        soccer_starter_log.append(doc, players, unique, half_logs, half_now, READ_LIMIT)
     published_front = soccer_ladder_history.store(doc, front_records, READ_LIMIT) if front_records else {}
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players or k in published_front})
@@ -1494,6 +1511,10 @@ def _publish(sport, budget_s=20, results_at=None):
         out.update(draw_retry_candidates=len(recovered),
                    draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if sport == 'soccer':
+        out["starter_half_markets"] = sum(players[k].get("component_model") == "first_half_goals" for k in live)
+        out["starter_half_verified"] = len(live & doc.get("soccer_first_half", {}).keys())
+        out["starter_half_rechecked"] = half_restored
+        out["starter_half_errors"] = half_errors
         if front:
             instant = parse_utc(now_utc()).timestamp()
             out.update(ladder_candidates=len(front), ladder_published=len(published_front),

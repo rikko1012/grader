@@ -54,7 +54,10 @@ def games(offer, research, proof, now):
         if len(games_by_id) != len(prior):
             return []
         log, seen, previous = [], {event["event_id"]}, checked
-        for eid, known, n in rows:
+        for row in rows:
+            if not isinstance(row, (tuple, list)) or len(row) not in (3, 6):
+                return []
+            eid, known, n = row[:3]
             base = games_by_id[eid]
             start = _time(base["date"])
             if (eid in seen or not re.fullmatch(pattern, eid)
@@ -65,6 +68,16 @@ def games(offer, research, proof, now):
                     or base.get("player_id", ident["player_id"]) != ident["player_id"]
                     or not _count(n) or not _count(base["value"]) or n > base["value"]):
                 return []
+            if len(row) != 3:
+                # A later ESPN final can prove a half after an unchanged
+                # regulation total was stored. Never date it to the first read.
+                if os.getenv("SCOUT_SOCCER_STARTER_RECHECK", "1") != "1":
+                    return []
+                observed, stamp, total = row[3:]
+                if (not _count(total) or total != base["value"]
+                        or not _time(known) <= _time(observed) <= _time(stamp) <= now):
+                    return []
+                known = observed
             seen.add(eid)
             previous = start
             log.append(dict(event_id=eid, date=base["date"], known_at=known, source="espn", scope="first_half",

@@ -1,5 +1,6 @@
 """Preserve exact first-half evidence already on the bounded research page."""
 import json
+import os
 
 from offer_contracts import expansion_context, soccer_first_half as log
 from . import store
@@ -129,6 +130,84 @@ def collect(offer, entry, page, catalog, archive=None):
                         stat=FIRST, scope="first_half", source="espn", rows=rows)
     except (KeyError, AttributeError, ValueError, TypeError, IndexError, OverflowError):
         return
+
+
+def restore(root, offers, players, active, catalogs, proofs, now):
+    """Rejoin a checked regulation row to a subsequently verified start.
+
+    The canonical store keeps the first sighting of identical goal totals.
+    The starter archive records when the full two-half box was verified.
+    Match both receipts on every pass, even if the player read was deferred.
+    This is display evidence only. Never refresh a price, grade or model clock.
+    """
+    if not log.enabled() or os.getenv("SCOUT_SOCCER_STARTER_RECHECK", "1") != "1":
+        return
+    from .expansion import COMPETITIONS
+    pages = {}
+    for key in sorted(active & players.keys() & offers.keys()):
+        if len(proofs) >= 128:
+            break
+        try:
+            item, offer = players[key], offers[key]
+            if (key in proofs or item.get("component_model") != "first_half_goals"
+                    or item.get("stats_complete") is False or item.get("error") or item.get("games")
+                    or not item.get("model_games") or len(item["model_games"]) > 20
+                    or not expansion_context.matches(offer, item)
+                    or not 0 <= now - parse_utc(item["checked_at"]).timestamp() < 86400):
+                continue
+            identity = item["identity"]
+            comp = identity["competition"]
+            if COMPETITIONS.get(comp, (None,))[0] != "soccer":
+                continue
+            if comp not in pages:
+                if len(pages) >= 4:
+                    continue
+                pages[comp] = ({}, {})
+                folder = root / comp
+                archive = read(folder)
+                if not archive:
+                    continue
+                catalog = catalogs.get(comp)
+                if catalog is None:
+                    # At most one additional bounded catalog read on a
+                    # deadline pass. Do not query the player DB or any API.
+                    if len(pages) != 1:
+                        continue
+                    with (folder / "matches.json").open("rb") as stream:
+                        raw = stream.read(5_000_001)
+                    if len(raw) > 5_000_000:
+                        continue
+                    catalog = json.loads(raw)
+                pages[comp] = archive, catalog
+            archive, catalog = pages[comp]
+            if not archive:
+                continue
+            rows = []
+            for game in item["model_games"]:
+                event = game["event_id"]
+                if event not in archive:
+                    continue
+                past = catalog.get(event) or {}
+                if (past.get("status") != "final" or past.get("summary_status") != "final"
+                        or past.get("event_id") != event or past.get("competition") != comp
+                        or past.get("start") != game["date"]):
+                    continue
+                start, observed, checked, people = archive[event]
+                pair = people.get(identity["player_id"].split(":")[-1])
+                if not pair or len(people) != 22 or start != game["date"] or checked != past.get("summary_checked_at"):
+                    continue
+                value, total = pair
+                if (log._count(value) and log._count(total) and value <= total == game["value"]
+                        and parse_utc(game["known_at"]) <= parse_utc(observed) <= parse_utc(checked)
+                        and parse_utc(checked).timestamp() <= now):
+                    rows.append([event, game["known_at"], value, observed, checked, total])
+            if rows:
+                proof = dict(binding=item["fixture_binding"], identity=identity, at=item["checked_at"],
+                             stat=FIRST, scope="first_half", source="espn", rows=rows)
+                if log.games(offer, item, proof, now):
+                    proofs[key] = proof
+        except BAD + (OSError,):
+            continue
 
 
 def append(doc, players, offers, proofs, now, limit):
