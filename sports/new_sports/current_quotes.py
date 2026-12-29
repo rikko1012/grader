@@ -259,6 +259,7 @@ def _past(sport, row, previous, now, *, relisted=False, doc=None):
             or not old.get("player_id") or not old.get("event_id") or not old.get("revision")
             or not o.get("revision") or not m._num(old["line"]) or not m._num(o["line"])
             or (old["line"] == o["line"] and old.get("sides") == o.get("sides"))
+            or (sport == "nhl" and old["revision"] == o["revision"])
             or old.get("stat") in ("combo_kills","fantasy_points","pp_skater_fantasy")
             or (previous.get("research_log") or {}).get("pp_final")
             or not 0 < (m._instant(o["observed_at"]) - m._instant(old["observed_at"])).total_seconds()
@@ -480,11 +481,10 @@ def current(root, sport, env, now=None):
         if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
             from . import price_options
             price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)
-        if (game_file and captures and result and result["counts"].get("awaiting_analysis")
-                and (not base or result["counts"].get("pending_history"))):
+        if game_file and captures and result and result["counts"].get("awaiting_analysis"):
             # Reserve every current price first. The old analysis is only a
             # generation fence, never a source of rows or clock extensions.
-            nhl_refresh.restore(directory, result, prior.get("built_at"), now)
+            nhl_refresh.restore(directory, result, prior.get("built_at"), now, base=base, captures=captures)
         if cbb_file and result and result["counts"].get("awaiting_analysis"):
             result = cbb_refresh.restore(directory, result, prior, now)
         if result:

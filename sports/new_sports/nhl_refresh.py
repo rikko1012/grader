@@ -161,7 +161,43 @@ class Proofs:
         return len(records)
 
 
-def restore(directory, doc, generation, now):
+def _fresh_origin(base, row, record, at):
+    """Require the worker's exact row, even if its quote or model timer ended.
+
+    A refusal, missing row, changed game log or different generation cannot
+    authorize a new read. Only completed full-game values have their own clock.
+    """
+    key, previous, stop, revision, price, linked, log = record
+    o = row["offer"]
+    feed = base["feeds"][o["platform"]]
+    meta = row.get("join") or row["quote"]
+    source = wire.ts(base["source"]["last_success"])
+    if (base["version"] != m.VERSION or base["sport"] != "nhl" or o["scope"] != "full_game"
+            or o["variant"] != "standard" or o.get("pair") or not wire.valid(o)
+            or row.get("source_lock") or row.get("inferred_roster") or row.get("price_ladder_only")
+            or key != _key(o) or row["row_id"] != wire.rid(o) or previous != wire.ts(o["observed_at"])
+            or price != wire.digest([o["line"], o["sides"]]) or revision != wire.digest(o["revision"])
+            or feed["state"] != "ok" or wire.ts(feed["at"]) != previous
+            or not 0 <= at - previous < m.QUOTE_MAX_AGE_S
+            or not source <= at < stop <= source + m.SOURCE_MAX_AGE_S
+            or meta.get("quote_fresh", meta.get("fresh")) is not True
+            or meta.get("quote_observed_at", meta.get("observed_at")) != o["observed_at"]
+            or not wire.ts(meta["evaluated_at"]) == at < wire.ts(meta["expires_at"])):
+        return False
+    if "forecast" in row:
+        model = base["model"]
+        if (row["forecast"]["version"] != model["version"] or meta["model_version"] != model["version"]
+                or row["forecast"]["artifact_sha256"] != model["artifact_sha256"]
+                or meta["artifact_sha256"] != model["artifact_sha256"]):
+            return False
+        original = {k: row["identity"][k] for k in IDS}
+    else:
+        original = row.get("link", {})
+    return (original == {k: log[k] for k in linked}
+            and _games(row, {k: log[k] for k in IDS}, at) == log)
+
+
+def restore(directory, doc, generation, now, *, base=None, captures=None):
     """Serve facts only with a complete live capture. No database, model or prior quote reads."""
     try:
         at = wire.ts(generation)
@@ -174,20 +210,27 @@ def restore(directory, doc, generation, now):
         checked, records = json.loads(raw)
         if checked != generation or not isinstance(records, dict) or not 0 < len(records) <= m.MAX_ROWS:
             return
+        quote_only = doc.get("analysis_at") is None
+        if not quote_only:
+            if not base or doc["analysis_at"] != generation or base["built_at"] != generation:
+                return
+            original = {r["row_id"]: r for r in base["rows"]}
+            if len(original) != len(base["rows"]):
+                return
         free = m.MAX_BYTES - 512 - len(m._canon(doc))
     except BAD:
         return
-    added = linked_rows = 0
-    quote_only = doc.get("analysis_at") is None
+    restored = linked_rows = 0
     for row in doc["rows"]:
         if free < 256:
             break
         try:
             o, q, rid = row["offer"], row["quote"], row["row_id"]
-            if (q.get("missing_reason") != "refresh_pending" or row.get("source_lock")
-                    or "forecast" in row or "link" in row):
+            if (rid not in records or q.get("missing_reason") != "refresh_pending" or row.get("source_lock")
+                    or "forecast" in row or "link" in row or row.get("price_ladder_only") or row.get("inferred_roster")
+                    or (captures is not None and rid not in captures[o["platform"]][1])):
                 continue
-            if quote_only and "research_log" in row or not quote_only and "research_log" not in row:
+            if quote_only and "research_log" in row:
                 continue
             key, previous, stop, revision, price, linked, log = records[rid]
             seen = wire.ts(o["observed_at"])
@@ -195,18 +238,22 @@ def restore(directory, doc, generation, now):
             # including cached cards. Price changes require a new revision.
             same = price == wire.digest([o["line"], o["sides"]])
             if (key != _key(o) or not wire.valid(o) or rid != wire.rid(o)
-                    or not previous <= seen <= now.timestamp() < wire.ts(q["expires_at"]) < stop <= at + LIFE
+                    or q["fresh"] is not True or q["observed_at"] != o["observed_at"]
+                    or doc["feeds"][o["platform"]]["state"] != "ok" or wire.ts(doc["feeds"][o["platform"]]["at"]) != seen
+                    or not previous <= seen <= wire.ts(q["evaluated_at"]) <= now.timestamp() < wire.ts(q["expires_at"]) < stop <= at + LIFE
+                    or wire.ts(q["expires_at"]) > min(wire.ts(o["start"]), seen + m.QUOTE_MAX_AGE_S)
                     or same != (revision == wire.digest(o["revision"])) or not same and previous == seen
                     or not all(nhl_period.OFFICIAL.fullmatch(log[k]) for k in IDS)
                     or any(log[k] != o[k] for k in ("stat", "scope"))):
                 continue
             extra = {"link": {k: log[k] for k in linked}} if linked else {}
             history = dict(log, history_at=checked)
-            if quote_only:
+            if "research_log" not in row:
+                if not quote_only and not _fresh_origin(base, original[rid], records[rid], at):
+                    continue
                 extra["research_log"] = history
             elif not extra or row["research_log"] != history:
-                # A fresh worker's normal _past checks remain authoritative.
-                # Only the missing original link may be attached in this case.
+                # Never replace a log already supplied by the normal price pass.
                 continue
             if "skater" in log:
                 from offer_contracts import nhl_market
@@ -216,12 +263,13 @@ def restore(directory, doc, generation, now):
             if size <= free:
                 row.update(extra)
                 free -= size
-                added += 1
+                restored += int("research_log" in extra)
                 linked_rows += bool(linked)
         except BAD:
             continue
     if linked_rows:
         doc["counts"]["nhl_verified_links"] = linked_rows
-    if added and quote_only:
+    if restored:
         doc["analysis_at"] = checked
-        doc["counts"].update(nhl_verified_history=added, pending_history=added)
+        doc["counts"]["nhl_verified_history"] = restored
+        doc["counts"]["pending_history"] = doc["counts"].get("pending_history", 0) + restored
