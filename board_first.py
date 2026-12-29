@@ -46,6 +46,7 @@ MAPS = {"maps13": 0, "maps12": 1, "map1": 2}
 MAP_SPORTS = ("cs2", "lol", "dota")
 _LOCK = threading.Lock()
 _KEPT, _SEEN, _PENDING, _FETCHING, _FAILED, _ALL = {}, {}, {}, {}, {}, {}
+_CUTTING = {}    # sport -> identity of an active preview, with its original and monotonic deadlines
 _ALL_LOCK = threading.Lock()
 _WORKER = [None]
 STATS = {"made": 0, "same": 0, "none": 0, "errors": 0, "fetches": 0, "served": 0, "empty": 0, "last_ms": {}, "why": {}}
@@ -70,7 +71,7 @@ def warm_on():
 
 def reset():
     with _LOCK:
-        for d in (_KEPT, _SEEN, _PENDING, _FETCHING, _FAILED, _ALL):
+        for d in (_KEPT, _SEEN, _PENDING, _FETCHING, _FAILED, _ALL, _CUTTING):
             d.clear()
     STATS.update(made=0, same=0, none=0, errors=0, fetches=0, served=0, empty=0, last_ms={}, why={})
 
@@ -607,22 +608,36 @@ def _work():
                 _WORKER[0] = None
                 return
             job = _PENDING.pop(sport)
+            # The worker is already making the requested page even after it
+            # pops the queue. Do not start another optional refresh meanwhile.
+            cutting = None
+            if _on("SCOUT_PREVIEW_JOIN_1229"):
+                _CUTTING[sport] = cutting = (job[-1], time.monotonic() + FAIL_S)
         t0 = time.perf_counter()
         try:
+            if cutting and time.time() >= job[-1]:
+                raise NoPack("its board has ended")
             with background_turn.turn(TURN_S):         # not on top of a board pass or a card index that is being made (mem-1223)
-                _one(sport, *job)
+                _one(sport, *job, cutting=cutting)
         except NoPack as e:
             STATS["none"] += 1
             STATS["why"][sport] = str(e)
         except Exception as e:                          # noqa: BLE001 - the last pack stands until its own limits
             STATS["errors"] += 1
             STATS["why"][sport] = f"{type(e).__name__}: {str(e)[:120]}"
+        finally:
+            if cutting:
+                with _LOCK:
+                    if _CUTTING.get(sport) is cutting:
+                        del _CUTTING[sport]
         STATS["last_ms"][sport] = round((time.perf_counter() - t0) * 1000)
         job = None
 
 
-def _one(sport, srv, body, snap, same, have, until):
+def _one(sport, srv, body, snap, same, have, until, *, cutting=None):
     now = time.time()
+    if cutting and now >= until:
+        raise NoPack("its board has ended")
     old = _KEPT.get(sport)
     digest = lambda n: hashlib.blake2b(memoryview(body)[:n], digest_size=16).digest()
     hits_at = _hits_at(sport)                           # CS2: a player's place goes by those averages
@@ -643,6 +658,8 @@ def _one(sport, srv, body, snap, same, have, until):
          "listing_basis": snap.get("listing_basis"),
          "hold_rev": snap.get("hold_rev", 0), "rows_until": rows_until, "end": end, "digest": sign, "hits_at": hits_at, "at": now, "snap_at": snap["at"], "same": same, "have": have}
     with _LOCK:
+        if cutting and _CUTTING.get(sport) is not cutting:
+            return                                  # reset during the build
         if old is None or _KEPT.get(sport) is not old or old["snap_at"] <= e["snap_at"]:
             _KEPT[sport] = e
     STATS["made"] += 1
@@ -725,6 +742,9 @@ def ask(srv, sports, board):
     now, mine = time.time(), []
     with _LOCK:
         for s in sports:
+            cutting = _CUTTING.get(s)
+            if cutting and now < cutting[0] and time.monotonic() < cutting[1]:
+                continue
             if s not in _FETCHING and s not in _PENDING and now >= _FAILED.get(s, 0):
                 _FETCHING[s] = True
                 mine.append(s)
