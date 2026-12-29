@@ -50,7 +50,7 @@ _BEHIND = threading.local()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
-         "joined": 0, "deferred": 0, "superseded": 0}
+         "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0}
 
 
 def on():
@@ -284,6 +284,7 @@ def _replacement(srv, sport, make, why, old):
                 token.repaired = None
             else:
                 STATS["joined"] += 1
+                token.demanded = True  # the warm pass can outlast every member's wait
         if start:
             try:
                 ctx = contextvars.copy_context()
@@ -508,6 +509,38 @@ def refresh(srv, sport, make, optional=False, token=None):
         _finish(sport, token)
 
 
+def _warm_attempt(srv, sport, make, optional, token, missing, retry):
+    with ONE:
+        if (optional or retry) and not membudget.optional_room():
+            return None
+        if retry:
+            # Take a new turn with the original capacity checks. Don't retry
+            # a deferred discovery, a reset flight or a now-usable board.
+            if not on() or background_turn.discovery_deferred() or _RUNNING.get(sport) is not token:
+                return None
+            now, current = time.time(), _READY.get(sport)
+            why = _why_not(srv, sport, current, now)
+            if not why or not current or _late_ok(current, why, now):
+                return None
+        src = _sources(sport, time.time())  # lock wait is not part of the price/hold snapshot
+        _BEHIND.miss = (srv, sport) if missing else None
+        body, snap, listing = _make_checked(srv, sport, make)
+        if background_turn.discovery_deferred():
+            return None
+        if token is not None and snap is None and missing_primary(srv, sport):
+            import grade_every
+            token.cold = (listing, body, src, grade_every.failed_until(sport, body) if body is not None else 0)
+        if body is None:
+            raise ValueError("no board")
+        got = keep(srv, sport, body, snap, listing, src)
+        if snap is not None and withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
+            raise Superseded()
+        if got is None or _READY.get(sport) is not got:
+            STATS["unkept"] += 1
+            return None
+        return True
+
+
 def _refresh(srv, sport, make, optional, token):
     import workspace_sports as ws
     t0 = time.time()
@@ -523,26 +556,22 @@ def _refresh(srv, sport, make, optional, token):
             stop = time.time() + WAIT_NEW_S
             while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
                 time.sleep(0.05)
-        with ONE:
-            if optional and not membudget.optional_room():
-                return None                         # the snapshot or the shared lock took time
-            src = _sources(sport, time.time())       # lock wait is not part of the price/hold snapshot
-            _BEHIND.miss = (srv, sport) if snap is None else None
-            body, snap, listing = _make_checked(srv, sport, make)
-            if background_turn.discovery_deferred():
-                return None
-            if token is not None and snap is None and missing_primary(srv, sport):
-                import grade_every
-                token.cold = (listing, body, src, grade_every.failed_until(sport, body) if body is not None else 0)
-            if body is None:
-                raise ValueError("no board")
-            keep(srv, sport, body, snap, listing, src)
-        STATS["refreshed"] += 1
-        STATS["last_s"] = round(time.time() - t0, 2)
-        return True
-    except Superseded:
-        STATS["superseded"] += 1
-        return None                                 # no feed failure or backoff for a retired offer
+        missing = snap is None
+        del snap  # a replacement can publish before either turn
+        for retry in (False, True):
+            try:
+                if not _warm_attempt(srv, sport, make, optional, token, missing and not retry, retry):
+                    return None
+                STATS["refreshed"] += 1
+                STATS["last_s"] = round(time.time() - t0, 2)
+                return True
+            except Superseded:
+                STATS["superseded"] += 1
+                if retry or not getattr(token, "demanded", False):
+                    return None                    # ordinary warm cancellation, no feed backoff
+                # Finish the one requested repair here, even after a timeout.
+                # Joined readers cannot schedule a third attempt on completion.
+                token.repaired = None
     except Exception:                                               # noqa: BLE001
         STATS["errors"] += 1
         _FAILED[sport] = time.time() + FAIL_S
