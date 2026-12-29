@@ -712,6 +712,7 @@ def _body_id(srv, sport):
 
 
 EMPTY = b'{"n":{},"p":{},"tn":{}}'
+CFB_WARMING = b'{"n":{},"p":{},"tn":{},"warming":true}'
 
 
 def behind_on():
@@ -726,13 +727,14 @@ def _board_token(hit):
     return hit[1][1] if hit and isinstance(hit[1], tuple) and len(hit[1]) == 2 else None
 
 
-def index(srv, sport, wait=False):
+def index(srv, sport, wait=False, *, warming=False):
     """-> JSON bytes. Rebuilt only when the board body or the set of stored pictures changed (checked at most every
     MIN_REBUILD_S); one build at a time per sport and NO request waits for it: while one request builds, every other request gets
     the last list (or EMPTY before the first build) at once (review 2026-11-20: a blocking lock gave a 10 s cold p99 at 700). A
     failed build is remembered for MIN_REBUILD_S too (the last good list, or an empty one), so a sports-service outage never turns
     into one rebuild per waiting member. The one request that starts a rebuild gets the last list too and the build runs on its own
-    thread (behind_on); the first list ever, a CS2 list from before a portrait was taken back, and wait=True are built in the call."""
+    thread (behind_on); the first list ever, a CS2 list from before a portrait was taken back, and wait=True are built in the call.
+    The CFB HTTP route can also start the first list behind a short-lived warming response."""
     if sport not in ic.SPORTS:
         return None
     ic.start_warmer()
@@ -741,6 +743,7 @@ def index(srv, sport, wait=False):
     public = major_portraits.published(srv, sport, time.time()) if major else None
     roster = sport in img_newsports.SPORTS
     publication = img_newsports.published(sport) if roster else None
+    cold_cfb = warming and sport == "cfb" and not wait and behind_on()
     if roster and not publication and (publication is not None or _board_token(_MEMO.get(sport))):
         return EMPTY
     token = public["token"] if public else (publication or {}).get("portrait_gen")
@@ -749,6 +752,8 @@ def index(srv, sport, wait=False):
         hit = _MEMO.get(sport)
         if hit and _expired_soccer(sport, hit):
             return None
+        if cold_cfb and not publication and hit and hit[3] is not EMPTY:
+            return None  # A legacy list has no proof for this HTTP roster.
         if (major or publication) and _board_token(hit) != token:
             return None
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
@@ -771,11 +776,44 @@ def index(srv, sport, wait=False):
     if hit and time.time() - hit[2] < MIN_REBUILD_S:
         return hit[3]
     lock = _SPORT_LOCKS[sport]
+
+    def progress():
+        # A fast worker can finish or the board can change before thread.start
+        # returns. Only a still-running build with no usable list needs a poll.
+        busy = lock.locked()  # sample before the memo so a concurrent unlock cannot hide a completed result
+        live = img_newsports.published(sport)
+        memo = _MEMO.get(sport)
+        if live:
+            if _board_token(memo) == live["portrait_gen"] and (memo is not hit or memo[3] is not EMPTY):
+                return memo[3]
+            preview = live.get("portrait_preview", EMPTY)
+            if preview is not EMPTY:
+                return preview
+        elif live is not None or publication or _board_token(memo):
+            return EMPTY
+        return CFB_WARMING if busy else EMPTY
+
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
-        return last()
+        return progress() if cold_cfb else last()
 
     def _finish():
+        nonlocal publication, token
         try:
+            if cold_cfb and publication is None:
+                # A picture preload may beat the first board publication. Run
+                # the existing single board read here and bind its live roster
+                # before touching any files. Never cache an unbound photo map.
+                if img_newsports.published(sport) is None:
+                    try:
+                        _snap(srv, sport)
+                    except Exception:                  # noqa: BLE001 - the next board can supply the roster
+                        pass
+                publication = img_newsports.published(sport)
+                if not publication:
+                    if publication is None:
+                        _MEMO[sport] = (None, ic.version(), time.time(), EMPTY)
+                    return EMPTY
+                token = publication["portrait_gen"]
             h2 = current()
             now = time.time()
             if h2 and now - h2[2] < MIN_REBUILD_S:
@@ -841,12 +879,12 @@ def index(srv, sport, wait=False):
     changing = major and ((previous and _board_token(previous)) or (public and "preview" in public))
     if publication and previous:
         changing = True
-    if not wait and (prev != EMPTY or changing or (previous and _expired_soccer(sport, previous))) and behind_on():
+    if cold_cfb or (not wait and (prev != EMPTY or changing or (previous and _expired_soccer(sport, previous))) and behind_on()):
         try:
             threading.Thread(target=_finish, name="img-index", daemon=True).start()
         except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
             lock.release()
-        return prev
+        return progress() if cold_cfb else prev
     return _finish()
 
 

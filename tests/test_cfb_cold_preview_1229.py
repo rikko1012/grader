@@ -1,6 +1,9 @@
 """Cold local portraits must never change a quote, discover an upstream source or cross rosters."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -181,3 +184,211 @@ def test_limit_each_turn_and_do_no_work_after_full_build(slate, monkeypatch):
     monkeypatch.setattr(cache, "path_of", forbid)
     index._warm_cfb_preview()
     assert not index._COLD_CFB
+
+
+@pytest.fixture
+def request_list(slate, monkeypatch):
+    import server
+    import workspace_api
+
+    monkeypatch.setenv("SCOUT_IMG_INDEX_BG", "1")
+    monkeypatch.setenv("SCOUT_IMG_INDEX_BEHIND", "1")
+    monkeypatch.setattr(cache, "fetch_one", forbid)
+    monkeypatch.setattr(server, "_RESULTS", {})
+    monkeypatch.setattr(server, "_RES_BYTES", [0, 0])
+    monkeypatch.setattr(server, "_SWEPT", [0])
+    monkeypatch.setattr(server, "STATS", dict(server.STATS))
+    monkeypatch.setattr(workspace_api, "access", lambda h, srv, q: {CFB: h.entitled})
+
+    def get(*, member=True, entitled=True, upgrade=True, etag=None):
+        h = server.Handler.__new__(server.Handler)
+        h.path = "/img/index/cfb.json"
+        h.headers = {"If-None-Match": etag} if etag else {}
+        h._v3_on = lambda: True
+        h.allowed = lambda: member
+        h.entitled = entitled
+        h._upgrade_on = lambda q: upgrade
+        responses = []
+        h._write_response = lambda code, data, ctype, headers: responses.append((code, data, headers))
+        assert h._img_route(SimpleNamespace(path=h.path), {})
+        assert len(responses) == 1
+        return responses[0]
+
+    return get
+
+
+def drained():
+    lock = index._SPORT_LOCKS[CFB]
+    assert lock.acquire(timeout=3)
+    lock.release()
+
+
+@pytest.mark.parametrize("delayed", ["snapshot", "file"])
+def test_member_request_never_waits_for_first_roster_or_file_read(request_list, monkeypatch, delayed):
+    import workspace_newsports as board
+
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    key, url = store(pid)
+    cache.reset()
+    started, resume = threading.Event(), threading.Event()
+    callers = []
+
+    def block():
+        callers.append(threading.current_thread().name)
+        started.set()
+        assert resume.wait(4)
+
+    if delayed == "snapshot":
+        def snapshot(srv, sport):
+            block()
+            return publish(monkeypatch, sport, [row])
+        monkeypatch.setattr(board, "snapshot", snapshot)
+    else:
+        publish(monkeypatch, CFB, [row])
+        monkeypatch.setattr(board, "snapshot", forbid)
+        path_of = cache.path_of
+
+        def local_path(k):
+            if k == key and not resume.is_set():
+                block()
+            return path_of(k)
+        monkeypatch.setattr(cache, "path_of", local_path)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        try:
+            first = pool.submit(request_list)
+            assert started.wait(2)
+            status, body, headers = first.result(timeout=1)
+            assert status == 200 and headers == {"Cache-Control": "private, no-store"}
+            assert json.loads(body) == dict(n={}, p={}, tn={}, warming=True)
+            others = [pool.submit(request_list, etag="*") for _ in range(20)]
+            assert all(f.result(timeout=1) == (status, body, headers) for f in others)
+            assert index.index(None, CFB) is index.EMPTY
+            assert index.index(None, CFB, wait=True) is index.EMPTY
+            assert CFB not in index._MEMO
+        finally:
+            resume.set()
+            drained()
+    assert callers == ["img-index"]
+    status, body, headers = request_list()
+    assert status == 200 and "warming" not in json.loads(body)
+    assert json.loads(body)["p"] == {pid: [url, "", "AAA"]}
+    assert request_list(etag=headers["ETag"])[0] == 304
+    assert index._board_token(index._MEMO[CFB]) == photos.published(CFB)["portrait_gen"]
+
+
+@pytest.mark.parametrize("change", ["rebind", "expiry", "withdraw"])
+def test_queued_cfb_result_cannot_cross_its_roster_or_deadline(request_list, slate, monkeypatch, change):
+    import workspace_newsports as board
+
+    row = offer(CFB, 1)
+    pid = row["offer"]["player_id"]
+    store(pid)
+    cache.reset()
+    publish(monkeypatch, CFB, [row])
+    built, resume = threading.Event(), threading.Event()
+    original = index.build
+
+    def delayed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        assert pid in json.loads(result[1])["p"]
+        built.set()
+        assert resume.wait(4)
+        return result
+
+    with monkeypatch.context() as worker:
+        worker.setattr(index, "build", delayed)
+        try:
+            assert request_list()[1] is index.CFB_WARMING
+            assert built.wait(2)
+            if change == "rebind":
+                linked = offer(CFB, 1, linked=True)
+                official = linked["link"]["player_id"]
+                url = store(official)[1]
+                publish(monkeypatch, CFB, [linked])
+                assert json.loads(request_list()[1])["p"] == {official: [url, "", "AAA"]}
+            else:
+                if change == "expiry":
+                    slate.now += 150
+                else:
+                    board._SNAP[CFB]["index"].clear()
+                assert request_list()[1] is index.EMPTY
+        finally:
+            resume.set()
+            drained()
+    assert CFB not in index._MEMO
+    assert pid not in json.loads(index.index(None, CFB, wait=True))["p"]
+
+
+def test_warming_requires_access_and_a_real_build(request_list, monkeypatch):
+    monkeypatch.setattr(index, "_snap", forbid)
+    monkeypatch.setattr(index, "build", forbid)
+    with monkeypatch.context() as guard:
+        guard.setattr(index, "index", forbid)
+        assert request_list(member=False)[0] == 403
+        assert request_list(entitled=False)[0] == 404
+        assert request_list(upgrade=False)[0] == 404
+
+    def unavailable(*a, **kw):
+        raise RuntimeError("no thread available")
+
+    monkeypatch.setattr(threading, "Thread", unavailable)
+    assert request_list()[1] is index.EMPTY
+    assert not index._SPORT_LOCKS[CFB].locked()
+    assert CFB not in index._MEMO
+
+
+def test_no_roster_throttles_misses_but_does_not_hide_the_next_publication(request_list, monkeypatch):
+    attempts = []
+    monkeypatch.setattr(index, "_snap", lambda *a: attempts.append(1))
+    index._MEMO[CFB] = (1, (1, (), ()), NOW, b'{"p":{"legacy":["bad"]}}')
+    assert request_list()[1] in (index.CFB_WARMING, index.EMPTY)
+    drained()
+    assert request_list()[1] is index.EMPTY
+    assert attempts == [1]
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    store(pid)
+    publish(monkeypatch, CFB, [row])
+    try:
+        assert set(json.loads(request_list()[1])["p"]) == {pid}
+    finally:
+        drained()
+    assert attempts == [1]
+
+
+def test_worker_reuses_a_new_publication_and_can_retry_a_completed_empty_list(request_list, slate, monkeypatch):
+    queued = []
+    monkeypatch.setattr(threading, "Thread", lambda target, **kw: SimpleNamespace(start=lambda: queued.append(target)))
+    monkeypatch.setattr(index, "_snap", forbid)
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    assert request_list()[1] is index.CFB_WARMING
+    snap = publish(monkeypatch, CFB, [row])
+    queued.pop()()
+    assert request_list()[1] is index.EMPTY and not queued
+    assert index._board_token(index._MEMO[CFB]) == snap["portrait_gen"]
+    url = store(pid)[1]
+    slate.now += index.MIN_REBUILD_S
+    assert request_list()[1] is index.CFB_WARMING
+    queued.pop()()
+    assert json.loads(request_list()[1])["p"] == {pid: [url, "", "AAA"]}
+    assert not queued
+
+
+@pytest.mark.parametrize("mode", ["default", "wait", "SCOUT_IMG_INDEX_BG", "SCOUT_IMG_INDEX_BEHIND"])
+def test_non_http_and_rollback_keep_the_synchronous_first_read(request_list, mode, monkeypatch):
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    store(pid)
+    cache.reset()
+    publish(monkeypatch, CFB, [row])
+    monkeypatch.setattr(threading, "Thread", forbid)
+    if mode.startswith("SCOUT"):
+        monkeypatch.setenv(mode, "0")
+        response = request_list()[1]
+    else:
+        wait = mode == "wait"
+        response = index.index(None, CFB, wait=wait, warming=wait)
+    assert set(json.loads(response)["p"]) == {pid}
