@@ -1311,7 +1311,13 @@ def _load_snapshot(root, sport, *, cache=True):
         doc = hit[1]
     else:
         try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
+            # Only the service retains this tree across requests. Leave
+            # one-shot worker verification on the standard decoder.
+            decode = json.loads
+            if cache:
+                from .. import board_strings
+                decode = board_strings.loads
+            doc = decode(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
         if cache:
