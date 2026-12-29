@@ -2932,6 +2932,14 @@
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && a.scout.alternate_until === b.scout.alternate_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
+  // A failed foreground tap may recheck one exact NBA alternate after its
+  // board renews. Never use an earlier card or cache an unverified replacement.
+  async function confirmAlternate(r) {
+    if (r.sport !== "nba" || r.offer.platform !== "prizepicks" || !/^i-v-[a-f0-9]{24}$/.test(r.offer.offer_id) ||
+        LINE_INFLIGHT[researchKey(r)]) return;
+    window.scoutCards?.drop?.(r);
+    return apiOnce("line?sport=nba&book=prizepicks&id=" + encodeURIComponent(r.offer.offer_id));
+  }
   function researchDoc(rec, alone) {
     try { return researchShared(rec, false, alone === true); } catch (e) { return Promise.reject(e); }   /* always a promise, as when it was async */
   }
@@ -3742,7 +3750,7 @@
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

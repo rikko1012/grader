@@ -4700,6 +4700,43 @@ export function mount(C) {
   /* speed-1222: a CS2 card's research leaves with the tap (the slow one, 0.4-0.9 s). With early cards on (C.cardsReady) every sport's
      research already leaves beside the card's own read (upgrade.js researchShared), so this is the way only when they are off. */
   const askWithTap=r=>{if(r.sport==='cs2'&&!r.cs2_research_only&&FAST&&!C.cardsReady?.())document.dispatchEvent(new CustomEvent('scout-card-ask',{detail:{record:r}}));};
+  // A ladder can lose its grade pin while the board renews. A foreground
+  // 404 already refreshes the board. Reopen only the exact same live row
+  // after a successful renewal, never a retained board or a sibling.
+  function altCheck(r,id,seq){
+    if(r.sport!=='nba'||r.offer.platform!=='prizepicks'||!/^i-v-[a-f0-9]{24}$/.test(r.offer.offer_id)||
+       !C.confirmAlternate||!ppCardOption(r)||r.offer.revision_kind!=='exact'||r.market?.period!=='full_game'||
+       !['goblin','demon'].includes(r.market.line_type)||r.inventory_only!==true||r.price_ladder_only!==true||
+       r.research_only!==true||r.view_only!==true||r.slip_ok!==false||r.scout.read_rev!=='line-only'||
+       r.scout.units!==0||r.scout.grade!==null||r.state?.kind!=='ok'||r.extra||r.pair_form)return;
+    const b=R.boards.nba, member=R.me?.member, side=H.histSide, tab=H.cardTab, book=H.book;
+    if(!member||!b?.at||!['over','under'].includes(side)||r.offer[side]?.offered!==true)return;
+    const proof=window.scoutCardUI?.lines, row=C.offerKey(r.offer.platform,r.offer.offer_id), stamp=JSON.stringify(r);
+    const live=q=>q&&proof?.end(q,C.serverNow())>0&&!C.started(q)&&!unavailableReason(q)&&
+      [q.history_until,q.scout.alternate_until,q.scout.exchange_until,q.scout.donor_until].every(
+        t=>t==null||Number.isFinite(t)&&C.serverNow()<t*1000)&&JSON.stringify(q)===stamp;
+    function selected(){
+      return seq===H.detailSeq&&H.expanded===id&&H.detail===id&&H.detailIssue==='missing'&&!H.detailDoc&&
+        H.histSide===side&&H.cardTab===tab&&H.book===book&&!H.going&&!pendingLine&&!H.cardRecs?.has(id)&&
+        cardOpen()&&isOpen()&&!document.hidden&&navigator.onLine!==false&&R.me?.member===member&&
+        R.boards.nba===b&&!b.early&&!b.first&&!b.error&&!b.busy&&!b.refreshFailed&&!b.retry&&!b.retryAt&&
+        !b.invalid&&!boardRequests.has('nba')&&b.feeds?.prizepicks?.state==='ok'&&
+        b.recs.get(row)===rec(id)&&live(rec(id));
+    }
+    return ()=>{
+      if(!selected()||rec(id)!==r)return;
+      const before=b.at, rows=b.recs, started=Date.now();
+      return async()=>{
+        // A successful 200 replaces the index. A 304 advances the receipt
+        // only. A failed read may leave the same index visible for minutes.
+        if(!(b.at>=started&&(b.recs!==rows||b.at>before))||!selected())return;
+        const fresh=rec(id), edition=b.recs;
+        const doc=await C.confirmAlternate(fresh);
+        if(b.recs!==edition||rec(id)!==fresh||!selected()||!live(doc?.record))return;
+        H.detailDoc=doc;H.detailIssue=null;H.detailState='ready';
+      };
+    };
+  }
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||retiredContract(r)||!(visibleSiblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
@@ -4708,7 +4745,7 @@ export function mount(C) {
     clearPendingLine();H.going=null;H.cardWait=false;
     const previous=H.detail===id&&H.detailRev===want&&['missing','changed'].includes(H.detailIssue)?H.detailIssue:null;
     H.detail=id;H.detailDoc=null;H.detailRev=want;H.detailIssue=previous;H.detailState='loading';H.detailReload=null;
-    const seq=++H.detailSeq, cached=C.cachedResearch?.(r);
+    const seq=++H.detailSeq, cached=C.cachedResearch?.(r), check=altCheck(r,id,seq);
     try {
       H.awaitingHistory=waitingHistory(r);let doc=cached;
       if(!cached){
@@ -4734,8 +4771,12 @@ export function mount(C) {
       const missing=issue==='missing'&&H.expanded===id&&!H.cardRecs?.has(id);
       if((missing||e?.researchUpdated&&!ppCardOption(r))&&!document.hidden&&navigator.onLine!==false&&
           !isExtra(H.book)&&!H.going&&!pendingLine){
+        const retry=missing&&e?.status===404&&e.doc?.error==='not found'&&!e.retryAt&&!e.inventoryChanged&&check?.();
         paintDetail();
-        try{await load(true,[r.sport],false,true);}catch{/* keep the normal retry control */}
+        try{
+          await load(true,[r.sport],false,true);
+          if(retry)await retry();
+        }catch{/* keep the normal retry control */}
         if(seq!==H.detailSeq||H.detail!==id||!cardOpen())return;
       }
     }
@@ -8222,10 +8263,13 @@ export function mount(C) {
       try{C.researchDoc(r).catch(()=>{});}catch(x){/* never in the way */}};
     const unpress=()=>{clearTimeout(pressT);press=null;};
     document.addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const id=preId(e);clearTimeout(hoverT);if(id)hoverT=setTimeout(()=>pre(id),120);},{passive:true});
-    document.addEventListener('pointerdown',e=>{const id=preId(e);unpress();if(!id)return;
+    document.addEventListener('pointerdown',e=>{const id=preId(e);clearTimeout(hoverT);unpress();if(!id)return;
       if(e.pointerType==='mouse'){pre(id);return;}
       press={x:e.clientX,y:e.clientY};pressT=setTimeout(()=>{press=null;pre(id);},60);},{passive:true});
     document.addEventListener('pointermove',e=>{if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>8)unpress();},{passive:true});
+    // A short tap owns its own read. A late press timer could otherwise
+    // fetch the row a second time after an immediate 404 or withdrawal.
+    document.addEventListener('pointerup',unpress,{passive:true,capture:true});
     document.addEventListener('pointercancel',unpress,{passive:true});
     document.addEventListener('scroll',unpress,{passive:true,capture:true});
   }
