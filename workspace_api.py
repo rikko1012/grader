@@ -3051,6 +3051,12 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
         listed = foreground and current is not None and rid.startswith("i-") and not rid.startswith("i-v-")
         single = None
 
+        def confirmed(result, pin):
+            if foreground and result and result[0] == 200:
+                import workspace_ready
+                workspace_ready.opened(sport, pin)
+            return result
+
         def read_single(pin):
             # A pair starts refreshing before it expires. This narrower pin
             # can authorize one verified player only, never a full grade.
@@ -3058,7 +3064,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             result = _finish_line(srv, sport, book, rid, got, pin, focus=True, player_only=True)
             still = current(sport, book, rid, player_only=True)
             if result and still and still[0] is pin[0] and still[1] is pin[1]:
-                return result
+                return confirmed(result, pin)
 
         if not published and (focus or listed) and grade_every.regrading(sport):
             single = current(sport, book, rid, player_only=True)
@@ -3095,7 +3101,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             # Discard that answer. Retry once on a verified replacement only.
             still = current(sport, book, rid)
             if still and still[0] is published[0] and still[1] is published[1]:
-                return result
+                return confirmed(result, published)
             if not still:
                 import workspace_listings
                 snap = mod.snapshot(srv, sport)
@@ -3107,7 +3113,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                     return None
             result = _line_once(srv, sport, book, rid, still, focus=focus)
             after = current(sport, book, rid)
-            return result if after and after[0] is still[0] and after[1] is still[1] else None
+            return confirmed(result, still) if after and after[0] is still[0] and after[1] is still[1] else None
         if focus and single is None:
             # Shared reads can return immediately while either publication is
             # rebuilt. A player lookup can span that refresh. Reacquire both

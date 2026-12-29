@@ -42,6 +42,7 @@ TURN_S = 4.0             # the picture list lets another sport's pass finish fir
 TURN_MAX_S = 30.0        # ... and a board pass this long, while its kept answer is still good (_patience)
 _READY, _RUNNING, _ASKED, _FAILED, _ENDED = {}, {}, {}, {}, {}
 _TRIED = {}              # when the first pass a reader asked for was over (start-1223)
+_CARD_READ = {}          # at most one (generation, analysis timestamp) per league, never a card or a board
 WAITED = {}              # why a reader had to wait for a board -> how often (admin page)
 _GUARD = threading.Lock()
 ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (league_ready's thread takes it too); no reader waits for it
@@ -63,7 +64,7 @@ def warm_on():
 
 def reset():
     with _GUARD:
-        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, WAITED):
+        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, WAITED):
             d.clear()
 
 
@@ -94,6 +95,41 @@ class _ListingBasis(NamedTuple):
     at: float
     omitted: frozenset
     pending: frozenset
+    analysis: float = 0.0
+
+
+def _analysis(snap):
+    """The worker's projection instant. A listing poll or a local cache renewal is not a new forecast."""
+    import workspace_sports as ws
+    stamp = ws._ts(snap.get("as_of"))
+    return stamp.timestamp() if stamp else 0.0
+
+
+def opened(sport, published):
+    """Called only after the card was rechecked against both publications. A board re-read must
+    not return the earlier forecast for an unchanged price. Share the ordinary bounded repair
+    with any in-progress renewal. No work is scheduled by the card itself."""
+    import workspace_sports as ws
+    import workspace_listings as wl
+    snap, view = published
+    if (sport not in SPORTS or ws._SNAP.get(sport) is not snap or wl.LIVE.get(sport) is not view
+            or not snap.get("gen") or snap["gen"] != view.get("gen")):
+        return
+    stamp = _analysis(snap)
+    if 0 < stamp <= time.time():
+        with _GUARD:
+            if ws._SNAP.get(sport) is snap and wl.LIVE.get(sport) is view:
+                _CARD_READ[sport] = (snap["gen"], stamp)
+
+
+def _earlier(sport, basis, now):
+    seen = _CARD_READ.get(sport)
+    if not (basis and seen and basis.gen < seen[0] and 0 < basis.analysis < seen[1] <= now):
+        return False
+    import workspace_sports as ws
+    snap = ws._SNAP.get(sport) or {}
+    # A service reset or an explicit older publication must not poison subsequent generations.
+    return (snap.get("gen") or 0) >= seen[0] and _analysis(snap) >= seen[1]
 
 
 def _basis(snap, listing):
@@ -102,11 +138,13 @@ def _basis(snap, listing):
         return None
     v = listing or {}
     omitted = frozenset(v.get("omit") or ())
-    return _ListingBasis(snap["gen"], v.get("at", 0), omitted, frozenset(v.get("missing") or ()) - omitted)
+    return _ListingBasis(snap["gen"], v.get("at", 0), omitted, frozenset(v.get("missing") or ()) - omitted, _analysis(snap))
 
 
 def withdrawn(sport, basis, now):
-    """A newly removed primary can also supply the projection on a different row. Rebuild the whole answer on proof only."""
+    """A retired primary or forecast can also supply the projection on a different row."""
+    if _earlier(sport, basis, now):
+        return True
     if basis is None:
         return False
     import workspace_listings as wl
@@ -150,6 +188,8 @@ def _why_not(srv, sport, e, now):
     snap = ws._SNAP.get(sport) or {}
     if snap.get("body") is None or snap["gen"] < e["gen"] or now < e["at"]:
         return "board replaced"
+    if _earlier(sport, e.get("listing_basis"), now):
+        return "forecast replaced"
     if withdrawn(sport, e.get("listing_basis"), now):
         return "offer withdrawn"                      # a hard stop even if a price deadline also just passed
     same, have, prices = _sources(sport, now)

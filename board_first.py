@@ -664,9 +664,9 @@ def get(srv, sport):
 
 
 def _same(e):
-    """A combined pack may span ordinary price polls, but never a change in the exact primary removals."""
+    """A combined pack may span ordinary price polls, never a changed forecast or primary removal."""
     basis = e.get("listing_basis")
-    return e["same"], e["have"], e.get("hold_rev", 0), basis and basis.omitted
+    return e["same"], e["have"], e.get("hold_rev", 0), basis and basis.omitted, basis and basis.analysis
 
 
 def get_all(srv, sports):
