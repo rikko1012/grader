@@ -2932,10 +2932,11 @@
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && a.scout.alternate_until === b.scout.alternate_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
-  // A failed foreground tap may recheck one exact NBA alternate after its
+  // A failed foreground tap may recheck one exact NBA inventory offer after its
   // board renews. Never use an earlier card or cache an unverified replacement.
   async function confirmAlternate(r) {
-    if (r.sport !== "nba" || r.offer.platform !== "prizepicks" || !/^i-v-[a-f0-9]{24}$/.test(r.offer.offer_id) ||
+    if (r.sport !== "nba" || r.offer.platform !== "prizepicks" || !/^i-(?:v-)?[a-f0-9]{24}$/.test(r.offer.offer_id) ||
+        !r.research_only || r.slip_ok !== false || r.scout.units !== 0 ||
         LINE_INFLIGHT[researchKey(r)]) return;
     window.scoutCards?.drop?.(r);
     return apiOnce("line?sport=nba&book=prizepicks&id=" + encodeURIComponent(r.offer.offer_id));

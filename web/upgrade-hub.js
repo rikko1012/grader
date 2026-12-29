@@ -4704,11 +4704,18 @@ export function mount(C) {
   // 404 already refreshes the board. Reopen only the exact same live row
   // after a successful renewal, never a retained board or a sibling.
   function altCheck(r,id,seq){
-    if(r.sport!=='nba'||r.offer.platform!=='prizepicks'||!/^i-v-[a-f0-9]{24}$/.test(r.offer.offer_id)||
-       !C.confirmAlternate||!ppCardOption(r)||r.offer.revision_kind!=='exact'||r.market?.period!=='full_game'||
-       !['goblin','demon'].includes(r.market.line_type)||r.inventory_only!==true||r.price_ladder_only!==true||
-       r.research_only!==true||r.view_only!==true||r.slip_ok!==false||r.scout.read_rev!=='line-only'||
-       r.scout.units!==0||r.scout.grade!==null||r.state?.kind!=='ok'||r.extra||r.pair_form)return;
+    if(r.sport!=='nba'||r.offer.platform!=='prizepicks'||!C.confirmAlternate||
+       r.offer.revision_kind!=='exact'||r.market?.period!=='full_game'||r.inventory_only!==true||
+       r.research_only!==true||r.slip_ok!==false||r.scout.read_rev!=='line-only'||
+       r.scout.units!==0||r.state?.kind!=='ok'||r.extra||r.pair_form)return;
+    const ladder=/^i-v-[a-f0-9]{24}$/.test(r.offer.offer_id)&&ppCardOption(r)&&r.price_ladder_only===true&&
+      ['goblin','demon'].includes(r.market.line_type)&&r.view_only===true&&r.scout.grade===null;
+    // A standard research row can be replaced by a primary at exactly the
+    // same number. Never carry the former ID, proof or grade across that move.
+    const inventory=/^i-[a-f0-9]{24}$/.test(r.offer.offer_id)&&r.market.line_type==='standard'&&
+      !r.price_ladder_only&&r.view_only===false&&r.scout.no_stake==='unmatched_forecast'&&
+      !r.scout.hold?.code&&!r.scout.source_hold&&r.offer.over?.offered===true&&r.offer.under?.offered===true;
+    if(!ladder&&!inventory)return;
     const b=R.boards.nba, member=R.me?.member, side=H.histSide, tab=H.cardTab, book=H.book;
     if(!member||!b?.at||!['over','under'].includes(side)||r.offer[side]?.offered!==true)return;
     const proof=window.scoutCardUI?.lines, row=C.offerKey(r.offer.platform,r.offer.offer_id), stamp=JSON.stringify(r);

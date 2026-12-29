@@ -9,11 +9,11 @@ from tests.test_ui_race_guards_1221 import _node, _slice, _src
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 
 
-def _program(replay=None):
+def _program(replay=None, *, standard=False):
     hub, up = _src("upgrade-hub.js"), _src("upgrade.js")
     refresh = _slice(hub, "    // An old completion cannot close or reload an unrelated open card.",
                      "    if(!unchanged)paintBoard();")
-    return "const replay=" + json.dumps(replay) + ";\n" + r"""
+    return "const standard=" + json.dumps(standard) + "; const replay=" + json.dumps(replay) + ";\n" + r"""
 const assert = require('node:assert/strict');
 const base=Date.parse('2026-12-29T12:40:23Z'), stamp=base/1000+97, clone=q=>JSON.parse(JSON.stringify(q));
 const example={
@@ -25,6 +25,15 @@ const example={
   state:{kind:'ok'},scout:{side:'over',units:0,grade:null,read_rev:'line-only',projection:9.53,alternate_until:stamp},
   inventory_only:true,inventory_until:stamp,price_ladder_only:true,view_only:true,research_only:true,slip_ok:false,history:{}
 };
+if(standard){
+  example.offer.offer_id='i-'+'b'.repeat(24);
+  example.market.line_type='standard';
+  example.scout.grade='Lean';
+  example.scout.no_stake='unmatched_forecast';
+  delete example.scout.alternate_until;
+  delete example.price_ladder_only;
+  example.view_only=false;
+}
 const initial=replay?.before||example, refreshed=replay?.after||example, detail=replay?.doc||{record:example};
 const key=r=>[r.sport,r.offer.platform,r.offer.offer_id].join('|'), id=key(initial);
 let now, H, R, b, mode, calls, open;
@@ -65,6 +74,11 @@ const changes={
   option:q=>q.market.line_type='demon', stat:q=>q.market.stat='assists', period:q=>q.market.period='q1',
   inactive:q=>q.event.status='suspended', closed:q=>q.offer.closed=true, slip:q=>q.slip_ok=true
 };
+if(standard)Object.assign(changes,{
+  promoted:q=>{q.offer.offer_id='s-'+'f'.repeat(24);q.offer.revision='new';delete q.inventory_only;},
+  units:q=>q.scout.units=1, sourceHold:q=>q.scout.source_hold=true, eligibility:q=>q.research_only=false,
+  donor:q=>q.scout.donor_until=base/1000, type:q=>q.scout.no_stake='expired'
+});
 const race={
   hidden:()=>document.hidden=true, offline:()=>navigator.onLine=false, closed:()=>open=false, angle:()=>H.histSide='under',
   other:()=>H.detailSeq++, switched:()=>H.going=true, account:()=>R.me.member='another', expired:()=>now=stamp*1000,
@@ -135,6 +149,10 @@ async function apiOnce(path){
 
 def test_only_one_recheck_after_exact_successful_publication(tmp_path):
     assert _node(_program(), tmp_path)["checked"] >= 70
+
+
+def test_standard_research_cannot_carry_over_to_a_primary_or_changed_terms(tmp_path):
+    assert _node(_program(standard=True), tmp_path)["checked"] >= 82
 
 
 def test_quick_touch_or_click_cancels_late_speculative_reads(tmp_path):
