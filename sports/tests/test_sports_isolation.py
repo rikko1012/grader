@@ -110,6 +110,25 @@ _CONTRACTS = {
         "sports.new_sports.offers.PP_LEAGUES", "sports.new_sports.underdog.SPORT_IDS"},
     # Verify the real second-half quoting contract and kickoff lock through the member adapter.
     "sports/tests/test_nfl_2h_combo_1226.py": {"workspace_listings"},
+    # Verify latest and pending samples through the member reader, including a cold restart.
+    "sports/tests/test_cbb_pending_1228.py": {"workspace_newsports"},
+    "sports/tests/test_cbb_refresh_1228.py": {"workspace_newsports"},
+    "sports/tests/test_nhl_fresh_history_1228.py": {"workspace_newsports"},
+    "sports/tests/test_nhl_refresh_1228.py": {"workspace_newsports"},
+    # The quarter kick proof in e22b4c7e6 reads the member listing built from its native NFL fixture.
+    "sports/tests/test_nfl_q1_goal_single_1229.py": {"workspace_listings"},
+    # Tennis publication and frozen schedule fixtures check the opposite adapter's exact contract.
+    "sports/tests/test_tennis_challenger_log_1229.py": {"form_projection", "grade_every", "workspace_expansion"},
+    "sports/tests/test_tennis_recovery_1228.py": {"grade_every", "workspace_expansion"},
+    "tests/test_tennis_schedule_freeze_1213.py": {"sports.expansion_forecasts", "sports.tennis_schedule"},
+    # Feed the actual sports portrait response into the matching web adapter.
+    # Bind only the official image contract in the member picture handoff test.
+    "tests/test_major_portrait_clock_1229.py": {"sports.board_images"},
+    "tests/test_period_portraits_1228_web.py": {
+        "sports.new_sports.member", "sports.new_sports.player_images", "sports.tests.test_new_sports_member_1211",
+        "sports.tests.test_period_portraits_1228.BEFORE", "sports.tests.test_period_portraits_1228.NOW",
+        "sports.tests.test_period_portraits_1228.PHOTO", "sports.tests.test_period_portraits_1228.published",
+        "sports.tests.test_period_portraits_1228.switches"},
     # Exercise the player-only Valorant history on an unmatched game, through the member and grade adapters.
     "sports/tests/test_val_prior_pp_1226.py": {"grade_every", "workspace_newsports"},
     # The signed-out study uses the actual sports policy for its ten-game example.
