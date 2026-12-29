@@ -375,8 +375,20 @@ class OfferSnapshot(_Record):
                                      "source_updated_at")
 
     def hash_payload(self) -> dict:
+        # A collector compares thousands of flat quotes per read. Build fresh
+        # containers without recursively copying fields that are discarded.
+        # Structured fields and subclasses retain the full dataclass conversion.
+        if (type(self) is OfferSnapshot and type(self.sides) is tuple
+                and all(type(side) is SideQuote for side in self.sides)):
+            d = {k: getattr(self, k) for k in _OFFER_HASH_FIELDS}
+            sides = [{k: getattr(side, k) for k in _SIDE_HASH_FIELDS} for side in self.sides]
+            if (all(k == "sides" or type(v) in _HASH_SCALARS for k, v in d.items())
+                    and all(type(v) in _HASH_SCALARS for side in sides for v in side.values())):
+                d["sides"] = sides
+                d["kind"] = self.KIND
+                return d
         d = super().hash_payload()
-        d["sides"] = [{k: v for k, v in s.items() if k not in ("bid_size", "ask_size")} for s in d["sides"]]
+        d["sides"] = [{k: v for k, v in s.items() if k not in _SIDE_HASH_EXCLUDE} for s in d["sides"]]
         return d
     platform: str                                 # prizepicks / underdog / kalshi / oddsapi:<book>
     offer_id: str                                  # provider's offer / market id (stable source identity)
@@ -452,6 +464,13 @@ class OfferSnapshot(_Record):
         if self.known_at and self.known_at < self.observed_at:
             e.append("known_at before observed_at")
         return e
+
+
+# Derive the projection from the contract so new fields participate by default.
+_HASH_SCALARS = (str, int, float, bool, type(None))
+_SIDE_HASH_EXCLUDE = ("bid_size", "ask_size")
+_OFFER_HASH_FIELDS = tuple(f.name for f in fields(OfferSnapshot) if f.name not in OfferSnapshot.HASH_EXCLUDE)
+_SIDE_HASH_FIELDS = tuple(f.name for f in fields(SideQuote) if f.name not in _SIDE_HASH_EXCLUDE)
 
 
 # ----------------------------------------------------------------------------------------------------------- context
