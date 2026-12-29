@@ -103,6 +103,44 @@ def test_cold_count_retries_a_client_timeout_once(tab):
     assert tab("[calls.length,waits(),H.bookLinesAt]") == [2,[],0]
 
 
+def test_initial_book_can_finish_after_ordinary_request_limit_and_skips_old_prices(tab):
+    tab("choose()")
+    assert tab("waits()") == [30000]
+    tab("const x=board('valid'); x.records.push(board('closed','nba','a',15000).records[0]);"
+        "window.firstReply=x; tick(18918)")
+    tab("answer(0,firstReply)")
+    assert tab("[ids(),H.extraState.state,calls.length,waits()]") == [["valid"], "ok", 1, []]
+
+
+@pytest.mark.parametrize("during_body", [True,False])
+def test_tab_rejoins_interrupted_build_at_most_once(tab, during_body):
+    tab("choose()")
+    abort = ".reply({ok:true,status:200,headers:new Headers(),json:async()=>{throw {name:'AbortError'}}})" if during_body else ".reject({name:'AbortError'})"
+    tab("calls[0]" + abort)
+    assert tab("waits()") == [4000]
+    tab("tick(4000)")
+    assert tab("calls[1].path === calls[0].path") is True
+    tab("calls[1]" + abort)
+    assert tab("[ids(),H.extraState.state,calls.length,waits()]") == [[], "error", 2, []]
+
+
+@pytest.mark.parametrize("change", ["choose('b')", "R.me.member='two'", "R.me.features.extra_books=[]",
+                                    "document.dispatchEvent(new Event('scout:session-ended'))"])
+def test_interrupted_tab_never_rejoins_an_obsolete_visit(tab,change):
+    tab("choose();calls[0].reject({name:'AbortError'})")
+    tab(change)
+    tab("tick(4000)")
+    assert tab("calls.filter(c=>c.path.endsWith('book=a')).length") == 1
+
+
+def test_next_page_keeps_its_existing_budget_and_no_automatic_timeout_retry(tab):
+    tab("choose();answer(0,{...board('base'),cut:{next:0,loaded:1,available:2}})")
+    tab("more()")
+    assert tab("waits()") == [15000]
+    tab("calls[1].reject({name:'AbortError'})")
+    assert tab("[ids(),calls.length,waits()]") == [["base"],2,[]]
+
+
 def test_cold_count_does_not_drop_first_numbers_when_build_exceeds_34_seconds(tab):
     tab("H.book='all';counts(false)")
     for i, wait in enumerate((5000, 7000, 9000, 11000, 12000)):

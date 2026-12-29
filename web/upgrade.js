@@ -118,7 +118,11 @@
     if (SESSION.ended) throw sessionError();
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const countRead = body === undefined && (path === "book-lines" || path.startsWith("book-lines?"));
-    const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
+    // A cold book tab can take longer than 15 seconds while the shared
+    // board refreshes. Keep its first request open, without slowing pages,
+    // quick hints, account actions or any writes.
+    const fullBook = body === undefined && path.startsWith("book-board?") && !/[?&]cursor=/.test(path);
+    const timeout = path.startsWith("sport-lines?") ? 7000 : (priceRead || fullBook) ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
@@ -149,9 +153,9 @@
       let doc = prefs?.doc ?? null;
       if (!prefs) {
         try { doc = await r.json(); } catch (e) {
-          // The same deadline covers both headers and body. Let the count
-          // reader retry a timed out body, without retrying invalid data.
-          if (r.ok && (priceRead || (countRead && e?.name === "AbortError"))) throw e;
+          // The same deadline covers both headers and body. A timed out book
+          // can rejoin its build once. Invalid JSON must not trigger a retry.
+          if (r.ok && (priceRead || ((countRead || fullBook) && e?.name === "AbortError"))) throw e;
         }
       }
       if (SESSION.changed || (expected && (expected !== R.me?.member ||

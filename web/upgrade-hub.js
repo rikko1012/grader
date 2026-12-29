@@ -1437,6 +1437,7 @@ export function mount(C) {
   // Retain the server's deadline across a refresh or a second visit to this tab.
   async function readBook(path,current,onWait){
     const counts=path==='book-lines'||path.startsWith('book-lines?');
+    const fullBook=path.startsWith('book-board?')&&!/[?&]cursor=/.test(path);
     const budget=counts?'book-lines':path;
     let pending=0;
     const pollAfter=[5,7,9,11,12,14,16];
@@ -1471,9 +1472,9 @@ export function mount(C) {
       }catch(e){
         if(!current())return null;
         if(Number.isFinite(e?.retryAt))after=e.retryAt;
-        // A cold count can outlive the 15s client deadline. The shared
-        // server build continues. Rejoin once, never retry writes or tabs.
-        const cold=counts&&n===0&&e?.name==='AbortError';
+        // A cold count or first tab request can outlive the client deadline.
+        // Rejoin the shared build once, only while this visit still owns it.
+        const cold=(counts||fullBook)&&n===0&&e?.name==='AbortError';
         if(!cold&&![502,503,504].includes(e?.status)){
           if(after>Date.now())bookWait.set(budget,after);
           return null;
