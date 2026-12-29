@@ -138,12 +138,16 @@ def typical(key, mu):
 
 
 def block(part, mean):
-    return {"model": MODEL, "part": part, "mean": mean}
+    return {"model": fitted().get(part, {}).get("model", MODEL), "part": part, "mean": mean}
 
 
 def read(block):
     """(part, mean) of a record's block, or None."""
-    if not isinstance(block, dict) or block.get("model") != MODEL or block.get("part") not in fitted():
+    # A mean fitted with the old receiving scale must never use the new spread.
+    if not isinstance(block, dict) or not isinstance(block.get("part"), str):
+        return None
+    fit = fitted().get(block["part"])
+    if not fit or block.get("model") != fit.get("model", MODEL):
         return None
     mu = block.get("mean")
     return (block["part"], float(mu)) if _num(mu) and 0 < mu < 1000 else None

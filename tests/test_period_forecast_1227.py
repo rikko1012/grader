@@ -91,7 +91,7 @@ def test_the_listing_gets_its_block_and_nothing_else_moves(monkeypatch):
 def source(lg, stat, period, mu, line=1.5, **kw):
     r = row(sport=lg, app=kw.pop("app", "prizepicks"), stat=stat, history=hist(10, 2, 9.), inventory_only=True, research_only=True, slip_ok=False,
             view_only=False, scout={"read_rev": "line-only", "hold": {"short": "Research", "reason": "No forecast"},
-                                    "period_forecast": {"model": "sm-1p", "part": f"{lg}|{stat}|{period}", "mean": mu}})
+                                    "period_forecast": pf.block(f"{lg}|{stat}|{period}", mu)})
     r["market"]["period"] = period
     r["offer"]["line"] = line
     return r
@@ -384,3 +384,24 @@ def test_the_admin_list_shows_one_league_as_on():
 
 def test_the_listing_follows_the_league(monkeypatch):
     assert listed(monkeypatch, "nba") == listed(monkeypatch, "1") and listed(monkeypatch, "nfl") == listed(monkeypatch, "0")
+
+
+@pytest.mark.parametrize("stat,scope,n", [
+    ("rec", "q1", 6174), ("rec", "first_half", 6174), ("rec_yds", "first_half", 6166),
+])
+def test_receiving_fit_does_not_mix_old_period_means(monkeypatch, stat, scope, n):
+    monkeypatch.setenv(FLAG, "1")
+    key = pf.part("nfl", stat, scope)
+    assert pf.fitted()[key]["rows"] == n
+    mu = pf.mean("nfl", stat, scope, "WR", 40. if stat == "rec_yds" else 4., [0, 0, 0])
+    b = pf.block(key, mu)
+    assert b["model"] == "sm-1p-r2" and pf.read(b) == (key, mu)
+    assert pf.read(dict(b, model="sm-1p")) is None
+    assert pf.read(dict(b, part=["nfl"])) is None
+    assert pf.read(dict(b, part="nba|points|q1")) is None
+    assert pf.block("nba|points|q1", 3.)["model"] == "sm-1p"
+    r = source("nfl", stat, scope, mu)
+    read = g.Read("nfl", stat, "Receptions" if stat == "rec" else "Rec Yards")
+    r["scout"]["period_forecast"]["model"] = "sm-1p"
+    read.add(r)
+    assert read.period is None

@@ -141,6 +141,39 @@ Absolute error, new minus old, by thirds of today's average (rows as tested; the
 - **NBA full-game number**: 2,810 of 2,913 full-game lines carry the number of the minutes model (nmr-1), written over sm-1's own mean. The test
   above used sm-1 means, so the first link of the NBA chain is not the one that was tested. The shares and the spread are the same.
 - **Lower bounds**: chosen on one half of the games and scored on the other they hold up, with almost no flattery. New games still have to confirm them.
-- **Known error in the NFL fit**: 191 true zeros (a player in the game without a catch in that period) were dropped, so `scale` is about 2.5% high.
-  To be corrected with the next refit, not in this release.
+- The original NFL fit excluded player-games without recorded opportunities. See the Dec 29 correction below.
 - Stake 0U on every row; not proven against real lines.
+
+### NFL receiving correction, Dec 29
+
+The original split table kept games in which a player attempted a pass, carried, was targeted or caught a pass.
+That conditioned the fit on what happened during the game. Of the 191 missing player-games in the pregame population,
+183 had confirmed offensive snaps and zero catches. Eight had no offensive snap and stay excluded.
+
+For the correction, require an exact game, player, club and snap count in the final box and snap table, positive offensive
+snaps, zero targets, catches and receiving yards, play coverage of the club in all four quarters and no receiver or lateral
+receiver entry in the counted plays. Preserve all original box and play conflicts. Do not create marks for a missing box,
+missing snaps, missing quarter or missing player. This describes the full-game training label. It does not settle tickets
+or infer that the player took a snap in every period.
+
+The original three fits reproduced to every stored decimal before the change. Restoring 6,157 qualifying game histories
+also restored two later observations with three prior games. Each fit gained 185 rows. Receptions now have 6,174 rows
+and receiving yards have 6,166. The same eight play-by-play yardage conflicts stay excluded. The final fit uses the same
+data cutoff, position shrinkage, last 20 games, minimums, distribution families and search grids as before.
+
+For the comparison below, both variants fit only up to 2025 week 9. Both received the same corrected pregame history
+in the later games. Each of the three rows uses the existing minimums for that market. Error is mean absolute error.
+Probabilities use the three representative lines per player-game defined above and the existing 0.15 log-odds weight.
+
+| Market | Player-games | Games | Mean error before / after | Displayed median error before / after | Brier before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Q1 catches | 1,719 | 315 | 0.78255 / 0.78059 | 0.77582 / 0.77653 | 0.230601 / 0.230179 |
+| First-half catches | 1,708 | 315 | 1.25355 / 1.24529 | 1.22477 / 1.21951 | 0.237797 / 0.237298 |
+| First-half receiving yards | 830 | 308 | 21.65332 / 21.49059 | 20.60303 / 20.56346 | 0.246302 / 0.246275 |
+
+The Q1 median miss rose slightly. The receiving-yard difference in Brier is within sampling noise.
+An independent replay of 31 two-sided December lines passing the input floors in three games, with matching pregame
+unadjusted full-game estimates, gave 20 correct sides in both versions. This replay uses recorded lines and estimates,
+not a complete reproduction of the service. It is insufficient to claim a market advantage. The period model keeps its
+existing letter ceiling and 0U restriction. NFL blocks carry `sm-1p-r2`. Reject a block whose mean belongs to another
+fit. NBA stays on `sm-1p`. To roll back only this change, revert the revision and its fit data together.
