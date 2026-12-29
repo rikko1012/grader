@@ -235,6 +235,17 @@ def keep(srv, sport, body, snap, listing, src):
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
              "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
+            try:
+                import img_index
+                import major_portraits
+                pictures = major_portraits.bind(snap, listing, (old or {}).get("portraits"), now)
+                if pictures is not None:
+                    if "preview" not in pictures:
+                        pictures["preview"] = img_index.preview(sport, pictures)
+                    e["portraits"] = pictures
+                    snap = dict(snap, portraits=pictures)
+            except Exception:                           # optional pictures never delay or invalidate a board
+                pass
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first

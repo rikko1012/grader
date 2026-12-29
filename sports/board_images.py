@@ -65,6 +65,7 @@ class Inventory:
         self.photos = {}
         self.ambiguous = set()
         self.owner = {}
+        self.native = {}
         self.failed = False
 
     def accept(self, row):
@@ -87,6 +88,15 @@ class Inventory:
                 self.failed = True
                 return
             key = league, pid
+            if self.platform == "prizepicks":
+                native = player.get("ppid")
+                name = player.get("name")
+                if (isinstance(native, str) and re.fullmatch(code[1] + r"_player_[A-Za-z0-9]{22,24}", native)
+                        and pid.isascii() and pid.isdigit() and len(pid) <= 12 and player.get("combo") is False
+                        and (player.get("display_name") or name) == name
+                        and all(isinstance(v, str) and 0 < len(v) <= 100 for v in
+                                (name, player.get("team"), player.get("position")))):
+                    self.native[key] = (native, player["league"][3:], name, player["team"], player["position"])
             url = _portrait(league, self.platform, player)
             if self.platform == "prizepicks" and player.get("combo"):
                 url = _pair(player)
@@ -100,6 +110,31 @@ class Inventory:
             self.photos[key] = url
         except Exception:
             return
+
+    def period_owners(self, league, rows):
+        """Only current, unambiguous PP aliases. Never share provider artwork.
+
+        The consumer still has to prove a live, exact full-game quote for
+        this player, and can reuse only an already-ready official portrait.
+        """
+        if self.failed or self.platform != "prizepicks":
+            return {}
+        scopes = {"": "full_game", "1H": "first_half", "2H": "second_half", "1Q": "q1", "2Q": "q2",
+                  "3Q": "q3", "4Q": "q4"}
+        groups, labels, blocked = {}, {}, set()
+        for r in rows:
+            key = league, r[3]
+            if key not in self.native:
+                continue
+            native, part, name, club, role = self.native[key]
+            actors = groups.setdefault(native, {})
+            label = r[1:3] + r[4:8]
+            if (key in self.ambiguous or r[14] or not all(label) or r[5] == r[6] or r[10] != scopes.get(part)
+                    or (r[4], r[5], r[7]) != (name, club, role) or labels.setdefault(native, label) != label
+                    or actors.setdefault(part, r[3]) != r[3]):
+                blocked.add(native)
+        return {pid: actors[""] for native, actors in groups.items() if native not in blocked and "" in actors
+                for part, pid in actors.items() if part and pid != actors[""]}
 
     def images(self, league, rows):
         if self.failed:

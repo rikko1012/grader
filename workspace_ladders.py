@@ -231,7 +231,8 @@ def _rechecked(lg, at, snap, primary, ids, events, proof, renewed):
             for lines in markets.values()}
 
 
-def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room, *, renewed=None, lead_index=None):
+def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, room, *, renewed=None, lead_index=None,
+            lead_portrait=None):
     """Build after all regular slots. An oversized extension cannot evict any of them."""
     import workspace_listings as w
     if (not source or not ladders.enabled() or not source.get("ladders")
@@ -368,6 +369,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 linked[main] = blob
             else:
                 out.append(lead)
+                if lead_portrait is not None:
+                    lead_portrait(base, root)
                 if lead_index is not None:
                     # The actual lead passed _entry and the publication limits.
                     # Remember the immutable group by reference only. Neither

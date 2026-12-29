@@ -265,10 +265,15 @@ def register(key, urls):
     return True
 
 
+def in_memory(key):
+    """A file already known to this process. Never probe disk on a board publication."""
+    with _LOCK:
+        return _READY.get(key)
+
+
 def ready(key):
     """-> (etag, mtime, size) when the picture is on disk, else None. A cold process learns about files from the disk once."""
-    with _LOCK:
-        hit = _READY.get(key)
+    hit = in_memory(key)
     if hit is not None:
         return hit
     p = path_of(key)

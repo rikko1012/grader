@@ -807,6 +807,9 @@ def build(lg, snap, src, now):
     extra = []
     allocated = 0
     portraits = {}
+    import major_portraits
+    portrait_rows = set()
+    witnesses = {}
     verified = {}
     evidence = proof.get("photo_ids")
     if (not isinstance(evidence, dict) or len(evidence) > 2048
@@ -837,6 +840,8 @@ def build(lg, snap, src, now):
         ) else {}
         if app == "prizepicks" and entry.get("ladders"):
             pp_extra = entry
+        if app == "prizepicks" and os.environ.get("SCOUT_PERIOD_PORTRAITS", "1") != "0":
+            witnesses = major_portraits.witnesses(lg, entry, snap)
         duo = {}
         if lg in ("nba", "nfl") and app == "prizepicks" and proof.get("pair_games"):
             from history_point import paired_games
@@ -952,6 +957,9 @@ def build(lg, snap, src, now):
                     if evidence_row:
                         fantasy_details[app, rid] = evidence_row
                 extra.append(blob)
+                portrait_rows.add(major_portraits.row(rec))
+                if app == "prizepicks" and witnesses:
+                    major_portraits.observe(verified, witnesses, lg, r, rec)
                 # Keep artwork separate from the member record, keyed by the ID we actually displayed.
                 if isinstance(entry.get("images"), dict):
                     pid = rec["player"]["id"]
@@ -982,8 +990,14 @@ def build(lg, snap, src, now):
         # discounted line must not change any of those or evict another app.
         import workspace_ladders
         try:
+            def lead_portrait(row, record):
+                portrait_rows.add(major_portraits.row(record))
+                if witnesses:
+                    major_portraits.observe(verified, witnesses, lg, row, record)
+
             pack = workspace_ladders.collect(lg, pp_extra, snap, events, proof, now, names, ruled,
-                                             cards, moved, MAX_BYTES - allocated, renewed=stamped, lead_index=ladder_cards)
+                                             cards, moved, MAX_BYTES - allocated, renewed=stamped, lead_index=ladder_cards,
+                                             lead_portrait=lead_portrait)
             if pack:
                 ladders, additional, pictures, expiry, result = pack
                 if display_games:
@@ -1043,6 +1057,7 @@ def build(lg, snap, src, now):
     return {
         "body": body,
         "images": portraits,
+        "portrait_rows": frozenset(portrait_rows),
         "period_portraits": verified,
         "cards": cards,
         "ladders": ladders,

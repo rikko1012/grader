@@ -1150,6 +1150,13 @@ def save(observer, root, at):
             images = observer.pictures.images(lg, image_rows)
             if images:
                 doc["images"] = images
+            if observer.app == "prizepicks":
+                try:
+                    owners = observer.pictures.period_owners(lg, image_rows)
+                    if owners and len(owners) <= board_images.MAX_PLAYERS:
+                        doc["portrait_owners"] = owners
+                except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+                    pass  # Optional pictures never suppress a validated quote.
             try:
                 write(root, lg, observer.app, doc)
             except (OSError, ValueError, TypeError) as exc:
@@ -1167,6 +1174,9 @@ def save(observer, root, at):
 def write(root, lg, book, doc):
     path = _path(root, lg, book)
     raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_BYTES and "portrait_owners" in doc:
+        doc = {k: v for k, v in doc.items() if k != "portrait_owners"}
+        raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
     if len(raw) > MAX_BYTES and "nfl_punters" in doc:
         doc = {k: v for k, v in doc.items() if k != "nfl_punters"}
         raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()

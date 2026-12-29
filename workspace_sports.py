@@ -2064,10 +2064,15 @@ def _build(srv, lg):
     audit = publication_watch.advance(s, records, time.time())
     n_built, records = len(built), None
     same = {}.setdefault
+    from major_portraits import row as portrait_row
     for i in range(n_built):                        # site audit N7: after the whole board is read, so a doubled line is known
         rec, x = built[i]
         built[i] = x                                # mem-1223: a record leaves as soon as its bytes are made
         _note_move(lg, rec, x, now_iso, seen)
+        # One private identity per player/fixture. The listing merge can
+        # discard individual quotes before publishing the picture roster.
+        portrait = portrait_row(rec)
+        x["portrait"] = same(portrait, portrait)
         x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()
         for k, v in x.items():
             if v.__class__ is str:

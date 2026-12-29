@@ -28,6 +28,7 @@ import time
 import img_cache as ic
 import img_newsports
 import img_restart
+import major_portraits
 
 ESPN_ID = re.compile(r"^(nba|nfl|soccer|tennis):player:espn:(\d{1,12})$")
 PP_ID = re.compile(r"^(soccer|tennis):prizepicks:(\d{1,12})$")
@@ -47,6 +48,10 @@ def _snap(srv, sport):
         return workspace_api._adapter(sport).snapshot(srv)
     if sport == "cs2":
         return workspace_api.snapshot(srv)
+    if sport in ("nba", "nfl"):
+        public = major_portraits.published(srv, sport, time.time())
+        if public is not None:
+            return public
     snap = workspace_api._adapter(sport).snapshot(srv, sport)
     if sport in ("nba", "nfl"):
         # The primary feed omits period and provider-only rows. Reuse the already-built
@@ -69,6 +74,8 @@ def _snapshot_records(snap):
     if not snap or not snap.get("body"):
         return None, [], None
     body = snap["body"]
+    if snap.get("token") and "portrait_rows" in snap:
+        return body, major_portraits.records(snap["portrait_rows"]), snap
     try:
         recs = json.loads(body).get("records") or []
     except ValueError:
@@ -338,6 +345,20 @@ def build(srv, sport, *, snapshot=None):
     body, recs, snap = _records(srv, sport) if snapshot is None else _snapshot_records(snapshot)
     if body is None:
         return None, EMPTY
+    return body, _picture_list(sport, recs, snap)
+
+
+def preview(sport, pictures):
+    """A new public board can be answered immediately, before its warmer runs.
+
+    Only distinct NBA/NFL identities and memory hits. No registration, disk,
+    background queue, external reads or decoding the full member board.
+    """
+    return _picture_list(sport, major_portraits.records(pictures["portrait_rows"]), pictures, memory=True)
+
+
+def _picture_list(sport, recs, snap, *, memory=False):
+    ready = ic.in_memory if memory else ic.ready
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
     if sport in ("nba", "nfl"):
         extra = (snap or {}).get("images")
@@ -384,15 +405,16 @@ def build(srv, sport, *, snapshot=None):
         if pkey and (purls or sport in ("valorant", "cod")):
             # register replaces the whole candidate list. Another market
             # for this athlete may have ESPN only, without the PP fallback.
-            if len(purls) > registered.get(pkey, 0):
+            if not memory and len(purls) > registered.get(pkey, 0):
                 ic.register(pkey, purls)
                 registered[pkey] = len(purls)
-            meta = ic.ready(pkey)
+            meta = ready(pkey)
             if meta:
                 img = ic.url_path(pkey, meta[0])
         if tkey and turls:
-            ic.register(tkey, turls)
-            meta = ic.ready(tkey)
+            if not memory:
+                ic.register(tkey, turls)
+            meta = ready(tkey)
             if meta:
                 logo = ic.url_path(tkey, meta[0])
                 if tname:
@@ -412,7 +434,7 @@ def build(srv, sport, *, snapshot=None):
             p[pid] = [src[0], dst[1] if dst else "", dst[2] if dst else ""]
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
-    return body, json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
+    return json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
 
 
 def _body_id(srv, sport):
@@ -434,6 +456,10 @@ def behind_on():
     return all(os.environ.get(k, "1").strip().lower() not in off for k in ("SCOUT_IMG_INDEX_BG", "SCOUT_IMG_INDEX_BEHIND"))
 
 
+def _board_token(hit):
+    return hit[1][1] if isinstance(hit[1], tuple) else None
+
+
 def index(srv, sport, wait=False):
     """-> JSON bytes. Rebuilt only when the board body or the set of stored pictures changed (checked at most every
     MIN_REBUILD_S); one build at a time per sport and NO request waits for it: while one request builds, every other request gets
@@ -445,15 +471,24 @@ def index(srv, sport, wait=False):
         return None
     ic.start_warmer()
     stamp = (img_restart.version(), img_restart.removals()) if sport == "cs2" else None
+    major = sport in ("nba", "nfl")
+    public = major_portraits.published(srv, sport, time.time()) if major else None
+    token = public and public["token"]
 
     def current():
         hit = _MEMO.get(sport)
+        if major and hit and _board_token(hit) != token:
+            return None
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
 
     def last():
         """bugfix-1216: the list to answer with while one builds or after a failed build. Portraits only added since it was made
         leave it right, just older; one taken back or swapped does not (a wrong face never shows)."""
         hit = _MEMO.get(sport)
+        if major and (not hit or _board_token(hit) != token):
+            # Never put an old roster on a new board, even while the old
+            # list is warming. The published preview is memory-only.
+            return public.get("preview", EMPTY) if public else EMPTY
         return hit[3] if hit and (sport != "cs2" or hit[1][1][1] == stamp[1]) else EMPTY
 
     hit = current()
@@ -472,11 +507,13 @@ def index(srv, sport, wait=False):
             v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
             if sport == "cs2":
                 v = (v, stamp)
+            if public:
+                v = (v, token)
             try:
                 # These workers deliberately reuse unchanged public board bytes
                 # when the private image map changes. Check the map as well,
                 # using the very same snapshot for a rebuild (one read total).
-                snapshot = None
+                snapshot = public
                 if sport in ("soccer", "tennis") or sport in img_newsports.SPORTS:
                     snapshot = _snap(srv, sport) or {}
                     images = snapshot.get("images")
@@ -485,10 +522,14 @@ def index(srv, sport, wait=False):
                     v = (v, links, img_newsports.period_stamp(sport, snapshot))
                 if h2 and h2[1] == v and h2[0] is not None:
                     current_id = id(snapshot.get("body")) if snapshot is not None else _body_id(srv, sport)
-                    if h2[0] == current_id:
+                    if h2[0] == current_id or public:
                         _MEMO[sport] = (h2[0], v, now, h2[3])
                         return h2[3]
                 body, out = build(srv, sport) if snapshot is None else build(srv, sport, snapshot=snapshot)
+                if major:
+                    latest = major_portraits.published(srv, sport, time.time())
+                    if (latest and latest["token"]) != token:
+                        return latest.get("preview", EMPTY) if latest else EMPTY
             except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
                 out = last()
                 _MEMO[sport] = (None, v, now, out)
@@ -503,7 +544,9 @@ def index(srv, sport, wait=False):
     # Warm stale-while-revalidate: when a valid non-empty list is already cached, never block a
     # member request thread to re-parse the multi-MB board JSON; refresh in one background thread.
     prev = last()
-    if not wait and prev != EMPTY and behind_on():
+    previous = _MEMO.get(sport)
+    changing = major and ((previous and _board_token(previous)) or (public and "preview" in public))
+    if not wait and (prev != EMPTY or changing) and behind_on():
         try:
             threading.Thread(target=_finish, name="img-index", daemon=True).start()
         except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
@@ -542,6 +585,10 @@ def _first_listed(sport, records, snap=None):
     hit = _MEMO.get(sport)
     if not hit or hit[3] is EMPTY:
         return None
+    if sport in ("nba", "nfl"):
+        source = (snap or {}).get("portraits")
+        if _board_token(hit) != (source and source["token"]) or (not source and (snap or {}).get("gen") is not None):
+            return None
     if sport == "cs2" and hit[1][1][1] != img_restart.removals():      # as last(): a portrait was taken back since this list
         return None
     if sport in ("cfb", "nhl") and isinstance(hit[1], tuple) and len(hit[1]) == 3:
@@ -553,6 +600,11 @@ def _first_listed(sport, records, snap=None):
     for r in records:
         pl = r.get("player") or {}
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
+        if sport in ("nba", "nfl") and source:
+            if major_portraits.row(r) not in source["portrait_rows"]:
+                return None
+            if not (d["p"].get(pid) or [""])[0] and (pid in source["images"] or pid in source["period_portraits"]):
+                return None  # A file can already be ready on disk while the list is warming.
         if pid in d["p"]:
             out["p"][pid] = d["p"][pid]
             if d["n"].get(name) == pid:
@@ -577,11 +629,17 @@ def _first_disk(sport, records, snap):
     wanted = [str((r.get("player") or {}).get("id") or "") for r in records]
     extra, roster_refs = None, {}
     if sport in ("nba", "nfl"):
-        extra = snap.get("images")
-        import workspace_listings
-        view = workspace_listings.LIVE.get(sport) if workspace_listings.enabled() else None
-        if view and view.get("gen") == snap.get("gen") and view.get("stop", 0) > time.time():   # period and provider-only rows, as _snap()
-            extra = {**(view.get("images") or {}), **(extra or {})}
+        source = snap.get("portraits")
+        if source:
+            extra = source["images"]
+            records = [r for r in records if major_portraits.row(r) in source["portrait_rows"]]
+            wanted = [str(r["player"].get("id") or "") for r in records]
+        else:
+            extra = snap.get("images")
+            import workspace_listings
+            view = workspace_listings.LIVE.get(sport) if workspace_listings.enabled() else None
+            if view and view.get("gen") == snap.get("gen") and view.get("stop", 0) > time.time():   # period and provider-only rows
+                extra = {**(view.get("images") or {}), **(extra or {})}
     elif sport in img_newsports.SPORTS:
         extra, roster_refs = _roster_photos(sport, snap)
     else:                                              # soccer, tennis, LoL, Dota: check shared art against the whole board
@@ -635,6 +693,23 @@ def _first_disk(sport, records, snap):
             if prev and prev[2] == tname:
                 img, logo = img or prev[0], logo or prev[1]
             out["p"][pid] = [img, logo, tname]
+    if sport in ("nba", "nfl") and source and 0 < len(source["period_portraits"]) <= 2048:
+        # A verified player in another part of this same board need not
+        # appear in the first page. Only inspect that player's local file.
+        links = {pid: source["period_portraits"][pid] for pid in wanted if pid in source["period_portraits"]}
+        known, observed = dict(out["p"]), {}
+        for pid, name, _, club, role, event in source["portrait_rows"]:
+            label = event, name.strip().casefold(), club, role
+            if observed.setdefault(pid, label) != label:
+                observed[pid] = None
+        for ref in links.values():
+            if isinstance(ref, tuple) and len(ref) == 2 and ref[0] in observed:
+                m = ESPN_ID.fullmatch(ref[0])
+                if m and m[1] == sport:
+                    known[ref[0]] = [url(("p", sport, m[2])), "", ""]
+        _period_faces(sport, observed, links, known)
+        for pid in links.keys() & known.keys():
+            out["p"][pid] = known[pid]
     out["tn"] = {k: next(iter(v)) for k, v in logos.items() if len(v) == 1}
     return out
 
