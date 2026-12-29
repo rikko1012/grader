@@ -310,7 +310,14 @@ def current_times(row):
 
 
 def _current_row(con, kind, source, source_key):
-    return con.execute(f"SELECT * FROM records WHERE kind=? AND source=? AND source_key=? AND {CURRENT_SQL} "
+    # The writer only needs the identity, duplicate key and revision clocks.
+    # Keep current_times' payload fallback for rows missing both source clocks,
+    # including rows written before those columns were added.
+    return con.execute("SELECT rid, record_id, revision, content_hash, last_seen_at, observed_at, known_at, "
+                       "last_source_updated_at, source_updated_at, "
+                       "CASE WHEN length(last_source_updated_at)>0 OR length(source_updated_at)>0 "
+                       "THEN NULL ELSE payload END AS payload "
+                       f"FROM records WHERE kind=? AND source=? AND source_key=? AND {CURRENT_SQL} "
                        "ORDER BY revision DESC LIMIT 1", (kind, source, source_key)).fetchone()
 
 
@@ -398,9 +405,11 @@ def _put(con, rec, known_at):
         seen = obs or now_utc()
         _, cur_src = current_times(cur)
         new_src = max(x for x in (cur_src, src) if x) if (cur_src or src) else None
+        # The row came from this same write transaction. Use its local
+        # primary key directly, avoiding another lookup by the public ID.
         con.execute("UPDATE records SET last_seen_at = MAX(COALESCE(last_seen_at, ''), ?), "
-                    "seen_count = seen_count + 1, last_source_updated_at = ? WHERE record_id = ?",
-                    (seen, new_src, cur["record_id"]))
+                    "seen_count = seen_count + 1, last_source_updated_at = ? WHERE rid = ?",
+                    (seen, new_src, cur["rid"]))
         return {"status": "duplicate", "record_id": cur["record_id"], "revision": cur["revision"]}
     if isinstance(rec, Forecast):
         fkey = forecast_key(rec)
