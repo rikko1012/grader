@@ -180,7 +180,7 @@ class Pending:
         finally:
             self.remaining -= time.monotonic() - start
 
-    def publish(self, doc, max_rows, max_bytes):
+    def publish(self, doc, max_rows, max_bytes, *, priced_size=None):
         if not self.position_forms and not self.peers and (not self.done or len(doc["rows"]) >= max_rows):
             return
         # Size rows individually. Do not make another board-sized string and
@@ -190,15 +190,22 @@ class Pending:
         encode = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode
         free = max_bytes - 512
         stop = time.monotonic() + .15
-        for k, v in doc.items():
-            free -= len(encode(k)) + 4
-            if k == "rows":
-                for i, value in enumerate(v):
-                    if i % 32 == 0 and (time.monotonic() >= stop or free < 256):
-                        return
-                    free -= len(encode(value)) + 1
-            else:
-                free -= len(encode(v))
+        measured = priced_size(doc) if priced_size is not None else None
+        if measured is not None:
+            # Preserve the exact conservative boundary of the fallback.
+            # It charges two extra bytes per key, but omits the outer brace
+            # and one byte for the rows list (two when that list is empty).
+            free -= measured + 2 * len(doc) - (2 if doc["rows"] else 3)
+        else:
+            for k, v in doc.items():
+                free -= len(encode(k)) + 4
+                if k == "rows":
+                    for i, value in enumerate(v):
+                        if i % 32 == 0 and (time.monotonic() >= stop or free < 256):
+                            return
+                        free -= len(encode(value)) + 1
+                else:
+                    free -= len(encode(v))
         locked = {(r["offer"]["platform"], r["offer"]["event_id"]) for r in doc["rows"] if r.get("source_lock")}
         seen = {r["row_id"] for r in doc["rows"]}
         kept = []

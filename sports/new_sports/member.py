@@ -1096,9 +1096,27 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             if room < 0:
                 break
             row["quote"].update(extra)
+    def publish_hockey(priced_size=None):
+        # This callback runs synchronously before the price pass releases
+        # the document. A skipped/failed pass takes the ordinary recount.
+        nonlocal pending_hockey
+        task, pending_hockey = pending_hockey, None
+        if (task and (task.done or task.position_forms or task.peers)
+                and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
+            try:
+                if priced_size is None:
+                    task.publish(doc, max_rows, max_bytes)
+                else:
+                    task.publish(doc, max_rows, max_bytes, priced_size=priced_size)
+            except (TypeError, ValueError, OverflowError):
+                pass  # Optional games cannot block an otherwise valid board.
+
     if price_sources and env.get("SCOUT_RESEARCH_1220") != "0" and budget_s - (clock()-t0) > .25:
         from . import price_options
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
+        if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
+                and env.get("SPORTS_NHL_PENDING_BYTES_1229", "1") == "1"):
+            research_scope["nhl_publish"] = publish_hockey
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
     if (pending_cbb and pending_cbb.done and not counts.get("research_unavailable")
@@ -1107,12 +1125,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             pending_cbb.publish(doc, max_rows, max_bytes)
         except (TypeError, ValueError, OverflowError):
             pass  # Never let optional logs block the current board.
-    if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
-            and not counts.get("research_unavailable") and budget_s - (clock()-t0) > .25):
-        try:
-            pending_hockey.publish(doc, max_rows, max_bytes)
-        except (TypeError, ValueError, OverflowError):
-            pass  # Optional games cannot block an otherwise valid board.
+    if pending_hockey:
+        publish_hockey()
     return doc
 
 

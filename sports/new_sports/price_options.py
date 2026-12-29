@@ -375,8 +375,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     return [r for r in out if r[0] is not None]
 
 
+def _nhl_base(doc):
+    # The worker is the only owner. No other extension runs between the
+    # initial measurement and the pending publisher. Reject any replacement
+    # of a base field or row, including a same-length reorder.
+    fields = tuple((k, id(v)) for k, v in doc.items() if k not in ("research_prices", "pp_period_prices"))
+    return fields, tuple((id(row), len(row)) for row in doc["rows"])
+
+
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -384,6 +392,15 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
     try:
         deadline = time.monotonic() + max(0.0, min(seconds, 3.0))
         available = max_bytes - _size(doc)
+        # Only the worker owns this document. During this call the price pass
+        # reads the base rows and changes only counts and the two new fields.
+        # Consume the measurement in this scope, never on a later refresh.
+        measure = (nhl_publish is not None and doc["sport"] == "nhl" and previous is None
+                   and "research_prices" not in doc and isinstance(doc.get("counts"), dict))
+        if measure:
+            base = _nhl_base(doc)
+            before = _size(doc["counts"])
+            blocks = 0
         room = min(wire.MAX_WIRE, available - 1024)
         result = {}
         for app in (wire.UD, wire.PP):
@@ -430,10 +447,15 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages)
-            size = len(_encode(current)) + 32
+            block_bytes = len(_encode(current))
+            size = block_bytes + 32
             if size <= room and (main or current["other"]):
                 result[app] = current
                 room -= size
+                if measure:
+                    # Actual compact key, colon, block and comma. The 32
+                    # bytes above are a reservation, not part of the wire.
+                    blocks += _size(app) + 2 + block_bytes
                 if app == wire.PP and "pp_period_prices" in doc:
                     detail = doc["pp_period_prices"]
                     scope = wire.PERIOD_SCOPE[doc["sport"]]
@@ -452,5 +474,27 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     sent += 1
                     first += compact[scope_index] == "first_period"
             doc["counts"].update(nhl_pp_sent_logs=sent, nhl_pp_1p_sent_logs=first)
+        if measure:
+            used = max_bytes - available - before
+            if result:
+                # New outer field, colon, braces and one fewer inner comma.
+                used += _size("research_prices") + 3 + blocks
     except ERRORS:
         return
+    if measure:
+        # Never export a reusable byte count. The synchronous worker may
+        # consume it once, before it writes a single optional log.
+        def consume(board):
+            nonlocal used
+            size, used = used, None
+            if (size is None or board is not doc or _nhl_base(doc) != base
+                    or ("research_prices" in doc) != bool(result)
+                    or (result and doc["research_prices"] is not result)):
+                return None
+            if "pp_period_prices" in doc:
+                size += _size("pp_period_prices") + 2 + _size(doc["pp_period_prices"])
+            return size + _size(doc["counts"])
+        try:
+            nhl_publish(consume)
+        finally:
+            used = None
