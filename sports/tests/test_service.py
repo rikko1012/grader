@@ -286,6 +286,18 @@ def test_admin_error_evidence_only_fixed_route_no_identifiers(svc, monkeypatch):
         assert err["reason"] == err["path"] == "other"
 
 
+@pytest.mark.parametrize("reason", ("board_not_ready", "sports_busy", "sports_store_not_ready"))
+def test_expansion_503_records_only_fixed_reason(reason):
+    route = "/api/sports/expansion/board"
+    path = route + "?sport=private&research=1"
+    body = {"error": reason, "detail": "private exception", "sport": "private"}
+    for value in (body, json.dumps(body).encode()):
+        row = service._failure_summary(path, 503, value)
+        assert row.pop("at") > 0
+        assert row == {"path": route, "status": 503, "reason": reason}
+    assert service._failure_summary(path, 503, {"error": reason + " private"})["reason"] == "other"
+
+
 def test_service_sheds_load_fast_when_every_slot_is_busy(monkeypatch):
     monkeypatch.setattr(service, "_STATE", {"draining": False})
     monkeypatch.setattr(service, "QUEUE_S", 0.05)

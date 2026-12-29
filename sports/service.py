@@ -74,6 +74,7 @@ _SLOCK = threading.Lock()
 # Keep only fixed routes, status, allowlisted reason and time. No request details.
 _RECENT_5XX = []
 _FAILURE_CODES = frozenset(("workload_store_busy_or_unavailable", "board_unavailable",
+                            "board_not_ready", "sports_busy", "sports_store_not_ready",
                             "coverage_summary_unavailable", "model_snapshot_not_ready",
                             "sports_auth_not_configured", "sports_unavailable",
                             "gradecore_export_not_built", "export_exceeds_download_budget"))
