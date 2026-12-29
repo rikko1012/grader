@@ -281,6 +281,13 @@ class Kept(Facts):
                 and self.pinned[0]() and self.pinned[1]())
 
     def lookup(self, row, proof, detail, warm):
+        if warm == "reserve":
+            # A tentative match is neither a published hit nor a new page
+            # request. Do not mark a miss for another SQL check at detach.
+            if (not detail or row["offer"]["scope"] != "first_period"
+                    or self.read_until is None or time.monotonic() >= self.read_until):
+                return
+            return super().lookup(dict(row), proof, detail, False, preview=True)
         if self.late_left is not None and (tick := time.monotonic()) >= self.read_until:
             # [] is a definite miss. None would send this row to the cold
             # reader. Do not count an unpinned or unavailable row as a hit.

@@ -77,7 +77,7 @@ class Facts:
             if kind == b"0" or splits:
                 self.ready[key.decode("ascii")] = (kind == b"1", games)
 
-    def lookup(self, row, proof, detail, warm):
+    def lookup(self, row, proof, detail, warm, *, preview=False):
         # Called only AFTER ordinary identity, role, lock and scope checks.
         # A complete game's numeric value can be used at a later time only
         # if both source files and every price term are unchanged.
@@ -105,9 +105,10 @@ class Facts:
             card = self._games(entry, o, proof, binding, detail, key)
             if not card:
                 return
-            self.hits += 1
-            self.first += o["scope"] == "first_period"
-            row["_games_matched"] = True
+            if not preview:
+                self.hits += 1
+                self.first += o["scope"] == "first_period"
+                row["_games_matched"] = True
             return card
         except BAD:
             return

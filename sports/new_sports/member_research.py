@@ -224,7 +224,7 @@ def _pp_tail(rows):
     return full + periods, {first_id[k] for k in keep}
 
 
-def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=()):
+def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=(), reserve_until=None):
     """Try period details while the same skater's split is already open.
 
     Never ask for a page, move a regular request, or rely on a name to
@@ -253,15 +253,24 @@ def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=())
             # companion allowance. Misses retain their original queue slot.
             turn = ()
             if deadline - time.monotonic() < 2:
+                extra = 64
                 for other in ordered:
                     if (id(other) in late or not other.get("price_ladder_only") or other.get("_ladder_key") not in ready
                             or other["offer"]["scope"] != "first_period" or id(other) in staged):
                         continue
                     before = time.monotonic()
-                    if before + .015 >= deadline or left <= 0 or cpu <= 0 or len(staged) >= 64:
+                    if before + .015 >= deadline or left <= 0 or cpu <= 0:
                         break
+                    reserve = len(staged) >= 64
+                    if reserve:
+                        if not extra or reserve_until is None or before + .015 >= reserve_until:
+                            break
+                        # Use only a fraction of the same companion allowance.
+                        # The next regular price still gets its own turn.
+                        left, cpu = min(left, .025), min(cpu, .012)
+                        extra -= 1
                     began = process_time()
-                    yield offset, other, "saved"
+                    yield offset, other, "reserve" if reserve else "saved"
                     left -= time.monotonic() - before
                     cpu -= process_time() - began
         yield offset, row, False
@@ -401,7 +410,12 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
     board_pages = []
+    cbb = None
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
+        if (sport == "cbb" and len(rows) >= 400 and getattr(college_proofs, "sources", None)
+                and not rows[0].get("_ladder_key") and os.getenv("SPORTS_CBB_WINDOW_REUSE", "1") == "1"):
+            from . import cbb_sources
+            cbb = cbb_sources.Pages(directory, history, as_of)
         bind = getattr(history, "bind_nhl", None) if sport == "nhl" and nhl_handoff is not None else None
         if bind and nhl_prices:
             bind(nhl_handoff, as_of, True, metrics)
@@ -409,11 +423,13 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
-                         bool(bind and not nhl_prices), college_proofs, nhl_pages)
+                         bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:
                 reader.handoff(nhl_handoff)
+    if cbb is not None:
+        cbb.flush()
     for reader in board_pages:
         reader.finish(metrics)
     if prepared:
@@ -432,7 +448,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None):
+            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None, cbb=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -622,7 +638,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if mixed and time.monotonic() >= mixed.read_until:
             return []
         try:
-            games = (slate.read(path, pid) if slate else
+            games = (cbb.read(pid) if cbb is not None else slate.read(path, pid) if slate else
                      history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of))
         except (sqlite3.Error, ValueError, OSError):
             # Hold this player's markets for this pass. Keep reading other
@@ -884,10 +900,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             board = proofs.board = nhl_board_facts.Board(directory, as_of, proofs.board_source)
         except (ImportError, OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError):
             pass
+    reserves = {}
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
         if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
-            turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready, nhl_tail)
+            reserve_until = (getattr(archived_games, "read_until", None) if compact is not None
+                             and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1"
+                             and os.getenv("SPORTS_NHL_PP_SAVED_TAIL_1229", "1") == "1" else None)
+            turns = _pp_warm_turns(ordered, split_pairs, staged, end, turn, archived_games.ready, nhl_tail, reserve_until)
         else:
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, late=nhl_tail)
     elif board:
@@ -993,6 +1013,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if not warm:
                 metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
             continue
+        if reserves and not warm:
+            reserves.pop(id(row), None)  # Its ordinary turn is authoritative.
         o = row["offer"]
         if sport == "cfb" and o.get("pair"):
             from . import cfb_pairs
@@ -1079,6 +1101,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
+            if warm == "reserve" and (row.get("source_lock") or proof.get("source_start") != o["start"]):
+                continue  # Optional previews may neither introduce nor modify a lock.
             if (shift or final or period) and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
                 k = (o["platform"], o["event_id"])
                 stamp = proof["source_start"]
@@ -1114,7 +1138,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
                             continue
-            current = archived_games.lookup(row, proof, detail, warm is True) if archived_games else None
+            current = (archived_games.lookup(row, proof, detail, warm if warm == "reserve" else warm is True)
+                       if archived_games else None)
             if mixed and current == [] and not warm and not row.get("_nhl_pp_late"):
                 # The deadline crossed inside this lookup, after the precheck.
                 metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
@@ -1132,7 +1157,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 warm = False
             if current is not None:
                 card = {"games": current}
-            elif warm == "saved":
+            elif warm in ("saved", "reserve"):
                 continue  # Never spend an early disk read on an optional period.
             elif detail:
                 if warm:
@@ -1246,6 +1271,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if exact_nhl or final:
                 link = {"event_id": eid, "player_id": pid}
                 needed += len(json.dumps(link).encode()) + 12
+            if warm == "reserve":
+                if needed <= 4096 and not row.get("source_lock") and time.monotonic() < reserve_until:
+                    reserves[id(row)] = record
+                continue
             if warm:
                 if needed <= 4096 and time.monotonic() < end:
                     staged[id(row)] = (row, record, link, needed)
@@ -1307,6 +1336,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             metrics["nhl_1p_warm"] = kept
             if kept < len(staged):
                 metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + len(staged) - kept
+    # Only a real time cutoff may offer these extra already verified
+    # matches to compact sealing. Never displace a normal or saved game.
+    if (reserves and not compact and metrics.get("history_time_deferred", 0) >= len(reserves)
+            and not metrics.get("history_size_deferred") and all(pin() for pin in archived_games.pinned)):
+        compact.update(reserves)
+        archived_games.hits += len(reserves)
+        archived_games.first += len(reserves)
+        metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + len(reserves)
+        metrics["history_time_deferred"] -= len(reserves)
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
         pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)
@@ -1376,6 +1414,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             extra = dict(finish_end=min(cbb_stop, started + seconds - .25), cpu_end=cpu_start + 7.0)
         pending_cbb.collect(events, players, as_of, memo, prior_games,
                             min(end, started + seconds - .25), metrics=metrics, rows=rows, **extra)
+    if cbb is not None:
+        limit = cbb_stop if cbb_stop is not None and attached * 4 >= cbb_rows else end
+        cbb.finish(metrics, time.monotonic() + .125 < limit and process_time() - cpu_start < 6.875)
     if cbb_rows >= 400 and metrics is not None:
         metrics["cbb_elapsed_ms"] = int(1000 * (time.monotonic() - started))
         metrics["cbb_cpu_ms"] = int(1000 * (process_time() - cpu_start))
