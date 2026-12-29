@@ -823,6 +823,14 @@ def _record(row, sport, shared=None):
                 and (sc.get("offer_fact") or {}).get("actionable") is not False
                 and _num(sc.get("p_side")) and sc["p_side"] > 0.5):
             sc["model_grade"] = row["model_grade"]
+    if sport == "cfb" and f.get("shown_model") == "cfb-role-cdf-1":
+        # Keep the sealed forecast and settlement identity. The visible distribution may
+        # change on upgrade, recalculation or rollback with the very same base receipt.
+        visible = [f["shown_model"], f["p_over"], f["p_under"], f["p_push"], f.get("projection")]
+        stamp = hashlib.sha256(json.dumps(visible, separators=(",", ":")).encode()).hexdigest()[:16]
+        rec["scout"].update(read_rev=f["id"] + "-" + stamp, units=0., units_model=0.,
+                            no_stake="model_zero", stake_reason=GA_STAKE_TEXT)
+        rec["slip_ok"] = False
     return rec
 
 

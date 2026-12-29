@@ -285,6 +285,12 @@ days only. Scripts: cs2_scout_ops/logs/gemini_check_1222/sports_fix (m1 - m5, sl
   - Why: Luke Moga, 34.5 pass attempts. Five bench games and three starts were averaged to 18.7 and printed Under 96.1%. Now 32.3 and Under 55.8%.
   - 100 settled lines (9 games) used for no setting: log loss 0.950 -> 0.726, better by 0.224, interval 0.106 to 0.372. Lines printed at 80%+ had won 2 of 13. Sides won 27 -> 30 of 74 props.
   - Letters stay at 0 units. The receipt keeps `ns-base-3`; the row carries `shown_model` and the old numbers in `base`; `cfb-role-shown.db` keeps the first chance shown. Off: `SPORTS_CFB_ROLE=0`.
+  - **Whole lines, 2026-12-29.** With the college football role model enabled, `cfb-role-cdf-1` uses the same win probabilities as
+    the adjacent half lines. The remaining probability is a push. Half lines stay on `cfb-role-1`. The base forecast ID and
+    projection are preserved. Revised estimates get a distinct display revision and separate `cfb-role-cdf-shown.db` record
+    and remain at 0U. This is a consistency correction. Improved accuracy is unproven. Set `SPORTS_CFB_ROLE_CDF=0` and
+    rebuild the sports snapshot to restore the previous integer distribution.
+  - Rollback with SPORTS_CFB_ROLE_CDF=0 and rebuild the member snapshot. A cold read without a revised value keeps the original v1 result and identity. Previously published snapshots retain the version actually used.
 - **NBA letters:** no change. `NBA_MVLEAN1` stays off: stat by stat it gains 0.2 points or less and takes about 4 in 100 letters away.
 - **Unchanged forecasts, different rules around them:** new-sports groups and Dota versions pass or fail on the results they have, with a wider interval for a small sample; the CS2 / LoL slip EV reads earlier versions' results too; CS2 challengers are reviewed every 25 matches.
 - **Tests:** files are no longer pinned byte for byte. A CS2 change needs its new version tag written in this file (tests/test_map_weighted.py).

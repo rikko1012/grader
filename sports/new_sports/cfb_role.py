@@ -36,6 +36,8 @@ from pathlib import Path
 
 
 VERSION = "cfb-role-1"
+CDF_VERSION = "cfb-role-cdf-1"
+CDF_SHOWN_DB = "cfb-role-cdf-shown.db"
 STATS = frozenset({"pass_att", "pass_cmp", "pass_td", "pass_int", "rush_att"})
 START_SHARE = 0.75
 PASS = {"half": 12.0, "k": 2.0, "team_half": 4.0, "team_k": 5.0, "disp": 2.22}
@@ -69,7 +71,7 @@ def on(env=None):
 
 def serves(sport, stat, f):
     """True for a row whose shown chance is this model's."""
-    return sport == "cfb" and stat in STATS and (f or {}).get("shown_model") == VERSION
+    return sport == "cfb" and stat in STATS and (f or {}).get("shown_model") in (VERSION, CDF_VERSION)
 
 
 def table(passes):
@@ -153,6 +155,25 @@ def shown(pmf, line):
     p = min(max(c["over"] / left, 1e-6), 1 - 1e-6)
     p = 1 / (1 + math.exp(-PULL * math.log(p / (1 - p))))
     return {"over": p * left, "under": (1 - p) * left, "push": c["push"]}
+
+
+def cdf_shown(pmf, line):
+    """Preserve the calibrated tail at each half line, including on either side of a push.
+
+    These are unconditional masses. For a whole line k, Over wins exactly when Over k+0.5
+    wins and Under wins exactly when Under k-0.5 wins. The residual is the mass on k.
+    Leave degenerate or clipped-flat cases with the prior model and its own identity.
+    """
+    if not float(line).is_integer():
+        return shown(pmf, line)
+    if not 0 < line < len(pmf) - 1 or not 0 < pmf[int(line)] < 1:
+        return None
+    over = shown(pmf, line + 0.5)["over"]
+    under = shown(pmf, line - 0.5)["under"]
+    push = 1.0 - (under + over)
+    if not 0 < push < 1:
+        return None
+    return {"over": over, "under": under, "push": push}
 
 
 class _Passers:
@@ -253,6 +274,8 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
     want.sort(key=lambda r: -max(r["forecast"].get("p_over") or 0, r["forecast"].get("p_under") or 0))    # the surest rows first
     passers = _Passers(folder, now, until, counts)
     invalid = set()
+    use_cdf = (os.environ if env is None else env).get("SPORTS_CFB_ROLE_CDF") == "1"
+    cdf_record = []
 
     def keep_base(key):
         if passers.last.pop(key, None) is not None:
@@ -310,6 +333,11 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
                     keep_base(key)
                     continue
                 got = passers.last[key] = {"at": at, "ch": ch, **{k: pr[k] for k in ("mean", "games", "starts")}}
+                if use_cdf and float(o["line"]).is_integer():
+                    # Same identity and deadline. Never relabel a cached v1 result on upgrade.
+                    revised = cdf_shown(pr["pmf"], float(o["line"]))
+                    if revised is not None:
+                        got[CDF_VERSION] = revised
                 passers.changed = True
             else:                                       # out of time, or games still to be read
                 got = passers.last.get(key)
@@ -317,13 +345,15 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
                     counts["cfb_role_pending"] = counts.get("cfb_role_pending", 0) + 1
                     continue
                 counts["cfb_role_last"] = counts.get("cfb_role_last", 0) + 1
-            pr, ch = got, got["ch"]
+            pr, ch, version = got, got["ch"], VERSION
+            if use_cdf and got.get(CDF_VERSION) and float(o["line"]).is_integer():
+                ch, version = got[CDF_VERSION], CDF_VERSION
             new = dict(f, p_over=ch["over"], p_under=ch["under"], p_push=ch["push"], projection=round(pr["mean"], 4),
-                       sample=pr["games"], shown_model=VERSION, starts=pr["starts"],
+                       sample=pr["games"], shown_model=version, starts=pr["starts"],
                        base={k: f.get(k) for k in ("p_over", "p_under", "p_push", "projection", "sample")})
             used = [{"event_id": i, "used_for": ["rate"]} for i in range(pr["games"])]
             pol = member._policy("cfb", o, {"outcome_probs": ch, "projection": new["projection"], "inputs": used,
-                                            "shown_model": VERSION, "version": f["version"],
+                                            "shown_model": version, "version": f["version"],
                                             "artifact_sha256": f["artifact_sha256"]}, env)
             if pol is None:
                 continue
@@ -334,7 +364,8 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
             room -= max(0, cost)
             row["forecast"], row["policy"] = new, pol
             done += 1
-            record.append((f["id"], str(o.get("revision") or ""), str(o["offer_id"]), o["platform"], o["stat"], float(o["line"]),
+            receipts = cdf_record if version == CDF_VERSION else record
+            receipts.append((f["id"], str(o.get("revision") or ""), str(o["offer_id"]), o["platform"], o["stat"], float(o["line"]),
                            ch["over"], ch["under"], ch["push"], new["projection"], f.get("p_over"), f.get("p_under"), at))
     counts["cfb_role"] = done
     try:
@@ -346,4 +377,10 @@ def attach(root, doc, now, env=None, room=10 ** 9, seconds=60.0):
             counts["cfb_role_new"] = mlbwnba.record_shown(folder, record, SHOWN_DB, VERSION)
     except Exception as exc:                            # noqa: BLE001 - bookkeeping never blocks the board
         counts["cfb_role_record"] = type(exc).__name__
+    if cdf_record:
+        counts["cfb_role_cdf"] = len(cdf_record)
+        try:
+            counts["cfb_role_cdf_new"] = mlbwnba.record_shown(folder, cdf_record, CDF_SHOWN_DB, CDF_VERSION)
+        except Exception as exc:                        # independent ledger, same fail-soft contract
+            counts["cfb_role_cdf_record"] = type(exc).__name__
     return done
