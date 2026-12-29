@@ -491,15 +491,42 @@ def _base_id(app, key):
     return core.row_id_of(app, ("pp:" if app == "prizepicks" else "ud:") + key)
 
 
+def _provider_start(x, r, book):
+    """Match the exact earlier PP/UD start only on the same primary single-player offer."""
+    lock = x.get("lock_utc")
+    if (not lock or book not in ("prizepicks", "underdog") or book != x.get("p") or r[14] != 0
+            or x.get("line_type") != "standard" or not _val(r[1]) or not 0 < r[1] < _ts(x.get("start"))
+            or not isinstance(r[0], str) or not r[0] or _base_id(book, r[0]) != x.get("rid")
+            or not all(isinstance(a, str) and a for a in (r[4], r[5], r[6], x.get("name")))
+            or r[4].casefold() != x["name"].casefold()):
+        return False
+    # Neither the time the price was seen nor a 16th-field expiry proves a new fixture.
+    typed = core._pickem_start({"source_start_utc": lock, "p": book})
+    if not typed or typed.timestamp() != r[1]:
+        return False
+    try:
+        rec = json.loads(x["rec"])
+        event, player = rec["event"], rec["player"]
+        lg = event["competition"].lower()
+        return (lg in ("nba", "nfl") and event["status"] == "scheduled"
+                and event["id"] == x["e"] and event["start_utc"] == x["start"] and event["lock_utc"] == lock
+                and rec["offer"]["offer_id"] == x["rid"] and rec["offer"]["platform"] == book
+                and player["name"] == x["name"]
+                and _team(lg, r[5]) == _team(lg, player["team"])
+                and _team(lg, r[6]) == _team(lg, player["opponent"]))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
 def _same(x, r, snap, book):
     """The app's newest list still shows this board row: the same number, game time and sides."""
     healthy = (snap.get("feeds") or {}).get(book, {}).get("state", "ok") == "ok"
     return healthy and (
-        x.get("l") == r[11]
+        len(r) == 15
+        and x.get("l") == r[11]
         and x.get("scope") == r[10]
         and x.get("st") == r[8]
-        and len(r) == 15
-        and _ts(x.get("start")) == r[1]
+        and (_ts(x.get("start")) == r[1] or _provider_start(x, r, book))
         and list(map(bool, x.get("o") or [])) == list(map(_offered, r[12:14]))
     )
 
