@@ -19,6 +19,7 @@ A leg is rebuilt from the snapshot on every check: client fields are compared, n
 import gzip
 import hashlib
 import json
+from offer_contracts import android_member
 import research_trends
 import os
 import re
@@ -5782,7 +5783,8 @@ def post_recheck(h, srv, q, member, scratch, name, n):
 def post_book_line(h, srv, q, member, scratch, name, n):
     d=_read_json(h,srv,n)
     legs=_legs_of(d) if d else None
-    if not srv.PP_OPEN_LINK:return h.send(404,{'error':'not found'})
+    if not srv.PP_OPEN_LINK or android_member.native(getattr(h, "headers", None)):
+        return h.send(404, {'error': 'not found'})
     if not legs or len(legs)!=1 or legs[0]['book']!='underdog':
         return h.send(400,{'error':'Use a checked 2–6 pick entry for PrizePicks.'})
     if _limited(h,srv,'recheck',member,RECHECK_PER_MIN):return None

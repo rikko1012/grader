@@ -44,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import scout_flags
+from offer_contracts import android_member
 
 if __name__ == "__main__" and len(sys.argv) == 1:       # the service itself, not one of its jobs: see service_life.claim
     from . import service_life
@@ -1223,6 +1224,8 @@ class Handler(BaseHTTPRequestHandler):
                 del _RECENT_5XX[:-32]
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, default=str).encode("utf-8")
+        if str(ctype).startswith("application/json") and android_member.native(self.headers):
+            body = android_member.response(self.path, body)
         headers = dict(headers or {})
         cache = "no-store"
         if self.command == "GET" and code == 200 and len(body) >= 256 and getattr(self, "_member_ok", False):

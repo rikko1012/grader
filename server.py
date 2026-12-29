@@ -59,6 +59,7 @@ import hltv
 import picklog
 import platform_rules
 import pplink
+from offer_contracts import android_member
 import slips
 import slip_batches
 import background_turn           # mem-1224: large background remakes one at a time
@@ -5750,6 +5751,17 @@ AASA_PATH = "/.well-known/apple-app-site-association"
 APPLE_PAY_PATH = "/.well-known/apple-developer-merchantid-domain-association"
 
 
+def _android_asset_links():
+    """Public certificate fingerprints only. Play re-signs store builds with its own key."""
+    fingerprints = [
+        "66:BB:57:2B:97:B4:01:6D:BE:66:6A:83:CF:2A:14:2A:F1:F7:6E:50:8D:5A:73:F3:B0:B8:D6:5C:E0:A0:F6:14",  # Google Play
+        "6C:B3:C8:48:39:9D:F3:44:DF:CE:F5:7C:D2:C8:FC:74:CB:AA:17:DD:BF:63:B3:B7:62:A4:37:C5:DE:44:93:8B",  # Local APK
+    ]
+    return [{"relation": ["delegate_permission/common.handle_all_urls"],
+             "target": {"namespace": "android_app", "package_name": "com.propsgrader.android",
+                        "sha256_cert_fingerprints": fingerprints}}]
+
+
 def web_file(name):
     """A member page from memory (re-read only when the file changes) - lol.html was read from disk on every request."""
     f = WEB / name
@@ -6608,6 +6620,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
+        if (str(ctype).startswith("application/json") and data and android_member.native(self.headers)
+                and not (headers or {}).get("Content-Encoding")):
+            data = android_member.response(self.path, data)
         STATS["requests"] += 1
         STATS["ms_total"] += (time.time() - getattr(self, "_t0", time.time())) * 1000
         if hasattr(self, "_c0"):
@@ -6716,6 +6731,12 @@ class Handler(BaseHTTPRequestHandler):
         made (speed-1222): this body's (etag, brotli bytes), already made in the background."""
         if status != 200 or not isinstance(body, bytes):
             return self.send(status, body, ctype, headers)
+        if str(ctype).startswith("application/json") and android_member.native(self.headers):
+            clean = android_member.response(self.path, body)
+            if clean is not body:
+                # A desktop ETag or precompressed buffer must never satisfy the app.
+                # Keep the shared raw result and all its freshness checks intact.
+                key, body, made = ("android_research", key), clean, None
         accept = self.headers.get("Accept-Encoding")
         if brotli is not None and self._br_body() and fast_pages_on() and accepts_brotli(accept) and str(ctype).lower().startswith(_GZIP_TYPES):
             etag, gz = made or encoded_br(key, body, ctype, keep)
@@ -6884,6 +6905,11 @@ class Handler(BaseHTTPRequestHandler):
                 script = notify_devices.worker_script(self)
                 if script is not None:
                     return self.send(200, script, "text/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
+            if u.path == "/.well-known/assetlinks.json":
+                if (self.headers.get("Host") or "").lower() not in ("cs2-scout.onrender.com", "cs2-scout.onrender.com:443"):
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, json.dumps(_android_asset_links()).encode("utf-8"), "application/json",
+                                 {"Cache-Control": "public, max-age=300"})
             if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
                 return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
                                  {"Cache-Control": "public, max-age=3600"})
@@ -8411,7 +8437,7 @@ class Handler(BaseHTTPRequestHandler):
                    copy_text=sb.copy_text(rec) if v["ok"] else None)
         if v["ok"]:
             out["line_advantages"] = slip_line_advantages(rec.get("legs") or [])
-        if PP_OPEN_LINK and v["ok"]:
+        if PP_OPEN_LINK and v["ok"] and not android_member.native(self.headers):
             out.update(studio_open_link(rec, feed))
         return self.send(200, out)
 
@@ -9099,9 +9125,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "bad slip"})
             # PP_OPEN_LINK: "open": "prizepicks" asks for the lineup link of this checked slip (built only after the same
             # check); with the flag off the field is ignored and the answer is exactly the copy answer
-            want = d.get("open") if PP_OPEN_LINK and d.get("open") in ("prizepicks", "underdog") else None
+            links = PP_OPEN_LINK and not android_member.native(self.headers)
+            want = d.get("open") if links and d.get("open") in ("prizepicks", "underdog") else None
             # an Underdog slip (copy or open, flag on) also gets each line's own Underdog link after the same check
-            udl = PP_OPEN_LINK and d.get("book") == "underdog"
+            udl = links and d.get("book") == "underdog"
             v = slip_check(d, link=want == "prizepicks" or udl)
             if not v["ok"]:                            # rejected on the server: not copied, nothing logged
                 return self.send(409, {"ok": False, "error": "slip_has_unavailable_legs", "legs": v["legs"], "problems": v["problems"]})
