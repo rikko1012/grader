@@ -7,6 +7,7 @@ from workspace_expansion_ladder import _regulation_point, _ts
 
 _INVALID = (ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError, OSError)
 _LABELS = {"saves": "Goalie Saves", "shots_assisted": "Shots Assisted",
+           "passes_attempted": "Passes Attempted", "shots": "Shots",
            "fantasy_outfield": "Outfield Fantasy Score", "fantasy_goalie": "Goalie Fantasy Score"}
 
 
@@ -54,7 +55,8 @@ def bind(r, o, q, f, games, published, now, age):
         for g in games:
             if (g.get("player_id", identity["player_id"]) != identity["player_id"] or g.get("stat", stat) != stat
                     or g.get("competition") or g.get("scope", "regulation") != "regulation" or g.get("zero_filled")
-                    or (stat in ("shots_assisted", "saves") and int(g["value"]) != g["value"])):
+                    or (stat in ("shots_assisted", "saves", "passes_attempted", "shots")
+                        and int(g["value"]) != g["value"])):
                 return
         point = _regulation_point(o, q, games, now, standard=True)
         if point and point["n"] == len(games):

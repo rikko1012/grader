@@ -6,17 +6,18 @@ import pytest
 
 import grade_every as grades
 import soccer_form
+import history_point
 import workspace_expansion as web
 from offer_contracts import expansion_context
 from tests.test_expansion_ladder_1226 import data as soccer  # noqa: F401
 from tests.test_own_form_1228 import soccer_doc
 
 
-def fixture(soccer, monkeypatch):
+def fixture(soccer, monkeypatch, stat="saves", label="Goalie Saves"):
     q, now, _ = soccer_doc(soccer, monkeypatch)
     offer = deepcopy(soccer[0]["offers"][0])
-    offer.update(stat="saves", label="Goalie Saves", role="Goalkeeper", revision="a"*64,
-                 player_id="soccer:prizepicks:102", player="Test Keeper")
+    offer.update(stat=stat, label=label, role="Goalkeeper" if stat == "saves" else "Defender",
+                 revision="a"*64, player_id="soccer:prizepicks:102", player="Test Player")
     q.update(stats_complete=True, fixture_binding=expansion_context.binding(offer))
     q["event"]["start"] = offer["start"]
     r = web._record(offer, q)
@@ -33,10 +34,14 @@ def _bind(r, o, q, f, now):
     soccer_form.bind(r, o, q, f, web.member_games(q), o["observed_at"], now, web.PUBLICATION_FRESH_S)
 
 
+_FIELD_COUNTS = [("passes_attempted", "Passes Attempted"), ("shots", "Shots")]
+
+
+@pytest.mark.parametrize("stat,label", [("saves", "Goalie Saves"), *_FIELD_COUNTS])
 @pytest.mark.parametrize("units", ["1","0"])
-def test_held_point_is_not_a_probability(soccer, monkeypatch, units):
+def test_held_point_is_not_a_probability(soccer, monkeypatch, units, stat, label):
     monkeypatch.setenv("SCOUT_UNITS_ALL", units)
-    r, o, q, f, now = fixture(soccer, monkeypatch)
+    r, o, q, f, now = fixture(soccer, monkeypatch, stat, label)
     baseline = grades.view(deepcopy(r), now=now)
     _bind(r, o, q, f, now)
     assert "point_estimate" not in r and grades._form(r) is None
@@ -46,6 +51,7 @@ def test_held_point_is_not_a_probability(soccer, monkeypatch, units):
     assert grades._form(shown) is None
     s = shown["scout"]
     assert (s["units"], s["grade"], s["side"], s["p_side"], s["projection"]) == (0,None,None,None,None)
+    assert s["units_model"] == 0 and s.get("p_over") is None and s.get("p_under") is None
     assert shown["research_only"] and not shown["slip_ok"]
     assert grades.view(shown, now=now+1) == shown
     assert grades.view(shown, now=s["alternate_until"]) == baseline
@@ -88,3 +94,31 @@ def test_unverified_log_cannot_supply_a_point(soccer, monkeypatch, case):
     if case == "other_role": o["role"] = "Midfielder"
     _bind(r,o,q,f,now)
     assert "soccer_form" not in r
+
+
+@pytest.mark.parametrize("stat,label", _FIELD_COUNTS)
+@pytest.mark.parametrize("bad", ["fraction", "player", "label", "scope", "zero", "clock", "other_stat"])
+def test_field_count_needs_an_exact_regulation_log(soccer, monkeypatch, stat, label, bad):
+    r, o, q, f, now = fixture(soccer, monkeypatch, stat, label)
+    game = q["games"][0]
+    if bad == "fraction":
+        # Even a matching weighted estimate cannot make a fractional count possible.
+        game["value"] = 1.5
+        q["point"] = history_point.estimate(
+            [(g["event_id"], g["date"], g["value"]) for g in q["games"]],
+            q["identity"]["event_id"], before=q["checked_at"])
+        assert q["point"]
+    elif bad == "player":
+        game["player_id"] = "soccer:player:espn:999"
+    elif bad == "label":
+        o["label"] = r["market"]["stat_label"] = "Shots on Target"
+    elif bad == "scope":
+        f.pop("scope_rule")
+    elif bad == "zero":
+        game["zero_filled"] = True
+    elif bad == "clock":
+        r["event"]["start_utc"] = q["checked_at"]
+    elif bad == "other_stat":
+        game["stat"] = "shots_on_target"
+    _bind(r, o, q, f, now)
+    assert "soccer_form" not in r and "point_estimate" not in grades.view(r, now=now)
