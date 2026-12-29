@@ -16,6 +16,7 @@ Who counts as a reader: a league's own board read keeps that league ready. Openi
 sports service ready too, so the first tap on a league does not pay for its whole build. CS2 and LoL change every few seconds and stay
 ready only for their own readers. A pass reads our own sports service and memory; it never asks an app or a sportsbook: a CS2 feed that
 is due is left to the board loop, and Dota (whose build may read a provider) is not in here at all."""
+import contextvars
 import gzip
 import os
 import threading
@@ -41,7 +42,7 @@ WAITED = {}                         # why a reader had to wait for a board -> ho
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
 _LOCKS = {s: threading.Lock() for s in SPORTS}
-_RUNS = {}                          # a league nobody made yet -> the pass that makes it (an Event)
+_RUNS = {}                          # first pass or a demanded NHL replacement, one event per sport
 STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
 
 
@@ -141,7 +142,8 @@ def answer(srv, sport, make):
     used(now)
     _ASKED[sport] = now
     e = _READY.get(sport)
-    if e is None:                                                   # start-1223: the first minute after a start
+    empty = e is None
+    if empty:                                                       # start-1223: the first minute after a start
         first = _first(srv, sport, make, now)
         if first is not None:
             return first
@@ -152,6 +154,13 @@ def answer(srv, sport, make):
         _DUE.add(sport)
         _WAKE.set()
         return e
+    if why and sport == "nhl" and e is not None:
+        # A changed NHL research publication can retire even a two-second-old
+        # board. Bound that repair before the browser's own 15-second abort.
+        if empty:                         # a first pass already used this request's wait budget
+            import board_handoff
+            raise board_handoff.NotYet()
+        return _first(srv, sport, make, now, repair=True)
     if why:
         with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
             e = _READY.get(sport)
@@ -185,12 +194,13 @@ def answer(srv, sport, make):
     return e
 
 
-def _first(srv, sport, make, now):
+def _first(srv, sport, make, now, *, repair=False):
     """Nothing is kept of this league (a start, or thirty quiet minutes): one pass makes it behind the readers. They get the finished
     answer of the process before this one, by board_handoff's own rules, else they wait for that pass FIRST_WAIT_S at most
-    (board_handoff.NotYet: the page asks again by itself). None = that pass is over, or the switch is off: answer() goes on."""
+    (board_handoff.NotYet: the page asks again by itself). None = that pass is over, or the switch is off: answer() goes on.
+    Repairs share the same event and deadline but can never use a restart copy or mark a cold primary."""
     import board_handoff
-    if sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S:
+    if not repair and (sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S):
         return None
     with _GUARD:
         run, mine = _RUNS.get(sport), sport not in _RUNS
@@ -199,11 +209,15 @@ def _first(srv, sport, make, now):
 
     def work():
         try:
-            board_handoff.mark_primary(srv, sport, run)
+            if not repair:
+                board_handoff.mark_primary(srv, sport, run)
             with _LOCKS[sport]:
-                if _READY.get(sport) is None:
+                # A concurrent warmer may have finished while we waited for the lock.
+                latest = _READY.get(sport)
+                reason = _why_not(sport, latest, time.time()) if repair else ("none yet" if latest is None else None)
+                if reason and (not repair or _FAILED.get(sport, 0) < now):
                     STATS["inline"] += 1
-                    WAITED["none yet"] = WAITED.get("none yet", 0) + 1
+                    WAITED[reason] = WAITED.get(reason, 0) + 1
                     if _make(srv, sport, make) is None:
                         _FAILED[sport] = time.time()
         except Exception:                                           # noqa: BLE001 - the reader's own path says what is wrong
@@ -214,12 +228,30 @@ def _first(srv, sport, make, now):
             run.set()
     if mine:
         try:
-            threading.Thread(target=work, name="first-board", daemon=True).start()
+            if repair:
+                ctx = contextvars.copy_context()
+                threading.Thread(target=ctx.run, args=(work,), name="board-repair-" + sport, daemon=True).start()
+            else:
+                threading.Thread(target=work, name="first-board", daemon=True).start()
         except BaseException:                                       # noqa: BLE001 - no thread: the reader makes it itself
             with _GUARD:
                 _RUNS.pop(sport, None)
             run.set()
+            if repair:
+                raise board_handoff.NotYet()
             return None
+    if repair:
+        board_handoff.wait_first(run)
+        current = _READY.get(sport)
+        if current is None:
+            return None
+        if _why_not(sport, current, time.time()):
+            if _FAILED.get(sport, 0) >= now:
+                return None
+            # A second hold, withdrawal or deadline raced grading or compression.
+            # No previous bytes or extra attempt. Let the normal retry recheck.
+            raise board_handoff.NotYet()
+        return current
     got = board_handoff.first(sport, now)
     if got is None:
         board_handoff.wait_first(run)
