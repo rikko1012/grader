@@ -9397,11 +9397,12 @@ if __name__ == "__main__":
     # matchid tables, then the moneyline refreshers: their own thread, failures isolated
     later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
     later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background
-    later.add("warm-start", threading.Thread(target=warm_start, daemon=True, name="warm-start"), done=lambda: WARM_START["finished"], most=120)
     # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
+    # Start before the 120 s CS2 wait. Until it finishes, warm_once only renews leagues members opened, due from 45 s.
     later.add("leagues-ready", threading.Thread(target=__import__("league_ready").warm_forever,
                                                 args=(sys.modules[__name__], workspace_api._ready_board, workspace_api._league_snapshot),
                                                 kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready"), most=1)
+    later.add("warm-start", threading.Thread(target=warm_start, daemon=True, name="warm-start"), done=lambda: WARM_START["finished"], most=120)
     # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
     # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
     later.add("autobuild-warm", threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm"),

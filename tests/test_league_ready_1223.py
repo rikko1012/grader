@@ -23,6 +23,8 @@ from tests.test_workspace_newsports_1211 import board as read_board, env, ns, of
 
 class Req:
     """What send() needs of a request, and what it sent."""
+    cookie = server.Handler.cookie
+
     def __init__(self, accept="gzip, br", etag=None):
         self.headers = {k: v for k, v in (("Accept-Encoding", accept), ("If-None-Match", etag)) if v}
 
