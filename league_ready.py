@@ -109,6 +109,8 @@ def _why_not(sport, e, now):
         return "switch or hold changed"
     if now >= e["hard"]:
         return "document too old"
+    if e.get("quote_only") and not snap.get("quote_only"):
+        return "research ready"                       # Another reader already recovered the full board.
     if now >= e["until"] or now - e["snap_at"] >= _limits(sport)[0]:
         return "price or list ended" if now >= e["until"] else "board too old"
     same, have, prices = _sources(sport, now)
@@ -116,7 +118,15 @@ def _why_not(sport, e, now):
         return "switch or hold changed"
     if not e["have"] <= have:
         return "price source gone"
-    return "newer prices" if now - e["at"] >= wr.PRICES_S and prices != e["prices"] else None
+    if now - e["at"] >= wr.PRICES_S and prices != e["prices"]:
+        return "newer prices"
+    # The browser asks again after 20 seconds. Only that first demand can
+    # renew a price-only answer early. Never schedule another background job.
+    if e.get("retry_research") and now - e["at"] >= 20:
+        import workspace_expansion
+        if workspace_expansion.research_due(sport, snap, now):
+            return "research retry"
+    return None
 
 
 def _late_ok(sport, e, why, now):
@@ -145,14 +155,25 @@ def answer(srv, sport, make):
     if why:
         with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
             e = _READY.get(sport)
-            if _why_not(sport, e, time.time()):
+            reason = _why_not(sport, e, time.time())
+            if reason:
                 if _FAILED.get(sport, 0) >= now:                    # the build this reader waited for found no board
                     return None
                 STATS["inline"] += 1
-                WAITED[why] = WAITED.get(why, 0) + 1
+                WAITED[reason] = WAITED.get(reason, 0) + 1
+                recovering = bool(e and e.get("quote_only"))
+                fallback = e if reason == "research retry" else None
                 e = None
                 try:
                     e = _make(srv, sport, make)
+                    if e is None and fallback is not None and _READY.get(sport) is fallback:
+                        # Neither document arrived. Spend the optional retry once.
+                        fallback["retry_research"] = False
+                        e = fallback
+                    # The read and grading can cross a kickoff or a hold change.
+                    # Recheck both a new repair and any surviving price-only copy.
+                    if recovering and e is not None and _why_not(sport, e, time.time()):
+                        e = None
                 finally:
                     if e is None:                                   # those who waited hear the same, they do not all try again
                         _FAILED[sport] = time.time()
@@ -248,6 +269,8 @@ def _keep(srv, sport, body, snap, src):
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
          "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0),
          "proof_until": proof_until}
+    if sport in ("soccer", "tennis") and snap.get("quote_only"):
+        e.update(quote_only=True, retry_research=bool(snap.get("retry_research")))
     if old and old["etag"] == etag:
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine

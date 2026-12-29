@@ -1584,7 +1584,7 @@ def _build(srv, sport):
     _SNAP[sport] = {'etag': etag if isinstance(etag, str) else None,
                     **({'retry_locks': retry_locks} if retry_locks else {}),
                     **({'quote_only': True, 'retry_research': not (prev or {}).get('quote_only')}
-                       if sport == 'soccer' and quote_only else {}),
+                       if quote_only else {}),
                     'publication_watch': gap, 'hold_rev': publication_watch.hold_revision(prev, index, body),
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,
@@ -1600,6 +1600,12 @@ def _build(srv, sport):
     return 200, body
 
 
+def research_due(sport, previous, now):
+    """Both the direct read and the compressed board respect the same research cooldown."""
+    return (previous.get('retry_research') and now >= previous['at'] + remote.BREAK_S
+            and now >= remote._hold('/api/sports/expansion/board', {'sport': sport, 'research': '1'})['until'])
+
+
 def snapshot(srv, sport):
     if sport not in SPORTS:
         return None
@@ -1608,9 +1614,7 @@ def snapshot(srv, sport):
         # One demand-driven retry uses the same shared key and service hold.
         # A second failure returns to ordinary pacing. No background poll.
         previous = _SNAP.get(sport) or {}
-        retry = (previous.get('retry_research') and time.time() >= previous['at'] + remote.BREAK_S
-                 and time.time() >= remote._hold('/api/sports/expansion/board',
-                                                {'sport': sport, 'research': '1'})['until'])
+        retry = research_due(sport, previous, time.time())
         srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport),
                    **({'ttl': remote.BREAK_S, 'stale': 0} if retry else {'ttl': 20}))
         s_ = _SNAP.get(sport)
