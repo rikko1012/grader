@@ -11,26 +11,27 @@ const lines=(src,...names)=>names.map(name=>line(src,'const '+name+' ')).join(''
 const web=new Function('env',String.raw`
 const {document,$,api,serverNow,R,C,now,DESKTOP,H}=env,FAST=true,window=env,locks=new WeakMap(),MAIN={underdog:1},PLATFORMS={},esc=String;
 const CLASSIC=false,own=()=>true,sportKey=(...p)=>p.join('|'),isExchange=()=>false,disp=s=>s,num=Number.isFinite;
+let nextGameExpiry=Infinity, nextPriceExpiry=Infinity; const armExpiry=()=>{};
 const markOpen=()=>true,paintDetail=()=>{},clearPendingLine=()=>{},hubTitle=()=>{},noteDeadline=()=>{},setTimeout=()=>{},offFact=()=>false,layerLeg=()=>false,notOffered=()=>false;
 const cardsReady=()=>true,BOARD_KEEP=10000,HOLD_SHORT_OF={},CARD_TABS=[['overview','Overview']];
 ${lines(U,'offerKey','propKey','gaGuards','gaRow','gaBlocked','newerGen','autoBlocked')}
 ${span(U,'const boardGen =','; };')}
 ${span(U,'const started = ({event}) => {','\n  };')}
-${fn(U,'indexBoard')+fn(U,'addRefusal')}
+${fn(U,'indexBoard')+fn(U,'addRefusal')+fn(U,'formExpiry')}
 ${span(U,'const rowSig = (r)', 'return doc;\n  }')}
 ${lines(H,'key','playerKey','holdText','holdChip','sideWord','cardOpen','detailRev')}
-${line(H,'const openLines=')+line(H,'const waitingHistory=')+line(H,'const askWithTap=')+line(H,'function myBooks(')}
+${fn(H,'noteGameClocks')+fn(H,'openLines')+line(H,'const waitingHistory=')+line(H,'const askWithTap=')+line(H,'function myBooks(')}
 ${span(H,'const rec = id => {','get(id);};')}
 ${span(H,'const infoOnly=', ';\n')}
 ${span(H,'const unavailableReason = r => {','\n  };')}
-${['expiredOffer','scoutCell','displayStake','cardStake','cardSeal','addControl','openCard','selectDetail','cardRead','decisionHtml','researchIssue'].map(n=>fn(H,n)).join('')}
+${['expiredOffer','tennisBase','scoutCell','displayStake','cardStake','cardSeal','addControl','openCard','selectDetail','cardRead','decisionHtml','researchIssue'].map(n=>fn(H,n)).join('')}
 ${line(H,'const leanRow=')}
 ${['hmUrlOf','hmUrl','hltvOnly','tallyOf'].map(n=>fn(V,n)).join('')}
 ${line(V,'function series(')}
 const isBo3Band=()=>true;
 const actions={${line(H,'add(id){')}${line(H,"'detail-add'(){")}};
 Object.assign(C,{started,researchDoc,cachedResearch});
-return {actions,key,indexBoard,openLines,cardSeal,addControl,decisionHtml,gaBlocked,autoBlocked,addRefusal,hmUrlOf,hmUrl,hltvOnly,series};
+return {clockEnds:()=>[nextGameExpiry,nextPriceExpiry],actions,key,indexBoard,openLines,cardSeal,addControl,decisionHtml,gaBlocked,autoBlocked,addRefusal,hmUrlOf,hmUrl,hltvOnly,series};
 `);
 (async()=>{
   for (const desktop of [true,false]){
@@ -54,6 +55,8 @@ return {actions,key,indexBoard,openLines,cardSeal,addControl,decisionHtml,gaBloc
     assert.equal(page.openLines(held).length,0);
     clock+=1001;
     assert.deepEqual(page.openLines(held),held);
+    const earliest=Math.min(...held.flatMap(r=>[r.event.start_utc,r.event.lock_utc]).filter(Boolean).map(Date.parse));
+    assert.deepEqual(page.clockEnds(),[earliest,earliest]);
     for(const r of held){
       assert(page.gaBlocked(r)&&page.autoBlocked(r)&&page.addRefusal(r,'over')&&page.addRefusal(r,'under'));
       const button=page.addControl(r), seal=page.cardSeal(r).html;
