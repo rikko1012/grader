@@ -60,7 +60,7 @@ def slate(db, monkeypatch, request):
     seen = offers[0]["observed_at"]
     block = dict(sport="nhl", platform=wire.PP, seen=seen, main={}, other=[item(o) for o in offers])
 
-    def run(on, *, pressure=True, stale=None, companion=.00040):
+    def run(on, *, pressure=True, stale=None, companion=.00040, seconds_left=3., lead=0., lag=0., stall=None):
         if not kept:
             (db / nhl_pp_facts.NAME).unlink(missing_ok=True)
         for path, blob in before.items():
@@ -75,7 +75,7 @@ def slate(db, monkeypatch, request):
         start = time.monotonic()
         tick, cpu = [start], [0.]
         clock = SimpleNamespace(monotonic=lambda: tick[0])
-        visits, hints, plan = [], [], []
+        visits, hints, plan, late = [], [], [], []
         lookup = nhl_pp_keep.Kept.lookup
 
         def charge(seconds):
@@ -86,11 +86,17 @@ def slate(db, monkeypatch, request):
             # Charge the same work in both queues, including every added
             # local market. Keep the real 40 ms CPU and 80 ms wall cutoffs.
             charge(companion if warm else .00035)
-            return lookup(self, row, proof, detail, warm)
+            tick[0] += lag
+            result = lookup(self, row, proof, detail, warm)
+            if row.get("_nhl_pp_late"):
+                late.append(row["offer"]["offer_id"])
+            return result
 
         def observed(directory, sport, pending, as_of, room, seconds, history, *args):
             assert sport == "nhl" and as_of == at and len(pending) == 2157
             assert 400 * 2048 < room <= wire.MAX_WIRE < 2048 * len(pending)
+            tick[0] += lead
+            seconds -= lead
 
             @wraps(history)
             def traced(path, league, pid, limit, **lookup):
@@ -98,6 +104,11 @@ def slate(db, monkeypatch, request):
                 visits.append((pid, path.parent.name == "splits"))
                 result = history(path, league, pid, limit, **lookup)
                 charge(.00020)
+                if stall == "box" and path.parent.name != "splits":
+                    tick[0] = start + 3.01
+                if stall == "detail" and path.parent.name == "splits":
+                    tick[0] = start + 3.01
+                    raise ValueError("late decode failure")
                 if pressure and pid not in hot:
                     # Simulated disk wait. Source data and validation are real.
                     tick[0] += .251
@@ -112,6 +123,8 @@ def slate(db, monkeypatch, request):
                 return history.plan_nhl(path, players, cutoff, deadline)
 
             traced.resident_nhl, traced.plan_nhl = resident, planned
+            if stall:
+                traced.retry_nhl = lambda *a, **kw: pytest.fail("late split retry")
             return original(directory, sport, pending, as_of, room, seconds, traced, *args)
 
         doc = dict(sport="nhl", rows=[], counts={}, feeds={wire.PP: dict(at=seen, state="ok")})
@@ -123,7 +136,7 @@ def slate(db, monkeypatch, request):
             patch.setattr(nhl_pp_keep.Kept, "lookup", checked)
             patch.setattr(mr, "_attach", observed)
             price_options.attach(doc, {wire.PP: block}, NOW, member.MAX_BYTES, directory=db,
-                                 seconds=3., nhl_handoff=handoff)
+                                 seconds=seconds_left, nhl_handoff=handoff)
         assert not handoff
         assert doc["counts"]["nhl_pp_candidates"] == 2157
         if kept < 400:
@@ -137,8 +150,75 @@ def slate(db, monkeypatch, request):
         assert not any("forecast" in r or "units" in r for r in shown)
         assert all(nhl_period.checked(r["offer"], r["research_log"], at) for r in shown
                    if r.get("research_log") and r["offer"]["scope"] == "first_period")
-        return SimpleNamespace(logs=logs, visits=visits, hints=hints, hot=hot, plan=plan, counts=doc["counts"])
+        return SimpleNamespace(logs=logs, visits=visits, hints=hints, hot=hot, plan=plan, counts=doc["counts"],
+                               elapsed=tick[0] - start, raw=doc["research_prices"], late=late)
     return run
+
+
+@pytest.mark.parametrize("slate", [1300], indirect=True)
+def test_large_mixed_pass_finishes_pinned_games_without_an_extra_database_read(slate, monkeypatch):
+    # 1,283 ready full-game lines and 17 ready period lines. The original
+    # 2 KiB per candidate test can never fit 2,157 entries in the wire.
+    args = dict(lead=1.95, lag=.00060, seconds_left=8.)
+    with monkeypatch.context() as flags:
+        flags.setenv("SPORTS_NHL_PP_MIXED_1229", "0")
+        old = slate(True, **args)
+    new = slate(True, **args)
+    full = slate(True, pressure=False)
+    assert old.counts["nhl_pp_1p_sent_logs"] == 0
+    assert old.visits == new.visits == []
+    assert old.logs.items() <= new.logs.items() <= full.logs.items()
+    assert len(new.logs) == 1300
+    assert new.counts["nhl_pp_1p_sent_logs"] == 17
+    assert len(new.logs) + new.counts["nhl_pp_time_deferred"] == 2157
+    assert 3 < new.elapsed <= 3.551
+    assert new.counts["nhl_pp_finish_ms"] <= 550
+    assert len(price_options._encode(new.raw)) <= wire.MAX_WIRE
+    assert [v[:2] for v in new.raw[wire.PP]["other"]] == [v[:2] for v in old.raw[wire.PP]["other"]]
+
+
+@pytest.mark.parametrize("slate", [1300], indirect=True)
+def test_large_mixed_pass_obeys_spare_time_and_400_row_cap(slate):
+    baseline = slate(True, lead=2.8)
+    assert "nhl_pp_finish_ms" not in baseline.counts
+    limited = slate(True, lead=2.8, seconds_left=8.)
+    assert baseline.logs.items() <= limited.logs.items()
+    # The lookup already underway at the cutoff counts toward the allowance.
+    assert len(limited.late) == len(set(limited.late)) == 400
+    assert len(limited.logs) - len(baseline.logs) == 399
+    assert len(limited.logs) + limited.counts["nhl_pp_time_deferred"] == 2157
+    assert limited.elapsed <= 3.551 and not limited.visits
+    reserve = slate(True, lead=2.2, lag=.00060, seconds_left=6.04)
+    assert 0 < reserve.counts["nhl_pp_finish_ms"] <= 40
+    assert 3. <= reserve.elapsed <= 3.041 and not reserve.visits
+    assert len(reserve.logs) + reserve.counts["nhl_pp_time_deferred"] == 2157
+    spare = slate(True, lead=1.1, seconds_left=8.)
+    assert "nhl_pp_finish_ms" not in spare.counts
+
+
+@pytest.mark.parametrize("slate", [1300], indirect=True)
+def test_mixed_late_pass_never_reopens_a_page_after_an_inflight_read(slate):
+    args = dict(lead=1.5, lag=.00008, seconds_left=8., pressure=False)
+    box = slate(True, stall="box", **args)
+    assert box.counts["nhl_pp_finish_ms"] > 0
+    assert len(box.visits) == 1 and not box.visits[0][1]
+    detail = slate(True, stall="detail", **args)
+    assert detail.counts["nhl_pp_finish_ms"] > 0
+    assert detail.visits[-1][1] and detail.elapsed >= 3.009
+
+
+def test_mixed_late_pass_requires_current_pins_and_existing_key():
+    slot = object.__new__(nhl_pp_keep.Kept)
+    slot.late_left, slot.late_stop = 1, 3.55
+    slot.ready = {"exact": object()}
+    row = {"_ladder_key": "exact"}
+    slot.pinned = lambda: True, lambda: True
+    assert slot.late_ready(row, 3.1)
+    assert not slot.late_ready({"_ladder_key": "changed"}, 3.1)
+    assert not slot.late_ready(row, 3.55)
+    for good_box, good_rink in ((False, True), (True, False), (False, False)):
+        slot.pinned = lambda: good_box, lambda: good_rink
+        assert not slot.late_ready(row, 3.1)
 
 
 @pytest.mark.parametrize("slate", [0, 57], indirect=True)

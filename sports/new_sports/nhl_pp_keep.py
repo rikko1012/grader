@@ -15,6 +15,7 @@ No quote, projection, grade or period proof is stored. A game without a value fo
 
 SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
 SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
+SPORTS_NHL_PP_MIXED_1229 ("1" by default). "0" disables only the bounded large-slate finish.
 """
 from functools import lru_cache
 import hashlib
@@ -137,6 +138,8 @@ class Kept(Facts):
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.read_until = None
+        self.late_left = None
+        self.late_stop = None
         self.box = self.rink = None
         self.unchecked = [False, False]
         self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
@@ -237,20 +240,53 @@ class Kept(Facts):
         unverified prefix, new box/split lookup or change to the evidence clock.
         """
         limit = metrics.pop("_nhl_pp_finish_at", None)
+        mixed = metrics.pop("_nhl_pp_finish_mixed", False)
         if (limit is None or limit <= end or not self.sound or self.spare or self.stale
                 or len(self.ready) < 400 or not self.rink or not self.box
                 or not 0 <= wire.ts(self.at) - self.seen < LIFE):
             return end
         now = time.monotonic()
-        if (now >= limit or end - now >= 1 or not self.pinned[0]() or not self.pinned[1]()
-                or sum(r.get("_ladder_key") in self.ready for r in rows) * 4 < len(rows) * 3):
+        if now >= limit or not self.pinned[0]() or not self.pinned[1]():
             return end
+        if mixed:
+            # The 2 KiB whole-board check cannot pass at this scale. Only
+            # extend a productive, mixed pass. Count current offer keys, never
+            # the number of facts left on disk by an earlier publication.
+            stop = min(limit, end + .55, now + 1.75)
+            if now >= stop or stop <= end or len(rows) * 2048 <= wire.MAX_WIRE:
+                return end
+            full = ready = periods = 0
+            for r in rows:
+                hit = r.get("_ladder_key") in self.ready
+                if r["offer"]["scope"] == "full_game":
+                    full += 1
+                    ready += hit
+                elif r["offer"]["scope"] == "first_period":
+                    periods += hit
+            if ready < 400 or ready * 4 < full * 3 or not periods:
+                return end
+            self.late_left = 400
+            self.late_stop = stop
+        else:
+            if end - now >= 1 or sum(r.get("_ladder_key") in self.ready for r in rows) * 4 < len(rows) * 3:
+                return end
+            stop = min(limit, now + 1.25, end + 1.25)
         self.read_until = end
-        stop = min(limit, now + 1.25, end + 1.25)
         metrics["nhl_finish_ms"] = int(1000 * (stop - end))
         return stop
 
+    def late_ready(self, row, tick):
+        return (self.late_left and tick < self.late_stop and row.get("_ladder_key") in self.ready
+                and self.pinned[0]() and self.pinned[1]())
+
     def lookup(self, row, proof, detail, warm):
+        if self.late_left is not None and (tick := time.monotonic()) >= self.read_until:
+            # [] is a definite miss. None would send this row to the cold
+            # reader. Do not count an unpinned or unavailable row as a hit.
+            if warm or not self.late_ready(row, tick):
+                return []
+            self.late_left -= 1
+            row["_nhl_pp_late"] = True
         card = super().lookup(row, proof, detail, warm)
         if card is None and self.read_until is not None and time.monotonic() >= self.read_until:
             # None asks the caller to open a cold page. An empty game list

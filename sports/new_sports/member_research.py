@@ -541,9 +541,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     retries = 0
     retry_seconds = 0.
     slate = None
+    mixed = None
 
     def read_split(pid):
         nonlocal retries, retry_seconds
+        if mixed and time.monotonic() >= mixed.read_until:
+            return []  # The box lookup for this same skater may have crossed the cutoff.
         try:
             return slate.read(split_db, pid) if slate else history(split_db, sport, pid, 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError) as exc:
@@ -562,8 +565,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics[field] = metrics.get(field, 0) + 1
                 retry = getattr(history, "retry_nhl", None)
                 now = time.monotonic()
+                retry_end = mixed.read_until if mixed else end
                 if (retry and kind in ("busy", "locked", "interrupt", "decode")
-                        and retries < 64 and retry_seconds < .2 and now < end - .05):
+                        and retries < 64 and retry_seconds < .2 and now < retry_end - .05):
                     retries += 1
                     if metrics is not None:
                         metrics["nhl_split_rechecks"] = retries
@@ -585,6 +589,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     recalled = None
 
     def read_prior(pid):
+        if mixed and time.monotonic() >= mixed.read_until:
+            return []
         try:
             games = (slate.read(path, pid) if slate else
                      history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of))
@@ -709,6 +715,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # After all read plans have their original deadlines. Only the
         # already verified PrizePicks rows can use this worker's spare time.
         end = archived_games.finish(ordered, end, metrics)
+    mixed = archived_games if nhl_prices and getattr(archived_games, "late_left", None) is not None else None
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
@@ -920,7 +927,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 remaining = sum("forecast" not in r and id(r) not in staged
                                 and (not board or r.get("row_id") not in board.used) for r in ordered[offset:])
                 if remaining:
-                    metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
+                    field = "history_size_deferred" if room < 200 else "history_time_deferred"
+                    metrics[field] = metrics.get(field, 0) + remaining
                     if large_nhl and room >= 200:
                         reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
                         metrics["nhl_" + reason + "_deferred"] = remaining
@@ -931,6 +939,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if meetings_left:
                     metrics["meetings_deferred"] = meetings_left
             break
+        if mixed and tick >= mixed.read_until and (warm is True or not mixed.late_ready(row, tick)):
+            # Once the standard pass ends, skip even the identity work for
+            # misses. Optional companions still have an ordinary turn later.
+            if not warm:
+                metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
+            continue
         o = row["offer"]
         if sport == "cfb" and o.get("pair"):
             from . import cfb_pairs
@@ -1053,6 +1067,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                     position_stop = finish_end if finishing else wait_end
                             continue
             current = archived_games.lookup(row, proof, detail, warm is True) if archived_games else None
+            if mixed and current == [] and not warm and not row.get("_nhl_pp_late"):
+                # The deadline crossed inside this lookup, after the precheck.
+                metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
+                continue
             board_stop = None
             if warm == "board":
                 # This prefix may only hit both pinned databases. A miss
@@ -1170,8 +1188,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if needed <= 4096 and time.monotonic() < end:
                     staged[id(row)] = (row, record, link, needed)
                 continue
-            if id(row) in nhl_tail:
+            if id(row) in nhl_tail or row.get("_nhl_pp_late"):
                 if needed + sum(entry[3] for entry in staged.values()) > room:
+                    if row.get("_nhl_pp_late"):
+                        metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + 1
                     continue
                 row["_nhl_price_tail"] = True  # local to price_options, never part of the log
             if needed <= room:

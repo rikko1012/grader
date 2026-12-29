@@ -314,10 +314,18 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     from . import member_research
     try:
         metrics = {}
-        if (reuse and nhl_finish is not None and len(bare) >= 400 and room >= len(bare) * 2048
+        if (reuse and nhl_finish is not None and len(bare) >= 400
                 and os.getenv("SPORTS_NHL_PP_FINISH_1229", "1") == "1"):
             # Private to this one worker call. Only allowlisted counts leave it.
-            metrics["_nhl_pp_finish_at"] = nhl_finish
+            if room >= len(bare) * 2048:
+                metrics["_nhl_pp_finish_at"] = nhl_finish
+            elif (period_count and len(bare) * 2048 > wire.MAX_WIRE and room >= 400 * 2048
+                  and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"):
+                # A whole-slate allowance cannot fit even on an empty wire.
+                # Reserve the same allowance for a bounded in-memory finish.
+                # Both the log builder and the final envelope still charge bytes.
+                metrics["_nhl_pp_finish_at"] = nhl_finish
+                metrics["_nhl_pp_finish_mixed"] = True
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -357,10 +365,15 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         # A failed read cannot establish that an earlier match is still valid.
         return out
     pending = zip(refs, bare)
-    if sport == "nhl" and any(r.get("_nhl_price_tail") for r in bare):
+    if sport == "nhl" and any(r.get("_nhl_price_tail") or r.get("_nhl_pp_late") for r in bare):
         # Spend the remaining bytes on optional games only after all existing entries.
         # Each envelope stays in its original position in out.
-        pending = sorted(pending, key=lambda pair: bool(pair[1].get("_nhl_price_tail")))
+        def priority(pair):
+            row = pair[1]
+            if row.get("_nhl_pp_late"):
+                return 3 if row["offer"]["scope"] == "first_period" else 2
+            return int(bool(row.get("_nhl_price_tail")))
+        pending = sorted(pending, key=priority)
     for entry, row in pending:
         log = row.get("research_log")
         lock = row.get("source_lock")
