@@ -105,20 +105,26 @@ def test_replaced_pin_does_not_enter_the_league_queue(monkeypatch, source):
     assert p.lg not in api._STD_FAILED and grades._OUT[p.lg, None] is p.old
 
 
-def test_nfl_reference_price_withdrawn_during_private_pass(monkeypatch):
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+def test_reference_price_withdrawn_during_private_pass(monkeypatch, sport):
     import nfl_listing_prices as prices
-    p = _expired(monkeypatch, "nfl")
+    p = _expired(monkeypatch, sport)
     original = grades.build
+    checked = []
 
     def withdraw(*args, **kwargs):
         result = original(*args, **kwargs)
         assert "listing_panel" in kwargs["funding"]
-        monkeypatch.setattr(prices, "token", lambda now: ("replacement",))
+        def token(now, league="nfl"):
+            checked.append(league)
+            return ("replacement",) if sport == league else None
+        monkeypatch.setattr(prices, "token", token)
         return result
 
     monkeypatch.setattr(grades, "build", withdraw)
     monkeypatch.setattr(api, "std_ready", lambda *a, **kw: False)
     assert _get(p)[0] == 404
+    assert checked and set(checked) == {sport}
 
 
 @pytest.mark.parametrize("cause", ["group", "audit", "record", "sibling", "clock", "unverified"])

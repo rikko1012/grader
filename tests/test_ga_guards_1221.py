@@ -312,6 +312,19 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                 for a in n.names}
         uses.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                     and isinstance(n.value, ast.Name) and n.value.id in aliases | {"grade_every"})
+        if name == "nfl_listing_prices.py":
+            # The NBA first-quarter ceiling checks the existing full-game
+            # projection, owner and timestamp. Only the parent check may do it.
+            extra = {"graded", "_epoch", "_own"}
+            owners = [node for node in ast.walk(tree)
+                      if isinstance(node, ast.FunctionDef) and node.name == "_parent"]
+            assert len(owners) == 1
+            helpers = {node for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+                       and isinstance(node.value, ast.Name) and node.value.id in aliases | {"grade_every"}
+                       and node.attr in extra}
+            assert {node.attr for node in helpers} == extra
+            assert helpers <= set(ast.walk(owners[0]))
+            allowed |= extra
         assert uses == allowed, (name, uses)
     tree = ast.parse((ROOT / "workspace_api.py").read_text(encoding="utf-8"))
     users = {f.name for f in tree.body if isinstance(f, ast.FunctionDef)

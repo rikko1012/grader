@@ -3982,9 +3982,11 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
         out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
         if stamp != controls():
             return decline("changed")
-        # Use the same NFL price-panel generation check as the full pass.
+        # Recheck the same sport's price panel, as the full pass does. A
+        # concurrent NBA withdrawal is independent of the NFL panel.
         receipt = {"funding": proof}
         if "listing_panel" in proof:
+            receipt["listing_sport"] = sport
             receipt["listing_panel"] = proof.pop("listing_panel")
         if not _proof_fresh(receipt) or not time.time() < min(deadlines):
             return decline("clock")
