@@ -128,7 +128,7 @@
     }
     if (c.r.sport === 'tennis') {
       const surfaces = [...new Set(rows.map(g => text(g.surface)).filter(Boolean))].sort();
-      surfaces.forEach((s,i) => binary('court'+i,'Surface · ' + s,g => text(g.surface) ? text(g.surface) === s : null,[s,'Other surfaces']));
+      surfaces.forEach(s => binary('court:' + s,'Surface · ' + s,g => text(g.surface) ? text(g.surface) === s : null,[s,'Other surfaces']));
     }
     return out;
   }
@@ -290,7 +290,7 @@
 
   function trends(c, model, prefs) {
     const {rows, measures, options} = model;
-    const n = Math.min(rows.length, prefs.span || 5), twin = rows.length >= n*2;
+    const n = prefs.span === 'all' ? rows.length : Math.min(rows.length, prefs.span || 5), twin = rows.length >= n*2;
     const cohorts = [rows.slice(0,n)], names = [n === rows.length ? 'All ' + n : 'Last ' + n];
     if (twin) { cohorts.push(rows.slice(n,2*n)); names.push('Previous ' + n); }
     const change = twin ? mean(cohorts[0])-mean(cohorts[1]) : null;
@@ -298,9 +298,16 @@
       windows(c,rows,n) + (rows.length === 1 ? single(c,rows[0],measures) : profile(c,cohorts,names)) + breakdown(c,cohorts,measures,options)
       + gameList(c,cohorts,names,prefs,null,measures);
   }
+  // A later box score can insert new cutoffs before a member's selection.
+  // Match the observed value itself, never a position in the old menu.
+  function cutoffIndex(metric, prefs) {
+    if (metric.names) return null;
+    const i = prefs.measure === metric.key ? metric.values.indexOf(prefs.cut) : -1;
+    return i < 0 ? metric.at : i;
+  }
   function compare(c, model, prefs) {
     const {rows, options} = model, metric = options.find(o=>o.key === prefs.measure) || options[0];
-    const index = metric.names ? null : Math.max(0, Math.min(metric.values.length-1, prefs.measure === metric.key ? prefs.index ?? metric.at : metric.at));
+    const index = cutoffIndex(metric, prefs);
     const cut = metric.values?.[index];
     const cohorts = splitOn(rows,metric,cut), names = metric.names || [metric.fmt(cut) + ' or more', 'Below ' + metric.fmt(cut)];
     const n = cohorts[0].length + cohorts[1].length;
@@ -416,10 +423,13 @@
     return {rows, measures, options, teams:teamRows(c)};
   }
   function prefsFor(c) {
-    const stamp = JSON.stringify([c.line,c.side,c.filters]);
+    // splits.prepare owns one context per approved card and revision. Its
+    // history array changes when the companion arrives. Keep choices only,
+    // and calculate every displayed number again from the current rows.
+    const stamp = JSON.stringify([c.line,c.side,c.filters,c.comparable,c.r.market.period]);
     const old = state.get(c);
-    if (old && old.rows === c.rows && old.stamp === stamp) return old;
-    const v = {rows:c.rows,stamp,study:{},conditions:{}};
+    if (old && old.stamp === stamp) return old;
+    const v = {stamp,study:{},conditions:{}};
     state.set(c,v);
     return v;
   }
@@ -491,10 +501,10 @@
       if (key === 'measure') return go('conditions');
     } else if (key === 'cut' || key === 'step') {
       if (!metric?.values) return;
-      const i = key === 'step' ? (prefs.index ?? metric.at) + Number(value) : Number(value);
+      const i = key === 'step' ? cutoffIndex(metric,prefs) + Number(value) : Number(value);
       if (!Number.isInteger(i) || i < 0 || i >= metric.values.length) return;
-      store.conditions = {...prefs,measure:metric.key,index:i,group:0,outcome:'all',more:false};
-    } else if (key === 'span') store.study = {span:Number(value)};
+      store.conditions = {...prefs,measure:metric.key,cut:metric.values[i],group:0,outcome:'all',more:false};
+    } else if (key === 'span') store.study = {span:Number(value) === model.rows.length ? 'all' : Number(value)};
     else if (key === 'set') prefs.set = value;
     else if (key === 'team') prefs.teamWindow = value;
     else if (key === 'outcome') { prefs.outcome = value; prefs.more = false; }

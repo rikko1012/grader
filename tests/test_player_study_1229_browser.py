@@ -84,6 +84,12 @@ def panel(browser):
             box.dataset.v3tab = tab;
             const c = {r,doc,context,box,head,rows,filtered,historyUntil:deadline,stat,side,id:'1',scope,
               filters:slice===null?{}:{test:true},comparable:period===scope,offeredLine:line,line};
+            window.rejoin = (more, changes={}) => {
+              c.rows = c.filtered = [...c.rows.map(g=>({...g})), ...more];
+              Object.assign(c,changes);
+              const next = ScoutV3.playerStudy(c,tab);
+              el.innerHTML = next?.panels[tab] || '';
+            };
             const panel = ScoutV3.playerStudy(c,tab);
             const el = box.querySelector('.v3p-extra');
             el.dataset.panel = tab;
@@ -167,3 +173,26 @@ def test_soccer_clubs_and_first_set_score_guide(panel):
     assert panel.locator(".pgs-score").last.text_content() == "6 : 7Over"
     assert panel.locator(".pgs-score").nth(5).text_content() == "5 : 7Under"
     assert not panel.locator(".pgs-log").count()
+
+
+def test_delayed_supplement_preserves_choices_and_recomputes_samples(panel):
+    panel.evaluate("openPanel", dict(sport="cfb", stat="pass_td", points=[1]*12))
+    panel.locator('[data-study-action=span][data-choice="10"]').click()
+    panel.evaluate("() => rejoin([{value:11,date:'2026-11-29'}])")
+    chosen = panel.locator('[data-study-action=span][aria-pressed=true]')
+    assert chosen.inner_text() == "Last 10"
+    assert panel.locator('.pgs-total strong').inner_text() == "2.0"
+    panel.locator('[data-study-action=span]').last.click()
+    panel.evaluate("() => rejoin([{value:0,date:'2026-11-30'}])")
+    assert chosen.inner_text() == "All 14"
+    panel.evaluate("() => rejoin([], {line: 4.5})")
+    assert chosen.inner_text() == "Last 5"
+
+    panel.evaluate("openPanel", dict(sport="nfl", stat="rec", points=[1, 3, 4, 1], tab="conditions",
+                                    source=[{"stats":{"targets":n}} for n in [2, 5, 8, 11]]))
+    cut = panel.locator('[data-study-change="cut"]')
+    cut.select_option(label="8")
+    panel.evaluate("() => rejoin([{value:3, date:'2026-11-29',stats:{targets:4}}])")
+    assert cut.locator("option:checked").inner_text() == "8"
+    panel.locator('[data-study-action=step][data-choice="1"]').click()
+    assert cut.locator("option:checked").inner_text() == "11"
