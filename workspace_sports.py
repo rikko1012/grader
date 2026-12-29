@@ -1050,6 +1050,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if p == "underdog" and q.get("d") is not None:
+        x["d"] = q["d"]  # Bind a newer multiplier to the original native decimal fields.
     if period_forecast.on(lg) and scope == "full_game" and x["line_type"] == "standard" and m.get("st") in period_forecast.STATS.get(lg, ()):
         raw = 0 if withdrawn else period_forecast.full_game((doc.get("fc") or {}).get(q.get("f") or (q.get("lr") or {}).get("f")), signal.get("b"))
         if raw is not None:
@@ -2145,6 +2147,11 @@ def check_leg(srv, leg, lg, now, *, automated=False):
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
     if book not in PICKEM:
         return {"ok": False, "problems": [_pr(1, "gone", f"{book_label(book)} is shown for comparison. Slips cover PrizePicks and Underdog.")], "current": None}
+    import workspace_listings
+    native = x
+    x = workspace_listings.current_primary(lg, snap, book, native)
+    if x is None or (automated and x is not native):
+        return {"ok": False, "problems": [_pr(1, "retry", f"Recheck the latest offer on {label}.", retry=True)], "current": None}
     problems = []
     if (snap["feeds"].get(book) or {}).get("state") != "ok" or now.timestamp() - snap["at"] > 120:
         problems.append(_pr(1, "board_failed", f"Grader could not read the {lg.upper()} board just now.", retry=True))
@@ -2181,6 +2188,10 @@ def check_leg(srv, leg, lg, now, *, automated=False):
             chk, code, text = REFUSAL.get(res.get("code"), (1, "gone", None))
             problems.append(_pr(chk, code, text or res.get("text") or "This line cannot be tracked.", **({"swap": True} if code in ("moved", "display_mismatch", "forecast_mismatch") else {}),
                                 **({"retry": True} if code in ("stale", "retry") else {})))
+    if not problems and book == "underdog":
+        final = workspace_listings.current_primary(lg, snap, book, native)
+        if final is None or final["rev"] != x["rev"]:
+            return {"ok": False, "problems": [_pr(1, "retry", f"The payout changed on {label}. Recheck this pick.", retry=True)], "current": None}
     offered = (x["m"] or [None, None])[0 if side == "over" else 1]
     return {"ok": not problems, "problems": problems,
             "current": {"row_id": x["rid"], "line": x["l"], "rev": x["rev"], "read_rev": x["read_rev"], "scout_side": x["lean"], "p_side": None if x["po"] is None else (x["po"] if side == "over" else x["pu"]),

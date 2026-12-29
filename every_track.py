@@ -78,10 +78,10 @@ def _find(srv, sport, book, rid):
         x = snap["index"].get((book, rid)) or snap["index"].get((book, (snap.get("alias") or {}).get((book, rid))))
         if x is None or "rec" not in x or wl.gone(sport, book, x["rid"]):
             return None
+        x = wl.current_primary(sport, snap, book, x)
+        if x is None:
+            return False
         rec = json.loads(x["rec"])
-        pays = wl.payout(sport, book, x["rid"])
-        if pays:                                              # the multiplier the app shows now, as on the board
-            rec = wl._with_payout(rec, pays)
         return {"rec": rec, "snap": snap, "x": x, "listing": False, "key": None}
     if snap is None:
         return False

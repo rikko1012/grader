@@ -537,13 +537,25 @@ def _payouts(rec, r):
     return tuple(new) if new != was and all((a is None) == (b is None) for a, b in zip(new, was)) else None
 
 
-def _with_payout(rec, pays):
+def _reprice_revision(x, offer, pays):
+    """Use the full board's revision for the exact new pair, never the display clock."""
+    base = offer.get("revision")
+    q = dict(r=x.get("r"), l=x.get("l"), v=x.get("variant"), o=x.get("o"), m=x.get("m"), d=x.get("d"))
+    if base and core.offer_rev(q) == base:
+        return core.offer_rev(dict(q, m=pays))
+    # A legacy snapshot may not contain the native fields. Bind its full
+    # revision to both payouts instead of guessing any missing values.
+    return "d-" + core._hash("repriced", base, offer.get("offer_id"), offer.get("line"), pays)
+
+
+def _with_payout(rec, pays, revision=None):
     """That row at its new payout: the break-even, the edge and the parity block are worked out again from it. The side, chance,
     letter and stake belong to the number and stay."""
     import board_parity
     import payout_modifiers
     o = rec["offer"]
-    rec = dict(rec, offer=dict(o, **{k: dict(o[k], payout=p) for k, p in zip(("over", "under"), pays) if o.get(k)}))
+    rec = dict(rec, offer=dict(o, revision=revision or _reprice_revision({}, o, pays),
+                                **{k: dict(o[k], payout=p) for k, p in zip(("over", "under"), pays) if o.get(k)}))
     board_parity.attach(rec)
     payout_modifiers.attach(rec)
     return rec
@@ -630,20 +642,62 @@ def payout(lg, book, rid):
     return (v.get("payouts") or {}).get((book, rid)) if v and seen_again_on() else None
 
 
-def confirm(lg, book, rid, doc):
+def confirm(lg, book, rid, doc, *, view=None):
     """The card's answer with the time the app last listed its line, and the payout it shows now (the document itself is shared and
     stays as it is)."""
-    at, r = confirmed(lg, book, rid), doc.get("record") if isinstance(doc, dict) else None
+    # Read time, multipliers and revision must belong to a single publication.
+    v = LIVE.get(lg) if view is None else view
+    key = book, rid
+    at = (v.get("again") or {}).get(key) if v and seen_again_on() else None
+    r = doc.get("record") if isinstance(doc, dict) else None
     o = (r or {}).get("offer") or {}
-    if not at or not o.get("seen_at") or _ts(o["seen_at"]) >= int(at):
+    if (not at or not o.get("seen_at") or _ts(o["seen_at"]) >= int(at)
+            or o.get("platform", book) != book or o.get("offer_id", rid) != rid):
         return doc
-    pays, now = payout(lg, book, rid), {"seen_at": _iso(int(at))}
+    pays, now = (v.get("payouts") or {}).get(key), {"seen_at": _iso(int(at))}
+    proof = (v.get("payout_revisions") or {}).get(key)
+    if pays and (time.time() - v["at"] >= NOW_S or (proof and (proof[0] != o.get("revision") or proof[2] != pays))):
+        return doc
     r = dict(r, offer=dict(o, **now))
     if pays:
-        r = _with_payout(r, pays)
+        r = _with_payout(r, pays, proof[1] if proof else None)
     mine = dict(now, **({k: r["offer"][k] for k in ("over", "under")} if pays else {}))
-    rows = [dict(b, **mine) if isinstance(b, dict) and b.get("row_id") == rid else b for b in doc.get("books") or ()]
+    rows = []
+    for b in doc.get("books") or ():
+        if (isinstance(b, dict) and b.get("row_id") == rid and b.get("platform", book) == book
+                and b.get("line", o.get("line")) == o.get("line")
+                and b.get("revision", o.get("revision")) == o.get("revision")):
+            b = dict(b, **mine)
+            if pays and "revision" in b:
+                b["revision"] = r["offer"]["revision"]
+        rows.append(b)
     return dict(doc, record=r, **({"books": rows} if doc.get("books") else {}))
+
+
+def current_primary(lg, snap, book, x):
+    """Resolve a saved native pick against the same terms the member sees.
+
+    A different publication, an expired reprice, or an unresolved revision
+    must not revive the old payout. Never mutate the shared index.
+    """
+    if book != "underdog":
+        return x
+    v = LIVE.get(lg) or {}
+    key = book, x["rid"]
+    if key in (v.get("omit") or ()):
+        return None
+    pays = (v.get("payouts") or {}).get(key)
+    if not pays or not seen_again_on():
+        return x
+    proof = (v.get("payout_revisions") or {}).get(key)
+    if (not proof or v.get("gen") != snap.get("gen") or proof[0] != x.get("rev") or proof[2] != pays
+            or time.time() - v["at"] >= NOW_S or "rec" not in x):
+        return None
+    rec = confirm(lg, *key, {"record": json.loads(x["rec"])}, view=v)["record"]
+    o = rec["offer"]
+    if o["revision"] != proof[1] or tuple(o[k].get("payout") for k in ("over", "under")) != pays:
+        return None
+    return dict(x, rev=proof[1], m=list(pays), rec=_dump(rec))
 
 
 def state():
@@ -704,6 +758,7 @@ def build(lg, snap, src, now):
     omit = set()
     moved = {}                                           # board row -> the extra row that stands in its place (the app's new number)
     again, stamped, stats, payouts, at_of = {}, {}, {}, {}, {}
+    payout_revisions = {}
     cards = {}
     supporting = {}
     pair_details = {}
@@ -780,7 +835,9 @@ def build(lg, snap, src, now):
                                 rec = json.loads(fresh)
                                 pays = _payouts(rec, r)
                                 if pays:
-                                    payouts[orig], stamped[orig] = pays, _dump(_with_payout(rec, pays))
+                                    rev = _reprice_revision(x, rec["offer"], pays)
+                                    payout_revisions[orig] = rec["offer"]["revision"], rev, pays
+                                    payouts[orig], stamped[orig] = pays, _dump(_with_payout(rec, pays, rev))
                                     got["payout_moved"] += 1
                     continue
                 item = _record(lg, app, at, r, events, proof, now, names)
@@ -965,6 +1022,7 @@ def build(lg, snap, src, now):
         "moved": moved,
         "again": again,
         "payouts": payouts,
+        "payout_revisions": payout_revisions,
         "missing": missing,
         "stats": stats,
         "gen": (snap or {}).get("gen"),
