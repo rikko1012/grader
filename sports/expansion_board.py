@@ -159,7 +159,7 @@ def research_body(sport, data):
     instant = datetime.now(timezone.utc).timestamp()
     with _SNAPSHOT_LOCK:
         hit = _RESEARCH_BODIES.get(key)
-        if hit and instant < hit['expires']:
+        if hit and hit.get("checked", instant) <= instant < hit['expires']:
             return hit['body']
         if wire.bounded():
             for old in tuple(_RESEARCH_BODIES):
@@ -172,6 +172,10 @@ def research_body(sport, data):
     # Filter the member copy after the research joins. Settlement, calibration
     # and historical review continue to consume the original forecast files.
     out = reliability.publication(attach(sport, data))
+    recheck_due = None
+    if sport == "tennis":
+        from . import tennis_challenger_recheck
+        recheck_due = tennis_challenger_recheck.deadline(out)
     from .expansion_images import for_board
     images = for_board(directory, out.get('offers') if isinstance(out, dict) else None)
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
@@ -183,6 +187,8 @@ def research_body(sport, data):
         while len(_RESEARCH_BODIES) >= 2:
             _RESEARCH_BODIES.pop(next(iter(_RESEARCH_BODIES)))
         _RESEARCH_BODIES[key] = {'body': body, 'expires': expires}
+        if recheck_due is not None:
+            _RESEARCH_BODIES[key].update(checked=instant, expires=min(expires, recheck_due))
     return body
 
 

@@ -1171,6 +1171,8 @@ def _board_samples(records, index, sources, now, cards=None):
                 games = tennis_player_log.games(o, proof, now)
                 kind = "player"
                 until = min(until, stamp(proof["as_of"]) + 1200)
+                if "prior_start" in proof:
+                    until = min(until, stamp(proof["prior_start"]))
             elif half and item.get("first_half_log"):
                 from offer_contracts import soccer_first_half
                 for boundary in ("lock_utc", "start_utc"):

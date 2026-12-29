@@ -720,10 +720,12 @@ def _finish_challenger_logs(offers, members, active, players, protected, checked
     """Use spare worker time only. Never give the ITF listing a fixture identity."""
     from offer_contracts import tennis_challenger_log as log
     from . import expansion_history as history, expansion_ingest as ingest
+    from . import tennis_challenger_recheck as recheck
     from .contracts import parse_utc
     until = min(deadline - .1, time.monotonic() + .75)
+    proofs = {}
     if ramps is not None and ingest.incomplete(ramps, log.LEVEL):
-        return
+        return proofs
     for k, o in members.items():
         if time.monotonic() >= until:
             break
@@ -758,8 +760,11 @@ def _finish_challenger_logs(offers, members, active, players, protected, checked
             block = log.collect(o, catalogs[log.LEVEL], sets, totals, now)
             if block and time.monotonic() < until:
                 players[k] = dict(entry, athlete_log=block)
+                if len(proofs) < 2:
+                    proofs[k] = recheck.evidence(o, block, catalogs[log.LEVEL], sets, totals)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
             continue
+    return proofs
 
 
 def _athlete_log_count(live, members, players, now):
@@ -1462,8 +1467,8 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == 'tennis':
         finished_logs = _finish_tennis_logs(deferred_logs, players, members, protected, checked, catalogs, ramps, deadline)
         _finish_tennis_breaks(unique, players, members, protected, checked, deadline, ramps)
-        _finish_challenger_logs(board["offers"], members, active_keys, players, protected,
-                                checked, catalogs, ramps, deadline)
+        challenger = _finish_challenger_logs(board["offers"], members, active_keys, players, protected,
+                                             checked, catalogs, ramps, deadline)
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)
@@ -1489,6 +1494,9 @@ def _publish(sport, budget_s=20, results_at=None):
             half_errors = 1  # Optional rechecks never block a board publication.
         soccer_starter_log.append(doc, players, unique, half_logs, half_now, READ_LIMIT)
     published_front = soccer_ladder_history.store(doc, front_records, READ_LIMIT) if front_records else {}
+    if sport == "tennis" and challenger and time.monotonic() < deadline:
+        from . import tennis_challenger_recheck
+        tennis_challenger_recheck.retain(doc, board, challenger, key, READ_LIMIT)
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players or k in published_front})
     out = {'offers': len(board['offers']), 'markets': len(players),
@@ -1614,4 +1622,9 @@ def attach(sport, data):
         for group in ("forecasts", "model_points"):
             if out.get(group):
                 out[group] = {k: f for k, f in out[group].items() if k not in bad}
+        if sport == "tennis" and doc.get("challenger_recheck"):
+            from . import tennis_challenger_recheck
+            rows = tennis_challenger_recheck.recheck(doc, data, conflicts, key, time.time())
+            if rows:
+                out["research"] = {**out["research"], **rows}
     return out

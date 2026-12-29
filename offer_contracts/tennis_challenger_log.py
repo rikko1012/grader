@@ -71,7 +71,8 @@ def games(o, block, now):
         if (not player or block["athlete"] != player or block["competition"] != LEVEL
                 or block["binding"] != expansion_context.binding(o) or block.get("proof")
                 or not 0 <= now - when < 1200 or not 0 <= now - tour._stamp(o["observed_at"]) < 300
-                or not now < tour._stamp(o["start"])):
+                or not now < tour._stamp(o["start"])
+                or "prior_start" in block and not now < tour._stamp(block["prior_start"])):
             return []
         rows, cards = block["games"], block["first_sets"]
         if (not isinstance(rows, list) or not 0 < len(rows) <= 20 or not isinstance(cards, dict)
@@ -88,7 +89,7 @@ def games(o, block, now):
         return []
 
 
-def collect(o, fixtures, sets, totals, now):
+def collect(o, fixtures, sets, totals, now, *, quote_at=None):
     """Read only complete ordinary singles finals in the isolated Challenger store."""
     player = athlete(o)
     if not player:
@@ -141,5 +142,7 @@ def collect(o, fixtures, sets, totals, now):
             continue
     block = dict(athlete=player, competition=LEVEL, as_of=now, binding=expansion_context.binding(o),
                  games=rows, first_sets=cards)
-    if games(o, block, when):
+    # A newer listing can be rechecked against the original evidence
+    # horizon. Neither a new quote nor a revised start refreshes a score.
+    if games(o, block, when if quote_at is None else quote_at):
         return block
