@@ -37,7 +37,7 @@ import time
 from contextlib import closing
 from offer_contracts import expansion_results
 
-from . import expansion_board as boards
+from . import expansion_board as boards, soccer_rank_scope as starter_rank
 
 MAX_IDS = 120                               # workspace_sports.SETTLE_PAGE: one settler page per read
 _ID = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
@@ -234,6 +234,20 @@ def _review_index(c):
     return c.execute("SELECT 1 FROM pragma_index_info('reviews_forecast') WHERE seqno=0 AND name='forecast_id'").fetchone() is not None
 
 
+def _starter_check(c, roles, key, f, outcome, left, review_rows=None):
+    # Only once the unique prop's own winner is known. Never fall back to
+    # an older offer or infer a substitute from the absence of a player.
+    proof = roles.get(key[0])
+    if not proof or key[1] not in proof[3] or not _countable(f, outcome):
+        return
+    o = outcome[f["id"]]
+    row = review_rows.get(f["id"]) if review_rows is not None else None
+    if starter_rank.confirmed(c, proof, key, f, o, row):
+        if "_removed" not in left:
+            left["_removed"] = _new_tally()
+        _tally_add(left["_removed"], f, o)
+
+
 def _record_streamed(c, hide, links, relinked, left):
     """(tally, n, qtally, nq) with the in-memory scan's rules - see the settle-mem-1220 note. `left` is updated in place."""
     c.execute("PRAGMA temp_store=FILE")
@@ -276,6 +290,7 @@ def _record_streamed(c, hide, links, relinked, left):
 
     tally, n = _new_tally(), 0
     sink = []
+    roles = left.get("_roles")
 
     def flush_prop(first, group, gout):
         nonlocal n
@@ -286,6 +301,8 @@ def _record_streamed(c, hide, links, relinked, left):
             cands = list(group.values())
             counted = [f for f in cands if _countable(f, gout)]
             f = max(counted or cands, key=lambda f: f["made"] or "")
+        if roles:
+            _starter_check(c, roles, key, f, gout, left)
         n += _tally_add(tally, f, gout[f["id"]], lambda band, p: sink.append((first, band, p)))
         if len(sink) >= 1000:
             c.executemany("INSERT INTO temp.rec_p VALUES (?,?,?)", sink)
@@ -349,10 +366,13 @@ def record(sport):
             dedupe = links_mod.dedupe_on()
             left = {"hidden": 0, "relinked": 0, "linked": 0}
             links, relinked, counts = links_mod.load(c) if dedupe else ({}, {}, {"identity_links": 0, "offer_relinks": 0})
+            if starter_rank.enabled(sport):
+                left["_roles"] = starter_rank.archive()
             streamed = _record_streamed(c, hide, links, relinked, left)
     if streamed is None:
         return _record_in_memory(sport)
-    return _record_doc(*streamed, counts, dedupe, hide, left)
+    doc = _record_doc(*streamed, counts, dedupe, hide, left)
+    return starter_rank.ranking(doc, left.get("_removed"), streamed[0])
 
 
 def _record_doc(tally, n, qtally, nq, counts, dedupe, hide, left):
@@ -380,8 +400,15 @@ def _record_in_memory(sport):
     left = {"hidden": 0, "relinked": 0, "linked": 0}      # relinked: superseded-identity forecasts keyed to the kept
     #                                                       identity; linked: props whose stored identities a link joined
     with closing(c):
-        outcome = {r["forecast_id"]: r["o"] for r in c.execute(
-            "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}     # the last review wins
+        roles = starter_rank.archive() if starter_rank.enabled(sport) else {}
+        # Only a legacy store without the reviews_forecast index lacks
+        # cheap keyed lookups. Keep row positions in its existing scan.
+        review_rows = {} if roles and not _review_index(c) else None
+        outcome = {}
+        for r in c.execute("SELECT rowid AS rid, forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid"):
+            outcome[r["forecast_id"]] = r["o"]
+            if review_rows is not None:
+                review_rows[r["forecast_id"]] = r["rid"]
         links, relinked, counts = links_mod.load(c) if dedupe else ({}, {}, {"identity_links": 0, "offer_relinks": 0})
         last, quotes = {}, {}
         for f in c.execute("SELECT id, json_extract(payload, '$.grade') AS grade, json_extract(payload, '$.p_side') AS p, "
@@ -411,27 +438,22 @@ def _record_in_memory(sport):
             q = (f["platform"], *k, f["line"])
             if q not in quotes or (f["made"] or "") >= (quotes[q]["made"] or ""):
                 quotes[q] = slim or _slim(f)
-    chosen = []
-    for group in last.values():
-        if len(group) == 1:
-            chosen.extend(group.values())
-            continue
-        left["linked"] += 1                             # identities joined by a link: the newest countable entry
-        cands = list(group.values())
-        counted = [f for f in cands if _countable(f, outcome)]
-        chosen.append(max(counted or cands, key=lambda f: f["made"] or ""))
+        chosen = []
+        for key, group in last.items():
+            if len(group) == 1:
+                selected = next(iter(group.values()))
+            else:
+                left["linked"] += 1
+                cands = list(group.values())
+                counted = [f for f in cands if _countable(f, outcome)]
+                selected = max(counted or cands, key=lambda f: f["made"] or "")
+            chosen.append(selected)
+            if roles:
+                _starter_check(c, roles, key, selected, outcome, left, review_rows)
     tally, n = _tally(chosen, outcome)
     qtally, nq = _tally(quotes.values(), outcome)
-    bands = []
-    for name, t in tally.items():
-        k, qt = t["wins"] + t["losses"], qtally[name]
-        bands.append({"name": name, "wins": t["wins"], "losses": t["losses"], "pushes": t["pushes"],
-                      "printed": round(t["_p"] / k, 4) if k else None,
-                      "quotes": {"wins": qt["wins"], "losses": qt["losses"], "pushes": qt["pushes"]}})
-    return {"bands": bands, "forecasts": n, "quotes": nq, "basis": "unique_prop",
-            "corrections": {**counts, "applied": dedupe, "hidden_filter": hide,
-                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"],
-                            "linked_props": left["linked"]}}
+    doc = _record_doc(tally, n, qtally, nq, counts, dedupe, hide, left)
+    return starter_rank.ranking(doc, left.get("_removed"), tally)
 
 
 def http_settle(req):
@@ -493,7 +515,8 @@ def _record_source(sport):
                 links = c.execute("SELECT max(rowid) FROM record_corrections").fetchone()[0] if has_links else None
                 revision = (reviews, links)
             _RECORD_REV[sport] = signature, revision
-    return (store, revision, record_visible_only_on(sport), expansion_record_links.dedupe_on())
+    return (store, revision, record_visible_only_on(sport), expansion_record_links.dedupe_on(),
+            starter_rank.enabled(sport))
 
 
 def _record_response(sport, warm=False):
