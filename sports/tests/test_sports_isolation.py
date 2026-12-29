@@ -128,6 +128,11 @@ _CONTRACTS = {
     # Feed the actual sports portrait response into the matching web adapter.
     # Bind only the official image contract in the member picture handoff test.
     "tests/test_major_portrait_clock_1229.py": {"sports.board_images"},
+    # Verify that the worker's actual one-sided quote stays display-only
+    # through both services. Bind only the integration fixture's imports.
+    "tests/test_exchange_side_1229.py": {
+        "sports.adapters", "sports.board_view", "sports.market_view", "sports.snapshots",
+        "sports.model.market", "sports.tests.helpers"},
     # Exercise the real producer and web image cache with identical named
     # athlete fixtures. No runtime imports or additional services permitted.
     "tests/test_nhl_named_art_1229_web.py": {
