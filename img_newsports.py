@@ -3,6 +3,7 @@
 No network reads here. League URLs need a canonical provider id. The optional sports image
 map also supports provider-only lines and explicitly linked siblings on the same board.
 """
+import os
 import re
 import time
 from collections import defaultdict
@@ -362,7 +363,7 @@ def period_siblings(sport, snap, sources):
 
 
 def nhl_siblings(snap, sources):
-    """Use a ready NHL headshot for a second full-game market of the same PP skater.
+    """Use a ready NHL headshot for another full-game market on the same app.
 
     One verified forecast must bind the provider player AND fixture to the NHL.
     Every row for that provider ID can veto the match. No name lookup, no new
@@ -373,22 +374,31 @@ def nhl_siblings(snap, sources):
         return {}
     try:
         now = time.time()
-        feed = snap["feeds"][wire.PP]
-        seen = feed["at"]
-        if feed["state"] != "ok" or not 0 <= now - wire.ts(seen) < wire.LIFE:
+        clocks = {}
+        for app in (wire.PP, wire.UD):
+            if app == wire.UD and os.getenv("SCOUT_NHL_UD_PHOTO_1229", "1") != "1":
+                continue
+            try:
+                feed = snap["feeds"][app]
+                if feed["state"] == "ok" and 0 <= now - wire.ts(feed["at"]) < wire.LIFE:
+                    clocks[app] = feed["at"]
+            except (KeyError, TypeError, ValueError, OverflowError, OSError, AttributeError):
+                continue
+        if not clocks:
             return {}
         groups = defaultdict(list)
         for item in snap["index"].values():
             pid = item["row"]["offer"]["player_id"]
-            if isinstance(pid, str) and pid.startswith("nhl:prizepicks:"):
-                groups[pid].append(item)
+            origin = _identity("nhl", pid)
+            if origin and origin[0] in clocks:
+                groups[(origin[0], pid)].append(item)
         out = {}
-        for pid, group in groups.items():
-            if (len(group) < 2 or pid in sources or not _identity("nhl", pid)
+        for (app, pid), group in groups.items():
+            if (len(group) < 2 or pid in sources
                     or not any(x["rec"]["player"]["id"] == pid for x in group)):
                 continue
             try:
-                athlete = _nhl_bound(group, pid, seen, now, wire)
+                athlete = _nhl_bound(group, pid, clocks[app], now, wire, app)
                 if not athlete:
                     continue
                 url = _checked("nhl", athlete, snap["images"].get(athlete))
@@ -401,7 +411,7 @@ def nhl_siblings(snap, sources):
         return {}
 
 
-def _nhl_bound(group, pid, seen, now, wire):
+def _nhl_bound(group, pid, seen, now, wire, app):
     fixture, proof, players, games = None, None, set(), set()
     for item in group:
         row, rec = item["row"], item["rec"]
@@ -411,7 +421,8 @@ def _nhl_bound(group, pid, seen, now, wire):
         link = identity or row.get("link") or {}
         fields = (o["event_id"], o["start"], o["team"], o["opponent"], o["player"], o["role"])
         if (not expires or o["sport"] != "nhl" or rec["sport"] != "nhl"
-                or o["platform"] != wire.PP or shown["platform"] != wire.PP
+                or o["platform"] != app or shown["platform"] != app or o["player_id"] != pid
+                or (app == wire.UD and row.get("price_ladder_only"))
                 or o["scope"] != "full_game" or rec["market"]["period"] != "full_game"
                 or o["observed_at"] != seen or shown["seen_at"] != seen
                 or not o["revision"] or shown["revision"] != o["revision"]
@@ -419,7 +430,7 @@ def _nhl_bound(group, pid, seen, now, wire):
                 or shown["line"] != o["line"] or rec["market"]["stat"] != o["stat"]
                 or row.get("inferred_roster") or (row.get("link") and identity)
                 or not all(isinstance(v, str) and v.strip() for v in fields)
-                or not re.fullmatch(r"nhl:prizepicks:[1-9][0-9]{0,11}", o["event_id"])
+                or not re.fullmatch(r"nhl:" + app + r":[1-9][0-9]{0,11}", o["event_id"])
                 or o["team"] == o["opponent"] or "+" in o["player"]
                 or len(o["teams"]) != 2 or set(o["teams"]) != {o["team"], o["opponent"]}
                 or (p["team"], p["opponent"], p["name"], p["role"]) != fields[2:]
