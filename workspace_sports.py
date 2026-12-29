@@ -838,6 +838,17 @@ def _read_of(doc, m, q):
     sc = None if one else scout_at(q, fc)       # owner 2026-11-06: a one-sided line is shown, never graded
     mkc = market_at(m.get("mk"), q)
     lean, held = (None, None) if one else lean_and_hold(m, q, sc, mkc)
+    # A pre-fix snapshot may have counted an empty exchange endpoint. Keep
+    # existing holds, but suppress a tainted price until Sports recomputes it.
+    # bk describes the headline only, never infer anything for another rung.
+    used = (mkc or {}).get("used") or ()
+    if ("kalshi" in used or "polymarket" in used) and q.get("l") == m["mk"].get("l"):
+        from workspace_ev import _exchange
+        for b in m["mk"].get("bk") or ():
+            if (b.get("in") and b.get("p") in ("kalshi", "polymarket") and b["p"] in used
+                    and (b.get("kind") != "mid" or None in _exchange(b.get("over")))):
+                mkc = None
+                break
     # Letters are published by Sports, never reconstructed from probabilities here.
     # ct-1b (owner 2026-11-08): NBA and NFL letters are released; only the owner's kill switch SPORTS_CONTAIN_<LG>=1
     # holds them (sports/containment.py; the quote then carries x.b "gate"). Stakes stay 0. Sanity/market holds still win.
@@ -1118,6 +1129,18 @@ def _book_rows(mk, line):
     for b in (mk or {}).get("bk") or []:
         row = {"platform": b.get("p"), "platform_label": book_label(b.get("p")), "line": b.get("l"), "kind": b.get("kind"), "chance": b.get("c"), "over": _price(b.get("over")), "under": _price(b.get("under")),
                "variant": b.get("v"), "seen_at": b.get("t"), "in_consensus": bool(b.get("in"))}
+        if row["platform"] in ("polymarket", "kalshi"):
+            # Old sports snapshots may call an empty ask (1.00) a midpoint.
+            from workspace_ev import _exchange
+            if row["kind"] not in ("mid", "one_sided"):
+                continue
+            bid, ask = _exchange(b.get("over"))
+            if None in (bid, ask) or row["kind"] != "mid":
+                # Zero surviving sides, or two with an ambiguous one-sided tag.
+                if (bid is None) == (ask is None):
+                    continue
+                row.update(kind="one_sided", over=f"{bid or ''} / {ask or ''}", under=None,
+                           chance=None, in_consensus=False)
         (same if b.get("l") == line else other).append(row)
     return same, other
 

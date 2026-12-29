@@ -1664,7 +1664,7 @@ def compact_quote(q, game_start=None):
     if o.get("multiplier") is not None or u.get("multiplier") is not None:
         out["m"] = [o.get("multiplier"), u.get("multiplier")]
     if o.get("bid") is not None or o.get("ask") is not None:
-        out["k"] = [o.get("bid"), o.get("ask")]
+        out["k"] = list(market_view.exchange_yes(o.get("bid"), o.get("ask"), o.get("offered"), u.get("offered")))
     if q.get("line_read"):
         out["lr"] = q["line_read"]
     if q.get("no_fc"):

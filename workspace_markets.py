@@ -162,12 +162,10 @@ def model_released(sport, stat):
 def exchange_prices(v):
     """A prediction market's Over contract as the sports board shows it ("bid / ask", or [bid, ask]) -> decimal prices
     (buy Yes at the ask = Over; buy No at 1 - bid = Under). Fees and depth are not known, so these legs are always flagged."""
-    try:
-        bid, ask = ([float(x) for x in v.split("/")] if isinstance(v, str) else [float(x) for x in v])[:2]
-    except (TypeError, ValueError, AttributeError):
-        return None, None
-    over = 1 / ask if 0 < ask < 1 else None
-    under = 1 / (1 - bid) if 0 < bid < 1 else None
+    from workspace_ev import _exchange
+    bid, ask = _exchange(v)
+    over = 1 / ask if ask is not None else None
+    under = 1 / (1 - bid) if bid is not None else None
     return over, under
 
 

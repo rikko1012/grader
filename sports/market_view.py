@@ -86,15 +86,31 @@ def is_book(platform):
     return platform not in TARGET_BOARDS
 
 
+def exchange_yes(bid, ask, over, under):
+    """Return only executable YES prices. A bid buys Under at 1 - bid, an ask buys Over."""
+    if not (under and type(bid) in (int, float) and 0 < bid < 1):
+        bid = None
+    if not (over and type(ask) in (int, float) and 0 < ask < 1):
+        ask = None
+    if bid is not None and ask is not None and bid > ask:
+        return None, None
+    return bid, ask
+
+
+def exchange_prices(o, u):
+    return exchange_yes(o.bid, o.ask, o.offered, u and u.offered) if o else (None, None)
+
+
 def reading(q):
     """A book's own chance at its own line. -> dict(kind, c, over, under) - c = P(Over | no push) or None."""
     o, u = q.side("over"), q.side("under")
     out = {"kind": "none", "c": None, "over": None, "under": None}
     if q.platform in ("kalshi", "polymarket"):
-        if o is not None and o.bid is not None and o.ask is not None:
-            out.update(kind="mid", c=(o.bid + o.ask) / 2, over=[o.bid, o.ask])
-        elif o is not None and (o.bid is not None or o.ask is not None):
-            out.update(kind="one_sided", over=[o.bid, o.ask])
+        bid, ask = exchange_prices(o, u)
+        if bid is not None and ask is not None:
+            out.update(kind="mid", c=(bid + ask) / 2, over=[bid, ask])
+        elif bid is not None or ask is not None:
+            out.update(kind="one_sided", over=[bid, ask])
         return out
     op = o.price if (o and o.offered and o.price and o.price > 1) else None
     up = u.price if (u and u.offered and u.price and u.price > 1) else None

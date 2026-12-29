@@ -31,7 +31,7 @@ import os
 
 import numpy as np
 
-from .. import capabilities, fair, markets, sharp2
+from .. import capabilities, fair, market_view, markets, sharp2
 from ..contracts import parse_utc
 from . import dists
 
@@ -114,7 +114,7 @@ def quote_prob(q, event, forecast_at, last_seen=None, dnp_share=0.0, last_source
         return None, f"quote {q.availability}"
     if q.platform == "polymarket":
         s = q.side("over")
-        if s is None or s.bid is None or s.ask is None:
+        if None in market_view.exchange_prices(s, q.side("under")):
             return None, "one-sided"
         if s.ask - s.bid > MAX_SPREAD + 1e-9:
             return None, "spread > 0.05"

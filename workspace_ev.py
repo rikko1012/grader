@@ -195,9 +195,22 @@ def _fair_opts(p):
 # ------------------------------------------------------------------------------------------------------------- inputs
 
 def _exchange(v):
-    try:
-        bid, ask = ([float(x) for x in v.split("/")] if isinstance(v, str) else [float(x) for x in v])[:2]
-    except (TypeError, ValueError, AttributeError):
+    """Keep each executable YES side for cards, never synthesize its opposite."""
+    pair = v.split("/") if isinstance(v, str) else v
+    if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+        return None, None
+
+    def price(x):
+        if type(x) not in (int, float, str):
+            return None
+        try:
+            p = float(x)
+        except (ValueError, OverflowError):
+            return None
+        return p if 0 < p < 1 else None
+
+    bid, ask = map(price, pair)
+    if bid is not None and ask is not None and bid > ask:
         return None, None
     return bid, ask
 
@@ -231,7 +244,7 @@ def quotes_of(rows, sport=None):
             continue
         fam = book_rules.family_of(book)
         if kind == "mid" or plat in PREDICTION:
-            bid, ask = _exchange(b.get("over"))
+            bid, ask = _exchange(b.get("over")) if kind == "mid" else (None, None)
             out.append(Quote(book=book, line=float(b["line"]), observed_at=seen, kind="exchange", bid=bid, ask=ask, cluster=fam,
                              sit_out=share or 0.0, excluded=None if ok else why))
             continue

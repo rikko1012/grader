@@ -73,7 +73,8 @@ def _finite(x):
 def exchange_mid(bid, ask, liquidity=None, min_liquidity=MIN_LIQUIDITY, max_spread=MAX_SPREAD):
     """-> (midpoint chance of YES, None) or (None, reason). Used only when the spread <= max_spread and liquidity >= the
     minimum (unknown liquidity passes only when the minimum is 0)."""
-    if not (_finite(bid) and _finite(ask)) or not 0 <= bid <= ask <= 1:
+    # 0 and 1 are empty sides of prediction markets, never executable quotes.
+    if not (_finite(bid) and _finite(ask)) or not 0 < bid <= ask < 1:
         return None, "exchange quote has no valid bid and ask"
     if ask - bid > max_spread + 1e-12:
         return None, f"exchange spread {ask - bid:.2f} wider than {max_spread:.2f}"

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 
-from . import capabilities, config, fair, markets, store
+from . import capabilities, config, fair, market_view, markets, store
 from .contracts import Forecast, parse_utc
 
 MODEL_VERSION = "sharp-2"
@@ -41,7 +41,7 @@ def eligible_rung(q, event, forecast_at, last_seen=None):
     s = q.side("over")
     if q.availability != "open":
         return False, f"quote {q.availability}"
-    if s is None or s.bid is None or s.ask is None:
+    if None in market_view.exchange_prices(s, q.side("under")):
         return False, "one-sided quote"
     if round(s.ask - s.bid, 4) > MAX_SPREAD:
         return False, "spread > 0.05"

@@ -1053,12 +1053,12 @@ def own_chance(q):
         sd = {s.get("side"): s for s in q.get("sides") or ()}
         o, u = sd.get("over") or {}, sd.get("under") or {}
         if o.get("price_format") == "exchange_yes_no":
-            return _mid(o.get("bid"), o.get("ask"))
+            return _mid(o.get("bid"), o.get("ask")) if o.get("offered") and u.get("offered") else None
         dec = [s.get("price") if s.get("offered") and s.get("price_format") == "decimal" else None for s in (o, u)]
     else:
         k = q.get("k")
         if k and len(k) == 2:
-            return _mid(*k)
+            return _mid(*k) if q.get("o", [1, 1]) in ([1, 1], (1, 1)) else None
         dec = list(q.get("d") or (None, None))
         oo = q.get("o") or (1, 1)
         dec = [dec[i] if i < len(dec) and (oo[i] if i < len(oo) else 1) else None for i in (0, 1)]
