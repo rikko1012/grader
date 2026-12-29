@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import closing
 from copy import deepcopy
 from datetime import timedelta
+from functools import partial
 import hashlib
 import json
 import sqlite3
@@ -18,9 +19,13 @@ from sports.tests.test_early_finals_1214 import prepare, ENABLED, asof, START, i
 def case(tmp_path):
     t = tmp_path / "input"
     t.mkdir()
-    box = prepare(t)
-    store.append(t / "wnba" / "history.db", [box])
-    shadow.run(t, env=ENABLED, now=asof(115))
+    # Simulate a standalone forecast worker only while generating receipts.
+    # Earlier tests can leave the shared runner above the worker's RSS limit.
+    with pytest.MonkeyPatch.context() as local:
+        local.setattr(shadow, "run", partial(shadow.run, rss=lambda: 25.0))
+        box = prepare(t)
+        store.append(t / "wnba" / "history.db", [box])
+        shadow.run(t, env=ENABLED, now=asof(115))
     f = next(receipt_archive.forecast_receipts(t / forecast.DB_NAME))
     receipts = [
         json.loads(r[-1]) for r in receipt_archive._iter_table(t / settle.DB_NAME, "receipts", ["payload"])
