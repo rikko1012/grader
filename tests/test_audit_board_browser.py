@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_research_hub_browser import book, saved_state
-from tests.test_upgrade_browser import browser, env, ctx, context, open_page, no_h_scroll, DESK, PHONE  # noqa: F401
+from tests.test_upgrade_browser import browser, env, ctx, context, open_page, no_h_scroll, in_sheet, close_sheet, DESK, PHONE  # noqa: F401
 
 FLAGS = ("SCOUT_WORKSPACE_V2", "SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_CLOSING_LINES", "SCOUT_PUBLIC_RECORD")
 SHOTS = Path(os.environ.get("AUDIT_SHOTS") or "")
@@ -254,6 +254,13 @@ def test_every_prizepicks_row_leg_and_card_names_its_line_kind(ctx, env, size):
     p.locator('#hub-q').fill('vargo')
     p.locator('#hub-rows [data-hub=player-props]').first.click()
     rows = p.locator('#hub-rows tr[data-record]')
+    # Expanding a player keeps the board's standard-lines filter in effect.
+    assert rows.locator('td.h-c-line .u-lt').all_inner_texts() == ['Standard']
+    alts = in_sheet(p, '#hub-alts')
+    assert alts.get_attribute('aria-pressed') == 'false'
+    alts.click()
+    assert alts.get_attribute('aria-pressed') == 'true'
+    close_sheet(p)
     seen = set()
     for i in range(rows.count()):
         r = rows.nth(i)
@@ -264,7 +271,7 @@ def test_every_prizepicks_row_leg_and_card_names_its_line_kind(ctx, env, size):
             seen.add(kinds[0])
         else:
             assert kinds == [], (k, kinds)
-    assert {'Goblin', 'Demon'} <= seen, seen                           # the fixture's vargo has a goblin and a demon line
+    assert seen == {'Standard', 'Goblin', 'Demon'}, seen
     shot(p, 'b3-pp-line-kinds')
     pp = p.locator('#hub-rows tr[data-record*="|prizepicks|"]').first
     pp.locator('.h-player').click()

@@ -362,11 +362,24 @@ def test_board_and_card_fit_every_width(browser, rich, size):
     p = open_board(browser, rich, size)
     try:
         for sp, book, name in VIEWS:
-            sport(p, sp)
+            # The previous app stays selected across sports. Its new board
+            # can be alternate-only, so select the target app before awaiting rows.
+            tab = p.locator(f'#hub-sports [data-id={sp}]')
+            tab.click()
+            assert tab.get_attribute('aria-pressed') == 'true'
             b = book or 'all'
             p.wait_for_function(f"{SHOWN_BOOKS}.includes('{b}')", timeout=20000)
             in_sheet(p, f'#hub-platform [data-hub="book"][data-id="{b}"]').click(); close_sheet(p)
-            p.wait_for_function(f"[...document.querySelectorAll('#hub-rows tr[data-record]')].length>0 && [...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('{sp}|'))", timeout=20000)
+            if (sp, book) == ('cs2', 'sleeper'):
+                # Sleeper's sole CS2 quote is vargo at 37.5 vs the standard 38.5.
+                show = p.locator('#hub-empty [data-hub="include-alts"]')
+                show.wait_for(state='visible', timeout=20000)
+                assert p.locator('#hub-rows tr[data-record]').count() == 0
+                show.click()
+                quote = p.locator('#hub-rows tr[data-record]', has_text='vargo').locator('td.h-c-line > b')
+                assert quote.inner_text() == '37.5'
+            prefix = f'{sp}|{book}|' if book else f'{sp}|'
+            p.wait_for_function(f"[...document.querySelectorAll('#hub-rows tr[data-record]')].length>0 && [...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('{prefix}'))", timeout=20000)
             p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
             no_h_scroll(p)
             tag = f"{sp}{'-' + book if book else ''}"
