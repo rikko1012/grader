@@ -4247,6 +4247,44 @@ def _alternate_peer_end(sport, rec, peer, board, now):
                seen + wl.FRESH, peer["inventory_until"], _donor_until(peer, now))
 
 
+def _ud_box_receipt(sport, book, rid, doc, board, now):
+    """A provider ID can display its own NFL component boxes, never inherit an ESPN identity or projection."""
+    if sport != "nfl" or book != "underdog" or not _on("SCOUT_FOREGROUND_UD_POINTS_1229"):
+        return False
+    import workspace_listings as wl
+    listing, key = wl.LIVE.get(sport), (book, rid)
+    if (not listing or listing.get("body") is not board or not re.fullmatch(r"i-[0-9a-f]{24}", rid)
+            or not 0 <= now - listing["at"] < wl.READ_TTL
+            or not now < min(listing["hold"], listing["stop"], listing["proof_until"])
+            or any(key in listing[k] for k in ("omit", "moved", "missing"))):
+        return False
+    rec, entry = doc["record"], listing["cards"][key]
+    o, pl, m, event, sc = rec["offer"], rec["player"], rec["market"], rec["event"], rec["scout"]
+    if (m["stat"] != offer_stats.UD_POINTS or m["period"] != "full_game" or m["line_type"] != "standard"
+            or not offer_stats.contract(sport, book, m["stat"], m["period"], m["stat_label"], pl["role"])
+            or not re.fullmatch(r"nfl:underdog:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", pl["id"])
+            or pl["key"] != wl.core._norm(pl["id"]) or not _verified_game(sport, event, pl)
+            or not pl["team"] or not pl["opponent"] or sorted([pl["team"], pl["opponent"]]) != sorted(event["teams"])
+            or event["status"] != "scheduled" or rec["state"]["kind"] != "ok" or closed(rec, now)
+            or o["revision_kind"] != "exact" or not o["revision"] or not o["over"]["offered"] or not o["under"]["offered"]
+            or not _epoch(o["seen_at"]) <= now < wl._ts(o["seen_at"]) + wl.FRESH
+            or wl._ts(o["seen_at"]) != listing["stats"][book]["read_at"]
+            or not now < min(rec["inventory_until"], _donor_until(rec, now))):
+        return False
+    return (all(rec.get(k) is True for k in ("inventory_only", "view_only", "research_only"))
+            and rec["slip_ok"] is False and not rec.get("pair_form") and not rec.get("price_ladder_only")
+            and not rec.get("point_estimate") and not rec.get("market_chance") and not doc.get("forecast")
+            and all(rec["history"].get(k) is None for k in ("recent", "avg", "l5", "l10", "l20"))
+            and doc["history"]["avg"] is None and doc["history"]["tally"] is None
+            and sc["read_rev"] == "line-only" and sc["validation"]["kind"] == "no_forecast"
+            and not sc["hold"].get("code") and not sc.get("source_hold")
+            and all(sc.get(k) is None for k in ("side", "units", "grade", "projection", "p_side", "forecast_at"))
+            and len(doc["books"]) == 1 and doc["books"][0]["row_id"] == rid and doc["books"][0]["platform"] == book
+            and json.loads(entry[0]) == rec and json.loads(entry[1]) == doc["history"]["series"] == []
+            and json.loads(listing["supporting"][key]) == doc["related_boxes"]
+            and 0 < rec["related_games"] == len(doc["related_boxes"]["games"]) <= 10)
+
+
 def current_player_card(sport, book, rid, body, board, groups, rejected=None):
     """A foreground card during a league regrade. Repeat both grading
     passes on the same player's complete, audited input in board order. Never
@@ -4277,7 +4315,9 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
                     or len(doc["books"]) != 1 or doc["books"][0]["row_id"] != rid
                     or doc["books"][0]["platform"] != book):
                 return decline("alternate")
-        if (rec["sport"] != sport or not _person_id(sport, pl) or " + " in pl["name"]
+        boxes = not _person_id(sport, pl)
+        if (rec["sport"] != sport or (boxes and not _ud_box_receipt(sport, book, rid, doc, board, time.time()))
+                or " + " in pl["name"]
                 or rec["market"]["period"] != "full_game" or (not alternate and rec["market"]["line_type"] != "standard")
                 or (rec["offer"]["platform"], rec["offer"]["offer_id"]) != (book, rid)):
             return decline("identity")
@@ -4304,6 +4344,9 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             o = sibling["offer"]
             if any(k in q and q[k] != o.get(k) for k in ("line", "revision", "over", "under")):
                 return decline("terms")
+        if boxes and any(key != (book, rid) and r["market"]["stat"] == offer_stats.UD_POINTS
+                         for key, r in indexed.items()):
+            return decline("boxes")
         prop = prop_key(rec)
         peer = None
         if alternate:
@@ -4332,8 +4375,23 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             end = min(end, read.donor_until, read.exchange_until)
         if not alternate and read is None:
             return decline("read")
+        # Component samples are not scored fantasy history. Keep the ordinary
+        # full pass in charge of every possible shared or directional result.
+        if boxes and (read.inputs != 1 or not read.bare() or read.exact or _other_tab_reads(sport, prop)
+                      or sum(r is read for r in reads.values()) != 1 or rows.get((book, rid)) != (None, None, None)
+                      or not read.lines or read.lines.at != (book, rec["offer"]["line"])):
+            return decline("boxes")
         deadlines = [end] if alternate else [end, read.donor_until]
         out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
+        if boxes:
+            result = json.loads(out)["record"]
+            sc = result["scout"]
+            if (result.get("slip_ok") is not False or not result.get("view_only") or not result.get("research_only")
+                    or sc["units"] != 0 or sc["hold"]["code"] != "no_side" or sc["no_stake"] != "missing_history"
+                    or any(sc.get(k) is not None for k in ("side", "grade", "projection", "p_side", "p_over", "p_under"))
+                    or _other_tab_reads(sport, prop) or not _ud_box_receipt(sport, book, rid, doc, board, time.time())):
+                return decline("boxes")
+
         if alternate and (not out or _other_tab_reads(sport, prop) or not _on("SCOUT_FOREGROUND_ALT_1229")):
             return decline("changed")
         if peer is not None:

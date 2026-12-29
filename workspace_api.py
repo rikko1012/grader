@@ -3038,6 +3038,19 @@ def _line_stage(sport, stage, fallback=None):
                 __import__("card_ready").note(sport, "standard_" + fallback, (now - last) * 1000)
 
 
+def _renewable_ud_points(got):
+    """Only the full-game fantasy listing can opt into this second pin check."""
+    from history_point import offer_stats
+    try:
+        r = json.loads(got[1])["record"]
+        market = r["market"]
+        return (r.get("inventory_only") is True and r.get("research_only") is True and r.get("slip_ok") is False
+                and market["line_type"] == "standard" and market["stat"] == offer_stats.UD_POINTS
+                and market["period"] == "full_game" and market["stat_label"] == "Fantasy Points")
+    except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+        return False
+
+
 def _line_answer(srv, sport, book, rid, *, foreground=False):
     """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     focus = False
@@ -3092,6 +3105,16 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                     single = current(sport, book, rid, player_only=True)
                     if single and (result := read_single(single)):
                         return result
+        if (listed and book == "underdog" and not published and single is None
+                and os.environ.get("SCOUT_FOREGROUND_UD_POINTS_1229", "1").strip().lower() not in ("0", "false", "no", "off")):
+            # The ordinary listing read itself may renew both expired publications.
+            # Never let its unpinned bytes enter the fast path. A verified pin
+            # below reads from memory and gets the usual replacement checks.
+            got = _line_for(srv, sport, book, rid)
+            if got and got[0] == 200 and grade_every.regrading(sport) and _renewable_ud_points(got):
+                published = current(sport, book, rid)
+            if not published:
+                return _finish_line(srv, sport, book, rid, got)
         if published:
             # A virtual PrizePicks lead must pass current_line's full ladder
             # resolver. Never try one on the early pair-renewal path above.
