@@ -93,7 +93,10 @@ def _read(path, stamp, size):
             raise ValueError('invalid compressed research') from exc
         if len(raw) > LOGICAL_BYTES or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
             raise ValueError('truncated or oversized research')
-        players = json.loads(raw)
+        # Share repeated dates, events and markets in the expanded map.
+        # The table lasts for one decode only.
+        from . import board_strings
+        players = board_strings.loads(raw) if doc.get('sport') == 'soccer' else json.loads(raw)
         if not isinstance(players, dict) or any(not isinstance(v, dict) for v in players.values()):
             raise ValueError('invalid player research')
         doc['players'] = players
