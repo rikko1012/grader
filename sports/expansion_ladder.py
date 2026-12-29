@@ -68,9 +68,29 @@ class Capture:
         self.sport = sport
         self.at = adapters.timestamp(at)
         self.groups, self.seen, self.invalid = {}, {}, set()
+        self.portraits = []
+        self.actors = {}
 
     def add(self, body, lid):
         """Before the quote collector downsizes alternates, using the same native parser."""
+        if self.sport == "soccer" and self.portraits is not None:
+            try:
+                from . import expansion_images
+                # Observe even unused players. A second owner can invalidate
+                # art accepted in an earlier competition of this same read.
+                self.portraits.extend(expansion_images._pairs(body, "soccer"))
+                for item in body["included"]:
+                    if item.get("type") != "new_player":
+                        continue
+                    pid = "soccer:prizepicks:" + str(item["id"])
+                    pl = item["attributes"]
+                    actor = pl.get("display_name") or pl.get("name"), pl.get("team"), pl.get("position")
+                    if actor != self.actors.setdefault(pid, actor):
+                        self.portraits.append((pid, None))
+                if len(self.portraits) > MAX_ROWS:
+                    self.portraits = None
+            except (ValueError, KeyError, TypeError, AttributeError):
+                self.portraits = None
         games = {str(g["id"]): g.get("attributes") or {} for g in body["included"] if g["type"] == "game"}
         rows = [p for p in body["data"] if _eligible(p, games)]
         if len(rows) + len(self.seen) > MAX_ROWS:
@@ -114,6 +134,12 @@ class Capture:
                 continue  # a second offer of the same product at one number is ambiguous
             groups.append([template, rungs])
         doc = dict(sport=self.sport, observed_at=self.at, groups=groups)
+        if self.portraits:
+            photos = _portraits(groups, self.portraits)
+            if photos:
+                candidate = dict(doc, portraits=photos)
+                if len(json.dumps(candidate, separators=(",", ":"))) <= LIMIT:
+                    return candidate
         if len(json.dumps(doc, separators=(",", ":"))) <= LIMIT:
             return doc
 
@@ -133,6 +159,35 @@ class Capture:
                     path = other
             atomic_json(path, doc)
             return _receipt(doc)
+
+
+def _portraits(groups, pairs):
+    """One permitted image per unambiguous actor. Never select an actor from a filename."""
+    from . import expansion_images
+    from .pp_portraits import filename_letters
+    try:
+        eligible = expansion_images._unique(pairs)
+        names, blocked, photos = {}, set(), {}
+        for fields, _ in groups:
+            pid = fields["player_id"]
+            url = eligible.get(pid)
+            if not url or pid in blocked:
+                continue
+            actor = fields["player"], fields.get("team"), fields.get("role")
+            if (not all(actor) or "+" in actor[0] or names.setdefault(pid, actor) != actor
+                    or "/CMBO_group_" in url):
+                blocked.add(pid)
+                photos.pop(pid, None)
+                continue
+            if "/images/manual/" in url:
+                stem = filename_letters(url.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+                name = filename_letters(actor[0])
+                if not name or stem.rstrip("0123456789") not in (name, name + name[-1]):
+                    continue
+            photos[pid] = url
+        return photos
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError):
+        return {}
 
 
 def selection(directory, sport, data, instant, *, current=None, front_only=False):
@@ -222,6 +277,13 @@ def _join(sport, data, instant, stamp, raw, *, front_only=False):
     if linked or extra:
         block = dict(at=stamp, linked=linked, extra=extra)
         if sport == "soccer":
+            photos = raw.get("portraits")
+            if not front_only and isinstance(photos, dict) and photos:
+                # The next pages are not part of the current member roster.
+                selected = {o.get("player_id") for o, _ in extra}
+                current = {pid: url for pid, url in photos.items() if pid in selected and isinstance(url, str)}
+                if current:
+                    block["portraits"] = current
             counts = _counts()
             counts.update(linked_groups=len(linked), linked_prices=sum(len(r[2]) for r in linked),
                           extra_groups=len(extra), extra_prices=sum(len(r[1]) for r in extra),
@@ -248,6 +310,7 @@ def append(body, directory, sport, data, instant, *, current=None):
         doc = selection(directory, sport, data, instant, current=current)
         if not doc or not body.endswith(b"}"):
             return body
+        photos = doc.pop("portraits", None)
         extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
         room = min(MAX_APPEND, 16 * 1024 * 1024 - len(body) - 32)
         if len(extra) > room and doc.pop("more", None):
@@ -258,6 +321,7 @@ def append(body, directory, sport, data, instant, *, current=None):
                          more_groups=0, more_prices=0)
             extra = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode("ascii")
         if len(extra) > room and doc.get("state") in ("read", "limited"):
+            photos = None
             c = doc["counts"]
             totals = _counts()
             for field in ("groups", "prices"):
@@ -268,6 +332,11 @@ def append(body, directory, sport, data, instant, *, current=None):
             # Optional history always yields to every price and page.
             from . import soccer_ladder_history
             extra = soccer_ladder_history.append(extra, room, doc, data, instant)
+        # Ordinary offers, prices, pages and history all take precedence.
+        if photos and len(extra) < room:
+            suffix = b',"portraits":' + json.dumps(photos, separators=(",", ":")).encode("ascii") + b"}"
+            if len(suffix) <= min(128 * 1024, room - len(extra)):
+                extra = extra[:-1] + suffix
         if len(extra) <= room:
             sep = b'' if body == b'{}' else b','
             return b"".join((memoryview(body)[:-1], sep, b'"pp_ladder":', extra, b'}'))

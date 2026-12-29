@@ -286,6 +286,15 @@ def add(doc, now, index, cards, records):
                 key = (APP, item["rec"]["offer"]["offer_id"])
                 if key in index or key in cards:
                     continue
+                # Keep approved front-page art private to this exact, already
+                # verified offer. Never write it into the offer or member record.
+                photos = block.get("portraits")
+                actor = item["offer"].get("player_id")
+                if (sport == "soccer" and isinstance(actor, str) and isinstance(photos, dict)
+                        and len(photos) <= LIMIT[sport]):
+                    url = photos.get(actor)
+                    if isinstance(url, str) and len(url) <= 500:
+                        item["portrait"] = url
                 deny.add(k)
                 cards[key] = item
                 records.append(item["rec"])

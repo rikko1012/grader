@@ -202,12 +202,91 @@ def _cs2(rec, memo):
     return memo[k], team_logo(tname), team_logo(pl.get("opponent"))
 
 
+def _soccer_lead(snap, record, now):
+    """Only a currently open, exact alternate that was admitted on this board."""
+    import workspace_expansion_ladder as ladder
+    try:
+        shown = record["offer"]
+        key = shown["platform"], shown["offer_id"]
+        card = (snap.get("pending_cards") or {}).get(key)
+        if not card or key in (snap.get("index") or {}) or not ladder.open_card(card, "soccer", now):
+            return None
+        native, original = card["offer"], card["rec"]
+        identity = card["research"]["identity"]
+        actor, event = record["player"], record["event"]
+        if actor["id"] == native["player_id"]:
+            if event["id"] != native["event_id"]:
+                return None
+        else:
+            # A provider source can supply an official fallback only if
+            # this exact current quote has a verified identity binding.
+            proof = card["research"].get("fixture_binding")
+            if (not proof or not ESPN_ID.fullmatch(actor["id"]) or not actor["id"].startswith("soccer:")
+                    or proof != ladder.expansion_context.binding(native)):
+                return None
+        if (key != ("prizepicks", ladder._id(native["offer_id"])) or record["sport"] != "soccer"
+                or original["player"] != actor or original["event"] != event or original["offer"] != shown
+                or original["market"] != record["market"] or not PP_ID.fullmatch(native["player_id"])
+                or not native["player_id"].startswith("soccer:")
+                or native["revision"] != shown["revision"] or native["line"] != shown["line"]
+                or native["observed_at"] != shown["seen_at"] or native["stat"] != record["market"]["stat"]
+                or native["scope"] != record["market"]["period"] or native["team"] != actor["team"]
+                or native["player"] != (actor.get("feed_name") or actor["name"])
+                or native.get("role") != actor.get("role") or not actor.get("role")
+                or identity["player_id"] != actor["id"] or identity["event_id"] != event["id"]
+                or original["inventory_until"] != record["inventory_until"]
+                or now >= min(record["inventory_until"], ladder._ts(event["lock_utc"]))):
+            return None
+        return card
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError, OSError):
+        return None
+
+
+def _soccer_stamp(snap, now):
+    """A current price can have an image change without any public byte change."""
+    art, deadlines = set(), []
+    for key, item in (snap.get("pending_cards") or {}).items():
+        rec = item.get("rec") or {}
+        if not rec.get("price_ladder_only") or not isinstance(rec.get("inventory_until"), (float, int)):
+            continue
+        if now >= rec["inventory_until"]:
+            continue
+        deadlines.append((rec["inventory_until"], str((rec.get("player") or {}).get("id") or "")))
+        if isinstance(item.get("portrait"), str) and _soccer_lead(snap, rec, now):
+            art.add((key, item["offer"]["player_id"], item["portrait"]))
+    return frozenset(art), tuple(sorted(deadlines))
+
+
+def _open_soccer_rows(recs):
+    now = time.time()
+    return [r for r in recs if not r.get("price_ladder_only")
+            or (isinstance(r.get("inventory_until"), (float, int)) and now < r["inventory_until"])]
+
+
+def _expired_soccer(sport, hit):
+    return (sport == "soccer" and isinstance(hit[1], tuple) and len(hit[1]) == 4
+            and hit[1][3] and time.time() >= hit[1][3][0][0])
+
+
+def _unexpired_list(hit):
+    """Keep unaffected local faces while a newly locked alternate is removed."""
+    now = time.time()
+    expired = {pid for end, pid in hit[1][3] if now >= end}
+    data = json.loads(hit[3])
+    for pid in expired:
+        data["p"].pop(pid, None)
+    data["n"] = {name: pid for name, pid in data["n"].items() if pid not in expired}
+    return json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+
+
 def _expansion_extra(snap, recs):
     """Join strictly by offer platform, sport and displayed athlete. Reject shared or ambiguous artwork."""
     images = (snap or {}).get("images")
     images = images if isinstance(images, dict) else {}
     links, owners, sources = {}, {}, {}
     index = (snap or {}).get("index") or {}
+    alternates = []
+    now = time.time()
     # The public offer id hashes the source id alone. Legacy cards without
     # a platform can use it only when exactly one source owns the id.
     unique = {}
@@ -218,6 +297,11 @@ def _expansion_extra(snap, recs):
         oid = offer.get("offer_id")
         platform = offer.get("platform", unique.get(oid))
         it = index.get((platform, oid)) or {}
+        alternate = r.get("sport") == "soccer" and r.get("price_ladder_only")
+        if alternate:
+            it = _soccer_lead(snap, r, now)
+            if not it:
+                continue
         identity = (it.get("research") or {}).get("identity") or {}
         pid = (r.get("player") or {}).get("id")
         if not pid or (identity.get("player_id") and identity["player_id"] != pid):
@@ -236,8 +320,15 @@ def _expansion_extra(snap, recs):
                 continue
             if identity.get("player_id") != pid and not ESPN_ID.match(pid):
                 continue
-        url = ic.safe_url(images.get(source))
+        url = ic.safe_url(it.get("portrait") if alternate else images.get(source))
         if not url:
+            continue
+        if alternate:
+            if (not url.startswith(("https://static.prizepicks.com/images/players/",
+                                    "https://static.prizepicks.com/images/manual/"))
+                    or "cmbo_group" in url.lower() or (source in images and ic.safe_url(images[source]) != url)):
+                continue
+            alternates.append((pid, platform, source, url))
             continue
         if "cmbo_group" in url.lower():
             if (sport != "soccer" or platform != "prizepicks" or source != pid
@@ -252,6 +343,13 @@ def _expansion_extra(snap, recs):
         elif not url.startswith("https://static.prizepicks.com/images/"):
             if sport != "tennis" or not url.startswith(("https://static.flashscore.com/", "https://www.atptour.com/")):
                 continue
+        owners.setdefault(url.split("?")[0], set()).add(pid)
+        sources.setdefault(source, set()).add(pid)
+        links.setdefault((pid, platform), set()).add((source, url))
+    # A conflicting alternate must never evict a primary portrait.
+    additional = [(pid, platform, source, url) for pid, platform, source, url in alternates
+                  if (pid, platform) not in links and source not in sources and url.split("?")[0] not in owners]
+    for pid, platform, source, url in additional:
         owners.setdefault(url.split("?")[0], set()).add(pid)
         sources.setdefault(source, set()).add(pid)
         links.setdefault((pid, platform), set()).add((source, url))
@@ -359,6 +457,8 @@ def preview(sport, pictures):
 
 def _picture_list(sport, recs, snap, *, memory=False):
     ready = ic.in_memory if memory else ic.ready
+    if sport == "soccer":
+        recs = _open_soccer_rows(recs)
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
     if sport in ("nba", "nfl"):
         extra = (snap or {}).get("images")
@@ -477,6 +577,8 @@ def index(srv, sport, wait=False):
 
     def current():
         hit = _MEMO.get(sport)
+        if hit and _expired_soccer(sport, hit):
+            return None
         if major and hit and _board_token(hit) != token:
             return None
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
@@ -485,6 +587,8 @@ def index(srv, sport, wait=False):
         """bugfix-1216: the list to answer with while one builds or after a failed build. Portraits only added since it was made
         leave it right, just older; one taken back or swapped does not (a wrong face never shows)."""
         hit = _MEMO.get(sport)
+        if hit and _expired_soccer(sport, hit):
+            return _unexpired_list(hit)
         if major and (not hit or _board_token(hit) != token):
             # Never put an old roster on a new board, even while the old
             # list is warming. The published preview is memory-only.
@@ -520,6 +624,9 @@ def index(srv, sport, wait=False):
                     links = (frozenset((k, u) for k, u in images.items() if isinstance(u, str))
                              if isinstance(images, dict) else frozenset())
                     v = (v, links, img_newsports.period_stamp(sport, snapshot))
+                    if sport == "soccer":
+                        art, deadlines = _soccer_stamp(snapshot, now)
+                        v = (v[0], links, art, deadlines)
                 if h2 and h2[1] == v and h2[0] is not None:
                     current_id = id(snapshot.get("body")) if snapshot is not None else _body_id(srv, sport)
                     if h2[0] == current_id or public:
@@ -546,7 +653,7 @@ def index(srv, sport, wait=False):
     prev = last()
     previous = _MEMO.get(sport)
     changing = major and ((previous and _board_token(previous)) or (public and "preview" in public))
-    if not wait and (prev != EMPTY or changing) and behind_on():
+    if not wait and (prev != EMPTY or changing or (previous and _expired_soccer(sport, previous))) and behind_on():
         try:
             threading.Thread(target=_finish, name="img-index", daemon=True).start()
         except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
@@ -583,8 +690,11 @@ def first(srv, sport, records, snap):
 
 def _first_listed(sport, records, snap=None):
     hit = _MEMO.get(sport)
-    if not hit or hit[3] is EMPTY:
+    if not hit or hit[3] is EMPTY or _expired_soccer(sport, hit):
         return None
+    if sport == "soccer" and isinstance(hit[1], tuple) and len(hit[1]) == 4 and snap:
+        if hit[1][2:] != _soccer_stamp(snap, time.time()):
+            return None
     if sport in ("nba", "nfl"):
         source = (snap or {}).get("portraits")
         if _board_token(hit) != (source and source["token"]) or (not source and (snap or {}).get("gen") is not None):
@@ -647,6 +757,8 @@ def _first_disk(sport, records, snap):
         if not body or len(body) > FIRST_PARSE_MAX:
             return out
         records = json.loads(body).get("records") or []
+        if sport == "soccer":
+            records = _open_soccer_rows(records)
         if sport in ("lol", "dota"):
             import img_esports
             extra = img_esports.candidates(sport, snap, records, allow_archive=False)
