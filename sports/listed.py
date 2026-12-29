@@ -6,7 +6,7 @@ observer takes just the fields it needs as each array streams by. No HTTP,
 separate sends, changes to the primary slate, or permanent history of pages.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -205,6 +205,7 @@ class Observer:
         self.confirmed_quarters = set()
         self.nba_clocks = {}
         self.nba_period_clocks = {}
+        self.nba_q1_terms = set()
         self.nba_early_proofs = None
         self.nba_early = os.getenv('SPORTS_PP_EARLY_NBA_1227', '1') == '1'
         self.nba_minute = os.getenv("SPORTS_PP_NBA_MINUTE_1228", "1") == "1"
@@ -326,6 +327,14 @@ class Observer:
                     and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))
                     and len(self.nba_period_clocks) < 12000):
                 self.nba_period_clocks[offer[0]] = (a["game_id"], a["description"])
+            # Cross-period corroboration is stricter than the standard
+            # board's default side interpretation. Require explicit terms.
+            if (self.nba_early and a.get("league_ppid") == "NBA"
+                    and offer[5] == offer[6] and offer[5] in ("Points", "Assists", "Rebounds")
+                    and len(self.nba_q1_terms) < 12000):
+                mode, tokens = pp_wager.classify(a.get("allowed_wager_types"))
+                if mode == "known" and (special or tokens == frozenset(pp_wager.KNOWN)):
+                    self.nba_q1_terms.add(offer[0])
             if special:
                 self.ladder_buffer.append((kind, offer))
                 if (kind == "goblin" and a.get("league_ppid") == "NFL"
@@ -489,6 +498,47 @@ class Observer:
         return (start.tzinfo is not None and end.tzinfo is not None and not start.microsecond
                 and not end.microsecond and (end - start).total_seconds() == 60)
 
+    def _nba_quarter_pairs(self, points, seen, at):
+        """Prove a Q1 player's tip when the Q1 board has no standard line.
+
+        Require *both* an exact-clock full-game standard Points line and a
+        separate exact-clock Points alternate for this very quarter. Neither
+        supplies a price, a side, a stat or a later lock to the early quote.
+        """
+        full, verified = defaultdict(list), set()
+        for q in points:
+            key, league, person, game, dur = q[:5]
+            if person not in self.nba_player_ids:
+                continue
+            ppid, name = self.nba_player_ids[person]
+            who, team, pos, combo, sport = self.refs[person]
+            if sport == "NBA" and combo is False and name == who and who and team and pos:
+                full[game, ppid].append((who, team, pos))
+        if not full:
+            return verified
+        refs = self.ladder_refs
+        for kind, q in self.ladder_buffer or ():
+            key, league, person, game, dur = q[:5]
+            if (kind not in ("goblin", "demon") or q[5:7] != ("Points", "Points") or key not in self.nba_q1_terms
+                    or seen[key] != 1 or key not in self.nba_period_clocks or not q[-1]
+                    or person not in self.nba_player_ids or not 0 < (num(q[7]) or 0) < 5000):
+                continue
+            try:
+                ppid, name = self.nba_player_ids[person]
+                who, team, pos, combo, sport = refs[person]
+                if (sport != "NBA1Q" or refs[league] != sport or refs[dur] != "1Q"
+                        or combo is not False or name != who or full.get((game, ppid)) != [(who, team, pos)]
+                        or refs[game] != self.refs[game] or not q[8] or q[8] != refs[game][0]):
+                    continue
+                # Exact raw times above preclude recursion into early-clock checks.
+                _, row = self._pp_row(q, at, refs)
+                if (not row[14] and row[8] == "points" and (row[12] or row[13])
+                        and self.nba_period_clocks[key] == (self.nba_clocks[game], row[6] + " 1Q")):
+                    verified.add(q[1:5])
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                continue
+        return verified
+
     def _nba_early_ok(self, t, at, scope, opp, ladder, stat, label):
         """An NBA prop can close ten minutes BEFORE the delayed game clock.
         Require another current standard quote for this exact player, game,
@@ -498,7 +548,7 @@ class Observer:
             # Build once, only on feeds which actually contain the discrepancy.
             seen = Counter(q[0] for q in self.buffer)
             seen.update(q[0] for _, q in self.ladder_buffer or ())
-            anchors = {}
+            anchors, points = {}, []
             for q in self.buffer:
                 key, league, person, game, dur = q[:5]
                 stamp = self.nba_clocks.get(key) or self.nba_period_clocks.get(key)
@@ -517,15 +567,24 @@ class Observer:
                     suffix = " 1Q" if row[10] == "q1" else ""
                     if stamp == (self.nba_clocks[game], row[6] + suffix):
                         anchors.setdefault(q[1:5], set()).add(row[8])
+                        if (key in self.nba_q1_terms and self.refs[league] == "NBA"
+                                and row[10] == "full_game" and q[5] == "Points" and row[8] == "points"):
+                            points.append(q)
                 except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
                     continue
-            self.nba_early_proofs = anchors, {k for k, n in seen.items() if n > 1}
-        anchors, repeats = self.nba_early_proofs
+            paired = (self._nba_quarter_pairs(points, seen, at)
+                      if os.getenv("SPORTS_PP_PERIOD_PAIR_1229", "1") == "1" else set())
+            self.nba_early_proofs = anchors, {k for k, n in seen.items() if n > 1}, paired
+        anchors, repeats, paired = self.nba_early_proofs
         stamp = self.nba_clocks.get(t[0]) or self.nba_period_clocks.get(t[0])
         suffix = " 1Q" if scope == "q1" else ""
         if t[0] in repeats or not stamp or stamp != (self.nba_clocks.get(t[3]), opp + suffix):
             return False
         stats = anchors.get(t[1:5])
+        if (ladder and scope == "q1" and t[1:5] in paired and t[0] in self.nba_q1_terms
+                and 0 < (num(t[7]) or 0) < 5000
+                and t[5] == t[6] == stat == label and stat in ("Rebounds", "Assists")):
+            return True
         # An alternate needs a distinct standard quote. A standard must be
         # corroborated by a different stat, not just a changed line.
         return bool(stats and (ladder or stats - {stat_key("nba", stat, label, True, False)}))
