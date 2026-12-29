@@ -4208,6 +4208,45 @@ def _other_tab_reads(sport, prop):
                and prop in ((_OUT.get(key) or {}).get("reads") or {}) for key in list(_OUT))
 
 
+def _alternate_peer_end(sport, rec, peer, board, now):
+    """Only the current, independently listed Underdog row for this exact player and game."""
+    import workspace_listings as wl
+    listing = wl.LIVE.get(sport)
+    if (sport != "nfl" or not _on("SCOUT_FOREGROUND_ALT_UD_1229") or not listing or listing.get("body") is not board
+            or not _num(listing.get("proof_until")) or not now < listing["proof_until"]
+            or not 0 <= now - listing["at"] < wl.READ_TTL or now >= min(listing["stop"], listing["hold"])):
+        return 0.
+    o = peer["offer"]
+    key = o["platform"], o["offer_id"]
+    if (key[0] != "underdog" or not re.fullmatch(r"i-[0-9a-f]{24}", key[1])
+            or any(key in listing[k] for k in ("omit", "moved", "missing"))
+            or peer.get("inventory_only") is not True or peer.get("price_ladder_only") or peer.get("pair_form")
+            or peer["state"]["kind"] != "ok" or closed(peer, now) or peer.get("stale")
+            or (peer["scout"].get("hold") or {}).get("code")
+            or o.get("revision_kind") != "exact" or not o.get("revision")
+            or peer["market"]["line_type"] not in ("standard", "over only")
+            or json.loads(listing["cards"][key][0]) != peer):
+        return 0.
+    # current_line uses the whole-second poll, not fractional seen_at plus FRESH.
+    seen = wl._ts(o["seen_at"])
+    if (not seen or seen != listing["stats"]["underdog"]["read_at"]
+            or not _epoch(o["seen_at"]) <= now < seen + wl.FRESH):
+        return 0.
+    player, event = rec["player"], rec["event"]
+    identity = _person_id(sport, player)
+    if (not identity or not identity.rsplit(":", 1)[-1].isdecimal() or player["id"] != identity
+            or not _verified_game(sport, event, player) or not event.get("teams")
+            or not player["team"] or not player["opponent"] or not event["start_utc"] or not event["lock_utc"]
+            or peer["sport"] != sport or peer["market"]["period"] != "full_game"
+            or peer["market"]["stat"] != rec["market"]["stat"]
+            or any(peer["event"][k] != event[k] for k in ("id", "start_utc", "lock_utc", "teams"))
+            or any(peer["player"][k] != player[k] for k in ("id", "key", "team", "opponent"))
+            or _name(sport, peer["player"]["name"]) != _name(sport, player["name"])):
+        return 0.
+    return min(listing["stop"], listing["hold"], listing["proof_until"], listing["at"] + wl.READ_TTL,
+               seen + wl.FRESH, peer["inventory_until"], _donor_until(peer, now))
+
+
 def current_player_card(sport, book, rid, body, board, groups, rejected=None):
     """A foreground card during a league regrade. Repeat both grading
     passes on the same player's complete, audited input in board order. Never
@@ -4266,11 +4305,16 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             if any(k in q and q[k] != o.get(k) for k in ("line", "revision", "over", "under")):
                 return decline("terms")
         prop = prop_key(rec)
+        peer = None
         if alternate:
-            # Only a visible, standalone rung. A second app's line or a
-            # different entry in this prop still needs the complete join.
-            if _other_tab_reads(sport, prop) or sum(prop_key(r) == prop for r in indexed.values()) != 1:
+            others = [r for key, r in indexed.items() if key != (book, rid) and prop_key(r) == prop]
+            if _other_tab_reads(sport, prop) or len(others) > 1:
                 return decline("sibling")
+            if others:
+                peer = others[0]
+                end = min(end, _alternate_peer_end(sport, rec, peer, board, now))
+                if not now < end:
+                    return decline("peer")
             end = min(end, rec["inventory_until"], _donor_until(rec, now))
             if "history_until" in rec:
                 end = min(end, rec["history_until"])
@@ -4279,14 +4323,26 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
         proof = {}
         _, reads, rows = build(sport, subset, now=now, funding=proof, report=False)
         read = reads.get(prop)
-        if alternate and (read is not None or (book, rid) not in rows):
+        if alternate and ((book, rid) not in rows or (read is not None) != (peer is not None)):
             return decline("alternate")
+        if peer is not None:
+            if (read.inputs != 1 or sum(r is read for r in reads.values()) != 1
+                    or not read.lines or read.lines.at != ("underdog", peer["offer"]["line"])):
+                return decline("peer")
+            end = min(end, read.donor_until, read.exchange_until)
         if not alternate and read is None:
             return decline("read")
         deadlines = [end] if alternate else [end, read.donor_until]
         out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
         if alternate and (not out or _other_tab_reads(sport, prop) or not _on("SCOUT_FOREGROUND_ALT_1229")):
             return decline("changed")
+        if peer is not None:
+            result = json.loads(out)["record"]
+            if (result.get("slip_ok") is not False or not result.get("view_only") or not result.get("research_only")
+                    or result["offer"] != rec["offer"] or result["scout"].get("grade") is not None
+                    or result["scout"].get("units") != 0):
+                return decline("peer")
+            deadlines.append(_alternate_peer_end(sport, rec, peer, board, time.time()))
         if stamp != controls():
             return decline("changed")
         # Recheck the same sport's price panel, as the full pass does. A
