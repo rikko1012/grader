@@ -21,6 +21,7 @@ KEY = "listed:nfl:rush-receipts:1"
 MAX_GAMES = 32
 MAX_PLAYS = 3
 RETRY_S = 3600
+RUN_SCAN = 2  # Re-evaluate earlier completed scans for bundled touchdown/PAT plays.
 RECOVERIES = ("Fumble Recovery (Own)", "Fumble Recovery (Opponent)")
 RUSH = ("rush_att", "rush_yds", "rush_td", "longest_rush")
 ERRORS = (ValueError, TypeError, IndexError, AttributeError, KeyError, OverflowError)
@@ -54,6 +55,16 @@ def _public(link):
     return "https://" + ref.netloc + ref.path
 
 
+def _bundled_pat(p, people, pid):
+    """The provider attaches the made PAT to the rush play. It contributes no yards."""
+    kicker = people["kicker"]
+    return (p["type"] == "Rushing Touchdown" and p.get("scoring_type") == "touchdown"
+            and p["scoring"] == 1 and not p["penalty"] and p.get("team_id") == p["offense_id"]
+            and people["scorer"] == [pid] and len(kicker) == 1 and _id(kicker[0])
+            and people["patScorer"] == kicker and kicker[0] != pid
+            and not any(people[k] for k in ("penalized", "fumbler", "recoverer", "forcedBy")))
+
+
 def _plays(plays, wanted):
     """Only unambiguous runners. Keep every eligible attempt in this final."""
     out, bad = defaultdict(list), set()
@@ -68,7 +79,8 @@ def _plays(plays, wanted):
         if not any(pid in wanted for pid in runners):
             continue
         if (len(runners) != 1 or any(people[k] for k in
-                ("passer", "receiver", "lateral", "returner", "kicker", "punter", "passDefender"))):
+                ("passer", "receiver", "lateral", "returner", "punter", "passDefender"))
+                or ((people["kicker"] or people["patScorer"]) and not _bundled_pat(p, people, runners[0]))):
             bad.update(runners)
             continue
         pid = runners[0]
@@ -372,14 +384,25 @@ def collect(db, end):
     records = state.setdefault("games", {})
     observed = listed.iso(now)
     games = db.all(SQL, (listed.iso(now - 28 * 86400), observed))
-    for game in games:
+
+    # Only one game's receipts fit in a pass. Back-to-back disputed newer
+    # games must not use every turn while older finals have never been read.
+    def retry_order(game):
+        eid = game["event_id"]
+        prior = records.get(eid)
+        if _valid(eid, prior, now) and prior["fetch"] == game["fetched_at"]:
+            return prior.get("retry_at", 0)
+        return 0
+
+    for game in sorted(games, key=retry_order):
         if time.monotonic() + 5 >= end:
             return "budget"
         eid = game["event_id"]
         prior = records.get(eid, {})
         same = _valid(eid, prior, now) and prior["fetch"] == game["fetched_at"]
         if not _id(eid) or (same and (prior.get("retry_at", 0) > now or
-                prior.get("done") is True and prior.get("tried") == sorted(prior["values"]))):
+                prior.get("scan") == RUN_SCAN and prior.get("done") is True
+                and prior.get("tried") == sorted(prior["values"]))):
             continue
         try:
             plays = store.plays(db, "nfl", eid)
@@ -394,6 +417,12 @@ def collect(db, end):
         if not (same and prior.get("stamp") == stamp):
             prior = {}
         values, seen = dict(prior.get("values", {})), dict(prior.get("seen", {}))
+        if all(pid in values for pid, *_ in missing):
+            # An upgrade may recheck an unchanged final locally. Never spend a
+            # provider request on a game whose missing plays are already covered.
+            prior.update(scan=RUN_SCAN, done=True, tried=sorted(values))
+            store.set_setting(db, KEY, json.dumps(state, separators=(",", ":")))
+            continue
         left, failed = MAX_PLAYS, False
         if time.monotonic() + 5 >= end:
             return "budget"
@@ -429,7 +458,7 @@ def collect(db, end):
             failed = True
         # Invalid pointers and mismatched totals are temporary, not final.
         # A retry processes only unresolved actors and retains the other clocks.
-        records[eid] = dict(fetch=game["fetched_at"], stamp=stamp, seen=seen, values=values,
+        records[eid] = dict(fetch=game["fetched_at"], stamp=stamp, seen=seen, values=values, scan=RUN_SCAN,
                             retry_at=math.ceil(time.time()) + RETRY_S if failed else 0,
                             done=all(pid in values for pid, *_ in missing), tried=sorted(values),
                             signature=_digest([eid, seen, stamp, values]))

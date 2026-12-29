@@ -190,6 +190,92 @@ def test_receipt_version_tracks_only_covered_nfl_inputs(case, tmp_path):
         con.close()
 
 
+def _td_and_extra_point(c):
+    # The feed groups the PAT and score under the touchdown play.
+    c.plays[1].update(type="Rushing Touchdown", team_id="1", scoring=1, scoring_type="touchdown",
+                      athletes=json.dumps([dict(role=role, id=member) for role, member in
+                                            (("rusher", PID), ("scorer", PID),
+                                             ("kicker", "73"), ("patScorer", "73"))]))
+    c.box.update(rush_td=1, rush_rec_td=1)
+    c.athlete["stats"] = json.dumps({scores.NFL_FIELDS[k]: c.box[k] for k in rr.RUSH})
+
+
+def test_separate_kicker_on_scoring_run_keeps_verified_yards(case):
+    _td_and_extra_point(case)
+    assert run(case) == 1 and len(case.calls) == 2
+    restored = overlay(case, rr.available(case.db, NOW)[EID])
+    assert restored[PID, "first_half"]["rush_yds"] == 9
+    assert restored[PID, "first_half"]["rush_td"] == 1
+    assert restored[PID, "q1"]["rush_yds"] == 3
+    assert run(case) == "none" and len(case.calls) == 2
+
+
+@pytest.mark.parametrize("change", ["different_pat", "missing_pat", "different_scorer", "same_kicker",
+                                    "duplicate", "not_td", "penalized", "fumble", "team", "lateral"])
+def test_a_kicking_role_requires_an_independent_unambiguous_pat(case, change):
+    _td_and_extra_point(case)
+    p = case.plays[1]
+    people = json.loads(p["athletes"])
+    if change == "different_pat":
+        people[-1]["id"] = "90"
+    elif change == "missing_pat":
+        people.pop()
+    elif change == "different_scorer":
+        people[1]["id"] = "91"
+    elif change == "same_kicker":
+        people[-1]["id"] = people[-2]["id"] = PID
+    elif change == "duplicate":
+        people.append(people[-2])
+    elif change == "not_td":
+        p["scoring"] = 0
+    elif change == "team":
+        p["team_id"] = "2"
+    else:
+        people.append(dict(role="fumbler" if change == "fumble" else change, id="92"))
+    p["athletes"] = json.dumps(people)
+    assert run(case) == "none"
+    assert not case.calls and not rr.available(case.db, NOW)
+
+
+@pytest.mark.parametrize("had_prior", [True, False])
+def test_upgrade_rechecks_stored_final_only_for_missing_actor(case, had_prior):
+    _td_and_extra_point(case)
+    assert run(case) == 1
+    state = json.loads(case.saved[rr.KEY])
+    old = state["games"][EID]
+    old.pop("scan", None)
+    if not had_prior:
+        # A different runner's plays may have been checked in the previous scan.
+        old.update(values={"99": {"111": 1}}, seen={"99": NOW}, tried=["99"])
+        old["signature"] = rr._digest([EID, old["seen"], old["stamp"], old["values"]])
+    case.saved[rr.KEY] = json.dumps(state)
+    case.calls.clear()
+    assert run(case) == ("none" if had_prior else 2)
+    assert len(case.calls) == (0 if had_prior else 2)
+    assert rr.available(case.db, NOW)[EID]["values"][PID] == {"1": 3}
+    assert json.loads(case.saved[rr.KEY])["games"][EID]["scan"] == rr.RUN_SCAN
+    assert run(case) == "none"
+
+
+def test_due_retry_does_not_starve_an_untouched_finished_game(case, monkeypatch):
+    source = rr.net.get_json
+    monkeypatch.setattr(rr.net, "get_json", lambda *a, **kw: {"pageCount": 2})
+    assert run(case) == "verification_hold"
+    prior = json.loads(case.saved[rr.KEY])["games"][EID]
+    # The next owner of the single reserved request should be a game with
+    # no completed attempt, even when a newer disputed record is due again.
+    other = dict(case.game, event_id="702")
+    orig = case.db.all
+    case.db.all = lambda sql, params: [case.game, other] if sql == rr.SQL else orig(sql, params)
+    monkeypatch.setattr(rr.time, "time", lambda: prior["retry_at"])
+    seen = []
+    monkeypatch.setattr(rr.net, "get_json", lambda url, **kw: seen.append(url) or {"pageCount": 2})
+    assert run(case) == "verification_hold" and seen == [rr._url("702")]
+    assert not rr.available(case.db, prior["retry_at"])
+    monkeypatch.setattr(rr.net, "get_json", source)
+    assert run(case) == 1
+
+
 def test_official_revision_supersedes_receipt(case):
     assert run(case) == 1
     row = rr.available(case.db, NOW)[EID]
