@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import zlib
 from collections import defaultdict
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -173,11 +174,10 @@ def scheduled(leagues, now):
                 and (min(prices) > finished or (prices[0] == prices[1] and 0 <= finished - prices[0] <= 120))
                 and (completed < now - 6 * 3600 or cycle.overdue_first(leagues[0], now))):
             return None
-    # At dispatch only the first league's resolver will be available. Keep
-    # its bounded ID hints from this pass, never cached prices or markets.
+    # Keep bounded matchup hints for both halves of the shared read, never
+    # cached prices or markets. The leagues have disjoint series tickers.
     matchups = {}
-    pools = [list(listed(lg, now, matchups=matchups if not i and pace.resume_enabled() else None).items())
-             for i, lg in enumerate(leagues)]
+    pools = [list(listed(lg, now, matchups=matchups if pace.resume_enabled() else None).items()) for lg in leagues]
     if not recovery and not all(pools):
         return None
     if not any(pools):
@@ -191,22 +191,75 @@ def scheduled(leagues, now):
     return {"wanted": wanted, "recovery_only": recovery, "matchups": matchups}
 
 
-def dispatch_tickers(plan, resolver, now):
+def _peer_schedule(con, league, now):
+    """Recent local schedule for choosing IDs only. Never fetch data or resolve a price here."""
+    from . import adapters, identity, store
+    from .contracts import parse_utc
+
+    # As in store._latest_rows, select the current revision before testing
+    # freshness. Unchanged fixtures advance last_seen_at, not known_at.
+    # No player, membership or price payloads. An incomplete read cannot
+    # rule out a second matching game, so decline the whole hint on overflow.
+    try:
+        cutoff = datetime.fromtimestamp(now - 900, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows = con.execute(
+            f"SELECT r.payload, {store.SEEN_SQL} AS seen FROM (SELECT rid, MAX(revision) FROM records "
+            f"WHERE league=? AND kind IN ('team','event') AND {store.CURRENT_SQL} "
+            f"GROUP BY kind, source, source_key) z CROSS JOIN records r "
+            f"WHERE r.rid=z.rid AND {store.SEEN_SQL}>=? LIMIT 129", (league, cutoff)).fetchall()
+        if not rows or len(rows) > 128:
+            return None
+        teams, events = {}, []
+        for row in rows:
+            rec = store._rec(row)
+            seen, known = parse_utc(row["seen"]), parse_utc(rec.known_at)
+            if (rec.league != league or seen.tzinfo is None or known.tzinfo is None
+                    or known > seen or not 0 <= now - seen.timestamp() <= 900):
+                return None
+            if (rec.KIND == "event" and rec.start_source == "espn"
+                    and re.fullmatch(league + r":espn:[0-9]+", rec.event_id)):
+                events.append(rec)
+            elif rec.KIND == "team" and re.fullmatch(league + r":team:espn:[0-9]+", rec.team_id):
+                abbr = rec.abbr.upper()
+                if not abbr or abbr in teams:
+                    return None
+                teams[abbr] = {"abbr": abbr, "id": rec.team_id.split(":")[-1]}
+        if teams and events:
+            return adapters.Resolver(league, identity.Teams(league, teams.values()), events)
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, sqlite3.Error, zlib.error):
+        pass  # Keep the original allocation if local schedule hints are unavailable.
+    return None
+
+
+def dispatch_tickers(plan, resolver, now, *, con=None):
     """Replace a proven started game with an upcoming game in that same series.
 
     Discovery uses ticker dates before the worker builds the schedule. A
     previous local evening or an early game can fill the entire shared
-    request. Leave unresolved IDs and the other league's allocation alone.
+    request. The second resolver is built only after dispatch, so use
+    current local ESPN evidence for that league if available. Never move
+    a slot across series or leagues, or replace an unresolved matchup.
     """
     from . import identity
     from .contracts import parse_utc
     from .games.kalshi_lines import teams_of
 
     wanted, swaps = plan["wanted"], {}
-    league = getattr(resolver, "league", None)
+    lead = getattr(resolver, "league", None)
+    peer = {"nba": "nfl", "nfl": "nba"}.get(lead)
+    schedules = dict.fromkeys(kalshi.SERIES.get(lead, {}), resolver)
+    if con is not None and peer and any(
+            code in kalshi.SERIES[peer]
+            and any(k in wanted for k, _ in hints) and any(k not in wanted for k, _ in hints)
+            for code, hints in plan.get("matchups", {}).items()):
+        other = _peer_schedule(con, peer, now)
+        if other is not None:
+            schedules.update(dict.fromkeys(kalshi.SERIES[peer], other))
     for series, candidates in plan.get("matchups", {}).items():
-        if series not in kalshi.SERIES.get(league, {}):
+        resolver = schedules.get(series)
+        if resolver is None:
             continue
+        league = resolver.league
         done, upcoming = [], []
         for key, title in candidates:
             day = kalshi.event_date(key)

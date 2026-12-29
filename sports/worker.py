@@ -930,7 +930,7 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
             if "read" not in prop_plan and "error" not in prop_plan:
                 work = work[:-1]
                 try:
-                    tickers = kalshi_window.dispatch_tickers(prop_plan, resolver, time.time())
+                    tickers = kalshi_window.dispatch_tickers(prop_plan, resolver, time.time(), con=con)
                     prop_plan["read"] = kalshi_window.player_batch(tickers)
                 except (net.HttpError, ValueError) as e:
                     prop_plan["error"] = net.error_label(e)
