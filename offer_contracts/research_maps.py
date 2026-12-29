@@ -103,13 +103,14 @@ def collect(sport, source, now, deadline):
     return out
 
 
-def attach(doc, data, limit, encode, *, field="research_maps"):
+def attach(doc, data, limit, encode, *, field="research_maps", measure=None):
     """The supplement consumes spare bytes only, after every offer, forecast and regular history."""
     if field not in ("research_maps", "research_boxes"):
         return
     if not isinstance(data, dict) or not data or len(data) > MAX_OFFERS:
         return
-    left = min(MAX_BYTES, limit - len(encode(doc)) - 128)  # member._canon always emits ASCII
+    used = measure(doc) if measure is not None else len(encode(doc))  # member._canon always emits ASCII
+    left = min(MAX_BYTES, limit - used - 128)
     keep = {}
     for row in doc["rows"]:
         if left < 128:

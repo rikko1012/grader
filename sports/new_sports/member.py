@@ -665,11 +665,28 @@ def fit_rows(doc, max_rows, max_bytes):
     return measured
 
 
-def add_weather(doc, data, max_bytes):
+def _tail_measure(doc):
+    """One worker, after every row extension. Weather and box labels add top-level fields only."""
+    saved = None
+
+    def measure(board):
+        nonlocal saved
+        if board is not doc:
+            return _size(board)
+        rows = board["rows"]
+        shape = (id(rows), tuple((id(row), len(row)) for row in rows))
+        if saved is None or saved[0] != shape:
+            saved = shape, _size(rows) - 2  # both encodings already include []
+        return saved[1] + _size(dict(board, rows=[]))
+
+    return measure
+
+
+def add_weather(doc, data, max_bytes, *, measure=None):
     """Optional CFB calendar context always comes after inventory, joins and restored logs."""
     if data:
         size = _size(data)
-        if size <= 32_768 and size + 128 + _size(doc) <= max_bytes:
+        if size <= 32_768 and size + 128 + (measure or _size)(doc) <= max_bytes:
             doc["research_weather"] = data
 
 
@@ -1073,28 +1090,31 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                max_bytes - _size(doc) - 512, budget_s - (clock() - t0))
         except Exception as exc:  # Never suppress the base publication or a research log.
             counts["workload_unavailable"] = type(exc).__name__
+    # The remaining supplements read the rows synchronously. Recount all
+    # other keys each time. A failed extension or a quote edit ends reuse.
+    measure = _tail_measure(doc) if cfb_calendar or map_logs or box_logs else _size
     if cfb_calendar and budget_s - (clock() - t0) > .25:
         try:
             from .. import player_research_cfb
-            add_weather(doc, player_research_cfb.collect(cfb_calendar, rows, now.timestamp()), max_bytes)
+            add_weather(doc, player_research_cfb.collect(cfb_calendar, rows, now.timestamp()), max_bytes, measure=measure)
         except Exception:
-            pass  # A malformed calendar cannot affect the base publication.
+            measure = _size
     if (map_logs or box_logs) and budget_s - (clock() - t0) > .25:
         try:
             from offer_contracts import research_maps
             if box_logs:
                 from offer_contracts import research_boxes
                 data = research_boxes.collect(sport, box_logs, now, time.monotonic() + .12)
-                research_maps.attach(doc, data, max_bytes, _canon, field="research_boxes")
+                research_maps.attach(doc, data, max_bytes, _canon, field="research_boxes", measure=measure)
             else:
                 data = research_maps.collect(sport, map_logs, now, time.monotonic() + .12)
-                research_maps.attach(doc, data, max_bytes, _canon)
+                research_maps.attach(doc, data, max_bytes, _canon, measure=measure)
         except Exception:
-            pass  # Optional labels never displace or block offers.
+            measure = _size
     if gaps and budget_s - (clock() - t0) > .25:
         # The receipt and current game log must still be the same player in the same fixture.
         # Allocate these optional details last so no offer or research log is displaced.
-        room = max_bytes - _size(doc) - 128
+        room = max_bytes - measure(doc) - 128
         for row in rows:
             if row["row_id"] not in gaps or "forecast" in row:
                 continue
@@ -1106,6 +1126,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             room -= _size(extra)
             if room < 0:
                 break
+            measure = _size
             row["quote"].update(extra)
     def publish_hockey(priced_size=None):
         # This callback runs synchronously before the price pass releases
@@ -1128,6 +1149,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         if (pending_hockey and (pending_hockey.done or pending_hockey.position_forms or pending_hockey.peers)
                 and env.get("SPORTS_NHL_PENDING_BYTES_1229", "1") == "1"):
             research_scope["nhl_publish"] = publish_hockey
+        if measure is not _size:
+            research_scope["base_size"] = measure
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
     if (pending_cbb and pending_cbb.done and not counts.get("research_unavailable")

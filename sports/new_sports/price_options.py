@@ -503,7 +503,7 @@ def _nhl_base(doc):
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -514,7 +514,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
         # Leave at least three seconds of the caller's remaining budget for
         # closing, serializing and publishing. Cold reads keep the old limit.
         nhl_finish = min(deadline + 1.25, started + seconds - 3.0) if seconds > 6 and doc["sport"] == "nhl" else None
-        available = max_bytes - _size(doc)
+        available = max_bytes - (base_size or _size)(doc)
         # Only the worker owns this document. During this call the price pass
         # reads the base rows and changes only counts and the two new fields.
         # Consume the measurement in this scope, never on a later refresh.
