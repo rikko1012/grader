@@ -420,6 +420,9 @@ def stake_denied(rec):
                        "no_edge", "push_basis")
             or sc.get("pe") is False or bool(sc.get("pb"))
             or dota_funding.missing(rec)
+            # Native soccer/tennis ga-1 opens the letter only. An independent
+            # price cannot remove an evidence hold, even on an old pool copy.
+            or (rec.get("sport") in EXPANSION_SPORTS and sc.get("ga") == "ga-1" and not sc.get("ap"))
             or (reason == "grade_only" and rec.get("gen_board") is True)
             or bool(reason and sc.get("sizing"))
             or (rec.get("gen_board") is True and not units_all.positive(sc.get("units"))))
