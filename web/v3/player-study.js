@@ -167,34 +167,68 @@
     }
     return {min:a[0], q1:q(.25), median:q(.5), q3:q(.75), max:a[a.length-1], avg:mean(rows)};
   }
+  const percent = ratio => pretty(100 * ratio, 1) + '%';
+  // Use the same denominator as Results. Equal-to-line outcomes stay in the
+  // game log and the distribution, but never in the directional hit rate.
+  function sample(c, rows) {
+    const n = tally(c, rows), s = side(c), total = n.over + n.under;
+    const hits = s && active(c) ? n[s] : null;
+    const record = hits == null ? n.over + ' over · ' + n.under + ' under' : hits + '/' + total + ' ' + cap(s);
+    return {n,total,hits,rate:total && hits != null ? hits / total : null,
+      text:!active(c) ? '' : total ? record + (n.at ? ' · ' + n.at + ' at line' : '') : 'All at line'};
+  }
+  // This is a descriptive comparison, not a forecast or a change in price.
+  // Skip percentages on tiny samples and compare like with like on both sides.
   function profile(c, cohorts, names) {
+    const compare = active(c), s = side(c);
+    const ds = cohorts.map(distribution), samples = cohorts.map(gs=>sample(c,gs));
+    const rates = samples.every(g=>g.rate != null && g.total >= 5);
+    const single = ds.length === 1, hasTies = compare && samples.some(g=>g.n.at);
+    const summary = ds.map((d, i) => {
+      const rows = cohorts[i], g = samples[i];
+      const context = nLabel(c, rows.length);
+      const average = '<strong>' + one(d.avg) + '</strong>';
+      const fill = rates ? '<div class="pgs-track" aria-hidden="true"><i style="width:' + g.rate*100 + '%"></i></div>' : '';
+      const group = esc(names[i]);
+      return '<div class="pgs-value pgs-' + i + '"><div class="pgs-key">' + group + '</div>' +
+        (rates ? '<div class="pgs-rate">' + percent(g.rate) + '</div>' + fill :
+          '<div class="pgs-total">' + average + ' avg</div><span>' + context + '</span>') +
+        (g.text ? pick('games', i, '<b>' + esc(g.text) + '</b>' + right, null,
+          ' class="pgs-open-games" aria-label="View ' + esc(names[i] + ', ' + context + ', ' + g.text) + '"') : '') +
+        (rates ? '<div class="pgs-total" aria-label="' + esc(names[i] + ' average ' + one(d.avg)) + '">' + average + '</div>' : '') + '</div>';
+    }).join('');
+    const header = rates ? 'Past hit rate' : (compare ? 'Past results' : 'Recorded averages');
+    const splitLabel = !compare ? '' : (c.line !== c.offeredLine ? 'Test line ' : s ? cap(s) + ' ' : 'Line ') + c.line;
+    const info = '<div class="pgs-caption"><span>' + header + '</span>' +
+      (splitLabel ? '<span class="pgs-threshold">' + esc(splitLabel) + '</span>' : '') + '</div>';
+    const range = d => d.max === d.min ? pretty(d.min,5) : pretty(d.min,5) + ' to ' + pretty(d.max,5);
+    const table = (label,read) => '<div><b class="pgs-0">' + read(ds[0]) + '</b><span>' + label + '</span>' +
+      (single ? '' : '<b class="pgs-1">' + read(ds[1]) + '</b>') + '</div>';
+    const notes = hasTies && s && samples.some(g=>g.total) ? '<p class="pgs-basis">Results on the line are excluded from the hit rate.</p>' : '';
+    return '<div class="pgs-hero' + (single ? ' pgs-solo' : '') + (rates ? ' pgs-hits' : '') + '">' + info +
+      '<div class="pgs-side">' + summary + (rates ? '<span class="pgs-avg-label">Average</span>' : '') + '</div>' +
+      '<div class="pgs-stats">' + table('Median',d=>pretty(d.median,6)) + table('Range',range) + '</div>' +
+      notes + spread(c, names, ds) + '</div>';
+  }
+  function spread(c, names, ds) {
     const compare = active(c);
-    const ds = cohorts.map(distribution), lo = Math.min(...ds.map(d=>d.min), compare ? c.line : Infinity);
+    const lo = Math.min(...ds.map(d=>d.min), compare ? c.line : Infinity);
     const hi = Math.max(...ds.map(d=>d.max), compare ? c.line : -Infinity);
     const pos = value => hi > lo ? 1 + (value - lo) * 98 / (hi - lo) : 50;
-    const summary = ds.map((d, i) => {
-      const rows = cohorts[i], n = tally(c, rows), s = side(c);
-      const record = compare ? (s ? n[s] + '/' + (n.over+n.under) + ' ' + cap(s) : n.over + ' over · ' + n.under + ' under') : '';
-      const resultText = compare && n.at === rows.length ? 'All at line' : record + (compare && n.at ? ' · ' + n.at + ' at line' : '');
-      return '<div class="pgs-value pgs-' + i + '"><div class="pgs-key">' + esc(names[i]) + '</div><div class="pgs-total"><strong>'
-        + one(d.avg) + '</strong> avg</div><span>' + nLabel(c,rows.length) + '</span>'
-        + (resultText ? '<b>' + esc(resultText) + '</b>' : '') + '</div>';
-    }).join('');
     const mark = ds.map((d, i) => {
       const band = (a,b) => 'left:' + pos(a) + '%;width:' + (pos(b)-pos(a)) + '%';
-      const desc = names[i] + ', low ' + pretty(d.min) + ', lower quartile ' + pretty(d.q1) +
-        ', median ' + pretty(d.median) + ', upper quartile ' + pretty(d.q3) + ', high ' + pretty(d.max);
-      return '<div role="img" class="pgs-lane pgs-' + i + '" aria-label="' + esc(desc) + '"><i style="' + band(d.min,d.max)
+      const desc = names[i] + ', low ' + pretty(d.min,5) + ', lower quartile ' + pretty(d.q1,7) +
+        ', median ' + pretty(d.median,6) + ', upper quartile ' + pretty(d.q3,7) + ', high ' + pretty(d.max,5);
+      return '<div class="pgs-plot-key pgs-' + i + '">' + esc(names[i]) + '</div>' +
+        '<div role="img" class="pgs-lane pgs-' + i + '" aria-label="' + esc(desc) + '"><i style="' + band(d.min,d.max)
         + '"></i><b style="' + band(d.q1,d.q3) + '"></b><span style="left:' + pos(d.median) + '%"></span></div>';
     }).join('');
-    const metrics = [['Median', 'median'],['Lowest', 'min'],['Highest', 'max']];
-    return '<div class="pgs-hero"><div class="pgs-side">' + summary + '</div>'
-      + '<div class="pgs-plot">' + mark + (compare ? '<i class="pgs-line" style="left:' + pos(c.line) + '%"></i>' : '') + '</div>'
-      + '<div class="pgs-scale" aria-hidden="true"><span>' + pretty(lo) + '</span>'
-      + (compare ? '<span class="pgs-offer-mark">' + basis(c) + c.line + '</span>' : '') + (hi > lo ? '<span>' + pretty(hi) + '</span>' : '') + '</div>'
-      + '<div class="pgs-legend"><span>Median</span><span>Middle 50%</span><span>Range</span></div>'
-      + '<div class="pgs-stats">' + metrics.map(([name,k]) => '<div><b class="pgs-0">' + pretty(ds[0][k]) + '</b><span>' + name + '</span>'
-        + (ds.length > 1 ? '<b class="pgs-1">' + pretty(ds[1][k]) + '</b>' : '') + '</div>').join('') + '</div></div>';
+    return '<details class="pgs-spread"><summary>' + sliders + 'Result distribution' + down + '</summary>' +
+      '<div class="pgs-plot' + (compare ? ' has-mark' : '') + '"' + (compare ? ' style="--at:' + pos(c.line) + '%"' : '') + '>' + mark +
+      (compare ? '<i class="pgs-line"></i><span class="pgs-offer-mark">' + esc(basis(c) + c.line) + '</span>' : '') + '</div>' +
+      '<div class="pgs-scale' + (hi === lo ? ' is-point' : '') + '" aria-hidden="true"><span>' + pretty(lo,5) + '</span>' +
+      (hi > lo ? '<span>' + pretty(hi,5) + '</span>' : '') + '</div>' +
+      '<div class="pgs-legend"><span>Median</span><span>Middle 50%</span><span>Range</span></div></details>';
   }
   function windows(c, list, n) {
     if (list.length <= 5) return '';
@@ -275,15 +309,19 @@
       const sub = [text(g.opponent) ? who.join(' ') : '', text(g.surface), m && !m.names ? m.fmt(m.read(g)) : ''].filter(Boolean);
       const margin = g.value - c.line;
       const info = gs.length > 1 || cohorts.length > 1 ? details(c,g,measures) : '';
+      const dir = result(c,g);
+      const correct = tallyMode && side(c) && margin !== 0 ? (dir === side(c) ? ' is-hit' : ' is-miss') : '';
+      const delta = margin ? '<span>' + cap(dir) + '</span> ' + (margin > 0 ? '+' : '−') + pretty(Math.abs(margin),5) : 'At line';
       const line = '<span>' + esc(day(g)) + (sub.length ? '<small>' + esc(sub.join(' · ')) + '</small>' : '') + '</span><strong>' + esc(String(g.value)) + '</strong>'
-        + (tallyMode ? '<span class="pgs-diff">' + (margin === 0 ? 'At line' : (margin > 0 ? '+' : '−') + pretty(Math.abs(margin), 5)) + '</span>' : '');
+        + (tallyMode ? '<span class="pgs-diff' + correct + '">' + delta + '</span>' : '');
       return '<li>' + (info ? '<details class="pgs-expand"><summary>' + line + right + '</summary>' + info + '</details>'
         : '<div class="pgs-static">' + line + '</div>') + '</li>';
     };
-    return '<section class="pgs-section pgs-log">' + heading(c.r.sport === 'tennis' || c.r.sport === 'soccer' ? 'Match log' : 'Game log',
-      tallyMode ? esc(basis(c) + c.line) : esc(label(c,gs))) +
+    const back = prefs.fromSample != null ? pick('back',prefs.fromSample,'Summary ' + icon('M12 19V5m-6 6 6-6 6 6',15),null,' class="pgs-back"') : '';
+    return '<section class="pgs-section pgs-log" tabindex="-1" aria-label="' + esc(names[ix]) + '">' + heading(rowName(c,2) === 'matches' ? 'Match log' : 'Game log',
+      back || (tallyMode ? esc(basis(c) + c.line) : esc(label(c,gs)))) +
       (cohorts.length > 1 ? '<div class="pgs-choices" role="group" aria-label="Compare game logs">' + names.map((n,i) => pick('group',i,esc(n),ix)).join('') + '</div>' : '')
-      + tags + '<div class="pgs-rowhead"><span>Date' + (m && !m.names ? ' · ' + esc(m.label) : '') + '</span><span>Result</span>' + (tallyMode ? '<span>vs line</span>' : '') + '</div>'
+      + tags + '<div class="pgs-rowhead"><span>Date' + (m && !m.names ? ' · ' + esc(m.label) : '') + '</span><span>Result</span>' + (tallyMode ? '<span>' + esc(basis(c) + c.line) + '</span>' : '') + '</div>'
       + '<ol>' + items.slice(0, limit).map(row).join('') + '</ol>'
       + (items.length > 5 ? pick('more','',prefs.more ? 'Show fewer' : 'Show all ' + nLabel(c,items.length)) : '') + '</section>';
   }
@@ -320,9 +358,9 @@
     return heading(rowName(c,2) === 'matches' ? 'Compare matches' : 'Compare games', n + ' of ' + rows.length) +
       '<div class="pgs-controls">' + choose('metric',options.map(m=>[m.key,m.label]),metric.key,'Compare by') + picker + '</div>'
       + profile(c,cohorts,names)
-      + '<p class="pgs-note">' + (n !== rows.length ? (rows.length-n) + ' missing this detail excluded. ' : '')
+      + '<p class="pgs-note">' + (n !== rows.length ? nLabel(c,rows.length-n) + ' without this detail excluded. ' : '')
       + (Math.min(...cohorts.map(s=>s.length)) < 3 ? 'One group has fewer than three results. ' : '')
-      + 'Based on past ' + rowName(c,2) + (Object.keys(c.filters).length ? ' matching your filters.' : ' on file.') + '</p>'
+      + '</p>'
       + gameList(c,cohorts,names,prefs,metric,model.measures);
   }
 
@@ -463,18 +501,9 @@
 
   function brief(c, model) {
     const {rows, options} = model;
-    let msg, tag;
-    if (rows.length >= 10) {
-      const a = mean(rows.slice(0,5)), b = mean(rows.slice(5,10));
-      msg = 'Last 5 vs previous 5';
-      tag = one(a) + ' vs ' + one(b) + ' avg';
-    } else if (rows.length) {
-      msg = 'Results breakdown';
-      tag = nLabel(c,rows.length);
-    } else {
-      msg = setMarket(c) ? 'First set scores' : 'Reading the line';
-      tag = basis(c) + c.line;
-    }
+    const msg = rows.length ? 'Trends' : 'Line guide';
+    const tag = rows.length >= 5 ? 'Last 5 · ' + one(mean(rows.slice(0,5))) + ' avg' :
+      rows.length ? nLabel(c,rows.length) : setMarket(c) ? 'First set scores' : basis(c) + c.line;
     return '<div class="pgs-quick"><button type="button" data-study-go="study">' + pulse + '<span><b>' + esc(msg) + '</b><small>'
       + esc(tag + (rows.length && !active(c) ? ' · ' + label(c,rows) : '')) + '</small></span>' + right + '</button>'
       + (options.length || model.teams.length ? '<button type="button" data-study-go="conditions">' + sliders + '<span><b>Compare</b><small>'
@@ -504,7 +533,12 @@
       const i = key === 'step' ? cutoffIndex(metric,prefs) + Number(value) : Number(value);
       if (!Number.isInteger(i) || i < 0 || i >= metric.values.length) return;
       store.conditions = {...prefs,measure:metric.key,cut:metric.values[i],group:0,outcome:'all',more:false};
-    } else if (key === 'span') store.study = {span:Number(value) === model.rows.length ? 'all' : Number(value)};
+    } else if (key === 'games') {
+      prefs.group = prefs.fromSample = Number(value);
+      prefs.more = false;
+      prefs.outcome = 'all';
+    } else if (key === 'back') delete prefs.fromSample;
+    else if (key === 'span') store.study = {span:Number(value) === model.rows.length ? 'all' : Number(value)};
     else if (key === 'set') prefs.set = value;
     else if (key === 'team') prefs.teamWindow = value;
     else if (key === 'outcome') { prefs.outcome = value; prefs.more = false; }
@@ -515,9 +549,26 @@
     if (!parent || parent.dataset.panel !== tab) return;
     // Update only this tab. Keep the menu, main chart position, and sticky
     // actions intact, including on iPhone when the native picker dismisses.
+    const spreadOpen = parent.querySelector('.pgs-spread')?.open;
     const html = render(c,model,tab);
     parent.innerHTML = html;
     parent.__html = html;
+    const drawer = parent.querySelector('.pgs-spread');
+    if (drawer && spreadOpen) drawer.open = true;
+    if (key === 'games' || key === 'back') {
+      // Explicit links move inside this card, never the enclosing page.
+      const toLog = key === 'games';
+      const anchor = parent.querySelector(toLog ? '.pgs-log' : '.pgs-hero');
+      const focus = toLog ? anchor : parent.querySelectorAll('.pgs-open-games')[Number(value)];
+      if (anchor) {
+        const tabs = box.querySelector(':scope > .v3p-tabs3');
+        const top = box.getBoundingClientRect().top;
+        const inset = tabs ? tabs.offsetHeight + (parseFloat(getComputedStyle(tabs).top) || 0) : 0;
+        box.scrollTop += anchor.getBoundingClientRect().top - top - inset - 12;
+        focus?.focus({preventScroll:true});
+      }
+      return;
+    }
     const focus = Array.from(parent.querySelectorAll('[data-study-action],[data-study-change]')).find(b=>
       b.dataset.studyAction === t.dataset.studyAction && b.dataset.studyChange === t.dataset.studyChange && b.dataset.choice === t.dataset.choice);
     const target = focus?.disabled ? parent.querySelector('[data-study-change="cut"]') : focus;
@@ -544,5 +595,17 @@
     }
     mounted.set(box,c);
     return {panels, brief:brief(c,model)};
+  };
+  // Keep the chart and the split preview on the same basis as Trends.
+  // The chart can include source-filled zeros. Make that difference explicit.
+  V.playerStudy.readout = (c, rows) => {
+    if (!sports.has(c.r.sport) || c.r.pair || c.doc?.pair_history) return null;
+    if (!active(c) || !rows.length || rows.some(g=>!num(g?.value))) return '';
+    const g = sample(c, rows), s = side(c), filled = rows.filter(r=>r.zero_filled).length;
+    const record = !g.total || !s ? 'Line ' + c.line + ' · <b>' + esc(g.text) + '</b>' :
+      cap(s) + ' ' + c.line + ' · <b>' + (g.total >= 5 ? percent(g.rate) + '</b> (' + g.hits + '/' + g.total + ')' :
+        g.hits + '/' + g.total + '</b>') + (g.n.at ? ' · ' + g.n.at + ' at line' : '');
+    return '<span class="pgs-past">' + record + '</span>' +
+      (filled ? '<span>' + filled + ' unlisted ' + (filled === 1 ? 'result' : 'results') + ' counted as zero</span>' : '');
   };
 })();

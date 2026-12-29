@@ -29,6 +29,9 @@ def test_member_navigation_tracks_selected_line_only(browser, env, monkeypatch):
         }""")
         price = p.locator("[data-split-line]").input_value()
         original = p.locator("#hub-decision .h-dec-chance > b").inner_text()
+        past = p.locator(".v3s-readout .pgs-past").inner_text()
+        # Result chart starts at ten. Rows 1, 5 and 9 tie, 2 and 6 are Under.
+        assert past == f"Under {price} · 28.6% (2/7) · 3 at line"
         p.locator(TOOLS + ' [data-study-go="study"]').click()
         root = p.locator(PANEL)
         assert root.get_attribute("data-panel") == "study"
@@ -54,7 +57,10 @@ def test_member_navigation_tracks_selected_line_only(browser, env, monkeypatch):
         assert p.locator("[data-split-line]").input_value() == price
         p.locator("[data-split-action=raise]").click()
         p.locator(tab("study")).click()
-        assert root.locator(".pgs-offer-mark").inner_text().startswith("Test line ")
+        chip = root.locator(".pgs-threshold")
+        assert chip.is_visible() and chip.inner_text().startswith("Test line ")
+        root.locator(".pgs-spread summary").click()
+        assert root.locator(".pgs-offer-mark").inner_text() == chip.inner_text()
         assert p.locator("#hub-decision .h-dec-chance > b").inner_text() == original
         assert not p.errors
     finally:
@@ -84,6 +90,13 @@ def panel(browser):
             box.dataset.v3tab = tab;
             const c = {r,doc,context,box,head,rows,filtered,historyUntil:deadline,stat,side,id:'1',scope,
               filters:slice===null?{}:{test:true},comparable:period===scope,offeredLine:line,line};
+            window.readPast = () => {
+              const content = ScoutV3.playerStudy.readout(c,c.filtered);
+              if (content == null) return null;
+              const el = document.createElement('div');
+              el.innerHTML = content;
+              return el.textContent;
+            };
             window.rejoin = (more, changes={}) => {
               c.rows = c.filtered = [...c.rows.map(g=>({...g})), ...more];
               Object.assign(c,changes);
@@ -196,3 +209,81 @@ def test_delayed_supplement_preserves_choices_and_recomputes_samples(panel):
     assert cut.locator("option:checked").inner_text() == "8"
     panel.locator('[data-study-action=step][data-choice="1"]').click()
     assert cut.locator("option:checked").inner_text() == "11"
+
+
+def test_historical_rates_follow_side_keep_games_and_neutral_ties(panel):
+    # Same average direction is not required for a higher past hit rate.
+    fixture = dict(sport='nba', stat='assists', line=2.5,
+                   points=[2, 5, 4, 3, 4, 12, 1, 9, 4, 2])
+    panel.evaluate("openPanel", fixture)
+    assert panel.locator('.pgs-rate').all_inner_texts() == ['80%', '60%']
+    assert panel.locator('.pgs-total strong').all_inner_texts() == ['3.6', '5.6']
+    assert panel.locator('.pgs-track i').evaluate_all('es => es.map(e => e.style.width)') == ['80%', '60%']
+    assert panel.locator('.pgs-threshold').inner_text() == 'Over 2.5'
+    assert panel.locator('.pgs-open-games').nth(1).get_attribute('aria-label').startswith('View Previous 5')
+    panel.locator('.pgs-open-games').nth(1).click()
+    assert panel.locator('.pgs-log li strong').all_inner_texts() == ['12', '1', '9', '4', '2']
+    assert panel.locator('.pgs-log .pgs-diff.is-hit').count() == 3
+    assert panel.locator('.pgs-log .pgs-diff.is-miss').count() == 2
+    assert panel.locator('.pgs-log').evaluate('e=>e===document.activeElement')
+    panel.locator('.pgs-back').click()
+    assert panel.locator('.pgs-open-games').nth(1).evaluate('e=>e===document.activeElement')
+    panel.evaluate("openPanel", {**fixture, 'side': 'under'})
+    assert panel.locator('.pgs-rate').all_inner_texts() == ['20%', '40%']
+    assert panel.locator('.pgs-log .is-hit').count() == 1
+    assert 'Under' in panel.locator('.pgs-log .is-hit').inner_text()
+    panel.evaluate("openPanel", {**fixture, 'side': None})
+    assert not panel.locator('.pgs-rate, .pgs-track, .pgs-diff.is-hit, .pgs-diff.is-miss').count()
+    assert '4 over · 1 under' in panel.locator('.pgs-side').inner_text()
+    panel.evaluate("openPanel", dict(sport='nfl', line=5, points=[5, 2, 4, 6, 7, 8, 9]))
+    assert not panel.locator('.pgs-rate').count()
+    panel.locator('[data-study-action=span]').last.click()
+    assert panel.locator('.pgs-rate').inner_text() == '66.7%'
+    assert panel.locator('.pgs-open-games').inner_text() == '4/6 Over · 1 at line'
+    assert panel.locator('.pgs-diff').first.get_attribute('class') == 'pgs-diff'
+    assert panel.locator('.pgs-diff').first.inner_text() == 'At line'
+
+
+def test_chart_readout_respects_direction_sample_and_period(panel):
+    def read(**kw):
+        panel.evaluate("openPanel", dict({'sport':'nba', 'line':2, 'points':[0,1,2,3,3,4]}, **kw))
+        return panel.evaluate("readPast()")
+
+    assert read() == 'Over 2 · 60% (3/5) · 1 at line'
+    assert read(side='under') == 'Under 2 · 40% (2/5) · 1 at line'
+    assert read(side=None) == 'Line 2 · 3 over · 2 under · 1 at line'
+    assert read(points=[0,2,2]) == 'Over 2 · 0/1 · 2 at line'
+    assert read(points=[2,2]) == 'Line 2 · All at line'
+    assert read(source=[dict(zero_filled=True)]).endswith('1 unlisted result counted as zero')
+    assert read(scope='first_half') == ''
+    assert read(sport='cs2') is None
+    assert read(extra=dict(pair=True)) is None
+
+
+def test_range_drawer_places_line_on_scale_and_keeps_cutoff(panel):
+    args = dict(sport='nhl',stat='shots_on_goal',line=1.5,points=[1,3,0,2,6,1,3,1,0,4,1,9],
+                source=[dict(stats={'minutes': 18 + i}) for i in range(12)],tab='conditions')
+    panel.evaluate("openPanel", args)
+    panel.locator('.pgs-spread summary').click()
+    check = """() => {
+        const rect = q => document.querySelector(q).getBoundingClientRect();
+        let chart=rect('.pgs-plot'), mark=rect('.pgs-line'), label=rect('.pgs-offer-mark');
+        return {at: (mark.x-chart.left+mark.width/2)/chart.width,
+                inside:label.left>=chart.left-1 && label.right<=chart.right+1 &&
+                       label.left<=mark.right+1 && label.right>=mark.left-1}
+    }"""
+    pos = panel.evaluate(check)
+    assert pos["at"] == pytest.approx(.01 + .98*1.5/9, abs=.012) and pos["inside"]
+    panel.locator('[data-study-action=step][data-choice="1"]').click()
+    assert panel.locator('.pgs-spread[open] .pgs-offer-mark').is_visible()
+    cut = panel.locator('[data-study-change=cut]').input_value()
+    panel.locator('.pgs-open-games').first.click()
+    panel.locator('.pgs-back').click()
+    assert panel.locator('[data-study-change=cut]').input_value() == cut
+    for price in (0,9,45.25):
+        panel.evaluate("openPanel", {**args, 'line':price})
+        panel.locator('.pgs-spread summary').click()
+        assert panel.evaluate(check)['inside']
+    panel.evaluate("openPanel", {**args, "scope":"first_period"})
+    assert not panel.locator('.pgs-rate,.pgs-diff,.pgs-track,.pgs-offer-mark,.pgs-open-games').count()
+    assert panel.locator('.pgs-total strong').count()==2

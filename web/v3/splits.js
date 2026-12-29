@@ -445,6 +445,8 @@
   }
   function rates(c, rows) {
     if (!c.comparable || c.line == null || !rows.length) return '';
+    const past = V.playerStudy?.readout?.(c, rows);
+    if (past != null) return past;
     const decided = rows.filter(g => g.value !== c.line);
     const hits = decided.filter(g => c.side === 'under' ? g.value < c.line : g.value > c.line);
     const label = c.side === 'under' ? 'Under' : 'Over';
