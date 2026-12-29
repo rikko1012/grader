@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import time
 import zlib
@@ -22,18 +23,19 @@ from . import nhl_pp_keep, nhl_sources, store
 from .nhl_pp_facts import BAD, _publish
 
 NAME = ".nhl-board-pages-v1.bin"
-VERSION = "regular-1:" + nhl_pp_keep.VERSION
+VERSION = "regular-2:" + nhl_pp_keep.VERSION
 LIMIT = nhl_sources.FILE_LIMIT
 MAX_PLAYERS = 512
 MAX_RAW = nhl_sources.MAX_PLAYER_BYTES
 LIFE = nhl_sources.MAX_SECONDS
+CHECK_SECONDS = 1.25
 ERRORS = BAD + (zlib.error,)
 
 
 class Pages:
     """At most one compressed file per active history DB, no second reader."""
 
-    def __init__(self, history, path, at, view):
+    def __init__(self, history, path, at, view, origin):
         self.history, self.path, self.at = history, path, at
         self.cutoff = store._instant(at)
         self.now = time_from(self.cutoff)
@@ -46,17 +48,20 @@ class Pages:
         corrected = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
                                 "name='import_availability_corrections'").fetchone()
         version = con.execute("SELECT MAX(rowid) FROM import_availability_corrections").fetchone()[0] if corrected else None
-        self.origin = [*view[0][:3], version]
+        self.origin = [*origin, version]
+        self.imports = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                                   "name='import_availability'").fetchone()
         self.file = path.with_name(NAME)
         self.slots = {}
         self.used = 0
         self.dirty = False
-        self.hit = self.changed = self.saved = 0
+        self.hit = self.exact = self.changed = self.saved = 0
         try:
             self._load()
         except ERRORS:
             self.slots.clear()
             self.used = 0
+        self.pending = set(self.slots)
 
     def _load(self):
         with self.file.open("rb") as f:
@@ -69,24 +74,61 @@ class Pages:
         pos = end+1
         while pos < len(raw):
             end = raw.index(b"\n", pos, pos + 256)
-            pid, stamp, mark, length = json.loads(raw[pos:end])
+            pid, stamp, mark, snapshot, length = json.loads(raw[pos:end])
             pos = end+1
             if (type(length) is not int or not 0 < length <= MAX_RAW or pos + length > len(raw)
                     or not isinstance(pid, str) or not pid.startswith("nhl:nhl:")
                     or not isinstance(mark, list) or len(mark) != 3 or not mark[0]
+                    or snapshot is not None and (not isinstance(snapshot, str) or not snapshot)
                     or len(self.slots) >= MAX_PLAYERS or pid in self.slots):
                 raise ValueError("invalid source frame")
             if 0 <= self.now-stamp < LIFE:
-                self.slots[pid] = stamp, mark, raw[pos:pos+length]
+                self.slots[pid] = stamp, mark, snapshot, raw[pos:pos+length]
                 self.used += length
             pos += length
 
-    def get(self, pid):
+    def _mark(self, pid, stop, *, prove):
+        """Check only this player's revisions in the same pinned transaction."""
+        con = self.source.con
+        if time.monotonic() >= stop:
+            raise TimeoutError
+        # The ordinary prime has finished and removed its own handler.
+        # Never let a slow aggregate keep running into the next player.
+        con.set_progress_handler(lambda: int(time.monotonic() >= stop), 512)
+        try:
+            mark = self.source.mark(pid)
+            if not mark or mark[2] > self.cutoff or not self.source.alive():
+                return
+            if prove:
+                # No exhaustive window (file changed during pin, or too
+                # many revisions). Require every start and every import,
+                # including revisions not present in the latest 40.
+                latest = con.execute("SELECT MAX(start) FROM observations INDEXED BY player_history "
+                                     "WHERE sport='nhl' AND player=?", (pid,)).fetchone()[0]
+                if not latest or latest >= self.cutoff:
+                    return
+                if self.imports and con.execute(
+                        "SELECT 1 FROM observations o INDEXED BY revision_latest "
+                        "WHERE sport='nhl' AND player=? AND EXISTS (SELECT 1 FROM import_availability i "
+                        "WHERE i.revision=o.revision AND (i.imported_at IS NULL OR i.imported_at>?)) LIMIT 1",
+                        (pid, self.cutoff)).fetchone():
+                    return
+            if time.monotonic() >= stop:
+                raise TimeoutError
+            return mark
+        finally:
+            con.set_progress_handler(None, 0)
+
+    def get(self, pid, stop):
+        self.pending.discard(pid)
         slot = self.slots.get(pid)
         if not slot or not self.source.alive():
             return
-        stamp, mark, blob = slot
-        if self.source.mark(pid) != mark:
+        stamp, mark, snapshot, blob = slot
+        # Same pinned DB + WAL as the exhaustive read: no index seek. A
+        # different player's check cannot certify a frame we have not read.
+        same = bool(snapshot) and snapshot == self.source.stamp
+        if not same and self._mark(pid, stop, prove=not self.source.stamp) != mark:
             self.changed += 1
             self.used -= len(blob)
             self.slots.pop(pid)
@@ -99,22 +141,27 @@ class Pages:
         rows = json.loads(buf)
         if not valid(rows, pid, self.at) or not self.source.alive():
             return
+        if same:
+            self.exact += 1
+        elif self.source.stamp:
+            # Rechecked on this view, with the ORIGINAL age and cutoff.
+            self.slots[pid] = stamp, mark, self.source.stamp, blob
+            self.dirty = True
         self.hit += 1
         return rows
 
-    def keep(self, pid, rows):
+    def keep(self, pid, rows, stop):
         if (pid in self.slots or len(self.slots) >= MAX_PLAYERS or not self.source.alive()
                 or not valid(rows, pid, self.at)):
             return
-        view = self.history.nhl_fact_source(self.path, self.at)
-        if not view or view[3] is not self.source.con:
-            return
-        # Only if the regular reader considered ALL revisions and no row
-        # can become newly eligible by advancing time alone.
-        if view[1].get(pid) != self.cutoff:
-            return
-        mark = self.source.mark(pid)
-        if not mark or mark[0] < len(rows) or mark[2] > self.cutoff:
+        complete = False
+        if self.source.stamp:
+            view = self.history.nhl_fact_source(self.path, self.at)
+            if not view or view[3] is not self.source.con:
+                return
+            complete = view[1].get(pid) == self.cutoff
+        mark = self._mark(pid, stop, prove=not complete)
+        if not mark or mark[0] < len(rows) or mark[2] > self.cutoff or not self.source.alive():
             return
         raw = json.dumps(rows, separators=(",", ":"), allow_nan=False).encode("ascii")
         if len(raw) > MAX_RAW:
@@ -122,7 +169,7 @@ class Pages:
         blob = zlib.compress(raw, 1)
         if self.used + len(blob) > LIMIT - 4096 - 256*MAX_PLAYERS:
             return
-        self.slots[pid] = (self.now, mark, blob)
+        self.slots[pid] = self.now, mark, self.source.stamp, blob
         self.used += len(blob)
         self.saved += 1
         self.dirty = True
@@ -132,8 +179,8 @@ class Pages:
         if not self.dirty or shutil.disk_usage(self.file.parent).free < 512*1024*1024:
             return
         payload = bytearray(json.dumps([VERSION, self.origin]).encode("ascii") + b"\n")
-        for pid, (stamp, mark, blob) in self.slots.items():
-            head = json.dumps([pid, stamp, mark, len(blob)]).encode("ascii") + b"\n"
+        for pid, (stamp, mark, snapshot, blob) in self.slots.items():
+            head = json.dumps([pid, stamp, mark, snapshot, len(blob)]).encode("ascii") + b"\n"
             if len(head) >= 256 or len(payload) + len(head) + len(blob) + 32 > LIMIT:
                 break
             payload += head
@@ -167,8 +214,27 @@ class Slate:
     def __init__(self, history, at, end):
         self.history, self.at, self.end = history, at, end
         self.files = {}
-        self.left = 1.25
+        self.left = CHECK_SECONDS
         self.errors = 0
+
+    def _open(self, path):
+        view = self.history.nhl_fact_source(path, self.at, pin=True)
+        if view and view[0] and len(view[0]) >= 3 and view[0][2] and view[2]():
+            return Pages(self.history, path, self.at, view, view[0][:3])
+        # If a collector committed while the WAL opened, its physical
+        # stamp cannot certify any player. The batch can still prove one
+        # at a time on that original, unsegmented, same-file transaction.
+        pin = getattr(self.history, "nhl_board_pin", None)
+        if (not view and pin and path.name == "history.db"
+                and (path.parent.name == "nhl" or path.parts[-3:] == ("nhl", "splits", "history.db"))
+                and os.getenv("SPORTS_NHL_WINDOW_REUSE", "1") == "1"
+                and os.getenv("SPORTS_NHL_LARGE_SLATE_1217", "1") == "1"
+                and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"
+                and os.getenv("SPORTS_NHL_PP_PIN_1228", "1") == "1"):
+            opened = pin(path)
+            if opened:
+                origin, alive, con = opened
+                return Pages(self.history, path, self.at, (None, {}, alive, con), origin)
 
     def read(self, path, pid):
         start = time.monotonic()
@@ -176,12 +242,10 @@ class Slate:
         try:
             if self.left > 0 and start < self.end and isinstance(pid, str) and pid.startswith("nhl:nhl:"):
                 if path not in self.files:
-                    view = self.history.nhl_fact_source(path, self.at, pin=True)
-                    self.files[path] = (Pages(self.history, path, self.at, view)
-                                        if view and view[0] and view[0][2] and view[2]() else None)
+                    self.files[path] = self._open(path)
                 active = self.files[path]
                 if active:
-                    rows = active.get(pid)
+                    rows = active.get(pid, min(self.end, start + self.left))
                     if rows is not None:
                         return rows
         except ERRORS:
@@ -192,9 +256,12 @@ class Slate:
         # handler and bounded retry for a transient split read.
         rows = self.history(path, "nhl", pid, 40, as_of=self.at)
         start = time.monotonic()
-        if active and self.left > 0 and start < self.end:
+        # Cold-prefix writes must not use all the time for checking loaded
+        # players later in this pass. Nothing is reserved on an empty cache.
+        reserve = CHECK_SECONDS / 2 if any(p and p.pending for p in self.files.values()) else 0
+        if active and self.left > reserve and start < self.end:
             try:
-                active.keep(pid, rows)
+                active.keep(pid, rows, min(self.end, start + self.left))
             except ERRORS:
                 self.errors += 1
             finally:
@@ -203,17 +270,21 @@ class Slate:
 
     def finish(self, metrics):
         for path, pages in self.files.items():
+            kind = "splits" if path.parent.name == "splits" else "boxes"
             if not pages:
+                if metrics is not None:
+                    metrics[f"nhl_board_{kind}_no_pin"] = 1
                 continue
             try:
                 pages.save()
             except ERRORS:
                 self.errors += 1
             if metrics is not None:
-                kind = "splits" if path.parent.name == "splits" else "boxes"
-                for key in ("hit", "changed", "saved"):
+                if not pages.source.stamp:
+                    metrics[f"nhl_board_{kind}_unstamped"] = 1
+                for key in ("hit", "exact", "changed", "saved"):
                     metrics[f"nhl_board_{kind}_{key}"] = getattr(pages, key)
         if metrics is not None:
-            metrics["nhl_board_check_ms"] = int(1000*(1.25 - self.left))
+            metrics["nhl_board_check_ms"] = int(1000*(CHECK_SECONDS - self.left))
             if self.errors:
                 metrics["nhl_board_check_errors"] = self.errors

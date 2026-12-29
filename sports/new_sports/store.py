@@ -118,6 +118,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
         opened = {}
         cached = {}
         windows = {}
+        unstamped_nhl = {}
         relayed = {}
         split_path, split_at, split_room, split_pages = None, None, 0, {}
         pp_metrics = None
@@ -128,6 +129,14 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
 
         def snapshot(path, as_of):
             if path not in opened and len(opened) < 2 and path.is_file():
+                if reuse_nhl:
+                    # The member prime can open this WAL before the board
+                    # cache runs. Retain the original DB identity even if
+                    # the changing WAL header itself cannot be read.
+                    try:
+                        unstamped_nhl[path] = path.stat()
+                    except OSError:
+                        pass
                 if reuse:
                     from . import nhl_sources
                     before = nhl_sources.start(path, sport=reuse)
@@ -141,6 +150,7 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                         if reuse_vlr and vlr_sample == 200 and active.sport == "valorant":
                             active.sample = 200
                         windows[path] = active
+                        unstamped_nhl.pop(path, None)
             if path in relayed and path in windows:
                 active = windows[path]
                 stamp, at, _, priority = relayed[path][:4]
@@ -294,6 +304,20 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     ready.update(relay[4])
                 return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction, active.con
             read.nhl_fact_source = fact_source
+
+            def board_pin(path):
+                """Only a same-file WAL already held by this NHL batch."""
+                path = Path(path)
+                origin = unstamped_nhl.get(path)
+                con = opened.get(path)
+                if not origin or not origin.st_ino or con is None or not con.in_transaction:
+                    return None
+                stat = path.stat()
+                if (stat.st_dev, stat.st_ino) != (origin.st_dev, origin.st_ino):
+                    return None
+                identity = [str(path.resolve()), stat.st_dev, stat.st_ino]
+                return identity, lambda: opened.get(path) is con and con.in_transaction, con
+            read.nhl_board_pin = board_pin
 
             def primed_nhl(path, as_of):
                 """Scheduling hints for this pass only. Never open or unpack a page."""

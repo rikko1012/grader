@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from sports.new_sports import member_research as mr, nhl_board_pages as pages, store
+from sports.tests.test_nhl_pp_pin_1228 import commit_during_pin
 from sports.tests.test_nhl_primed_first_1228 import ASOF, slate
 from sports.tests.test_nhl_window_1213 import AT, NOW, IDS, game
 
@@ -23,7 +24,7 @@ def later(seconds):
 @pytest.fixture
 def source(tmp_path, monkeypatch):
     for name in ("SPORTS_NHL_WINDOW_REUSE", "SPORTS_NHL_LARGE_SLATE_1217", "SPORTS_NHL_PP_FACTS_1227",
-                 "SPORTS_NHL_BOARD_PAGES_1229"):
+                 "SPORTS_NHL_BOARD_PAGES_1229", "SPORTS_NHL_PP_PIN_1228"):
         monkeypatch.setenv(name, "1")
     path = tmp_path / "nhl" / "history.db"
     store.append(path, [game(pid, i) for pid in (PID, OTHER) for i in range(43)])
@@ -63,6 +64,100 @@ def test_other_players_and_coverage_do_not_erase_completed_players(source):
     assert read(source, later(45))[1]["nhl_board_boxes_changed"] == 1
 
 
+def test_unchanged_snapshot_avoids_mark_reads_but_never_restamps_an_unseen_player(source, monkeypatch):
+    read(source, ids=(PID, OTHER))
+    seen = []
+    original = pages.nhl_pp_keep.Source.mark
+
+    def trace(self, pid):
+        seen.append(pid)
+        return original(self, pid)
+
+    monkeypatch.setattr(pages.nhl_pp_keep.Source, "mark", trace)
+    assert read(source, later(10), (PID, OTHER))[1]["nhl_board_boxes_hit"] == 2
+    assert not seen
+    # Verify only PID against the changed DB. The untouched frame still
+    # belongs to the previous file, including after the next cache write.
+    store.append(source, [game(OTHER, 0, value=8, offset=-1)])
+    assert read(source, later(20))[1]["nhl_board_boxes_hit"] == 1
+    assert seen == [PID]
+    seen.clear()
+    players, m = read(source, later(30), (PID, OTHER))
+    assert seen and set(seen) == {OTHER}
+    assert m["nhl_board_boxes_changed"] == m["nhl_board_boxes_hit"] == 1
+    assert any(g["stats"]["shots_on_goal"] == 8 for g in players[OTHER])
+    seen.clear()
+    assert read(source, later(40), (PID, OTHER))[1]["nhl_board_boxes_hit"] == 2
+    assert not seen
+    # Checking the newer DB did not renew the earlier player's receipt.
+    assert read(source, later(900), (PID, OTHER))[1]["nhl_board_boxes_hit"] == 1
+
+
+@pytest.mark.parametrize("coverage_write", [False, True])
+def test_slow_new_player_marks_leave_room_for_a_resident_tail(source, monkeypatch, coverage_write):
+    new = IDS[2:18]
+    store.append(source, [game(p, 0) for p in new])
+    read(source)
+    if coverage_write:
+        store.coverage(source, "other", NOW, 1)
+    elapsed = [0.]
+    monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: elapsed[0]))
+    original = pages.nhl_pp_keep.Source.mark
+
+    def slow(self, pid):
+        if pid in new:
+            elapsed[0] += .1
+        return original(self, pid)
+
+    monkeypatch.setattr(pages.nhl_pp_keep.Source, "mark", slow)
+    _, m = read(source, later(15), (*new, PID))
+    assert m["nhl_board_boxes_hit"] == 1
+    assert 0 < m["nhl_board_boxes_saved"] < len(new)
+    assert m["nhl_board_check_ms"] <= 1250
+    assert not m.get("nhl_board_check_errors")
+
+
+def test_interrupted_mark_does_not_publish_a_receipt(source, monkeypatch):
+    original = pages.nhl_pp_keep.Source.mark
+
+    def interrupt(self, pid):
+        mark = original(self, pid)
+        self.con.rollback()
+        return mark
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pages.nhl_pp_keep.Source, "mark", interrupt)
+        assert read(source)[1]["nhl_board_boxes_saved"] == 0
+    assert not source.with_name(pages.NAME).exists()
+    assert read(source, later(2))[1]["nhl_board_boxes_hit"] == 0
+
+
+@pytest.mark.parametrize("resident", [False, True])
+def test_slow_mark_is_interrupted_and_normal_reader_is_restored(source, monkeypatch, resident):
+    store.append(source, [game(PID, i) for i in range(43, 180)])
+    if resident:
+        read(source)
+        store.coverage(source, "other", NOW, 1)
+    elapsed = [0.]
+    monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: elapsed[0]))
+
+    def expired(sql):
+        if "COUNT(*),MAX(rowid),MAX(observed)" in sql:
+            elapsed[0] = .6
+
+    with store.history_batch(reuse_nhl=True) as get:
+        reader = pages.Slate(get, NOW, .5)
+        con = get.rate_snapshot(source)
+        con.set_trace_callback(expired)
+        games = reader.read(source, PID)
+        cache = reader.files[source]
+        assert elapsed[0] == .6 and PID not in cache.source.marks
+        assert cache.hit == cache.saved == 0
+        # A leaked SQLite progress handler would abort the next ordinary query.
+        assert con.execute("SELECT SUM(rowid) FROM observations").fetchone()[0] > 0
+    assert games == store.history(source, "nhl", PID, 40, as_of=NOW)
+
+
 @pytest.mark.parametrize("seconds,expected", [(-1, 0), (1, 1), (899, 1), (900, 0)])
 def test_no_renewal_on_read_or_earlier_queries(source, seconds, expected):
     read(source)
@@ -87,6 +182,81 @@ def test_import_and_shifted_clock(source):
         "INSERT INTO import_availability_corrections SELECT revision FROM import_availability",
         ("UPDATE import_availability SET imported_at=?", (later(800),)))
     assert not read(source, later(302))[0][PID]
+
+
+def test_repeated_writes_during_pin_check_the_original_wal_and_catch_corrections(source, monkeypatch):
+    changes = iter((lambda: store.coverage(source, "other", NOW, 1),
+                    lambda: store.coverage(source, "other", NOW, 2),
+                    lambda: store.append(source, [game(PID, 1, value=9, offset=-1)])))
+    missed = commit_during_pin(monkeypatch, source, lambda: next(changes)())
+    players, m = read(source)
+    assert m["nhl_board_boxes_unstamped"] == m["nhl_board_boxes_saved"] == 1
+    with store.history_batch(reuse_nhl=True) as get:
+        # The real board primes before constructing the optional cache.
+        get.prime_nhl(source, IDS, later(10), time.monotonic()+5)
+        con = get.rate_snapshot(source)
+        assert get.nhl_fact_source(source, later(10)) is None
+        reader = pages.Slate(get, later(10), time.monotonic()+5)
+        assert reader.read(source, PID) == players[PID]
+        cache = reader.files[source]
+        assert cache.source.con is con and cache.source.stamp is None
+        assert cache.hit == 1 and cache.exact == 0 and PID in cache.source.marks
+        con.rollback()
+        assert get.nhl_board_pin(source) is None
+        assert reader.read(source, PID) == players[PID] and cache.hit == 1
+    changed, m = read(source, later(20))
+    assert missed == [source]*3
+    assert m["nhl_board_boxes_changed"] == 1 and not m["nhl_board_boxes_hit"]
+    assert any(g["stats"]["shots_on_goal"] == 9 for g in changed[PID])
+
+
+def test_missing_physical_stamp_is_never_an_exact_match(source, monkeypatch):
+    monkeypatch.setattr(pages.nhl_sources, "start", lambda *a, **kw: None)
+    assert read(source)[1]["nhl_board_boxes_saved"] == 1
+    _, m = read(source, later(1))
+    assert m["nhl_board_boxes_unstamped"] == m["nhl_board_boxes_hit"] == 1
+    assert not m["nhl_board_boxes_exact"]
+    store.append(source, [game(PID, 2, value=6, offset=-1)])
+    assert read(source, later(2))[1]["nhl_board_boxes_changed"] == 1
+
+
+@pytest.mark.parametrize("unstamped", [False, True])
+def test_off_window_import_clocks_are_still_proved_for_overflow(source, monkeypatch, unstamped):
+    # 301 observations for 43 games. The dormant revision is not even
+    # present in the displayed top 40. It still blocks a completion proof.
+    store.append(source, [game(PID, i, value=v) for v in range(2, 8) for i in range(43)])
+    sql(source, "CREATE TABLE import_availability (revision TEXT PRIMARY KEY, imported_at TEXT)",
+        ("INSERT INTO import_availability SELECT revision, ? FROM observations WHERE player=? AND event=? "
+         "ORDER BY rowid LIMIT 1", (later(50), PID, game(PID, 42)["event_id"])))
+    if unstamped:
+        commit_during_pin(monkeypatch, source, lambda: store.coverage(source, "other", NOW, 1))
+    assert not read(source)[1]["nhl_board_boxes_saved"]
+    assert read(source, later(51))[1]["nhl_board_boxes_saved"] == 1
+    _, m = read(source, later(52))
+    assert m["nhl_board_boxes_hit"] == 1 and m["nhl_board_boxes_exact"] == int(not unstamped)
+    sql(source, "CREATE TABLE import_availability_corrections (revision TEXT PRIMARY KEY)",
+        "INSERT INTO import_availability_corrections SELECT revision FROM import_availability",
+        ("UPDATE import_availability SET imported_at=?", (later(100),)))
+    _, m = read(source, later(53))
+    assert m["nhl_board_boxes_hit"] == m["nhl_board_boxes_saved"] == 0
+
+
+@pytest.mark.parametrize("failure", ["replace", "segmented", "pin_disabled", "reuse_disabled"])
+def test_unstable_file_still_requires_the_same_database_and_enabled_wal(source, monkeypatch, failure):
+    read(source)
+    if failure == "replace":
+        new = source.with_name("replacement.db")
+        store.append(new, [game(PID, i, value=8) for i in range(43)])
+        commit_during_pin(monkeypatch, source, lambda: new.replace(source))
+    elif failure == "segmented":
+        monkeypatch.setattr(store.source_archive, "FORCE_COPY", True)
+    elif failure == "pin_disabled":
+        monkeypatch.setenv("SPORTS_NHL_PP_PIN_1228", "0")
+        commit_during_pin(monkeypatch, source, lambda: store.coverage(source, "other", NOW, 1))
+    else:
+        monkeypatch.setenv("SPORTS_NHL_WINDOW_REUSE", "0")
+    _, m = read(source, later(10))
+    assert m["nhl_board_boxes_no_pin"] == 1 and "nhl_board_boxes_hit" not in m
 
 
 def test_unavailable_writer_or_interrupted_reader(source, monkeypatch):
@@ -122,7 +292,8 @@ def test_cache_or_file_replacement_never_reuses_bad_answers(source, damage):
     assert not read(source)[1]["nhl_board_boxes_hit"]
 
 
-def test_repeated_slate_uses_complete_windows_without_changing_one_offer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("during_open", [None, "boxes", "splits"])
+def test_repeated_slate_uses_complete_windows_without_changing_one_offer(tmp_path, monkeypatch, during_open):
     root, rows, boxes, splits = slate(tmp_path, monkeypatch)
     store.append(root / "history.db", [r[0] for r in boxes.values()])
     store.append(root / "splits" / "history.db", [r[0] for r in splits.values()])
@@ -142,12 +313,19 @@ def test_repeated_slate_uses_complete_windows_without_changing_one_offer(tmp_pat
 
     baseline, m = run(False)
     assert "nhl_board_check_ms" not in m
+    if during_open:
+        path = (root / "splits" if during_open == "splits" else root) / "history.db"
+        missed = commit_during_pin(monkeypatch, path, lambda: store.coverage(path, "other", ASOF, 1))
     cold, m = run(True)
     assert cold == baseline
     assert m["nhl_board_boxes_saved"] == 40
-    for path in (root, root / "splits"):
-        sql(path / "history.db", "CREATE TABLE coverage_test (n)")
+    for folder in (root, root / "splits"):
+        sql(folder / "history.db", "CREATE TABLE coverage_test (n)")
     warm, m = run(True)
     assert warm == baseline
     assert m["nhl_board_boxes_hit"] == m["nhl_board_splits_hit"] == 40
+    if during_open:
+        assert missed == [path, path]
+        assert m[f"nhl_board_{during_open}_unstamped"] == 1
+        assert m[f"nhl_board_{during_open}_exact"] == 0
     assert not m.get("nhl_board_check_errors")
