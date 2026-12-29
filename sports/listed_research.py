@@ -647,7 +647,7 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None, key_of=b
                     other = [r for r in ladders.additional(capture, at)
                              if not r[14] and offer_stats.accepts(lg, r, book)]
                 if lg == "nba" and book == "prizepicks" and nba_forms.enabled():
-                    nba_cache = nba_forms.Pregame(capture["rows"] + other, binding)
+                    nba_cache = nba_forms.Pregame(capture["rows"] + other, key_of)
             elif (lg in ("nba", "nfl") and book == "prizepicks" and capture["league"] == lg
                   and capture["book"] == book and capture["v"] == 1):
                 stats["pair_source"] = "expired" if at > capture["at"] else "future"
@@ -798,18 +798,20 @@ def run(root, at=None, seconds=11):
     report, metrics = {}, {}
     pending = {}
     punters = []
+    # One bounded cache for both leagues, scoped to this run. The key
+    # includes the league and typed source fields, never a price or result.
+    key_of = _pass_bindings()
     for lg in listed.LEAGUES:
         begin = time.monotonic()
         stats = metrics[lg] = {"inputs": {}}
         final = root / ("listed-" + lg + "-stats.json")
         try:
             photo_rows = {}
-            key_of = _pass_bindings() if lg == "nfl" else binding
             plan = _prepare(root, lg, at, stats, final, photo_rows, punters, key_of)
             if plan in ("current", "roster_deferred"):
                 report[lg] = plan
             elif plan:
-                pending[lg] = plan, photo_rows, key_of
+                pending[lg] = plan, photo_rows
         except Exception as exc:
             report[lg] = type(exc).__name__
         stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
@@ -818,7 +820,7 @@ def run(root, at=None, seconds=11):
     # league gets the unused time within the original combined budget.
     priority = _first(pending, recent)
     for lg in sorted(pending, key=lambda name: name != priority):
-        (inputs, active, token, rosters, nba_cache), photo_rows, key_of = pending.pop(lg)
+        (inputs, active, token, rosters, nba_cache), photo_rows = pending.pop(lg)
         final = root / ("listed-" + lg + "-stats.json")
         tmp = final.with_suffix(".part")
         periods = None
