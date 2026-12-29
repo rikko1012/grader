@@ -864,6 +864,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             turns = _pp_warm_turns(ordered, split_pairs, staged, end, late=nhl_tail)
     elif board:
         turns = board.turns(ordered, pending_hockey, siblings, slate, (path, split_db), end)
+    elif sport == "cbb" and 48 <= len(ordered) <= 3000 and os.getenv("SPORTS_CBB_GROUP_HISTORY_1229", "1") == "1":
+        from . import cbb_groups
+        turns = cbb_groups.turns(ordered, box_logs)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
     for offset, row, warm in turns:
