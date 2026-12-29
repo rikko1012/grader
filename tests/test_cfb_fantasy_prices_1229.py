@@ -108,6 +108,41 @@ def test_earliest_deadline_and_wrong_display_identity(monkeypatch):
     assert FIELD not in line((snap,k)) and key != web.price_state(snap,*k)
 
 
+@pytest.mark.parametrize("history", [False, True])
+def test_event_only_link_keeps_the_receipted_pp_player(history):
+    doc,row,item = fixture(int(time.time()))
+    row["link"] = {"event_id":"cfb:espn:401874299"}
+    if history:
+        row["research_log"] = dict(event_id=row["link"]["event_id"], player_id="cfb:espn:5159175",
+                                   games=[], stat="rec_yds", scope="full_game")
+    snap,k = build(doc)
+    card = line((snap,k))
+    assert card[FIELD]["event_id"] == "cfb:espn:401874299"
+    assert card[FIELD]["player_id"] == card["record"]["player"]["id"] == "cfb:prizepicks:22"
+    assert card[FIELD]["prices"][0]["line"] == 28.5
+    before = deepcopy(row)
+    snap["index"][k]["rec"]["player"].update(id="cfb:espn:5159175", key="cfb:espn:5159175")
+    assert FIELD not in line((snap,k)) and row == before
+
+
+@pytest.mark.parametrize("bad", ["game","league","missing","blank","log","reschedule","receipt","forecast"])
+def test_event_only_never_repairs_a_conflicting_link(bad):
+    now = int(time.time())
+    doc,row,item = fixture(now)
+    row["link"] = {"event_id":"cfb:espn:401874299"}
+    if bad == "league": row["link"]["event_id"] = "cfb:other:401874299"
+    if bad == "missing": row["link"] = {"player_id":"cfb:espn:9"}
+    if bad == "blank": row["link"]["player_id"] = ""
+    snap,k = build(doc)
+    x = snap["index"][k]
+    if bad == "game": x["rec"]["event"]["id"] = "cfb:espn:123"
+    if bad == "log": row["research_log"] = {"event_id":"cfb:espn:123"}
+    if bad == "reschedule": row["research_log"] = dict(event_id=row["link"]["event_id"], schedule_difference=True)
+    if bad == "receipt": item[2][0][2] = 29.5
+    if bad == "forecast": row.update(forecast={},identity=row["link"])
+    assert panel.display(snap,x,now,now+200) is None
+
+
 def test_warm_copy_expires_even_when_the_parent_is_unchanged(monkeypatch):
     import card_ready
     now = int(time.time())

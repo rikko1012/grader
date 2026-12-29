@@ -97,6 +97,17 @@ def display(snap, x, now, until):
         seen = o["observed_at"]
         feed = snap["feeds"][wire.PP]
         identity = row["identity"] if "forecast" in row else row.get("link") or o
+        # A bare card can have only the event linked. Match _bare_record's
+        # native player key, never a history player's ID or a name match.
+        if "forecast" not in row and set(identity) == {"event_id"}:
+            event = identity["event_id"]
+            log = row.get("research_log")
+            if (not re.fullmatch(r"cfb:espn:[1-9][0-9]{0,19}", event)
+                    or not all(re.fullmatch(r"cfb:prizepicks:[1-9][0-9]{0,19}", o[k])
+                               for k in ("event_id", "player_id"))
+                    or log is not None and (log["event_id"] != event or log.get("schedule_difference"))):
+                return
+            identity = dict(event_id=event, player_id=o["player_id"])
         if (not enabled() or not checked(item, seen, now) or witness(o) not in item[1]
                 or feed["state"] != "ok" or wire.ts(feed["at"]) != wire.ts(seen)
                 or row["row_id"] != wire.rid(o) or record["sport"] != "cfb"
