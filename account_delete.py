@@ -683,7 +683,12 @@ def drop_note(h):
 def _cookies(h, user):
     import reviews
     names = [whop_auth.PKCE_COOKIE, reviews.NEXT_COOKIE, whop_auth.APPLE_NOTE, "pg_from", "scout_design", "scout_v3", "_wuid"]
-    note = whop_auth._sign({"gone": code(user), "t": int(time.time())})
+    demo = user.startswith("demo_")
+    note = whop_auth._sign({"gone": code(user), "t": int(time.time()), **({"demo": True} if demo else {})})
+    if demo:
+        import reviewer_account
+        return [reviewer_account.forget_install(),
+                f"{DONE_COOKIE}={note}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
     secure = "Secure; " if (h.headers.get("X-Forwarded-Proto") or "").lower() == "https" else ""       # a copy without https: WebKit keeps no Secure cookie there
     return [f"{n}=; Max-Age=0; Path=/; Secure; SameSite=Lax" for n in names] + [f"{DONE_COOKIE}={note}; Max-Age=900; Path=/; HttpOnly; {secure}SameSite=Lax"]
 
@@ -768,6 +773,8 @@ def _page(state, **fill):
         held = _PAGE["page"] = (mt, f.read_text(encoding="utf-8").replace("\r\n", "\n"))
     # one file, a block per state: <!--[a b]--> ... <!--[/]-->
     now = set(state.split())
+    if now & {"done", "finishing"} and "demo" not in now:
+        now.add("plan-reminder")
     out = re.sub(r"<!--\[([a-z -]+)\]-->(.*?)<!--\[/\]-->\n?", lambda m: m.group(2) if now & set(m.group(1).split()) else "", held[1], flags=re.S)
     for k, v in {"MEMBERSHIPS": MEMBERSHIPS, "WHOP_ACCOUNT": WHOP_ACCOUNT, "APPLE_PLANS": APPLE_PLANS, "AGAIN": AGAIN, "PAGE": PAGE, "LAST": LAST, "ROUTE": ROUTE, "WORD": WORD,
                  "RECENT": str(RECENT_S // 60), "KEEP": str(KEEP_S // 86400), "NAME": "", "MEMBER": "", **fill}.items():
@@ -805,13 +812,18 @@ def handle_get(h, srv, q):
         h.redirect("/", drop_note(h))
         return True
     if last or ended or (note and not read):            # a record that cannot be read now does not say that all is done
-        _show(h, "done" if read and (job is None or job.told()) else "finishing")
+        state = "done" if read and (job is None or job.told()) else "finishing"
+        demo = note.get("demo") is True or bool(job and job.user.startswith("demo_"))
+        _show(h, state + (" demo" if demo else ""))
         return True
     if not sess.get("user"):
         _show(h, "out")
         return True
     apple = sess.get("billing_provider") == "apple"
     state = "form" if _recent(h) else "again"
+    if sess.get("reviewer") and sess.get("billing_provider") == "demo":
+        _show(h, state + "-demo", NAME=sess["name"], MEMBER=_member(sess["user"]))
+        return True
     who = "Subscribed through Apple" if apple else "Signed in with Whop" + (" · " + sess["name"] if sess.get("name") else "")
     way = " way-plan" if sess.get("ok") else " way-none"
     _show(h, state + ("-apple" if apple else "-whop") + (way if state == "again" and not apple else ""), NAME=who, MEMBER=_member(sess["user"]))

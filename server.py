@@ -6620,7 +6620,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body, ctype="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
-        if (str(ctype).startswith("application/json") and data and android_member.native(self.headers)
+        if (str(ctype).startswith("application/json") and data
+                and (android_member.native(self.headers) or whop_auth._demo(self.cookie(whop_auth.COOKIE)))
                 and not (headers or {}).get("Content-Encoding")):
             data = android_member.response(self.path, data)
         STATS["requests"] += 1
@@ -6731,7 +6732,8 @@ class Handler(BaseHTTPRequestHandler):
         made (speed-1222): this body's (etag, brotli bytes), already made in the background."""
         if status != 200 or not isinstance(body, bytes):
             return self.send(status, body, ctype, headers)
-        if str(ctype).startswith("application/json") and android_member.native(self.headers):
+        if (str(ctype).startswith("application/json")
+                and (android_member.native(self.headers) or whop_auth._demo(self.cookie(whop_auth.COOKIE)))):
             clean = android_member.response(self.path, body)
             if clean is not body:
                 # A desktop ETag or precompressed buffer must never satisfy the app.
@@ -6769,7 +6771,10 @@ class Handler(BaseHTTPRequestHandler):
         if not whop_auth.enabled():
             return None
         if getattr(self, "_sess", False) is False:
-            s = whop_auth.session(self.cookie(whop_auth.COOKIE))
+            raw = self.cookie(whop_auth.COOKIE)
+            demo = whop_auth._demo(raw)
+            # Never give a copied demo ticket access to another installation's data.
+            s = whop_auth.session(raw) if not demo or demo.matches_install(raw, self.cookie(demo.INSTALL)) else None
             self._renew = (s or {}).pop("renew", None)
             self._sess = s
         return self._sess
@@ -6780,7 +6785,13 @@ class Handler(BaseHTTPRequestHandler):
         signed-in visitor (member or not) and the owner's load tests get the pages exactly as before. Asked for pages only."""
         if not whop_auth.enabled() or self.load_test():
             return False
-        if whop_auth.cookie_valid(self.cookie(whop_auth.COOKIE)):
+        raw = self.cookie(whop_auth.COOKIE)
+        if whop_auth._demo(raw):
+            if self.member():
+                return False
+            self._renew = ("", 0)
+            return True
+        if whop_auth.cookie_valid(raw):
             return False
         if whop_auth.session_ended(self.cookie(whop_auth.COOKIE)):
             self._renew = ("", 0)                      # a signed-out cookie a late answer put back: this page takes it away
@@ -6843,7 +6854,7 @@ class Handler(BaseHTTPRequestHandler):
         self._head = True
         try:
             path = urlparse(self.path).path
-            if path.startswith("/auth/") or path == "/admin" or path.startswith("/admin/"):
+            if path.startswith("/auth/") or path in ("/admin", "/account/demo") or path.startswith("/admin/"):
                 self._t0, self._c0 = time.time(), time.thread_time()
                 return self.send(405, {"error": "method not allowed"}, headers={"Allow": "GET"})
             return self.do_GET()
@@ -6865,6 +6876,20 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            if u.path == "/account/demo":
+                import reviewer_account
+                return reviewer_account.handle_get(self)
+            if whop_auth._demo(self.cookie(whop_auth.COOKIE)):
+                if u.path == "/auth/logout":
+                    import account_delete
+                    if self.member():
+                        whop_auth.end_session(self.cookie(whop_auth.COOKIE))
+                    self._sess, self._renew = None, None
+                    return self.redirect("/", [whop_auth.set_cookie("", 0), *account_delete.drop_note(self)])
+                if (u.path.startswith(("/admin", "/pay", "/auth/apple/", "/alerts/", "/api/slip_studio/tails"))
+                        or u.path == "/api/reviews/me" or u.path == "/" and q.get("pay")
+                        or u.path in ("/auth/login", "/auth/callback") and self.member()):
+                    return self.send(403, {"error": "demo_restricted"}, headers={"Cache-Control": "no-store"})
             if seo.on() and seo.handles(u.path):        # seo-1210: robots / sitemap / icons / manifest / sport pages (off = unknown route)
                 return seo.handle_get(self, sys.modules[__name__], u.path)
             if u.path in LANDING_IMAGES:
@@ -7079,6 +7104,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._apple_check()
             if u.path == "/auth/me":
                 sess = self.member()
+                if sess and sess.get("reviewer"):
+                    return self.send(200, {"required": True, "signed_in": True, "member": True, "reviewer": True,
+                                           "billing": "demo", "name": sess["name"], "plans": [],
+                                           "slip_studio": False, "lol": lol_public()}, headers={"Cache-Control": "private, no-store"})
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "join_pay": plans.pay_url(plans.FEATURED), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
@@ -8677,7 +8706,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         who = self.member() or {}
         user = who.get("user")
-        return bool(user) and not who.get("tester") and sports_allow_id(user) in allow      # never a purchase of Apple's test store
+        return (bool(user) and not who.get("tester") and not who.get("reviewer")
+                and not str(user).startswith("demo_") and sports_allow_id(user) in allow)
 
     def _workspace_on(self, q):
         """The research workspace preview: SCOUT_WORKSPACE_PREVIEW on (default off) for anyone who already passes the paid
@@ -9002,6 +9032,16 @@ class Handler(BaseHTTPRequestHandler):
         if n < 0:
             self.close_connection = True
             return self.send(400, {"error": "bad Content-Length"})
+        if u.path == "/account/demo":
+            import reviewer_account
+            return reviewer_account.handle_post(self, n)
+        # The workspace has its own private-action allowlist. Outside it allow
+        # only account deletion and local slip validation, never money or posts.
+        demo = whop_auth._demo(self.cookie(whop_auth.COOKIE))
+        if demo and (not u.path.startswith((WORKSPACE_API, UPGRADE_API))
+                     and u.path not in ("/api/account/delete", "/api/slip_log")):
+            self.close_connection = True
+            return self.send(403, {"error": "demo_restricted"})
         if u.path == "/auth/apple/purchase":
             if smoke_ns.active() or self.load_test():
                 self.close_connection = True
@@ -9128,7 +9168,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "bad slip"})
             # PP_OPEN_LINK: "open": "prizepicks" asks for the lineup link of this checked slip (built only after the same
             # check); with the flag off the field is ignored and the answer is exactly the copy answer
-            links = PP_OPEN_LINK and not android_member.native(self.headers)
+            links = not demo and PP_OPEN_LINK and not android_member.native(self.headers)
             want = d.get("open") if links and d.get("open") in ("prizepicks", "underdog") else None
             # an Underdog slip (copy or open, flag on) also gets each line's own Underdog link after the same check
             udl = links and d.get("book") == "underdog"
@@ -9147,7 +9187,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra = {"open_url": pplink.UD_HOME}
             if udl:
                 extra.update(ud_legs_open(v.get("ud_legs") or []))
-            if smoke_ns.active():                      # smoke-test namespace: checked like any copy, never logged
+            if demo or smoke_ns.active():              # checked like any copy, never logged
                 return self.send(200, {"ok": True, "logged": False, **extra})
             try:
                 new = slips.log_loaded(d)

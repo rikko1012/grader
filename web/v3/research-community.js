@@ -23,6 +23,7 @@
  function create(env){
    const {R,C,H,SPORTS,api,root,icon,avatar,bookLogo,setMarkup,actions}=env, T=C.T;
    if(R.me?.features?.community_slips!==true||!T)return null;
+   const readOnly=R.me.features.community_read_only===true;
    const S={view:'new',n:PAGE,doc:null,key:'',at:0,wait:0,seq:0,busy:false,error:'',timer:0,late:new Set(),gone:new Set(),adding:'',link:'',tracked:0};
    const shared=new Map(), cards=new Map();
    const sportName=s=>SPORTS[s]||String(s||'').toUpperCase();
@@ -85,13 +86,13 @@
    // still: the copy inside the confirm sheet. It is this same card without its buttons, so it shows exactly what others will see.
    function cardHtml(s,o={}){
      const foot=o.still?'<div class="cs-acts"><span class="cs-starts">'+starts(s)+'</span></div>':'<div class="cs-acts">'+(s.ours?'':
-       (o.mine?'<span class="cs-like" data-role="like">'+svg(HEART)+'<span></span></span>':'<button type="button" class="cs-like" data-cs="like" data-role="like" aria-pressed="false">'+svg(HEART)+'<span></span></button>')+
+       (o.mine||readOnly?'<span class="cs-like" data-role="like">'+svg(HEART)+'<span></span></span>':'<button type="button" class="cs-like" data-cs="like" data-role="like" aria-pressed="false">'+svg(HEART)+'<span></span></button>')+
        '<button type="button" class="cs-icon" data-cs="copy" aria-label="Copy link to this slip" title="Copy link">'+icon('link',18)+'</button>')+
        '<span class="cs-starts">'+starts(s)+'</span><button type="button" class="cs-add" data-cs="add"><span></span></button></div>';
      return (o.label?'<p class="cs-label">'+esc(o.label)+'</p>':'')+
        '<div class="cs-top">'+badge(s)+'<div class="cs-who"><strong>'+(s.ours?'Built by ':'')+esc(s.by)+'</strong><span class="cs-meta">'+meta(s)+'</span></div>'+
        '<span class="cs-app" title="'+esc(s.app_label||appName(s.app))+'">'+bookLogo(s.app)+'<span>'+esc(s.app_label||appName(s.app))+'</span></span>'+
-       (o.still||s.ours?'':'<button type="button" class="cs-icon cs-menu" data-cs="menu" aria-haspopup="dialog" aria-label="Options for this slip">'+svg(DOTS,20,3)+'</button>')+'</div>'+
+       (o.still||s.ours||readOnly?'':'<button type="button" class="cs-icon cs-menu" data-cs="menu" aria-haspopup="dialog" aria-label="Options for this slip">'+svg(DOTS,20,3)+'</button>')+'</div>'+
        (o.held?'<p class="cs-held">'+esc(o.held)+'</p>':'')+
        '<div class="cs-legs">'+s.legs.map((l,i)=>legHtml(l,i,o.still)).join('')+'</div>'+foot;
    }
@@ -128,7 +129,7 @@
    }
 
    /* ---------------------------------------------------------------- the page */
-   const HEAD='Grader’s numbers as they were when shared.';
+   const HEAD=readOnly?'Demo access. Add picks to your own slip. Sharing and reactions are off.':'Grader’s numbers as they were when shared.';
    const frame='<section class="cs" aria-label="Community slips"><div class="cs-head"><h2><span class="rx-symbol">'+icon('community',19)+'</span>Community</h2>'+
      '<div class="cs-tabs" role="group" aria-label="Show"></div><p>'+HEAD+'</p></div><div class="cs-room"></div><div class="cs-feed"><p class="cs-note" role="status"></p>'+
      '<button type="button" class="cs-late" data-cs="late" hidden></button><div class="cs-grid"></div><div class="cs-end"></div></div><div class="cs-tracked" hidden></div></section>';
@@ -458,6 +459,7 @@
    }
    // "Share my slip" on the page itself: the picks on my slip now, one app at a time.
    function compose(from){
+     if(readOnly)return;
      const by=[...new Set(T.legs.map(l=>l.book))].filter(slipApp).map(app=>({app,legs:slipLegs(app)}));
      const fits=by.filter(x=>x.legs.length>=MIN&&x.legs.length<=MAX);
      if(fits.length===1&&by.length===1)return void askFor(fits[0].legs,from,true);
@@ -494,6 +496,7 @@
    }
    const sharable=legs=>legs.length>=MIN&&legs.length<=MAX&&slipApp(legs[0].app)&&legs.every(l=>l.app===legs[0].app&&l.id);
    function shareButton(kind,id){
+     if(readOnly)return '';
      const legs=sourceLegs(kind,id);
      if(!sharable(legs))return '';
      const there=shared.get(signature(legs[0].app,legs));
@@ -587,6 +590,7 @@
      if(!go)return;
      if(go.hasAttribute('data-v3x-community'))return openTab('');
      if(go.dataset.csSee)return openTab(go.dataset.csSee);
+     if(readOnly)return;
      const legs=sourceLegs(go.dataset.csShare,go.dataset.id);
      if(!sharable(legs)){decorate();return C.say('This slip changed. A game may have started.');}
      void askFor(legs,go,false);

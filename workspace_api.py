@@ -374,9 +374,21 @@ def member_key(sid):
     return "wm-" + hashlib.sha256(("workspace|" + str(sid)).encode("utf-8")).hexdigest()[:24]
 
 
+def _demo_session(session):
+    """Use the authenticated member, never a query, name, user agent or request header."""
+    if not session:
+        return False
+    import reviewer_account
+    return reviewer_account.is_user(session.get("user"))
+
+
+def _demo(h):
+    return _demo_session(getattr(h, "member", lambda: None)())
+
+
 def access(h, srv, q):
     """Which sports this member sees: the same gates as the /lol page and the sports token. CS2 is every member of this page."""
-    owner = bool(_token_in_use(h, q) or h._sports_owner())
+    owner = not _demo(h) and bool(_token_in_use(h, q) or h._sports_owner())
     import workspace_sports
     league = workspace_sports.on(h, q, owner)
     if league:
@@ -401,6 +413,12 @@ def identity(h, q):
     if smoke_ns.active():
         return TEST_MEMBER_PREFIX + hashlib.sha256(("workspace-test|" + smoke_ns.member()).encode("utf-8")).hexdigest()[:24], False, "Test member"
     sess = h.member()
+    if sess and (_demo_session(sess) or sess.get("reviewer") or sess.get("billing_provider") == "demo"):
+        # A malformed demo session must never fall through to an owner, load-test or anonymous identity.
+        if not (_demo_session(sess) and sess.get("reviewer") is True and sess.get("ok") is True
+                and sess.get("billing_provider") == "demo" and h.studio_member() == "whop:" + sess["user"]):
+            return None, False, None
+        return member_key("whop:" + sess["user"]), False, sess.get("name") or "Member"
     if sess and sess.get("user") and sess.get("ok"):
         return member_key(h.studio_member()), False, sess.get("name") or "Member"
     if h.load_test():
@@ -2007,11 +2025,15 @@ def get_me(h, srv, q, member, scratch, name):
     import card_books
     session = (getattr(h, 'member', lambda: None)() or {}) if member and not scratch and not smoke_ns.active() else {}
     apple_member = session.get("ok") and session.get("billing_provider") == "apple"
+    demo = _demo_session(session)
+    parity = board_parity.features()
+    if demo and "parity" in parity:
+        parity = {"parity": {k: v for k, v in parity["parity"].items() if k != "report"}}
     welcome = not scratch and member and iphone_welcome.eligible("/", "", getattr(h, "headers", {}).get("User-Agent"))
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
     __import__("league_ready").used()                   # boards-1223: the app was opened, a league is tapped next
-    notify = __import__("notify").features(h, member, scratch, data_dir())      # notify-1227: absent when SCOUT_NOTIFY is off
+    notify = {} if demo else __import__("notify").features(h, member, scratch, data_dir())
     if notify:
         __import__("notify").opened(data_dir(), member, session.get("user"), [s for s, yes in sports.items() if yes])
     discovery_pending = False
@@ -2026,7 +2048,7 @@ def get_me(h, srv, q, member, scratch, name):
             else:
                 sports.pop(s, None)
     return h.send(200, {"member": member, "name": name, "scratch": scratch, "sports": sports, "rules_version": rules.RULES_VERSION,
-                        "owner": bool(scratch) or bool(h._sports_owner()),
+                        "owner": not demo and (bool(scratch) or bool(h._sports_owner())),
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({"iphone_welcome": True} if welcome else {}),
                                      **({"exchange_filters": True, **({"novig_quotes": True} if __import__("novig_quotes").enabled() else {})} if any(sports.values())
@@ -2037,8 +2059,9 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'discovery_pending': True} if discovery_pending else {}),
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
-                                     **({"reviews": True} if _reviews_page_on() else {}),
-                                     "background_alerts": not apple_member and bool(workspace_alerts.configured()),
+                                     **({"reviews": True} if not demo and _reviews_page_on() else {}),
+                                     **({"demo_member": True, "community_read_only": True} if demo else {}),
+                                     "background_alerts": not demo and not apple_member and bool(workspace_alerts.configured()),
                                      **notify,
                                      **({"apple_member": True} if apple_member else {}),
                                      **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
@@ -2055,7 +2078,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ga_guards": True} if ga_client_guard_on() else {}),   # ga-guards-1221: rollback SCOUT_GA_CLIENT_GUARD=0
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
                                      **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
-                                     **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
+                                     **_extra_books(), **parity, **ui_1209_features(), **build_modes.features(sports),
                                      **({"focus_tools": True} if research_focus.enabled() and _v3_request(h) else {}),
                                      **({"onetime_room": True} if os.getenv("SCOUT_WB_ONETIME") == "1"
                                         and os.getenv("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)
@@ -2447,7 +2470,7 @@ def get_market_tools(h, srv, q, member, scratch, name):
     import book_providers
     book_providers.start(data_dir())
     def scope():
-        return access(h, srv, q), bool(scratch) or bool(h._sports_owner())
+        return access(h, srv, q), not _demo(h) and (bool(scratch) or bool(h._sports_owner()))
 
     requested = time.time()
     with workspace_markets.preparing(scope):
@@ -2537,7 +2560,8 @@ def post_card_track(h, srv, q, member, scratch, name, n):
     import book_track
     d = _read_json(h, srv, n)
     sport = _sport_q(h, srv, {**q, "sport": (d or {}).get("sport")}) if isinstance((d or {}).get("sport"), str) else None
-    scratch = scratch or smoke_ns.active() or (h.load_test() and name == "Load test")      # as post_track
+    # Only the stored row is marked for exclusion from public aggregates. The account key stays private.
+    scratch = scratch or _demo(h) or smoke_ns.active() or (h.load_test() and name == "Load test")
     return book_track.post(h, srv, d, member, scratch, store(), sport, lambda: _limited(h, srv, "track", member, TRACK_PER_MIN))
 
 
@@ -4139,7 +4163,7 @@ def get_rules(h, srv, q, member, scratch, name):
 
 
 def get_diagnostics(h, srv, q, member, scratch, name):
-    if not (_token_in_use(h, q) or h._sports_owner()):
+    if _demo(h) or not (_token_in_use(h, q) or h._sports_owner()):
         return h.send(404, {"error": "not found"})
     return h.send(200, store().diagnostics())
 
@@ -4176,7 +4200,7 @@ def _lol_review_names(path, doc):
 
 
 def get_grade_review(h, srv, q, member, scratch, name):
-    if not (_token_in_use(h, q) or h._sports_owner()):
+    if _demo(h) or not (_token_in_use(h, q) or h._sports_owner()):
         return h.send(404, {'error': 'not found'})
     sport = q.get('sport', 'cs2')
     if sport not in SPORTS:
@@ -5359,7 +5383,7 @@ def _gen_read_order(sports, table):
     return order
 
 
-def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
+def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None, private=False):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
@@ -5581,7 +5605,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 break
     if batch is None or (mixed and not _gen_current(batch, o["sports"], before=before)):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
-    if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
+    if log and not private:                  # Keep normal member selection clocks even when a demo cannot enter the record.
         _log_generated(srv, o, b["slips"], selected_at,
                        "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"], deadlines)
     return 200, batch
@@ -5613,6 +5637,8 @@ def get_ev_slips(h, srv, q, member, scratch, name):
     def revision():
         return _gen_publication(sports), we.publication(srv, sports, time.time())
 
+    demo = _demo(h)
+
     def generate():
         # Only the shared leader decodes the full EV board. A waiter or a
         # warm hit never needs a second parsed copy or an allocation slot.
@@ -5630,7 +5656,7 @@ def get_ev_slips(h, srv, q, member, scratch, name):
             used = tuple(s for s in sports if s in priced) or sports
             if not we._valid_reply(srv, seen, prices) or mark != revision():
                 return 409, moved
-            status, result = _generate(srv, dict(o, sports=used), d)
+            status, result = _generate(srv, dict(o, sports=used), d, **({"private": True} if demo else {}))
             if isinstance(result, _GeneratedBatch) and used != sports:
                 result.priced_sports = used
             return status, result
@@ -5643,6 +5669,8 @@ def get_ev_slips(h, srv, q, member, scratch, name):
             return h.send(409, moved)
         key = ('ws_ev_slips', hashlib.sha256(prices).hexdigest(), json.dumps(o, sort_keys=True),
                hashlib.sha256(repr(mark).encode()).digest())
+        if demo:
+            key += ("private",)
         st, body = srv.shared(key, generate, ttl=GEN_TTL)
         if st == 200 and (not we._valid_reply(srv, seen, prices) or mark != revision()
                           or not _gen_current(body, getattr(body, "priced_sports", sports))):
@@ -5686,13 +5714,14 @@ def get_market_slips(h, srv, q, member, scratch, name):
             raise ValueError('Refresh prices before generating slips.')
         # the member cut for every caller (the rows a slip may use); the owner's dialog keeps the owner's book names in a fair
         # chance's "Other books (...)", as on the owner's page (2026-11-30)
-        doc = wm.for_member(body, access(h,srv,q), owner=False, name_books=bool(scratch) or bool(h._sports_owner()))
+        doc = wm.for_member(body, access(h,srv,q), owner=False, name_books=not _demo(h) and (bool(scratch) or bool(h._sports_owner())))
         out = draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected)
     except DraftRefused as e:                    # 2026-11-30: why, and which price moved (was / now), for the dialog
         return h.send(409, e.doc())
     except ValueError as e:
         return h.send(409, {'error': str(e)})
-    log_draft(out)                               # the existing record (workspace_ev_log), off the request path
+    if not _demo(h):
+        log_draft(out)                           # the existing record (workspace_ev_log), off the request path
     return h.send(200, out)
 
 def get_build_games(h, srv, q, member, scratch, name):
@@ -5770,9 +5799,15 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
     t0, built, st_ = time.perf_counter(), [False], None
     failure = None
     view_cuts = None
+    demo = _demo(h)
+    if demo:
+        # A private build must neither fill a public log nor suppress a member's later log on a cache hit.
+        key += ("private",)
 
     def compute():
         built[0] = True
+        if demo:
+            return _generate(srv, o, private=True, mode=mode, view=view, view_cuts=view_cuts)
         if view is not None:
             return _generate(srv, o, view=view, view_cuts=view_cuts)
         return _generate(srv, o, mode=mode) if mode else _generate(srv, o)
@@ -5817,7 +5852,7 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
             # builds. Otherwise a completed 503 can have no diagnostic yet.
             failure = failure or "selection_changed"
             body = {"code": "lines_changed", "error": "These lines changed. Refresh and generate again."}
-        elif view is None and not mode:
+        elif not demo and view is None and not mode:
             _community_note(o, (st_, body))
     except Exception:
         st_, failure = 503, "builder_error"
@@ -6056,7 +6091,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         return h.send(409, dict(public_check(res), ok=False, error="refused"))
     now = wstore.iso()
     receipts = []
-    if smoke_ns.active():                       # belt and braces: the test store's rows are scratch too
+    if smoke_ns.active() or _demo(h):            # exclude private demo receipts from public aggregates only
         scratch = True
     elif h.load_test() and name == "Load test":     # audit-1215 #61: a plain load test's rows never reach the public slip record
         scratch = True
@@ -6509,7 +6544,7 @@ def get_potd(h, srv, q, member, scratch, name):
     import potd
     acc = access(h, srv, q)
     sports = tuple(s for s in potd.SPORTS if acc.get(s))
-    owner = bool(scratch) or bool(h._sports_owner())
+    owner = not _demo(h) and (bool(scratch) or bool(h._sports_owner()))
     key = ("ws_potd", sports, owner, potd.gen())
     st, body = srv.shared(key, lambda: (200, potd.body(sports, owner)), ttl=potd.BODY_TTL)
     return h.send_shared(key, st, body, keep=60)
@@ -6535,6 +6570,13 @@ def post_review_ask(h, srv, q, member, scratch, name, n):
 
 
 REVIEW_ASK = {"GET": get_review_ask, "POST": post_review_ask}   # SCOUT_REVIEW_ASK=1 only: off, "review-ask" is the unknown-route answer
+
+
+# Admit new write routes only after checking their effects. The regular account, consent, quota and rate
+# checks still apply to the private tools below.
+_DEMO_PRIVATE_POST = frozenset({"state", "track", "card-track", "recheck", "book-line", "slip-advice",
+                                "slip-explain", "genie", "genie-ask", "genie-slip", "research-tickets", "generate-view"})
+_DEMO_RESTRICTED_GET = frozenset({"notify", "notify-device", "alert-delivery", "onetime-drafts"})
 
 
 def handle(h, srv, method, path, q, n=0, prefix=None):
@@ -6641,6 +6683,16 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             if method == "POST":
                 h.rfile.read(n)
             return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
+    if _demo(h):
+        private = {"Cache-Control": "private, no-store"}
+        if method == "GET" and name == "review-ask":
+            return h.send(200, {"ask": False}, headers=private)
+        if (method == "POST" and name not in _DEMO_PRIVATE_POST) or name in _DEMO_RESTRICTED_GET:
+            if method == "POST" and n:
+                h.rfile.read(n)
+            if method == "POST" and name == "tour-step":
+                return h.send(200, {"recorded": False}, headers=private)
+            return h.send(403, {"error": "read_only", "message": "Demo access is limited to private research."}, headers=private)
     try:
         if method == "GET":
             if name in ("board", "board-first"):

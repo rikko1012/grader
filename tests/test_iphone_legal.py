@@ -31,18 +31,20 @@ def test_iphone_and_safari_keep_identical_legal_text_on_both_hosts(pages):
         raw = legal._body(path, legal._origin(), delete_on=True)
         for host in (BRAND, RENDER):
             st, web, ordinary = pages(path, SAFARI, host)
-            assert st == 200 and ordinary == legal.page(path)
-            assert ordinary.count(PIXEL) == 1 and ordinary.replace(PIXEL, b"") == raw
-            assert web["cache-control"] == "public, max-age=3600"
-            st, app, body = pages(path, APP, host, **{"If-None-Match": web["etag"]})
+            assert st == 200 and ordinary == legal.page(path, member_host=host == RENDER)
+            assert ordinary.count(PIXEL) == int(host == BRAND) and ordinary.replace(PIXEL, b"") == raw
+            assert web["cache-control"] == ("public, max-age=3600" if host == BRAND else "private, no-store")
+            st, app, body = pages(path, APP, host)
             assert st == 200 and body == raw and b"<script" not in body and b"t.whop.tw" not in body
             assert app["cache-control"] == "private, no-store"
-            assert app["etag"] != web["etag"]
+            assert (app["etag"] != web["etag"]) == (host == BRAND)
             for h in (web, app):
                 assert {"user-agent", "accept-encoding"} <= {v.strip().lower() for v in h["vary"].split(",")}
                 assert h.get("x-robots-tag") == (None if host == BRAND else "noindex")
                 assert "set-cookie" not in h
-            assert pages(path, SAFARI, host, **{"If-None-Match": app["etag"]})[2] == ordinary
+            for ua, previous, expected in ((SAFARI, app, ordinary), (APP, web, raw)):
+                st, _, received = pages(path, ua, host, **{"If-None-Match": previous["etag"]})
+                assert (st, received) == ((200, expected) if host == BRAND else (304, b""))
             st, cached, empty = pages(path, APP, host, **{"If-None-Match": app["etag"]})
             assert st == 304 and not empty and cached["vary"] == app["vary"]
             st, h, head = pages(path, APP, host, method="HEAD")

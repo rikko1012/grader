@@ -54,7 +54,10 @@
     sec.setAttribute('aria-labelledby', 'v3-acct-t');
     sec.innerHTML = '<div><h2 id="v3-acct-t">Account</h2><b>Signed in with Whop' + (name ? ' · ' + V.esc(name) : '') + '</b>' +
       '<p>Your membership, billing and cancelling live in your Whop account.</p></div><a href="/auth/logout">Sign out</a>';
-    if (hub.dataset.billing === 'apple') {
+    if (hub.dataset.billing === 'demo') {
+      sec.querySelector('b').textContent = 'Prop Grader Demo';
+      sec.querySelector('p').textContent = 'Picks and slips stay in this demo account. No subscription is attached.';
+    } else if (hub.dataset.billing === 'apple') {
       sec.querySelector('b').textContent = 'Subscribed through Apple';
       var help = sec.querySelector('p');
       help.textContent = 'Change or cancel it in your iPhone\'s Settings: tap your name, then Subscriptions.';
@@ -86,6 +89,13 @@
   if (document.documentElement.hasAttribute('data-app-feel')) document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href="/auth/logout"]');
     /* an Apple plan belongs to this phone: it opens the board again without any sign-in (back-1227) */
+    if (a && document.querySelector('#u-hub[data-billing="demo"]')) {
+      if (!window.confirm('Sign out of Prop Grader Demo? Use the demo sign-in to return.')) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
     if (a && !window.confirm('Sign out on this phone? ' + (document.querySelector('#u-hub[data-billing="apple"]') ?
       'Your Apple subscription stays active, so the app can open your board again next time.' : 'You will need to sign in with Whop again.'))) { e.preventDefault(); e.stopPropagation(); }
   }, true);

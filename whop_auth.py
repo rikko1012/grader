@@ -202,8 +202,18 @@ _ENDED_LIMIT = 16384
 _ENDED = {}
 
 
+def _demo(cookie_value):
+    """Select the independent review provider. A prefix never authorizes a request."""
+    if isinstance(cookie_value, str) and cookie_value.startswith("demo."):
+        import reviewer_account
+        return reviewer_account
+    return None
+
+
 def _content(cookie_value):
-    """What a signed cookie holds, a Whop member's or an Apple subscriber's. Only to name the sign-in: it never says that somebody may come in."""
+    """What a signed cookie holds. Only to name the sign-in: it never says that somebody may come in."""
+    if (demo := _demo(cookie_value)):
+        return demo.content(cookie_value)
     return _unsign(cookie_value[6:] if isinstance(cookie_value, str) and cookie_value.startswith("apple.") else cookie_value)
 
 
@@ -215,6 +225,8 @@ def _sid(s):
 
 def end_session(cookie_value):
     """Sign-out: this sign-in is over, also for a copy of its cookie that arrives late. Other devices keep theirs."""
+    if (demo := _demo(cookie_value)):
+        return demo.revoke(cookie_value)
     s = _content(cookie_value)
     if not isinstance(s, dict) or not stay_on():
         return
@@ -226,6 +238,8 @@ def end_session(cookie_value):
 
 def session_ended(cookie_value):
     """True for a cookie whose sign-in was signed out."""
+    if (demo := _demo(cookie_value)):
+        return not demo.user_of(cookie_value)
     s = _content(cookie_value) if _ENDED else None
     return isinstance(s, dict) and _sid(s) in _ENDED
 
@@ -259,6 +273,8 @@ def account_gone(user, s):
 def _open(cookie_value):
     """The content of a signed cookie that has not run out and was not signed out, else None."""
     s = _unsign(cookie_value)
+    if isinstance(s, dict) and str(s.get("u") or "").startswith("demo_"):
+        return None
     return s if isinstance(s, dict) and time.time() <= s.get("exp", 0) and _sid(s) not in _ENDED and not account_gone(s.get("u"), s) else None
 
 
@@ -418,7 +434,7 @@ def _exchange(code, p):
     except Exception as e:
         return None, f"Whop sign-in failed at the {step} step ({type(e).__name__}) - please try again"
     uid = info.get("sub")
-    if not uid:
+    if not uid or str(uid).startswith("demo_"):
         return None, "Whop didn't return your account - please try again"
     ok = has_access(uid, force=True)
     now = int(time.time())
@@ -458,6 +474,8 @@ def _row_paid(m):
 
 def _membership_pages(user_id):
     """Stream this account's rows. An unfinished list never proves loss of access."""
+    if str(user_id).startswith("demo_"):
+        return
     params = {"user_id": user_id, "first": 50}
     headers = {"Authorization": f"Bearer {_env('WHOP_API_KEY')}"}
     seen = set()
@@ -535,6 +553,8 @@ def has_access(user_id, force=False, last_known=None):
     open the paid Plays experience (owner/team 'admin' included). A 'yes' is kept PAID_RECHECK_S seconds,
     a 'no' NO_RECHECK_S seconds. Only a clear answer from Whop counts: if Whop errors, times out or
     rate-limits, the member keeps their last known access (never locked out by a Whop hiccup)."""
+    if str(user_id).startswith("demo_"):
+        return False
     with _LOCK:
         hit = _ACCESS_CACHE.get(user_id)
         if hit and not force:
@@ -679,6 +699,8 @@ def _apple(cookie_value):
 def cookie_valid(cookie_value):
     """True for a signed, unexpired session cookie - the same first check session() makes, with no Whop call (the
     server's signed-out landing page uses it)."""
+    if (demo := _demo(cookie_value)):
+        return bool(demo.user_of(cookie_value))
     if _apple(cookie_value):
         return bool(_apple(cookie_value).user_of(cookie_value))
     return _open(cookie_value) is not None
@@ -686,6 +708,8 @@ def cookie_valid(cookie_value):
 
 def cookie_user(cookie_value):
     """The user a signed, unexpired session cookie names, or None. No Whop call: it says who, never whether they have paid."""
+    if (demo := _demo(cookie_value)):
+        return demo.user_of(cookie_value)
     if _apple(cookie_value):
         return _apple(cookie_value).user_of(cookie_value)
     return (_open(cookie_value) or {}).get("u")
@@ -694,6 +718,8 @@ def cookie_user(cookie_value):
 def cookie_refused(cookie_value):
     """True for a signed, unexpired session cookie that carries Whop's own "no membership on this account". No Whop call: whoever
     needs the answer of right now asks session() after it."""
+    if (demo := _demo(cookie_value)):
+        return not demo.user_of(cookie_value)
     if _apple(cookie_value):
         return _apple(cookie_value).refused(cookie_value)
     s = _open(cookie_value)
@@ -728,6 +754,8 @@ def session(cookie_value):
     that answer and its time (2026-10-13 audit: 'chk' was never refreshed, so after a restart a member signed in more than
     five minutes ago was re-checked with Whop on every request); the caller re-issues the cookie. A yes also moves the end of the sign-in
     to STAY_DAYS after that answer; a no leaves it where it was."""
+    if (demo := _demo(cookie_value)):
+        return demo.session(cookie_value)
     if _apple(cookie_value):
         return _apple(cookie_value).session(cookie_value)
     s = _open(cookie_value)

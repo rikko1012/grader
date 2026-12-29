@@ -30,13 +30,14 @@ Gemini service if that member allowed it (genie_ai.py: the question and our own 
 policy says so. Since 2026-12-25 the same holds for a request typed in the board's search or in Auto-build and a question about the slip, when our
 own rules cannot read it: the typed words only, never the slip.
 
-The iPhone welcome uses the same public legal text without the pixel. Each origin and presentation has a bounded cached
-body. send_shared keys its ETag and gzip on that body.
+The iPhone welcome and the three help pages on the member host use the same legal text without the pixel.
+Android opens these links in the user's browser. Cache the presentation, never an arbitrary Host or User-Agent.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
 import html
 import threading
 
-UPDATED = "December 26, 2026"                           # both pages: the day of the release that changes them
+UPDATED = "December 26, 2026"                           # Terms
+PRIVACY_UPDATED = "December 29, 2026"
 UPDATED_BEFORE = "December 22, 2026"                    # while neither the pay page nor the app's own first screens are switched on
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
@@ -137,6 +138,13 @@ PRIVACY = [
         "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
         "username or display name. We do not read or keep your email address. "
         "We also check with Whop whether your membership is active.",
+        "<b>Prop Grader on Android.</b> Your browser handles Whop sign-in. The app uses the profile and membership check "
+        "described above and a cookie to keep you signed in. The app can check Google Play for existing Prop Grader "
+        "subscriptions when you are signed out or using a Play subscription. To verify a purchase, the app sends the "
+        "product ID and purchase token to our service. Line Lab works offline. Numbers you enter stay on your device.",
+        "<b>Demo access.</b> A demo workspace uses a random device cookie for up to 30 days after each sign-in. "
+        "Your demo session lasts up to 12 hours. Private picks, settings and questions stay separate from paid accounts. "
+        "Use Delete account while signed in to the demo to remove that workspace. This does not change your membership.",
         "<b>Payments.</b> Checkout and billing are run by Whop. On our pay page you type into Whop's own payment form, and what "
         "you type goes straight to Whop and the payment companies it uses, not through our servers. We never receive or store "
         "your card or bank details. So that you are not offered the form twice by mistake, your browser tab remembers for up to "
@@ -165,7 +173,8 @@ PRIVACY = [
         "page was viewed and lets Whop connect a later purchase to the ad that brought the visitor, so we can measure our "
         "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout or our pay page. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
         "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
-        "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
+        "member pages (the board, cards, slips and your account) never load it. The Terms, Privacy and Contact pages "
+        "on cs2-scout.onrender.com also skip the pixel. Prop Grader runs no other advertising "
         "trackers and no third-party analytics scripts. Our offer page counts page views and button taps as anonymous daily "
         "totals: no IP address, cookie or per-visit record is saved, and nothing is counted when your browser sends a Global "
         "Privacy Control or Do Not Track signal.",
@@ -191,7 +200,11 @@ PRIVACY = [
         "We keep account data for as long as you use Prop Grader and as needed to run the service. A review stays until you "
         "delete it or we remove it. Server logs are kept by our hosting provider for a limited time."]),
     ("Your choices", [
-        "You can edit or delete your review at any time on the Reviews page. You can cancel your membership from your Whop "
+        '<b>Delete a review without deleting your account.</b> Open <a href="/reviews">Reviews</a>, sign in with the Whop '
+        "account you used to post, choose <b>Delete my review</b> and confirm. This removes the review text, rating and "
+        "attached photos from Reviews. Your account, picks and membership stay the same. Moderation records and publishing "
+        "restrictions may remain. Older copies in backups and server logs remain until they expire.",
+        "You can edit your review on the Reviews page. You can cancel your membership from your Whop "
         "account. To ask for a copy of your data, or to have your account data deleted, contact us through Whop (see "
         "Contact below)."]),
     ("Children", [
@@ -307,7 +320,8 @@ def _signin_words():
 # delacct-1224 (account_delete.py): only while members can do it themselves
 DELETE_WORDS = ("You can delete your account data yourself: open Tools (on a phone: More, All tools), then Account, then Delete account. Without a plan, the link is on the page you see "
                 "after signing in. It cannot be undone, and it does not cancel your plan. For its last page, a cookie keeps a note without your name "
-                "for 15 minutes.")
+                "for 15 minutes. On Android, open <b>More</b>, then <b>Android options</b>, then <b>Delete my account</b>, or "
+                '<a href="https://cs2-scout.onrender.com/?account=delete">open the account deletion page</a>.')
 DELETE_HELP = ("or to have your account data deleted, contact us", "or for help with deleting it, contact us")
 DELETE_KEEPS = ("When you delete your account data, a code made from your account id, without your name, stays for about 200 days, so that old "
                 "sign-ins stay closed. A limit we set on your sharing or reviews and other members' choice to hide you stay too, and the counts "
@@ -431,7 +445,7 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
                    '<p>To cancel, change or check a membership, use your Whop account. '
                    'See also our <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
     else:
-        day = UPDATED if pay_on or app_on or genie_on or ((delete_on or notify_on) and path == "/privacy") else UPDATED_BEFORE
+        day = PRIVACY_UPDATED if path == "/privacy" else (UPDATED if pay_on or app_on or genie_on else UPDATED_BEFORE)
         out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {day}</p>')
         if path == "/terms":
             out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
@@ -456,8 +470,8 @@ def _body(path, origin, pay_on=True, app_on=True, days=180, home_on=True, *, app
               '</footer></main></body></html>').encode("utf-8")
 
 
-def page(path, *, iphone=False):
-    """Keep the disclosure and all links identical across the two presentations."""
+def page(path, *, iphone=False, member_host=False):
+    """Keep the disclosure and all links identical across presentations."""
     import apple_purchase
     import genie_ai
     import landing_v3
@@ -466,7 +480,7 @@ def page(path, *, iphone=False):
     apple, delete = apple_purchase.enabled(), whop_auth.delete_on()
     testers = apple and apple_purchase.testers_on()
     asks_google = path == "/privacy" and genie_ai.active()
-    pixel = not iphone and landing_v3.whop_pixel_on()
+    pixel = not (iphone or member_host) and landing_v3.whop_pixel_on()
     key = (path, _origin(), iphone, pixel, (apple, delete, testers, asks_google, notify.on()), *_switches(), *_signin_words())
     hit = _CACHE.get(key)
     if hit is None:
@@ -484,8 +498,10 @@ def handle_get(h, path):
     import iphone_welcome
     h._seo_index = True                                 # a public page: indexable on the canonical host, noindex elsewhere
     iphone = iphone_welcome.eligible("/", "", h.headers.get("User-Agent"))
-    body = page(path, iphone=iphone)
-    key = ("legal-iphone" if iphone else "legal", path, _origin(), len(body))
+    # Android Custom Tabs use an ordinary browser UA. The URL already separates the two hosts.
+    member_host = (h.headers.get("Host") or "").strip().lower() in ("cs2-scout.onrender.com", "cs2-scout.onrender.com:443")
+    body = page(path, iphone=iphone, member_host=member_host)
+    key = ("legal-iphone" if iphone else "legal", path, _origin(), member_host, len(body))
     return h.send_shared(key, 200, body, "text/html; charset=utf-8",
-                         {"Cache-Control": "private, no-store" if iphone else "public, max-age=3600",
+                         {"Cache-Control": "private, no-store" if iphone or member_host else "public, max-age=3600",
                           "Vary": "Accept-Encoding, User-Agent"}, keep=600)

@@ -48,7 +48,7 @@ section a.btn{color:var(--text);display:flex}
 </head>
 <body>
 <main>
-<!--[form-whop form-apple again-whop again-apple out]-->
+<!--[form-whop form-apple again-whop again-apple out form-demo again-demo]-->
 <a class="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</a>
 <h1>Delete account</h1>
 <!--[/]-->
@@ -58,6 +58,7 @@ section a.btn{color:var(--text);display:flex}
 <h2>How to delete your Prop Grader account</h2>
 <p>You are signed out. If you use Whop, sign in below to return to this page.</p>
 <p>Subscribed through Apple? Open Prop Grader on your iPhone. Tap More, then All tools, then Delete account.</p>
+<p>Using a demo? Sign in to the demo in Prop Grader on Android, then choose Delete account in More, All tools.</p>
 <p>Within {{RECENT}} minutes of signing in, type <b>{{WORD}}</b> and select <b>Delete my account data</b>. This signs you out on every device and cannot be undone.</p>
 <p><b>Deleting your account does not cancel your subscription.</b> Cancel with your billing provider to stop renewals.</p>
 <a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
@@ -113,7 +114,22 @@ section a.btn{color:var(--text);display:flex}
 </ul>
 </section>
 <!--[/]-->
-<!--[form-whop form-apple]-->
+<!--[form-demo again-demo]-->
+<p class="who">{{NAME}}</p>
+<section>
+<h2>Delete this demo workspace</h2>
+<p>This removes your private picks, slips, saved settings and assistant history. Your other accounts and subscriptions stay unchanged.</p>
+<p>A code that blocks old sign-ins stays for about {{KEEP}} days. Daily usage counts, backups and server logs expire separately.</p>
+</section>
+<!--[/]-->
+<!--[again-demo]-->
+<section>
+<h2>Confirm your demo sign-in</h2>
+<p>Sign in again to delete your demo data. You’ll come back to this page.</p>
+<a class="btn" href="/account/demo?reauth=delete">Confirm demo sign-in</a>
+</section>
+<!--[/]-->
+<!--[form-whop form-apple form-demo]-->
 <section>
 <form id="f" novalidate>
 <p><b>This cannot be undone.</b> You will be signed out on every device. If you sign in again later, your account starts empty.</p>
@@ -195,6 +211,8 @@ If you land on another page, tap Delete account there again.</p>
 <!--[/]-->
 <!--[done finishing]-->
 </section>
+<!--[/]-->
+<!--[plan-reminder]-->
 <section>
 <p>Your plan was not cancelled. If you still have one, cancel it where you bought it.</p>
 <p><a href="{{MEMBERSHIPS}}" target="_blank" rel="noopener">Whop memberships</a></p>
@@ -202,6 +220,8 @@ If you land on another page, tap Delete account there again.</p>
 <p>Signed in with Whop? Your Whop account stays. You can close it in Whop’s settings.</p>
 <p><a href="{{WHOP_ACCOUNT}}" target="_blank" rel="noopener">Open Whop’s settings</a></p>
 </section>
+<!--[/]-->
+<!--[done finishing]-->
 <p><a class="btn" href="/">Go to the start page</a></p>
 <script>
 /* What this browser kept for the member goes too: drafts, places, filters. The look of the page and "the tour was seen" say nothing about anyone. */

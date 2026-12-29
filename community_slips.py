@@ -883,9 +883,11 @@ def _rows_now(srv, st, rows, as_shared=False):
 # ---------------------------------------------------------------------------------------------------------------- GET
 
 def _may_write(h, scratch):
-    """A signed-in paid member's own session. Load tests, the smoke member and the owner token read the tab and write nothing."""
+    """A demo account can read the feed and add picks privately, without publishing or reacting."""
+    import reviewer_account
     s = h.member() or {}
-    return bool(s.get("user") and s.get("ok")) and not scratch and not smoke_ns.active() and not h.load_test()
+    return (bool(s.get("user") and s.get("ok")) and not reviewer_account.is_user(s["user"])
+            and not scratch and not smoke_ns.active() and not h.load_test())
 
 
 def _too_many(h, srv, bucket, member, limit):
