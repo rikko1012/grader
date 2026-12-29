@@ -38,6 +38,11 @@ _CONTRACTS = {
     "tests/test_market_sheet_generation_1226.py": {"sports.service"},
     "tests/test_nba_binary_history_1226.py": {"sports.listed", "sports.listed_research", "sports.listed_stats",
         "sports.names"},
+    # The linked-game tests recount the original skater fixture at a separately verified price.
+    "tests/test_nhl_linked_games_1229.py": {"sports.tests.test_nhl_position_1227.NOW",
+        "sports.tests.test_nhl_position_1227.UD", "sports.tests.test_nhl_position_1227.at",
+        "sports.tests.test_nhl_position_1227.build", "sports.tests.test_nhl_position_1227.fixture",
+        "sports.tests.test_nhl_position_1227.seal"},
     "tests/test_nhl_official_period_1228.py": {"sports.new_sports.current_quotes", "sports.new_sports.member",
         "sports.new_sports.member_research", "sports.tests.test_nhl_position_1227.NOW",
         "sports.tests.test_nhl_position_1227.UD", "sports.tests.test_nhl_position_1227.at",
@@ -67,6 +72,8 @@ _CONTRACTS = {
     "sports/tests/test_nfl_q1_created_1227.py": {"workspace_listings"},
     "sports/tests/test_nhl_forward_splits_1229.py": {"every_track", "grade_every", "slip_quality", "workspace_newsports"},
     "sports/tests/test_nhl_pending_form_1226.py": {"workspace_newsports"},
+    # Check an already observed NHL box through the member's pending-price reader.
+    "sports/tests/test_nhl_pending_observed_1229.py": {"workspace_newsports"},
     "tests/test_all_props_1222.py": {
         "sports.books.base", "sports.books.extra_markets", "sports.books.league_store", "sports.books.supplemental_sources",
         "sports.books.supplemental_leagues", "sports.web", "sports.config", "sports.net"},
@@ -154,7 +161,8 @@ _CONTRACTS = {
     # Full-game price ladder portrait contracts use the same verified period
     # source and exercise the worker's actual pre-forecast record.
     "tests/test_nhl_full_portrait_1229.py": {
-        "sports.new_sports.member", "sports.tests.test_period_portraits_1228.BEFORE",
+        "sports.new_sports.member", "sports.new_sports.offers",
+        "sports.tests.test_period_portraits_1228", "sports.tests.test_period_portraits_1228.BEFORE",
         "sports.tests.test_period_portraits_1228.NOW", "sports.tests.test_period_portraits_1228.switches"},
     "tests/test_period_portraits_1228_web.py": {
         "sports.new_sports.member", "sports.new_sports.player_images", "sports.tests.test_new_sports_member_1211",
