@@ -62,7 +62,11 @@ def test_current_open_uses_one_publication_and_still_applies_all_guards(monkeypa
     monkeypatch.setattr(grade_every.standard_line, "on", lambda: True)
     monkeypatch.setattr(grade_every, "mark", lambda *a: None)
     monkeypatch.setattr(self_audit, "board_body", lambda lg, body, snap: order.append(("board hold", body is p.view["body"])) or body)
-    monkeypatch.setattr(grade_every, "board_body", lambda lg, body, wait: order.append(("board grade", wait)))
+    def grade(lg, body, wait, *, still_current):
+        assert still_current()
+        order.append(("board grade", wait))
+        return body
+    monkeypatch.setattr(grade_every, "board_body", grade)
     monkeypatch.setattr(self_audit, "card_body", lambda *a: order.append("hold") or a[-1])
     monkeypatch.setattr(grade_every, "card_body", lambda *a: order.append("grade") or a[-1])
     status, raw = api._line_answer(p.srv, sport, *key)

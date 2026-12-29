@@ -2787,16 +2787,30 @@ _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when 
 STD_AGAIN_S = 5
 
 
-def std_ready(srv, sport, newest=False, card=None):
+def std_ready(srv, sport, newest=False, card=None, published=None):
     """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
     board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
-    copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word."""
+    copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word.
+    False means the pinned card changed while waiting. Its caller owns the verified replacement read."""
     if not grade_every.enabled() or not grade_every.standard_line.on() or (grade_every.mark(sport) is not None and not newest):
         return
     try:
         with _STD_READY.setdefault(sport, threading.Lock()):                                           # 700 cards after a restart: one of them makes it, the others find it made
             if grade_every.mark(sport) is not None and not newest or time.time() - _STD_FAILED.get(sport, 0) < STD_AGAIN_S:
                 return
+            if published and card and not newest:
+                def still_current():
+                    live = _adapter(sport).current_line(sport, *card)
+                    return bool(live and live[0] is published[0] and live[1] is published[1])
+
+                if not still_current():
+                    return False
+                snap, listing = published
+                _STD_FAILED[sport] = time.time()
+                body = _held_body(sport, (listing or snap)["body"], snap)
+                graded = grade_every.board_body(sport, body, wait=True, still_current=still_current)
+                _STD_FAILED.pop(sport, None)
+                return graded is not None
             _STD_FAILED[sport] = time.time()                 # until it is made, below
             # Recheck after acquiring the lock. A previous reader may have
             # spent seconds grading. Tracking still asks for its own snapshot.
@@ -2920,10 +2934,12 @@ def _line_once(srv, sport, book, rid, published=None):
         got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, got)
     if got is not None:
         if published:
-            std_ready(srv, sport, card=(book, rid))
+            ready = std_ready(srv, sport, card=(book, rid), published=published)
         else:
-            std_ready(srv, sport)
+            ready = std_ready(srv, sport)
         _line_stage(sport, "standard_slow")
+        if ready is False:
+            return None
         got = _held_card(sport, book, rid, got)
         _line_stage(sport, "grade_slow")
     return got

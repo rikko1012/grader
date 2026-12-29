@@ -3651,9 +3651,10 @@ def _made(hit, body, key=None):
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
 
-def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0):
+def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_current=None):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
-    last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a background pass that needs this very board."""
+    last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a pass that needs this very board.
+    A waiting card may cancel a superseded build with still_current. None asks the card reader to recheck its publication."""
     if not enabled() or not isinstance(body, (bytes, bytearray)) or not body:
         return body
     key = (sport, book)
@@ -3711,6 +3712,10 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0):
         hit = _OUT.get(key)
         if _made(hit, body, key):
             return hit["body"]
+        if still_current is not None and not still_current():
+            # Another grading pass can publish a replacement while this card
+            # waits. Never spend a full pass overwriting it with the old board.
+            return None
         return _make(key, body, cut, hold_rev)
 
 
