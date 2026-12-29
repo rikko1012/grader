@@ -3,6 +3,7 @@ they are tapped. Real browser, real Handler, fixture data. GET lines (several ca
 reads, in the shape of the agreed contract; without it the phone reads one card at a time."""
 import json
 import re
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import pytest
@@ -73,6 +74,16 @@ def batch(c, state):
 def phone(browser, env, monkeypatch, size=PHONE, lines=True, path="/#all-sports", **state):  # noqa: F811
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
     setup(env, monkeypatch, "dark")
+    # These slates have no winner markets. A missing route returns a 503
+    # and starts the separate team-price recovery test during a ready tap.
+    other = env.sports.route
+
+    def slate(path, q):
+        if path == "/api/sports/game-books" and q.get("league") in ("nba", "nfl"):
+            return {"league": q["league"], "observed_at": datetime.now(timezone.utc).isoformat(), "events": []}
+        return other(path, q)
+
+    monkeypatch.setattr(env.sports, "route", slate)
     c = context(browser, env, size)
     st = {"asks": 0, "asked": [], "making": set(), **state}
     if lines:
