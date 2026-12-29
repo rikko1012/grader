@@ -22,6 +22,7 @@ a start, from the files on disk. It never builds, registers or queues anything (
 import json
 import os
 import re
+import stat
 import threading
 import time
 
@@ -39,6 +40,7 @@ MIN_REBUILD_S = 15
 _LOCK = threading.Lock()
 _SPORT_LOCKS = {s: threading.Lock() for s in ic.SPORTS}
 _MEMO = {}                                 # sport -> (body id, picture version, built at, bytes)
+_COLD_CFB = None                           # generation and bounded local keys only, never the board
 
 
 # ---------------------------------------------------------------------------------------------------------------- per sport
@@ -545,11 +547,61 @@ def _roster_records(snap):
 
 def preview_roster(sport, snap):
     """Keep only the public bytes. Never discover files or register sources on publication."""
+    global _COLD_CFB
     if snap["index"] and ic.status()["ready"]:
-        snap["portrait_preview"] = _picture_list(sport, _roster_records(snap), snap, memory=True)
+        cold = [] if sport == "cfb" and sport not in _MEMO else None
+        preview = _picture_list(sport, _roster_records(snap), snap, memory=True, cold=cold)
+        snap["portrait_preview"] = preview
+        if cold and preview != EMPTY:
+            cold.reverse()  # pop the board's primary rows before the alternate-price tail
+            _COLD_CFB = (snap["portrait_gen"], cold)
 
 
-def _picture_list(sport, recs, snap, *, memory=False):
+def _warm_cfb_preview():
+    """After restart the first page may have found only its own local files.
+
+    On the existing single image worker only. Leave the full build, provider
+    discovery and its cache stamp alone. Never carry a preview across boards.
+    """
+    global _COLD_CFB
+    task = _COLD_CFB
+    if not task:
+        return
+    generation, keys = task
+    snap = img_newsports.published("cfb") or {}
+    if "cfb" in _MEMO or snap.get("portrait_gen") != generation:
+        if _COLD_CFB is task:
+            _COLD_CFB = None
+        return
+    from time import monotonic
+    end, now, left = monotonic() + .05, time.time(), 2_000_000
+    for _ in range(min(256, len(keys))):
+        if left < ic.MAX_OUT_BYTES or monotonic() >= end or _COLD_CFB is not task or "cfb" in _MEMO:
+            break
+        key = keys.pop()
+        if ic.in_memory(key):
+            continue
+        try:
+            info = ic.path_of(key).lstat()
+            if (stat.S_ISREG(info.st_mode) and 0 < info.st_size <= ic.MAX_OUT_BYTES
+                    and 0 <= now - info.st_mtime < ic.REFRESH_S):
+                left -= info.st_size
+                ic.ready(key)
+        except OSError:
+            continue
+    if _COLD_CFB is task and "cfb" not in _MEMO and img_newsports.published("cfb") is snap:
+        preview = _picture_list("cfb", _roster_records(snap), snap, memory=True)
+        if img_newsports.published("cfb") is snap:
+            snap["portrait_preview"] = preview
+    if _COLD_CFB is task and not keys:
+        _COLD_CFB = None
+
+
+if _warm_cfb_preview not in ic.STEPS:
+    ic.STEPS.append(_warm_cfb_preview)
+
+
+def _picture_list(sport, recs, snap, *, memory=False, cold=None):
     ready = ic.in_memory if memory else ic.ready
     if sport == "soccer":
         recs = _open_soccer_rows(recs)
@@ -600,6 +652,8 @@ def _picture_list(sport, recs, snap, *, memory=False):
             meta = ready(key) if key else None
             if meta:
                 p[pid] = [ic.url_path(key, meta[0]), "", pl.get("team") or ""]
+            elif key and cold is not None and len(cold) < 1024:
+                cold.append(key)
             if name:
                 names.setdefault(name, set()).add(pid or ("?" + name))
             continue
@@ -953,6 +1007,8 @@ def _first_disk(sport, records, snap):
 
 
 def reset():
+    global _COLD_CFB
+    _COLD_CFB = None
     import img_dota
     img_dota.reset()
     img_restart.reset()
