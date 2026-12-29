@@ -1004,7 +1004,7 @@ def _writer(h):
     if not h.allowed():
         return None
     sess = h.member() or {}
-    return (sess["user"], sess.get("name") or "") if sess.get("user") and sess.get("ok") else None
+    return (sess["user"], sess.get("name") or "") if sess.get("user") and sess.get("ok") and not sess.get("reviewer") else None
 
 
 def _test_purchase(h):
@@ -1090,6 +1090,20 @@ def handle_get(h, srv, path, q):
     return h.send_shared(key, st, body, keep=300)
 
 
+def demo_page(h, srv, path):
+    """Verified demo only. Never touch a review, name, membership plan, pixel or shared page cache."""
+    headers = {"Cache-Control": "private, no-store", "Vary": "Cookie"}
+    if not page_on():
+        return h.send(404, {"error": "not found"}, headers=headers)
+    if path == "/api/reviews/me":
+        return h.send(200, {"private_preview": True, "signed_in": True, "member": True,
+                            "write_on": False, "can_write": False, "can_delete": False, "report_on": False,
+                            "photos_on": False, "body_min": BODY_MIN, "body_max": BODY_MAX,
+                            "title_max": TITLE_MAX, "review": None}, headers=headers)
+    page = srv.web_file("reviews.html").replace(b"<body>", b"<body data-private-review>", 1)
+    return h.send(200, page, "text/html; charset=utf-8", headers)
+
+
 def me(h):
     """The signed-in visitor's own state (never cached across visitors)."""
     import plans
@@ -1148,6 +1162,8 @@ def handle_post(h, srv, path, n):
             return h.send(e.status, {"error": e.msg})
     if not page_on():
         return _refuse(h, 404, {"error": "not found"})
+    if (h.member() or {}).get("reviewer"):
+        return _refuse(h, 403, {"error": "demo_restricted"})
     tester = _test_purchase(h)
     if not write_on() or tester and path != "/api/reviews/report":
         return _refuse(h, 403, {"error": "reviews_closed", "message": "Reviews are closed for new posts right now."})

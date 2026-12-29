@@ -26,6 +26,7 @@ dropped by their own writes. Boards are looked at every LINES_TTL seconds on a s
 Storage. community.db (own SQLite file, WAL) in workspace_api.data_dir(), the persistent disk receipts live on (CS2_DATA_DIR). Never the
 program folder, which every release replaces. Tables are made once per process on the first write; reads are read-only and never create it.
 Practice sessions (load test, smoke member, owner token) read the same feed and can write nothing.
+An authenticated demo reads the same feed, but its Community actions use a separate, bounded, RAM-only database per workspace.
 
 Off: SCOUT_COMMUNITY_SLIPS=0 (or SCOUT_RESEARCH_1220=0). Rows stay on the disk."""
 import codecs
@@ -145,6 +146,8 @@ class _Card:
 
 
 _STATES, _STATES_LOCK = {}, threading.Lock()
+_DEMOS, _DEMO_LOCK = OrderedDict(), threading.Lock()
+_DEMO_CAP, _DEMO_LIFETIME = 8, 86400
 _HITS = {"read": {}, "post": {}}
 _BUILDS, _BUILDS_LOCK = OrderedDict(), threading.Lock()   # (app, sports) -> [at, digest, top slips as (sport, id, side, line)]: never the answer itself
 _LOOKING, _LOOKING_LOCK = {}, threading.Lock()            # sport -> lock: one request reads a new board body, the others wait for it
@@ -167,6 +170,9 @@ def _state():
 
 def reset():
     """Tests: forget every copy in memory (never a row)."""
+    with _DEMO_LOCK:
+        while _DEMOS:
+            _DEMOS.popitem()[1][1].close()
     with _STATES_LOCK:
         _STATES.clear()
     with _BUILDS_LOCK:
@@ -178,6 +184,46 @@ def reset():
 
 # ---------------------------------------------------------------------------------------------------------------- database
 
+def forget_demo(member):
+    """Deletion and a concurrent write are serialized. A deleted grant cannot recreate the workspace."""
+    with _DEMO_LOCK:
+        for key in [k for k in _DEMOS if k[1] == member]:
+            _DEMOS.pop(key)[1].close()
+
+
+@contextmanager
+def _demo_state(member, user):
+    """The connection is the only retained object. No rows, cards or reactions enter the public state.
+    A separate lock protects the in-memory connections across HTTP threads. Real members never take it."""
+    import account_delete
+    if not _DEMO_LOCK.acquire(timeout=WRITE_WAIT):
+        raise wstore.Busy()
+    try:
+        if account_delete.was_deleted(user) is not False:
+            raise wstore.Busy()
+        key, now = (str(db_path()), member), time.monotonic()
+        for old in [k for k, (born, _) in _DEMOS.items() if now - born >= _DEMO_LIFETIME]:
+            _DEMOS.pop(old)[1].close()
+        if key not in _DEMOS:
+            while len(_DEMOS) >= _DEMO_CAP:
+                _DEMOS.popitem(last=False)[1][1].close()
+            con = sqlite3.connect(":memory:", check_same_thread=False, isolation_level=None)
+            try:
+                con.row_factory = sqlite3.Row
+                con.executescript("PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON; "
+                                  "PRAGMA page_size=4096; PRAGMA max_page_count=256;" + SCHEMA)
+            except BaseException:
+                con.close()
+                raise
+            _DEMOS[key] = (now, con)
+        _DEMOS.move_to_end(key)
+        st = _State(None)
+        st.demo = _DEMOS[key][1]
+        yield st
+    finally:
+        _DEMO_LOCK.release()
+
+
 def _reader(st):
     """A read-only connection, or None before the first share. It cannot create the file or change a row."""
     if not st.path.exists():
@@ -188,6 +234,8 @@ def _reader(st):
 
 
 def _read(st, fn, empty):
+    if st.path is None:
+        return fn(st.demo)
     con = _reader(st)
     if con is None:
         return empty
@@ -204,6 +252,11 @@ def _read(st, fn, empty):
 @contextmanager
 def _writer(st):
     """One short transaction at a time. A busy database is wstore.Busy: the API answers 503 with Retry-After and nothing is half saved."""
+    if st.path is None:
+        with st.demo:
+            st.demo.execute("BEGIN IMMEDIATE")
+            yield st.demo
+        return
     if not st.write.acquire(timeout=WRITE_WAIT):
         raise wstore.Busy()
     con = None
@@ -874,7 +927,8 @@ def _rows_now(srv, st, rows, as_shared=False):
     as_shared: with the name they were shared under, for the owner, who has to see what was reported."""
     import distinct_api
     now = time.time()
-    lines = _lines(srv, st, sorted({s for r in rows for s in r["sports"].split(",") if r["last_lock"] > now}), now)
+    lines = _lines(srv, st if st.path is not None else _state(),
+                   sorted({s for r in rows for s in r["sports"].split(",") if r["last_lock"] > now}), now)
     feeds_ok = distinct_api._feeds_ok({s: v[1] for s, v in lines.items()}, now)
     nameless = () if as_shared else _nameless(st, now)
     return [_card(st, r, lines, feeds_ok, now, nameless) for r in rows]
@@ -883,11 +937,19 @@ def _rows_now(srv, st, rows, as_shared=False):
 # ---------------------------------------------------------------------------------------------------------------- GET
 
 def _may_write(h, scratch):
-    """A demo account can read the feed and add picks privately, without publishing or reacting."""
+    """Only normal members can publish or alter the public feed."""
     import reviewer_account
     s = h.member() or {}
     return (bool(s.get("user") and s.get("ok")) and not reviewer_account.is_user(s["user"])
             and not scratch and not smoke_ns.active() and not h.load_test())
+
+
+def _demo_user(h, member, scratch):
+    import workspace_api as wa
+    s = h.member() or {}
+    if (wa._demo_session(s) and s.get("ok") is True and s.get("reviewer") is True and s.get("billing_provider") == "demo"
+            and not scratch and not h.load_test() and not smoke_ns.active() and member == wa.member_key("whop:" + s["user"])):
+        return s["user"]
 
 
 def _too_many(h, srv, bucket, member, limit):
@@ -926,28 +988,49 @@ def get_slips(h, srv, q, member, scratch, name):
     if not re.fullmatch(r"[a-z0-9_]{0,24}", sport) or app not in ("",) + wa.BOOKS or sort not in ("", "new", "liked") or not 1 <= n <= PAGE_MAX \
             or view not in ("", "all", "mine", "review") or (view == "review" and not owner) or (link and not re.fullmatch(r"[a-z0-9]{4,24}", link)):
         return h.send(400, {"error": "bad_request"}, headers=PRIVATE)
-    _OURS["read"] = time.time()
     st, acc = _state(), wa.access(h, srv, q)
+    demo = _demo_user(h, member, scratch)
+    # Old clients still render a public Copy link control. Keep those clients on
+    # the read-only public feed, with no private cards even when the user matches.
+    requested = q.get("demo") == "private"
+    if requested and not demo:
+        return h.send(409, {"error": "account_changed"}, headers=PRIVATE)
     try:
-        body = _answer(srv, st, member, acc, owner, _may_write(h, scratch), sport, app, sort, view, n, link)
+        if requested:
+            with _demo_state(member, demo) as private:
+                body = _answer(srv, private, member, acc, False, True, sport, app, sort, view, n, link)
+            st = private
+        else:
+            if not demo:
+                _OURS["read"] = time.time()
+            body = _answer(srv, st, member, acc, owner, _may_write(h, scratch), sport, app, sort, view, n, link)
     except (sqlite3.Error, OSError):
         raise wstore.Busy() from None
     return _send(h, srv, st, body)
 
 
 def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, link):
-    feed, me = _feed(srv, st), _mine(st, member)
+    demo = st.path is None
+    public = _state() if demo else st
+    feed, me = _feed(srv, public), _mine(st, member)
     now = time.time()
 
     def seen(c):
-        return (c.id not in st.gone and c.last_lock > now and all(acc.get(s) for s in c.sports)
+        return (c.id not in public.gone and c.last_lock > now and all(acc.get(s) for s in c.sports)
                 and (c.member == member or (c.member not in me.hidden and c.id not in me.reported)))
     cards = [c for c in feed.cards if seen(c)]
-    with st.guard:
-        new = [c for c in st.fresh.values() if c.member == member and c.id not in feed.by_id]
+    if demo:
+        rows = st.demo.execute(FEED_SQL + "WHERE s.member = ? AND s.last_lock > ? AND s.state = '' ORDER BY s.created DESC LIMIT ?",
+                               (now - 86400, member, now, OWN_MAX)).fetchall() if view != "mine" else []
+        new = _rows_now(srv, st, rows)
+    else:
+        with st.guard:
+            new = [c for c in st.fresh.values() if c.member == member and c.id not in feed.by_id]
     cards = sorted((c for c in new if seen(c)), key=lambda c: -c.created) + cards
     head = {"v": 1, "can_share": can_write, "own": me.own, "hidden": len(me.hidden), "reasons": REASONS,
             "have": {"sports": sorted({s for c in cards for s in c.sports}), "apps": sorted({c.app for c in cards})}}
+    if demo:
+        head["demo_private"] = True
     fits = lambda c: (not sport or sport in c.sports) and (not app or c.app == app)
     ours = None
     if view == "mine":                              # their own, started and hidden ones too: a member can always delete a slip
@@ -965,7 +1048,7 @@ def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, l
     else:
         cards = [c for c in cards if fits(c)]
         if sort == "liked":
-            cards.sort(key=lambda c: (-c.today, -c.created))
+            cards.sort(key=lambda c: (-c.today - int(demo and c.id in me.liked), -c.created))
         if len(cards) < OURS_BELOW:
             ours = next((c for c in feed.ours if c.last_lock > now and fits(c) and all(acc.get(s) for s in c.sports)), None)
     stopped = _stopped(st) if owner else {}
@@ -980,12 +1063,13 @@ def _answer(srv, st, member, acc, owner, can_write, sport, app, sort, view, n, l
     if link:
         linked = next((c for c in cards if c.id == link), None) or next((c for c in new if c.id == link), None)
         if linked is None and link not in me.reported:
-            rows = _read(st, lambda con: con.execute(FEED_SQL + "WHERE s.id = ? AND s.state = ''", (now - 86400, link)).fetchall(), [])
+            rows = _read(public, lambda con: con.execute(FEED_SQL + "WHERE s.id = ? AND s.state = ''", (now - 86400, link)).fetchall(), [])
             rows = [r for r in rows if r["member"] not in me.hidden and all(acc.get(s) for s in r["sports"].split(","))]
-            linked = _rows_now(srv, st, rows)[0] if rows else None
+            linked = _rows_now(srv, public, rows)[0] if rows else None
     page = cards[:n]
     shown = page + ([linked] if linked is not None and linked not in page else [])
-    head.update(total=len(cards), more=len(cards) > n, likes={c.id: c.likes for c in shown if c.likes},
+    head.update(total=len(cards), more=len(cards) > n,
+                likes={c.id: c.likes + int(demo and c.id in me.liked) for c in shown if c.likes or (demo and c.id in me.liked)},
                 liked=[c.id for c in shown if c.id in me.liked], mine=[c.id for c in shown if c.member == member],
                 **({"stopped": [c.id for c in shown if c.member in stopped]} if owner else {}))
     text = json.dumps(head, separators=(",", ":"))
@@ -1061,6 +1145,8 @@ def _share(a, d):
                 raise Refused(429, f"You have shared {SHARES_DAY} slips today." if not left["day"] else f"You have shared {SHARES_HOUR} slips in the past hour.",
                               "limit", next=left["next"])
             sid = "".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(12))
+            if a.st.path is None:
+                sid = "demo-" + sid     # intentionally invalid for public links and public slip IDs
             con.execute("INSERT INTO slips(id, member, created, first_name, app, sports, last_lock, same, legs) VALUES(?,?,?,?,?,?,?,?,?)",
                         (sid, a.member, now, first if d.get("first") is True else None, draft["app"], ",".join(draft["sports"]),
                          max(l["lock"] for l in draft["legs"]), same, json.dumps(draft["legs"], separators=(",", ":"), ensure_ascii=False, default=str)))
@@ -1082,18 +1168,36 @@ AWAY = {"reports": "This slip is hidden after reports and cannot be shared again
 _SLIP_ID = re.compile("[a-z0-9]{1,24}")            # as _share makes them; broken Unicode never reaches the database
 
 
-def _slip(con, d):
+def _slip(con, d, private=False):
     sid = d.get("slip")
-    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if isinstance(sid, str) and _SLIP_ID.fullmatch(sid) else None
+    valid = isinstance(sid, str) and (re.fullmatch("demo-[a-z0-9]{12}", sid) if private else _SLIP_ID.fullmatch(sid))
+    row = con.execute("SELECT id, member, state, cleared, same, last_lock FROM slips WHERE id = ?", (sid,)).fetchone() if valid else None
     if row is None:
         raise Refused(404, "This slip is no longer shared.", "gone")
     return row
 
 
+def _reaction(a, con, d):
+    """Read the public target without replicating it or writing through its connection."""
+    if a.st.path is not None:
+        return _slip(con, d)
+    sid = d.get("slip")
+    if isinstance(sid, str) and sid.startswith("demo-"):
+        return _slip(con, d, private=True)
+    public = _state()
+    if isinstance(sid, str) and _SLIP_ID.fullmatch(sid) and sid not in public.gone:
+        row = _read(public, lambda db: db.execute(
+            "SELECT id, member, sports, state, cleared, (SELECT COUNT(*) FROM likes WHERE slip=s.id) AS likes "
+            "FROM slips s WHERE id=? AND state='' AND last_lock>?", (sid, time.time())).fetchone(), None)
+        if row and all(a.acc.get(s) for s in row["sports"].split(",")):
+            return row
+    raise Refused(404, "This slip is no longer shared.", "gone")
+
+
 def _like(a, d):
     on, now = d.get("on") is not False, time.time()
     with _writer(a.st) as con:
-        row = _slip(con, d)
+        row = _reaction(a, con, d)
         if row["member"] == a.member:
             raise Refused(400, "This is your own slip.", "own")
         if row["state"]:
@@ -1106,6 +1210,8 @@ def _like(a, d):
             con.execute("DELETE FROM likes WHERE slip = ? AND member = ?", (row["id"], a.member))
         n, today = con.execute("SELECT COUNT(*), SUM(at > ?) FROM likes WHERE slip = ?", (now - 86400, row["id"])).fetchone()
     _changed(a.st, a.member)
+    if a.st.path is None:
+        return {"ok": True, "liked": on, "likes": n + row["likes"]}
     c = a.st.feed.by_id.get(row["id"]) if a.st.feed else None
     if c is not None:                               # the count moves in the kept copy: no rebuild for a like
         c.likes, c.today = n, today or 0
@@ -1117,14 +1223,14 @@ def _report(a, d):
     if not isinstance(reason, str) or reason not in dict(REASONS):
         raise Refused(400, "Choose a reason.", "reason")
     with _writer(a.st) as con:
-        row = _slip(con, d)
+        row = _reaction(a, con, d)
         if row["member"] == a.member:
             raise Refused(400, "This is your own slip. You can delete it.", "own")
         if con.execute("SELECT COUNT(*) FROM reports WHERE member = ? AND at > ?", (a.member, now - 3600)).fetchone()[0] >= REPORTS_HOUR:
             raise Refused(429, "Too many reports in one hour. Try again later.", "limit")
         con.execute("INSERT OR IGNORE INTO reports(slip, member, reason, at) VALUES(?,?,?,?)", (row["id"], a.member, reason, now))
         n = con.execute("SELECT COUNT(*) FROM reports WHERE slip = ? AND at > ?", (row["id"], row["cleared"])).fetchone()[0]
-        out = not row["state"] and n >= REPORTS_HIDE
+        out = a.st.path is not None and not row["state"] and n >= REPORTS_HIDE
         if out:
             con.execute("UPDATE slips SET state = 'reports' WHERE id = ?", (row["id"],))
             _taken(con, row, now, True)
@@ -1137,7 +1243,7 @@ def _report(a, d):
 def _hide_member(a, d):
     now = time.time()
     with _writer(a.st) as con:
-        row = _slip(con, d)
+        row = _reaction(a, con, d)
         if row["member"] == a.member:
             raise Refused(400, "This is your own slip.", "own")
         if con.execute("SELECT COUNT(*) FROM hidden WHERE member = ? AND at > ?", (a.member, now - 3600)).fetchone()[0] >= HIDES_HOUR:
@@ -1159,7 +1265,7 @@ def _delete(a, d):
     reports or removed by the owner leaves its marker, so the same picks are not public again a tap later."""
     now = time.time()
     with _writer(a.st) as con:
-        row = _slip(con, d)
+        row = _slip(con, d, private=a.st.path is None)
         if row["member"] != a.member:
             raise Refused(403, "Only the member who shared a slip can delete it.", "not_yours")
         con.execute("DELETE FROM kept_away WHERE last_lock <= ?", (now,))
@@ -1238,15 +1344,28 @@ def post_slips(h, srv, q, member, scratch, name, n):
     fn = ACTIONS.get(d["action"]) if d and isinstance(d.get("action"), str) else None
     if fn is None:
         return h.send(400, {"error": "bad_request", "message": "This request could not be read."}, headers=PRIVATE)
-    if not _may_write(h, scratch):
+    demo = _demo_user(h, member, scratch)
+    if demo:
+        if d["action"] not in ("preview", "share", "like", "report", "hide_member", "show_hidden", "delete"):
+            return h.send(403, {"error": "read_only"}, headers=PRIVATE)
+    elif not _may_write(h, scratch):
         return h.send(403, {"error": "read_only", "message": "This session can look at Community but cannot share or react."}, headers=PRIVATE)
+    if bool(demo) != (d.get("demo_private") is True):
+        return h.send(409, {"error": "account_changed", "message": "Refresh Community before trying again."}, headers=PRIVATE)
     if _too_many(h, srv, "post", member, POSTS_MIN):
         return None
     a = _Ask()
-    a.h, a.srv, a.st, a.member, a.acc, a.owner = h, srv, _state(), member, wa.access(h, srv, q), _is_owner(h, scratch)
+    a.h, a.srv, a.member, a.acc, a.owner = h, srv, member, wa.access(h, srv, q), _is_owner(h, scratch)
     a.name = (h.member() or {}).get("first")         # not `name`: that one is the Whop username
     try:
-        out = fn(a, d)
+        if demo:
+            a.name, a.owner = None, False
+            with _demo_state(member, demo) as private:
+                a.st = private
+                out = dict(fn(a, d), demo_private=True)
+        else:
+            a.st = _state()
+            out = fn(a, d)
     except Refused as e:
         return h.send(e.status, e.body, headers=dict(PRIVATE, **({"Retry-After": "3"} if e.status == 503 else {})))
     except (sqlite3.Error, OSError):

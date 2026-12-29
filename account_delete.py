@@ -316,6 +316,10 @@ def _community(user):
     import community_slips as cs
     import workspace_api as wa
     member = wa.member_key(_sid(user))
+    import reviewer_account
+    if reviewer_account.is_user(user):
+        cs.forget_demo(member)
+        return
     st = cs._state()
     if not st.path.exists():
         return

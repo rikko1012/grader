@@ -1224,10 +1224,11 @@
    function drawBar(){
      const mode=H.view==='games'?'games':pane, near=front().includes(mode), word=near?'Explore':compact[mode]||panes[mode];
      const feed=mode==='community'&&!!slips&&!slips.tracked();       // members' slips: Build and Refine act on board lines, sharing takes their place
-     const readOnly=feed&&R.me?.features?.community_read_only===true;
+     const privateFeed=feed&&R.me?.features?.demo_member===true&&R.me.features.community_demo===true;
+     const readOnly=feed&&!privateFeed&&R.me?.features?.community_read_only===true;
      const count=Object.keys(f).filter(x=>!['asc','periods','role','marketPeriod'].includes(x)).length;
      const tabs=paneIds().map(id=>button('pane',panes[id],id,'aria-pressed="'+(id===mode)+'" title="'+paneText(id,labels)+'"')).join('');
-     const links=(!feed&&!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view',(slips?'<i class="rx-build-mark">'+icon('build',18)+'</i>':'')+'Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
+     const links=(!feed&&!env.exchanges?.has(H.book)&&!(list.length&&list.every(r=>r.comparison_only))&&buildFrom?.allows(mode)?button('use-view',(slips?'<i class="rx-build-mark">'+icon('build',18)+'</i>':'')+'Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+(privateFeed?'':button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"'));
      const mobile=button('more',(slips?'<i class="rx-explore-mark">'+icon(near?'explore':mode,18)+'</i><span>'+word+'</span>':word)+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!near+'"');
      const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+(readOnly?'':feed?button('share-slip',icon('send',16)+'<span>Share<i> my slip</i></span>','','class="rx-share-slip" aria-label="Share my slip" aria-haspopup="dialog"'):button('filters',icon('filters')+(slips?'<span> Refine</span>':' Refine')+(count?'<b>'+count+'</b>':''),'','aria-label="Refine board'+(count?', '+count+' active '+(count===1?'filter':'filters'):'')+'" aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"'))+'</div>';
      setMarkup(bar,markup);

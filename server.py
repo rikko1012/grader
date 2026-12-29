@@ -6880,6 +6880,8 @@ class Handler(BaseHTTPRequestHandler):
                 import reviewer_account
                 return reviewer_account.handle_get(self)
             if whop_auth._demo(self.cookie(whop_auth.COOKIE)):
+                if u.path in ("/reviews", "/api/reviews/me") and (self.member() or {}).get("reviewer"):
+                    return reviews.demo_page(self, sys.modules[__name__], u.path)
                 if u.path == "/auth/logout":
                     import account_delete
                     if self.member():

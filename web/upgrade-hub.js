@@ -36,6 +36,10 @@ export function mount(C) {
      No flag on = PAR is null and none of the parity code below runs. */
   const PAR = R.me.features?.parity && typeof R.me.features.parity === 'object' ? R.me.features.parity : null;
   const P = n => !!PAR?.[n];
+  // The provider supplies reason choices only where the report feature is on.
+  // The demo has no submission API. Its draft stays in this dialog.
+  const demoReport = R.me.features?.demo_member===true;
+  const reportEnabled = demoReport ? Array.isArray(PAR?.reasons) && PAR.reasons.length>0 : P('report');
   // SCOUT_PICKEM_EV (default off): the pick'em +EV board at #/ev (web/upgrade-ev.js, served only with the flag on)
   const EVB = R.me.features?.pickem_ev === true;
   /* SCOUT_MARKET_EDGE (owner site audit 2026-11-06): the Market edge column, the best line and price per side across books and the
@@ -5344,7 +5348,7 @@ export function mount(C) {
         ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(fp2?2:1)}</b></span>${V2?`<span>Median <b>${median.toFixed(fp2?2:1)}</b></span>`:''}<span>${series.length} ${unitWord(r,series.length)}${series.length<H.histN?' shown':''}</span></p>`:''}
         ${chart}<p class="h-history-note">Results use today’s line. The forecast is shown separately.</p>${closingTable}</section>
       ${dotaDataHtml(r,doc)}${lineHistHtml(doc?.history?.line_history)}
-      ${h2hHtml(hh,line,side,moves)}${P('report')&&!r.extra?'<p class="h-report-row"><button class="h-link" data-hub="report-open">Report a problem with this line</button></p>':''}`;
+      ${h2hHtml(hh,line,side,moves)}${reportEnabled&&!r.extra?'<p class="h-report-row"><button class="h-link" data-hub="report-open">Report a problem with this line</button></p>':''}`;
   }
   /* Lines: the card's Compare lines and the old drawer's Books table in one place: every book and line for this prop, its prices,
      the Grader read, when the offer was seen; then the market books and the market chance when the server has them */
@@ -7850,7 +7854,7 @@ export function mount(C) {
     },
     'delete-alert'(i){const a=H.alerts.splice(Number(i),1)[0];if(a)H.seen.delete(a.id);H.notices=H.notices.filter(n=>n.rule!==a?.id);savePreferences();paintAlerts();if(a)C.say(`Removed ${a.name}.`);},
     'record-retry':showRecord,
-    'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
+    'report-open'(){const r=rec(H.detail);if(!reportEnabled||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').returnValue='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
   function setSort(k,dir) {
     if(H.ask)H.ask.sorted=false;                                 /* genieall: from here it is the member's own order */
@@ -8154,12 +8158,38 @@ export function mount(C) {
     if(draft)return C.say('Alert saved. '+targetCondition(v.filters)+'.');
     paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.',...(QOL()&&H.saveKind==='alert'?[()=>section('alerts'),'Open Alerts']:[]));
   });
-  if(P('report')){   /* SCOUT_PARITY_REPORT: one report per line and reason; it goes to the Grader team's data issues list */
+  if(reportEnabled){
     const reasons=Array.isArray(PAR.reasons)?PAR.reasons:[];
     document.body.insertAdjacentHTML('beforeend',`<dialog id="hub-report-dialog" class="h-save u-dialog" aria-labelledby="hub-report-title"><form method="dialog"><h2 id="hub-report-title">Report a problem</h2><p id="hub-report-what"></p><label>What is wrong<select id="hub-report-reason">${reasons.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label><label>Details (optional)<textarea id="hub-report-note" maxlength="300" rows="3"></textarea></label><div><button value="cancel" formnovalidate>Cancel</button><button value="send">Send report</button></div></form></dialog>`);
+    if(demoReport){
+      const dlg=$('hub-report-dialog'), form=dlg.querySelector('form'), submit=dlg.querySelector('[value=send]');
+      const note=$('hub-report-note'), reason=$('hub-report-reason'), summary=document.createElement('p');
+      const hint=document.createElement('p');
+      hint.textContent='Private demo. You can check a report here without sending it to support.';
+      $('hub-report-what').after(hint);
+      summary.setAttribute('role','status');
+      summary.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
+      submit.parentNode.before(summary);
+      const edit=()=>{
+        summary.textContent='';
+        submit.textContent='Preview report';
+        submit.value='preview';
+      };
+      edit();
+      form.addEventListener('input',edit);
+      form.addEventListener('submit',e=>{
+        if(e.submitter?.value==='cancel'||e.submitter?.value==='done')return;
+        e.preventDefault();
+        summary.textContent=reason.selectedOptions[0].textContent+(note.value.trim()?'\n'+note.value.trim():'');
+        submit.value='done';
+        submit.textContent='Done';
+      });
+      dlg.addEventListener('close',()=>{note.value='';edit();});
+      window.addEventListener('pagehide',()=>{note.value='';edit();});
+    }
     $('hub-report-dialog').addEventListener('close',async()=>{
       const r=H.reportFor;H.reportFor=null;
-      if($('hub-report-dialog').returnValue!=='send'||!r)return;
+      if(demoReport||$('hub-report-dialog').returnValue!=='send'||!r)return;
       try{const d=await api('report-problem',{sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,reason:$('hub-report-reason').value,note:$('hub-report-note').value});
         C.say(d?.duplicate?'You already reported this line. Thanks.':'Thanks. Your report was sent to the Grader team.');}
       catch(e){C.say(e.status===404?'This line is no longer on the board.':e.status===429?'Too many reports just now. Try again in a minute.':'The report could not be sent. Try again.');}

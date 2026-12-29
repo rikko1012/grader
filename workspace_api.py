@@ -2060,7 +2060,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if not demo and _reviews_page_on() else {}),
-                                     **({"demo_member": True, "community_read_only": True} if demo else {}),
+                                     **({"demo_member": True, "community_read_only": True, "community_demo": True} if demo else {}),
                                      "background_alerts": not demo and not apple_member and bool(workspace_alerts.configured()),
                                      **notify,
                                      **({"apple_member": True} if apple_member else {}),
@@ -6583,7 +6583,7 @@ REVIEW_ASK = {"GET": get_review_ask, "POST": post_review_ask}   # SCOUT_REVIEW_A
 
 # Admit new write routes only after checking their effects. The regular account, consent, quota and rate
 # checks still apply to the private tools below.
-_DEMO_PRIVATE_POST = frozenset({"state", "track", "card-track", "recheck", "book-line", "slip-advice",
+_DEMO_PRIVATE_POST = frozenset({"state", "track", "card-track", "recheck", "book-line", "slip-advice", "community-slips",
                                 "slip-explain", "genie", "genie-ask", "genie-slip", "research-tickets", "generate-view"})
 _DEMO_RESTRICTED_GET = frozenset({"notify", "notify-device", "alert-delivery", "onetime-drafts"})
 

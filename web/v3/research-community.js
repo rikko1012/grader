@@ -23,7 +23,11 @@
  function create(env){
    const {R,C,H,SPORTS,api,root,icon,avatar,bookLogo,setMarkup,actions}=env, T=C.T;
    if(R.me?.features?.community_slips!==true||!T)return null;
-   const readOnly=R.me.features.community_read_only===true;
+   const demo=R.me.features.demo_member===true&&R.me.features.community_demo===true;
+   const readOnly=!demo&&R.me.features.community_read_only===true;
+   const write=body=>api(ROUTE,demo?{...body,demo_private:true}:body);
+   const shareLabel=demo?'Share in demo':'Share to Community';
+   const seeSlip=()=> (demo?'':btn('copy-shared','Copy link'))+btn('see',demo?'See my demo slips':'See it in Community','rx-primary');
    const S={view:'new',n:PAGE,doc:null,key:'',at:0,wait:0,seq:0,busy:false,error:'',timer:0,late:new Set(),gone:new Set(),adding:'',link:'',tracked:0};
    const shared=new Map(), cards=new Map();
    const sportName=s=>SPORTS[s]||String(s||'').toUpperCase();
@@ -87,7 +91,7 @@
    function cardHtml(s,o={}){
      const foot=o.still?'<div class="cs-acts"><span class="cs-starts">'+starts(s)+'</span></div>':'<div class="cs-acts">'+(s.ours?'':
        (o.mine||readOnly?'<span class="cs-like" data-role="like">'+svg(HEART)+'<span></span></span>':'<button type="button" class="cs-like" data-cs="like" data-role="like" aria-pressed="false">'+svg(HEART)+'<span></span></button>')+
-       '<button type="button" class="cs-icon" data-cs="copy" aria-label="Copy link to this slip" title="Copy link">'+icon('link',18)+'</button>')+
+       (demo?'':'<button type="button" class="cs-icon" data-cs="copy" aria-label="Copy link to this slip" title="Copy link">'+icon('link',18)+'</button>'))+
        '<span class="cs-starts">'+starts(s)+'</span><button type="button" class="cs-add" data-cs="add"><span></span></button></div>';
      return (o.label?'<p class="cs-label">'+esc(o.label)+'</p>':'')+
        '<div class="cs-top">'+badge(s)+'<div class="cs-who"><strong>'+(s.ours?'Built by ':'')+esc(s.by)+'</strong><span class="cs-meta">'+meta(s)+'</span></div>'+
@@ -129,7 +133,7 @@
    }
 
    /* ---------------------------------------------------------------- the page */
-   const HEAD=readOnly?'Demo access. Add picks to your own slip. Sharing and reactions are off.':'Grader’s numbers as they were when shared.';
+   const HEAD=demo?'Private demo. Shares, reactions and reports stay in this workspace for up to 24 hours.':readOnly?'Demo access. Add picks to your own slip. Sharing and reactions are off.':'Grader’s numbers as they were when shared.';
    const frame='<section class="cs" aria-label="Community slips"><div class="cs-head"><h2><span class="rx-symbol">'+icon('community',19)+'</span>Community</h2>'+
      '<div class="cs-tabs" role="group" aria-label="Show"></div><p>'+HEAD+'</p></div><div class="cs-room"></div><div class="cs-feed"><p class="cs-note" role="status"></p>'+
      '<button type="button" class="cs-late" data-cs="late" hidden></button><div class="cs-grid"></div><div class="cs-end"></div></div><div class="cs-tracked" hidden></div></section>';
@@ -141,6 +145,7 @@
    const size=()=>hunt()?PAGE_MAX:S.n;
    function path(withPage){
      const f=filters(), q=new URLSearchParams();
+     if(demo)q.set('demo','private');
      if(['mine','review'].includes(S.view))q.set('view',S.view);
      else{if(f.sport)q.set('sport',f.sport);if(f.app)q.set('app',f.app);if(S.view==='liked')q.set('sort','liked');}
      if(withPage?size()!==PAGE:hunt())q.set('n',size());
@@ -164,7 +169,7 @@
      try{
        const doc=await api(ask);
        if(mine!==S.seq)return;
-       if(!doc||!Array.isArray(doc.slips))throw new Error('Incomplete answer');
+       if(!doc||!Array.isArray(doc.slips)||demo!==(doc.demo_private===true))throw new Error('Incomplete answer');
        const before=S.key===key&&S.doc?new Set(S.doc.slips.map(s=>s.id)):null;
        // Someone reading further down keeps their place: new slips wait behind a small button.
        if(before&&past()){for(const s of doc.slips)if(!before.has(s.id)&&!doc.mine.includes(s.id))S.late.add(s.id);}else S.late.clear();
@@ -197,7 +202,7 @@
      else if(!members&&q)out=box('No shared slip has “'+esc(String(H.q).trim())+'”','Members’ open slips have no pick with that player, team or game.','<button type="button" data-hub="filter-remove" data-id="q">Clear search</button>');
      else if(!members){
        const place=[f.sport&&esc(sportName(f.sport)),f.app&&esc(appName(f.app))].filter(Boolean).join(' on ');
-       out=d.ours?'<p class="cs-quiet">No member has an open slip here right now. '+(d.can_share?'Yours can be the first.':'')+(narrowed?' '+btn('unfilter','Show every sport and app'):'')+'</p>':
+       out=d.ours?'<p class="cs-quiet">No member has an open slip here right now. '+(d.can_share&&!demo?'Yours can be the first.':'')+(narrowed?' '+btn('unfilter','Show every sport and app'):'')+'</p>':
          box(narrowed?'No open slips for '+place:'No open slips right now',narrowed?'Members have shared none that are still open. Other sports and apps may have some.':'Slips leave this page when every game has started. Share yours and it shows here first.',
            (narrowed?btn('unfilter','Show every sport and app'):'')+(d.can_share?btn('compose','Share my slip','cs-go'):''));
      }
@@ -273,7 +278,7 @@
      draw();tick();env.refresh();
    }
    function openTab(id){
-     S.view='new';S.n=PAGE;S.late.clear();S.link=id||'';S.at=0;
+     S.view=demo&&id?'mine':'new';S.n=PAGE;S.late.clear();S.link=demo?'':id||'';S.at=0;
      if(sheet.open)sheet.close();
      if(env.cardOpen?.())actions['card-close']();
      if(H.section!=='board')env.section('board');
@@ -350,12 +355,13 @@
      const d=S.doc, had=d.liked.includes(s.id), n=d.likes[s.id]||0;
      const set=(on,count)=>{d.liked=d.liked.filter(x=>x!==s.id).concat(on?[s.id]:[]);d.likes[s.id]=count;draw();};
      set(!had,Math.max(0,n+(had?-1:1)));S.seq++;S.busy=false;
-     try{const a=await api(ROUTE,{action:'like',slip:s.id,on:!had});if(S.doc===d)set(a.liked,a.likes);}
+     try{const a=await write({action:'like',slip:s.id,on:!had});if(S.doc===d)set(a.liked,a.likes);}
      catch(x){if(S.doc===d)set(had,n);C.say(why(x,'Your like was not saved. Try again.'));}
      wrote();
    }
    const linkOf=id=>location.origin+'/?cslip='+encodeURIComponent(id)+'#/board';
    async function copy(id){
+     if(demo||!/^[a-z0-9]{4,24}$/.test(id))return;
      try{await navigator.clipboard.writeText(linkOf(id));C.say('Link copied. It opens for any signed-in member.');}
      catch{
        openSheet('Copy this link','<input type="text" readonly aria-label="Link to this slip" value="'+esc(linkOf(id))+'">',btn('close','Done','rx-primary'));
@@ -363,7 +369,7 @@
      }
    }
    async function act(body,ok,fail){
-     try{const a=await api(ROUTE,body);if(sheet.open)sheet.close();if(ok)C.say(ok);return a;}
+     try{const a=await write(body);if(sheet.open)sheet.close();if(ok)C.say(ok);return a;}
      catch(x){
        if(x?.status===404){if(sheet.open)sheet.close();C.say(why(x,'This slip is no longer shared.'));return {gone:true};}
        C.say(why(x,fail||TRY));return null;
@@ -410,40 +416,40 @@
    }
    async function preview(d){
      d.busy=true;d.problem=null;paintConfirm();
-     try{d.doc=await api(ROUTE,{action:'preview',legs:wire(d.legs)});}
+     try{d.doc=await write({action:'preview',legs:wire(d.legs)});}
      catch(x){d.problem=refusal(x,d.legs);d.again=!x?.status||x.status>=500||x.status===429;}
      d.busy=false;if(draft===d&&sheet.open)paintConfirm();
    }
    function paintConfirm(from){
      const d=draft, doc=d.doc;
      if(!doc){
-       openSheet('Share to Community',d.problem?'<div class="cs-problem" role="alert">'+listed(d.problem)+'</div>':'<p>Reading your picks off the board.</p><div class="cs-skel" aria-hidden="true"></div>',
-         d.problem?(d.again?btn('again','Try again'):'')+btn('close','Close','rx-primary'):btn('close','Cancel')+'<button type="button" class="rx-primary" disabled>Share to Community</button>',from);
+       openSheet(shareLabel,d.problem?'<div class="cs-problem" role="alert">'+listed(d.problem)+'</div>':'<p>Reading your picks off the board.</p><div class="cs-skel" aria-hidden="true"></div>',
+         d.problem?(d.again?btn('again','Try again'):'')+btn('close','Close','rx-primary'):btn('close','Cancel')+'<button type="button" class="rx-primary" disabled>'+shareLabel+'</button>',from);
        return;
      }
      const s=Object.assign({id:'preview',by:d.first&&doc.first?doc.first:doc.name},doc.slip), left=doc.left||{}, none=!left.hour||!left.day;
      const card='<article class="cs-card" style="--cs-strip:'+strip(s.legs)+'">'+cardHtml(s,{still:true})+'</article>';
      if(doc.shared){
        shared.set(d.key,doc.shared);decorate();
-       openSheet('Already in Community','<p>You shared this slip. It stays there until every game has started.</p>'+card,btn('copy-shared','Copy link')+btn('see','See it in Community','rx-primary'),from);
+       openSheet(demo?'Already in this demo':'Already in Community',(demo?'<p>Only this workspace can see it.</p>':'<p>You shared this slip. It stays there until every game has started.</p>')+card,seeSlip(),from);
        return;
      }
      const who=doc.first?'<label class="cs-switch"><span><b>Show my first name</b><small>'+(d.first?'Members see “'+esc(doc.first)+'”.':'Off: members see “'+esc(doc.name)+'”.')+'</small></span><input type="checkbox" role="switch" data-csf="first"'+(d.first?' checked':'')+'></label>':'';
      const limit=none?'You have shared '+(left.day?'3 slips in the past hour':'10 slips today')+'. The next one opens '+(left.next?'at '+esc(env.when(left.next)):'later')+'.':'You can delete it at any time.';
-     openSheet('Share to Community','<p>This is exactly what other members see.</p>'+(d.note?'<p class="cs-problem" role="alert">'+esc(d.note)+'</p>':'')+card+who+(d.problem?'<div class="cs-problem" role="alert">'+listed(d.problem)+'</div>':'')+'<p class="cs-fine">'+limit+'</p>',
-       btn('close','Cancel')+'<button type="button" class="rx-primary" data-cs="share"'+(d.busy||none?' disabled':'')+'>'+(d.sending?'Sharing':'Share to Community')+'</button>',from);
+     openSheet(shareLabel,(demo?'<p>Private preview. Only this workspace sees your slip. It clears on restart or within 24 hours.</p>':'<p>This is exactly what other members see.</p>')+(d.note?'<p class="cs-problem" role="alert">'+esc(d.note)+'</p>':'')+card+who+(d.problem?'<div class="cs-problem" role="alert">'+listed(d.problem)+'</div>':'')+'<p class="cs-fine">'+limit+'</p>',
+       btn('close','Cancel')+'<button type="button" class="rx-primary" data-cs="share"'+(d.busy||none?' disabled':'')+'>'+(d.sending?'Sharing':shareLabel)+'</button>',from);
    }
    async function share(){
      const d=draft;
      if(!d?.doc||d.busy)return;
      d.busy=d.sending=true;d.note='';d.problem=null;paintConfirm();
      try{
-       const a=await api(ROUTE,{action:'share',legs:wire(d.legs),proof:d.doc.proof,first:d.first});
+       const a=await write({action:'share',legs:wire(d.legs),proof:d.doc.proof,first:d.first});
        shared.set(d.key,a.id);S.gone.delete(a.id);
        if(draft!==d||!sheet.open){decorate();wrote(true);return;}
-       if(d.inTab){openTab(a.id);C.say('Shared. Your slip is in Community.');}
+       if(d.inTab){openTab(a.id);C.say(demo?'Shared privately in this demo.':'Shared. Your slip is in Community.');}
        else{
-         openSheet('Shared to Community','<p>Members can see it until every game has started.</p><article class="cs-card" style="--cs-strip:'+strip(a.slip.legs)+'">'+cardHtml(a.slip,{still:true})+'</article>',btn('copy-shared','Copy link')+btn('see','See it in Community','rx-primary'));
+         openSheet(demo?'Shared in this demo':'Shared to Community',(demo?'<p>Only this workspace can see it.</p>':'<p>Members can see it until every game has started.</p>')+'<article class="cs-card" style="--cs-strip:'+strip(a.slip.legs)+'">'+cardHtml(a.slip,{still:true})+'</article>',seeSlip());
          chosen=a.id;
        }
        decorate();wrote(true);
@@ -466,17 +472,17 @@
      if(fits.length)return openSheet('Which slip?','<p>A shared slip is for one app.</p><div class="rx-menu">'+fits.map(x=>'<button type="button" data-cs="pick-app" data-app="'+esc(x.app)+'"><span class="cs-appline">'+bookLogo(x.app)+
        '<b>'+esc(appName(x.app))+'</b></span><small>'+plural(x.legs.length,'pick')+'</small></button>').join('')+'</div>',btn('close','Cancel'),from);
      const one=by[0], text=!one?'Your slip is empty.':one.legs.length<MIN?'Your '+esc(appName(one.app))+' slip has 1 pick.':'Your '+esc(appName(one.app))+' slip has '+one.legs.length+' picks.';
-     openSheet('Share a slip','<p>'+text+' A shared slip has 2 to 6 picks for one app. Build one, then press Share to Community on it.</p>',btn('build','Auto-build')+btn('props','Find props','rx-primary'),from);
+     openSheet('Share a slip','<p>'+text+' A shared slip has 2 to 6 picks for one app. Build one, then press '+shareLabel+' on it.</p>',btn('build','Auto-build')+btn('props','Find props','rx-primary'),from);
    }
    function options(s,from){
      const mine=!!S.doc?.mine.includes(s.id), held=S.doc?.held?.[s.id], row=(actName,pic,label,copyText='')=>'<button type="button" data-cs="'+actName+'">'+pic+'<span><b>'+label+'</b>'+(copyText?'<small>'+copyText+'</small>':'')+'</span></button>';
      chosen=s.id;
      const report=mine?'':'<h3 class="cs-sub">Report this slip</h3><div class="cs-reasons">'+(S.doc?.reasons||[]).map(([k,label])=>'<button type="button" data-cs="report" data-reason="'+esc(k)+'">'+esc(label)+'</button>').join('')+'</div>'+
-       '<p class="cs-fine">You stop seeing it at once. Three reports hide it for everyone.</p>';
+       (demo?'<p class="cs-fine">This hides the slip in your demo. No report goes to staff.</p>':'<p class="cs-fine">You stop seeing it at once. Three reports hide it for everyone.</p>');
      const stopped=!!S.doc?.stopped?.includes(s.id);
      const owner=!S.doc?.owner?'':'<h3 class="cs-sub">Owner</h3><div class="rx-menu cs-options">'+(held?row('restore',svg(BACK,19),'Put it back','Reports so far no longer count.'):row('remove',svg(EYE,19),'Remove for everyone','You can put it back.'+(mine?'':' Their first name is off for 30 days.')))+
        (mine?'':stopped?row('allow',svg(BACK,19),'Allow sharing again','This member can share new slips.'):row('stop',svg(STOP,19),'Stop this member from sharing','Slips already here stay. You can allow it again.'))+'</div>';
-     openSheet('Slip by '+esc(s.by),'<div class="rx-menu cs-options">'+(held?'':row('copy-chosen',icon('link',19),'Copy link'))+(mine?row('delete',svg(BIN,19),'Delete this slip','It is gone for everyone, with its likes.'):row('hide',svg(EYE,19),'Hide '+esc(s.by),'You no longer see any of their slips.'))+'</div>'+report+owner,btn('close','Close','rx-primary'),from);
+     openSheet('Slip by '+esc(s.by),'<div class="rx-menu cs-options">'+(held||demo?'':row('copy-chosen',icon('link',19),'Copy link'))+(mine?row('delete',svg(BIN,19),'Delete this slip',demo?'It leaves your private demo.':'It is gone for everyone, with its likes.'):row('hide',svg(EYE,19),'Hide '+esc(s.by),'You no longer see any of their slips.'))+'</div>'+report+owner,btn('close','Close','rx-primary'),from);
      chosen=s.id;
    }
 
@@ -500,8 +506,8 @@
      const legs=sourceLegs(kind,id);
      if(!sharable(legs))return '';
      const there=shared.get(signature(legs[0].app,legs));
-     return there?'<button type="button" class="cs-share" data-cs-see="'+esc(there)+'">'+icon('community',17)+'<span>In Community</span><b>View</b></button>':
-       '<button type="button" class="cs-share" data-cs-share="'+kind+'" data-id="'+esc(id)+'" aria-haspopup="dialog">'+icon('community',17)+'<span>Share to Community</span></button>';
+     return there?'<button type="button" class="cs-share" data-cs-see="'+esc(there)+'">'+icon('community',17)+'<span>'+(demo?'In demo':'In Community')+'</span><b>View</b></button>':
+       '<button type="button" class="cs-share" data-cs-share="'+kind+'" data-id="'+esc(id)+'" aria-haspopup="dialog">'+icon('community',17)+'<span>'+shareLabel+'</span></button>';
    }
    function place(parent,html){
      const old=parent.querySelector(':scope>.cs-share');
@@ -570,14 +576,14 @@
        case 'pick-app':{const legs=slipLegs(b.dataset.app);return void askFor(legs,opener,true);}
        case 'props':sheet.close();return env.show('board');
        case 'build':sheet.close();return actions['studio-open']('build');
-       case 'delete':return openSheet('Delete this slip?','<p>It leaves Community for everyone and its likes go with it. This cannot be undone.</p>',btn('close','Keep it')+btn('delete-yes','Delete','cs-danger'));
+       case 'delete':return openSheet('Delete this slip?',demo?'<p>It leaves your private demo. This cannot be undone.</p>':'<p>It leaves Community for everyone and its likes go with it. This cannot be undone.</p>',btn('close','Keep it')+btn('delete-yes','Delete','cs-danger'));
      }
      if(!s)return;
      b.disabled=true;
      const again=()=>{b.disabled=false;};
      switch(b.dataset.cs){
        case 'delete-yes':return void leave(s,{action:'delete'},'Your slip was deleted.').then(again);
-       case 'report':return void leave(s,{action:'report',reason:b.dataset.reason},'Reported. You no longer see this slip.').then(again);
+       case 'report':return void leave(s,{action:'report',reason:b.dataset.reason},demo?'Hidden in this demo. No report was sent.':'Reported. You no longer see this slip.').then(again);
        case 'hide':return void leave(s,{action:'hide_member'},'You no longer see slips from '+s.by+'.').then(again);
        case 'remove':return void act({action:'remove',slip:s.id},'Removed for everyone.').then(a=>{again();if(a)wrote(true);});
        case 'restore':return void act({action:'restore',slip:s.id},'It is back in Community.').then(a=>{again();if(a)wrote(true);});

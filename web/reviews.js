@@ -3,6 +3,7 @@
   "use strict";
   var S = { sort: "new", page: 0, me: null, photos: [], saved: [], busy: false, opener: null, seq: 0 };
   var $ = function (id) { return document.getElementById(id); };
+  var demoPage = document.body.hasAttribute("data-private-review"), preview = null;
 
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
@@ -36,6 +37,7 @@
   }
 
   function post(path, body) {
+    if (demoPage || (S.me && S.me.private_preview)) return Promise.reject(new Error("Private preview"));
     return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   }
 
@@ -46,7 +48,7 @@
   function reportOn() { return !!S.me && (typeof S.me.report_on === "boolean" ? S.me.report_on : S.me.write_on); }
   function reference(value) { return typeof value === "string" && /^[0-9a-f]{32}$/.test(value); }
   try {
-    var ids = JSON.parse(localStorage.getItem(HIDDEN) || "[]");
+    var ids = demoPage ? [] : JSON.parse(localStorage.getItem(HIDDEN) || "[]");
     if (Array.isArray(ids)) hidden = new Set(ids.filter(reference));
   } catch (_) {}
   function own(r) { return !!(S.me && S.me.signed_in && S.me.review && S.me.review.report_id === r.report_id); }
@@ -59,7 +61,7 @@
   var drawn = new Map(), gone = new Set();
   function redraw(r, node) {
     var saved = true;
-    try { localStorage.setItem(HIDDEN, JSON.stringify(Array.from(hidden))); } catch (_) { saved = false; }
+    try { if (!demoPage) localStorage.setItem(HIDDEN, JSON.stringify(Array.from(hidden))); } catch (_) { saved = false; }
     if (!node.isConnected && drawn.has(r.report_id)) node = drawn.get(r.report_id);
     var next = card(r);
     node.replaceWith(next);
@@ -69,7 +71,7 @@
   }
   function hiddenCard(r) {
     var node = el("article", { class: "review local-hide" }, [
-      el("p", { text: "Review and photos hidden on this device." }),
+      el("p", { text: demoPage ? "Review and photos hidden for this visit." : "Review and photos hidden on this device." }),
       el("button", { type: "button", class: "rv-undo", text: "Undo", "aria-label": "Undo hiding this review",
         onclick: function () { setHidden(r, node, false); } })
     ]);
@@ -219,7 +221,7 @@
       showSummary(d.summary);
       if (!append) list.textContent = "";
       if (!append && !d.reviews.length) {
-        list.appendChild(el("p", { class: "empty", text: "No reviews yet. Members: be the first to write one." }));
+        list.appendChild(el("p", { class: "empty", text: demoPage ? "No published reviews yet." : "No reviews yet. Members: be the first to write one." }));
       }
       d.reviews.forEach(function (r) { list.appendChild(card(r)); });
       $("more").hidden = !d.more;
@@ -262,8 +264,47 @@
     body.appendChild(el("button", { id: "rv-retry-tools", type: "button", text: "Reload reviews", onclick: function () { location.reload(); } }));
   }
 
+  // A private draft lives only in this document. It never enters member storage, public cards or totals.
+  function privateBox(editing) {
+    var body = $("write-body"), r = preview;
+    $("write").hidden = false;
+    $("write-title").textContent = "Private preview";
+    body.textContent = "";
+    body.appendChild(el("p", { text: "Only you can see this. It stays on this page and clears when you leave." }));
+    if (!r || editing) {
+      body.appendChild(form(S.me));
+      if (editing) $("rv-body").focus();
+      return;
+    }
+    var card = el("article", { class: "review", id: "rv-preview", tabindex: "-1", "aria-label": "Private preview" }, [
+      stars(r.stars), r.title ? el("h3", { text: r.title }) : null, el("p", { class: "body", text: r.body })
+    ]);
+    body.appendChild(card);
+    body.appendChild(el("div", { class: "actions" }, [
+      el("button", { type: "button", class: "primary", id: "rv-edit", text: "Edit preview", onclick: function () { privateBox(true); } }),
+      el("button", { type: "button", class: "danger", id: "rv-delete", text: "Delete preview", onclick: function () {
+        preview = null;
+        privateBox(false);
+        msg("Preview deleted.");
+        body.querySelector("input[name=stars]").focus();
+      } })
+    ]));
+    card.focus();
+  }
+
+  function previewReview(ev) {
+    ev.preventDefault();
+    var st = ev.target.querySelector("input[name=stars]:checked"), body = $("rv-body").value.trim(), title = $("rv-title").value.trim();
+    if (!st) { msg("Pick 1 to 5 stars.", true); return; }
+    if (body.length < S.me.body_min) { msg("Write at least " + S.me.body_min + " characters.", true); $("rv-body").focus(); return; }
+    if (title.length > S.me.title_max || body.length > S.me.body_max) { msg("Shorten your title or review.", true); return; }
+    preview = { stars: +st.value, title: title, body: body };
+    privateBox(false);
+  }
+
   function writeBox() {
     var me = S.me, box = $("write"), body = $("write-body");
+    if (me && me.private_preview) { privateBox(false); return; }
     body.textContent = "";
     $("write-title").textContent = "Write a review";
     if (!me || !me.write_on) { box.hidden = true; return; }
@@ -316,8 +357,8 @@
   }
 
   function form(me) {
-    var r = me.review, f = el("form", { id: "review-form", novalidate: true });
-    $("write-title").textContent = r ? "Your review" : "Write a review";
+    var r = me.private_preview ? preview : me.review, f = el("form", { id: "review-form", novalidate: true });
+    if (!me.private_preview) $("write-title").textContent = r ? "Your review" : "Write a review";
     if (r && r.hidden) f.appendChild(el("p", { class: "msg bad", text: "Removed from the page" + (r.hidden_reason ? ": " + r.hidden_reason : "") + ". It stays saved here." }));
     var rate = el("div", { class: "rate" });
     [1, 2, 3, 4, 5].forEach(function (n) {
@@ -334,6 +375,17 @@
     ta.addEventListener("input", counter);
     counter();
     f.appendChild(el("div", null, [el("label", { class: "lbl", for: "rv-body", text: "Your review" }), ta, count]));
+    if (me.private_preview) {
+      f.autocomplete = "off";
+      ta.autocomplete = "off";
+      f.appendChild(el("div", { class: "actions" }, [
+        el("button", { type: "submit", class: "primary", id: "rv-preview-submit", text: r ? "Update preview" : "Show preview" }),
+        r ? el("button", { type: "button", text: "Cancel", onclick: function () { privateBox(false); } }) : null
+      ]));
+      f.appendChild(el("p", { class: "msg", id: "form-msg", role: "status" }));
+      f.addEventListener("submit", previewReview);
+      return f;
+    }
     var style = r ? r.name_style : "short", nm = me.names || { short: "Prop Grader member", full: "Prop Grader member" };
     var namesBox = el("div", { class: "names" }, [["short", nm.short], ["full", nm.full]].filter(function (x, i, a) { return i === 0 || x[1] !== a[0][1]; }).map(function (x) {
       return el("label", null, [el("input", { type: "radio", name: "name_style", value: x[0], checked: style === x[0] || (x[0] === "short" && style !== "full") }), el("span", { text: x[1] })]);
@@ -499,8 +551,15 @@
     var d = $("lightbox");
     d.addEventListener("click", function (ev) { if (ev.target === d) closePhoto(); });
     d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener && S.opener.isConnected) S.opener.focus(); S.opener = photoReview = photoNow = null; });
+    if (demoPage) {
+      document.querySelector(".rules").textContent = "Demo mode. You can preview a review here without publishing it.";
+      document.querySelector("footer b").textContent = "How public member reviews work";
+      window.addEventListener("pagehide", function () { preview = null; $("write-body").textContent = ""; });
+      window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
+    }
     load();
     api("/api/reviews/me").then(function (me) {
+      if (demoPage !== !!me.private_preview) { reviewToolsError(); return; }
       if (me._status !== 200 || typeof me.signed_in !== "boolean" || typeof me.write_on !== "boolean") {
         reviewToolsError();
         return;

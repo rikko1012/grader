@@ -227,7 +227,8 @@ def test_public_contributions_payments_and_owner_routes_are_not_available(servic
     for path in ("/pay", "/auth/apple/check", "/auth/apple/status", "/admin"):
         response = request(service, path, jar)
         assert response.code == 403 and response.json["error"] == "demo_restricted"
-    for path in ("/api/reviews", "/api/reviews/photo", "/api/reviews/report", "/auth/apple/purchase", "/api/play/verify"):
+    for path in ("/api/reviews", "/api/reviews/delete", "/api/reviews/photo", "/api/reviews/photo/delete",
+                 "/api/reviews/report", "/auth/apple/purchase", "/api/play/verify"):
         response = request(service, path, jar, body={"fixture": True})
         assert response.code == 403 and response.json["error"] == "demo_restricted"
         assert not response.cookies
@@ -296,8 +297,25 @@ def test_demo_cannot_initiate_another_provider_or_publish_even_with_reviews_enab
     monkeypatch.setattr(reviews, "write_on", lambda: True)
     for path in ("/auth/login", "/auth/callback", "/?pay=1"):
         assert request(service, path, jar).code == 403
-    status = request(service, "/api/reviews/me", jar)
-    assert status.code == 403 and status.json["error"] == "demo_restricted"
+    normal = request(service, "/api/reviews/me", {auth.COOKIE: cookie()})
+    assert normal.code == 200 and normal.json["can_write"] and "private_preview" not in normal.json
+    monkeypatch.setattr(reviews, "_pixel", lambda page: page + b"pixel-sentinel")
+    assert "pixel-sentinel" in request(service, "/reviews", {auth.COOKIE: cookie()}).text
+    monkeypatch.setattr(reviews, "own_review", lambda *args: pytest.fail("unexpected review lookup"))
+    for path in ("/reviews", "/api/reviews/me"):
+        status = request(service, path, jar)
+        assert status.code == 200 and "no-store" in status.headers["Cache-Control"]
+        assert "pixel-sentinel" not in status.text
+        if path == "/reviews":
+            assert "<body data-private-review>" in status.text
+        else:
+            assert status.json["signed_in"] and status.json["member"] and status.json["private_preview"]
+            assert all(status.json[x] is False for x in ("can_write", "write_on", "photos_on", "can_delete", "report_on"))
+            assert not any(k in status.json for k in ("plans", "names", "join", "join_pay", "user", "sign_in"))
+    assert request(service, "/api/reviews/me", {auth.COOKIE: jar[auth.COOKIE]}).code == 403
+    monkeypatch.setattr(reviews, "page_on", lambda: False)
+    assert request(service, "/api/reviews/me", jar).code == 404
+    assert request(service, "/reviews", jar).code == 404
 
 
 def test_wrong_install_sign_out_does_not_revoke_the_real_owner(service):

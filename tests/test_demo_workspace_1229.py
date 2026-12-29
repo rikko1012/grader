@@ -12,7 +12,7 @@ import whop_auth
 import workspace_alerts
 import workspace_api as api
 import workspace_genie
-from tests.test_community_slips_1223 import feed, fx, say, share  # noqa: F401
+from tests.test_community_slips_1223 import PAIR, feed as public_feed, fx, ids, legs, say, share  # noqa: F401
 from tests.test_workspace_api import API, call, env, get, pair, post, track  # noqa: F401
 from tests.test_workspace_all_sports import env as sports_env  # noqa: F401
 
@@ -20,6 +20,12 @@ from tests.test_workspace_all_sports import env as sports_env  # noqa: F401
 DEMO = "demo_" + "a" * 32
 SECOND = "demo_" + "b" * 32
 SESSION = dict(user=DEMO, name="Prop Grader Demo", reviewer=True, ok=True, billing_provider="demo")
+
+
+def feed(site, user="u1", q=""):
+    if user in (DEMO, SECOND):
+        q += ("&" if q else "?") + "demo=private"
+    return public_feed(site, user=user, q=q)
 
 
 @pytest.fixture
@@ -42,6 +48,8 @@ def site(fx, monkeypatch):
 
 
 def test_private_profile_has_no_outbound_contact_or_owner_tools(site, monkeypatch):
+    assert not get(site, "me", user="u1")[1]["features"].get("community_demo")
+
     def forbidden(*_a, **_kw):
         pytest.fail("Demo attempted notification enrollment")
 
@@ -55,6 +63,7 @@ def test_private_profile_has_no_outbound_contact_or_owner_tools(site, monkeypatc
         assert not me["scratch"] and not me["owner"] and me["sports"]["cs2"]
         f = me["features"]
         assert f["genie"] and f["demo_member"] and f["community_read_only"] and f["community_slips"]
+        assert f["community_demo"]
         assert not f["background_alerts"] and not f.get("reviews") and "notify" not in f
         assert not f.get("parity", {}).get("report")
         assert call(site, "GET", prefix + "review-ask", user=DEMO) == (200, {"ask": False})
@@ -114,18 +123,102 @@ def test_saved_state_picks_and_slips_are_private_and_do_not_count_as_public(site
             assert dict(rows) == {me: 1, api.member_key("whop:" + SECOND): 1, api.member_key("whop:u1"): 0}
 
 
-def test_read_only_community_rejects_public_mutations_without_affecting_ordinary_members(site):
+def private(site, action, user=DEMO, **body):
+    return say(site, action, user=user, demo_private=True, **body)
+
+
+def private_share(site, user=DEMO):
+    picks = legs(site, *PAIR)
+    st, pre = private(site, "preview", user, legs=picks)
+    assert st == 200 and pre["demo_private"] and not pre["first"], pre
+    st, out = private(site, "share", user, legs=picks, proof=pre["proof"])
+    assert st == 200 and out["demo_private"] and out["id"].startswith("demo-")
+    return out["id"]
+
+
+def test_private_sharing_uses_real_preview_and_never_creates_public_links_or_database(site):
+    import account_delete
+    assert not community_slips.db_path().exists()
+    picks = legs(site, *PAIR)
+    assert private(site, "preview", legs=picks[:1])[0] == 400
+    assert private(site, "share", legs=picks, proof="old")[0] == 409
+    sid = private_share(site)
+    assert private_share(site) == sid
+    assert not community_slips._SLIP_ID.fullmatch(sid)
+    legacy = public_feed(site, user=DEMO)
+    assert not legacy["can_share"] and sid not in ids(legacy) and not legacy["mine"]
+    assert get(site, "community-slips?demo=private", user="u1")[0] == 409
+    for user in (DEMO, SECOND, "u1"):
+        assert get(site, "community-slips?slip=" + sid, user=user)[0] == 400
+        doc = feed(site, user=user)
+        assert (sid in ids(doc)) == (user == DEMO)
+        assert (sid in doc["mine"]) == (user == DEMO)
+        assert (sid in ids(feed(site, user=user, q="?view=mine"))) == (user == DEMO)
+    assert private(site, "delete", user=SECOND, slip=sid)[0] == 404
+    assert say(site, "delete", user=DEMO, slip=sid)[0] == 409
+    assert private(site, "delete", user="u1", slip=sid)[0] == 409
+    assert private(site, "delete", slip=sid)[0] == 200
+    assert sid not in ids(feed(site, user=DEMO))
+    sid = private_share(site)
+    other = private_share(site, SECOND)
+    assert sid != other
+    account_delete._community(DEMO)
+    assert not feed(site, user=DEMO)["mine"]
+    assert feed(site, user=SECOND)["mine"] == [other]
+    community_slips.reset()
+    assert not feed(site, user=SECOND)["mine"]
+    assert not community_slips.db_path().exists()
+
+
+def test_private_reactions_reports_hide_and_delete_do_not_alter_public_members(site, monkeypatch):
     slug = share(site, user="u1")
-    doc = feed(site, user=DEMO)
-    assert slug in [s["id"] for s in doc["slips"]] and not doc["can_share"] and not doc.get("owner")
-    before = feed(site, user="u1")
-    for action in community_slips.ACTIONS:
-        st, answer = say(site, action, user=DEMO, slip=slug, on=True)
-        assert (st, answer["error"]) == (403, "read_only")
-    assert feed(site, user="u1")["likes"] == before["likes"]
-    assert feed(site, user="u2")["can_share"]
     assert say(site, "like", user="u2", slip=slug, on=True)[0] == 200
-    assert feed(site, user=DEMO)["likes"][slug] == 1
+    doc = feed(site, user=DEMO)
+    assert slug in ids(doc) and doc["demo_private"] and doc["can_share"] and not doc.get("owner")
+    before = feed(site, user="u1")
+    real_writer = community_slips._writer
+
+    def only_private(st):
+        assert st.path is None
+        return real_writer(st)
+
+    monkeypatch.setattr(community_slips, "_writer", only_private)
+    monkeypatch.setattr(server.Handler, "_sports_owner", lambda _h: True)
+    assert private(site, "delete", slip=slug)[0] == 404
+    for action in ("stop", "allow", "remove", "restore"):
+        st, answer = private(site, action, slip=slug)
+        assert (st, answer["error"]) == (403, "read_only")
+    for on in (True, True, False, True):
+        code, reply = private(site, "like", slip=slug, on=on)
+        assert code == 200 and reply["likes"] == 1 + on and reply["liked"] == on
+        assert feed(site, user=DEMO)["likes"][slug] == 1 + on
+        assert feed(site, user=SECOND)["likes"][slug] == 1
+    for _ in range(2):
+        assert private(site, "hide_member", slip=slug)[0] == 200
+        assert not ids(feed(site, user=DEMO))
+        assert feed(site, user=DEMO)["hidden"] == 1
+    assert private(site, "show_hidden")[0] == 200
+    assert ids(feed(site, user=DEMO)) == [slug]
+    assert private(site, "report", slip=slug, reason="unknown")[0] == 400
+    for _ in range(2):
+        assert private(site, "report", slip=slug, reason="spam")[0] == 200
+        assert not ids(feed(site, user=DEMO))
+    assert not feed(site, user=DEMO, q="?slip=" + slug)["linked"]
+    assert ids(feed(site, user=SECOND)) == [slug]
+    assert feed(site, user="u1")["likes"] == before["likes"] == {slug: 1}
+    assert not feed(site, user="u1", q="?view=review")["slips"]
+    assert not feed(site, user=DEMO).get("owner")
+
+
+def test_private_instances_bounded_and_no_resurrection_after_deletion(site, monkeypatch):
+    import account_delete
+    monkeypatch.setattr(community_slips, "_DEMO_CAP", 1)
+    private_share(site)
+    private_share(site, SECOND)
+    assert len(community_slips._DEMOS) == 1
+    assert not feed(site, user=DEMO)["mine"]
+    monkeypatch.setattr(account_delete, "was_deleted", lambda _: True)
+    assert private(site, "preview", legs=legs(site, *PAIR))[0] == 503
 
 
 def test_both_prefixes_block_delivery_reporting_and_public_telemetry(site):
@@ -133,7 +226,7 @@ def test_both_prefixes_block_delivery_reporting_and_public_telemetry(site):
         for route in ("notify", "notify-device", "alert-delivery", "onetime-drafts"):
             st, data = call(site, "GET", prefix + route, user=DEMO)
             assert (st, data["error"]) == (403, "read_only"), route
-        for route in ("notify", "notify-device", "alert-delivery", "onetime-room", "report-problem", "review-ask", "community-slips"):
+        for route in ("notify", "notify-device", "alert-delivery", "onetime-room", "report-problem", "review-ask"):
             st, data = call(site, "POST", prefix + route, {"enabled": True}, user=DEMO)
             assert (st, data["error"]) == (403, "read_only"), route
         assert call(site, "POST", prefix + "tour-step", {}, user=DEMO) == (200, {"recorded": False})

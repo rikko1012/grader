@@ -86,10 +86,12 @@
   }, true);
   /* signin-1224: Sign out is the first thing on the app's Tools page and one tap ended the sign-in; the way back is Whop's whole sign-in
      again (owner, Dec 24). In the app it asks first; the shell draws the question as the phone's own alert. */
+  // Android handles a tapped demo logout with its own confirmation dialog.
+  var nativeDemoLogout = /(?:^|\s)PropGraderAndroid\/1\.1(?:\s|$)/.test(navigator.userAgent);
   if (document.documentElement.hasAttribute('data-app-feel')) document.addEventListener('click', function (e) {
     var a = e.target.closest && e.target.closest('a[href="/auth/logout"]');
-    /* an Apple plan belongs to this phone: it opens the board again without any sign-in (back-1227) */
     if (a && document.querySelector('#u-hub[data-billing="demo"]')) {
+      if (nativeDemoLogout) return;
       if (!window.confirm('Sign out of Prop Grader Demo? Use the demo sign-in to return.')) {
         e.preventDefault();
         e.stopPropagation();

@@ -120,6 +120,60 @@ def open_slip(p):
     p.wait_for_selector("#hub-studio-body .u-leg")
 
 
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_private_demo_checks_and_shares_without_public_link_or_report(browser, site, monkeypatch, width):
+    from tests.test_demo_workspace_1229 import DEMO, SESSION
+
+    normal = whop_auth.session
+    monkeypatch.setattr(whop_auth, "session", lambda v: dict(SESSION) if v == "good-" + DEMO else normal(v))
+    monkeypatch.setenv("SCOUT_TOUR", "0")
+    monkeypatch.setenv("SCOUT_MY_SPORTS_ASK", "0")
+    sid = seed(site, "anna", "vargo", "orlo")
+    ctx, p = open_as(browser, site, DEMO, size={"width": width, "height": 805})
+    try:
+        writes = []
+        p.on("request", lambda req: writes.append(req.post_data_json)
+             if req.method == "POST" and "community-slips" in req.url else None)
+        select_view(p, "community")
+        card = p.locator(f".cs-card[data-slip='{sid}']")
+        card.wait_for()
+        assert "Private demo" in p.locator(".cs-head").inner_text()
+        assert not p.locator("[data-cs=copy]").count()
+        card.locator("[data-cs=add]").click()
+        p.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On your slip'")
+        card.locator("[data-cs=like]").click()
+        p.wait_for_function("document.querySelector('.cs-card [data-cs=like]').getAttribute('aria-pressed')==='true'")
+        card.locator("[data-cs=menu]").click()
+        sheet = p.locator("dialog.cs-sheet")
+        sheet.locator("[data-reason=spam]").wait_for()
+        assert "No report goes to staff" in sheet.inner_text() and not sheet.locator("[data-cs=copy-chosen]").count()
+        sheet.locator("[data-reason=spam]").click()
+        card.wait_for(state="detached")
+        open_slip(p)
+        p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])")
+        button = p.locator("#hub-studio-body [data-cs-share=slip]")
+        assert "Share in demo" in button.inner_text()
+        button.click()
+        sheet.locator(".cs-card .cs-leg").first.wait_for()
+        assert "Private preview" in sheet.inner_text()
+        fits(p, "private preview")
+        sheet.locator("[data-cs=share]").click()
+        sheet.locator("[data-cs=see]").wait_for()
+        assert "Only this workspace" in sheet.inner_text() and not sheet.locator("[data-cs=copy-shared]").count()
+        sheet.locator("[data-cs=see]").click()
+        own = p.locator(".cs-card[data-slip^='demo-']")
+        own.wait_for()
+        assert "cslip=" not in p.url and not own.locator("[data-cs=copy]").count()
+        fits(p, "private share")
+        assert all(w["demo_private"] is True for w in writes)
+        assert {"share", "preview", "report", "like"} <= {w["action"] for w in writes}
+        assert not p.errors and site_slips(site) == [sid]
+        public = ask(site, "ben", "community-slips")
+        assert not public["likes"] and [s["id"] for s in public["slips"]] == [sid]
+    finally:
+        ctx.close()
+
+
 def test_build_share_see_add_report(browser, site):
     ca, a = open_as(browser, site, "anna", ua=APP)
     try:
