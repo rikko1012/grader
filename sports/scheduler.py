@@ -2708,6 +2708,12 @@ class Scheduler:
         return True
 
     def _finish(self, name, rc, ran):
+        # A formerly active 180s board cannot tolerate another full 120s
+        # sleep after a single 90s timeout. Capture the nonempty signal
+        # before clearing its reservation. Only the next due time changes.
+        retry_active_board = (name == "new-sports-member" and rc == "timeout"
+                              and self._member_until > self.now()
+                              and _flag_on("SPORTS_MEMBER_TIMEOUT_RETRY_1229", True))
         if name == self._borrowed_quote:
             self.lane = self.lane - {name}
             self._borrowed_quote = None
@@ -2739,6 +2745,8 @@ class Scheduler:
                 back = min(6 * 3600.0, every * (2 ** min(st["failures_in_a_row"], 4)))
                 if spec.get("fail_wait_max_s"):         # soccer-board-1125: a job whose output goes stale sooner than
                     back = min(back, float(spec["fail_wait_max_s"]))    # the plain back-off (quotes: rows live 300 s)
+                if retry_active_board and st["failures_in_a_row"] == 1:
+                    back = min(back, 15.0)
                 wait = max(wait, back)
         no_quotes=False
         if name=="ingest-kalshi" and rc==0:
