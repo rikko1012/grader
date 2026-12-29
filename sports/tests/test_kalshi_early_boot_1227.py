@@ -1,4 +1,5 @@
 """A short completed deferral survives a boot before its original due time."""
+import copy
 import json
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ def pending(monkeypatch, tmp_path):
         monkeypatch.setenv(flag, "1")
     monkeypatch.delenv("SPORTS_SCHED_KALSHI_TURN", raising=False)
     monkeypatch.setattr(s, "JOBS", {})
+    monkeypatch.setattr(s, "STATS", copy.deepcopy(s.STATS))
     monkeypatch.setattr(s, "_model_code", lambda: "fixed")
     clock = SimpleNamespace(t=BOOT, hold=False, cycle=dict(checked_at=CHECKED, state="deferred", next_retry=0.))
     monkeypatch.setattr(kalshi_cycle, "last_cycle", lambda: clock.cycle)
