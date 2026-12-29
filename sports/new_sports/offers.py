@@ -1,6 +1,7 @@
 """Exact new-sport platform identity and market contracts, with shared wager rules."""
 import hashlib
 import json
+import os
 import re
 from datetime import datetime,timezone
 from .. import markets,pp_wager
@@ -25,6 +26,62 @@ PP_MARKETS={
 }
 for (_sport, _stat), _label in pp_final.TITLES.items():
     PP_MARKETS[_sport][_label] = _stat
+
+# Comparison prices only. Never add these to PP_MARKETS (standard inventory).
+_CBB_DOUBLES = {"Double-Double": ("155", "double_double"), "Triple-Double": ("156", "triple_double")}
+CBB_PRICE_ONLY = frozenset(stat for _, stat in _CBB_DOUBLES.values())
+
+
+def cbb_double_prices_on():
+    return os.getenv("SPORTS_CBB_PP_DOUBLES_1229", "1") == "1"
+
+
+def _cbb_double(prop, inc):
+    """Bind the actual over-only quote to one PP player and both native game teams."""
+    try:
+        a, rel = prop["attributes"], prop["relationships"]
+        label = a["stat_type"]
+        sid, stat = _CBB_DOUBLES[label]
+        refs = {k: rel[k]["data"] for k in ("new_player", "game", "league", "projection_type", "duration", "stat_type")}
+        pid, gid = (str(refs[k]["id"]) for k in ("new_player", "game"))
+        person, fixture = inc["new_player", pid], inc["game", gid]
+        player, game = person["attributes"], fixture["attributes"]
+        event, meta = a["game_id"], game["metadata"]
+        if not (prop["type"] == "projection" and all(re.fullmatch(r"[1-9][0-9]{0,19}", n)
+                                                    for n in (str(prop["id"]), pid, gid))
+                and all(v["type"] == k for k, v in refs.items())
+                and all(str(refs[k]["id"]) == key for k, key in (
+                    ("league", "20"), ("projection_type", "2"), ("duration", "11"), ("stat_type", sid)))
+                and person["relationships"]["league"]["data"] == refs["league"]
+                and inc["league", "20"]["attributes"]["name"] == player["league"] == meta["league_name"] == "CBB"
+                and inc["projection_type", "2"]["attributes"]["name"] == a["projection_type"] == "Single Stat"
+                and a["league_ppid"] == "NCAAMB" and a["event_type"] == "team"
+                and a["stat_display_name"] == label and a["odds_type"] in pp_wager.ONE_SIDED
+                and a["allowed_wager_types"] == "over" and a["line_score"] == 0.5
+                and a["is_live"] is a["in_game"] is a["is_promo"] is False and not a.get("discount")
+                and a.get("end_time") is None and game.get("end_time") is None
+                and game["is_live"] is False and game["status"] == meta["status"] == "scheduled"
+                and utc(a["start_time"]) == utc(game["start_time"])
+                and re.fullmatch(r"NCAAMB_game_[A-Za-z0-9_-]{1,100}", event) and meta["game_id"] == event
+                and a["group_key"] == f"{pid}-{sid}-{event}-11-false"
+                and player["combo"] is False and pp_final.role_ok(pp_final.HOOPS, player["position"])
+                and re.fullmatch(r"NCAAMB_player_[A-Za-z0-9_-]{1,100}", player["ppid"])
+                and player["display_name"] == player["name"] and not re.search(r"[+/&]", player["name"])):
+            return
+        # Compare provider IDs and abbreviations, never fuzzy school names.
+        tags = [meta["game_info"]["teams"][side]["abbreviation"] for side in ("away", "home")]
+        links = [college_fixture._team_link(fixture, side + "_team_data") for side in ("away", "home")]
+        teams = [inc[k]["attributes"] for k in links]
+        own = tags.index(player["team"])
+        if (tags[0] != tags[1] and tags[1-own] == a["description"]
+                and college_fixture._team_link(person, "team_data") == links[own]
+                and teams[own]["name"] == player["team_name"]
+                and teams[0]["ppid"] != teams[1]["ppid"]
+                and all(t["abbreviation"] == tag and re.fullmatch(r"NCAAMB_team_[A-Za-z0-9_-]{1,100}", t["ppid"])
+                        for tag, t in zip(tags, teams))):
+            return stat
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+        return
 
 
 def utc(value):
@@ -142,7 +199,7 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
             conflicts.add(key)
         inc[key] = x
     unique = college_fixture.unique_resources(sport, body.get("included", []))
-    rows=[];extras=[];duos=[];excluded={}
+    rows=[];extras=[];duos=[];comparisons=[];excluded={}
     from .source_counts import Capture
     audit=Capture()
     def skip(why):
@@ -176,6 +233,9 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
             stat = PP_MARKETS[sport].get(a.get('stat_type'))
         else:
             stat,scope=period(sport,a.get('stat_type',''),duration)
+        comparison = sport == "cbb" and a.get("stat_type") in _CBB_DOUBLES
+        if comparison:
+            stat = _cbb_double(p, inc) if duration == "Full" and cbb_double_prices_on() else None
         combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
                and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)
         if combo:stat,scope='combo_kills','maps1_2'
@@ -193,7 +253,7 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
         if not start or start<=now or line is None:skip('invalid_or_started');continue
         if sport not in ('valorant','cod') and not _physical_terms(
                 sport,p,inc,conflicts,start,duration=tab[3] if partial else "Full",
-                required=partial or duo or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')
+                required=partial or duo or comparison or stat in pp_final.ALL or stat in ('pp_skater_fantasy','power_play_points')
                 or (sport=='nhl' and game.get('status')=='created')):
             skip('conflicting_market_link');continue
         if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not (combo or duo)):
@@ -240,7 +300,10 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
             if label:
                 row["opponent_name"] = label
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
-        (duos if duo else rows if variant=='standard' else extras).append(row)
+        if comparison:
+            comparisons.append(row)
+        else:
+            (duos if duo else rows if variant=='standard' else extras).append(row)
     if duos:
         from .cfb_pairs import bind
         verified=bind(duos,rows+extras,body)
@@ -252,8 +315,8 @@ def prizepicks(body,sport,observed_at,league=None,*,period_tab=False,half_labels
                 if id(missed) not in linked:
                     audit.reject("unverified_combo",missed)
     parsed={'offers':rows,'excluded':excluded,'received':len(body['data'])}
-    if extras:
+    if extras or comparisons:
         from . import price_options
-        price_options.prizepicks(parsed,extras,body,sport,now,period=partial)
+        price_options.prizepicks(parsed,extras,body,sport,now,period=partial,comparisons=comparisons)
     parsed['market_audit']=audit.report(rows,len(body['data']))
     return parsed

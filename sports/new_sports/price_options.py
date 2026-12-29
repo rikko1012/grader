@@ -6,7 +6,7 @@ import time
 
 from history_point import ladders, ud_prices
 from offer_contracts import new_sports_prices as wire, nhl_period
-from .offers import _pregame_link
+from .offers import CBB_PRICE_ONLY, _pregame_link, cbb_double_prices_on
 
 ERRORS = (TypeError, AttributeError, ValueError, OSError, KeyError, IndexError, OverflowError)
 
@@ -61,8 +61,8 @@ def _publish(parsed, sport, app, at, main, other):
         parsed["research_prices"] = block
 
 
-def prizepicks(parsed, extras, body, sport, at, *, period=False):
-    if not extras or len(extras) > ladders.LIMIT or not wire.enabled(wire.PP):
+def prizepicks(parsed, extras, body, sport, at, *, period=False, comparisons=()):
+    if not (extras or comparisons) or len(extras) > ladders.LIMIT or not wire.enabled(wire.PP):
         return
     try:
         by_id = Counter(str(o.get("id")) for o in body["data"])
@@ -81,7 +81,28 @@ def prizepicks(parsed, extras, body, sport, at, *, period=False):
             return
         main, other = {}, []
         limit = wire.MAX_PERIOD_GROUPS if period else wire.MAX_GROUPS
-        withheld = 0
+        withheld = appended = 0
+        # Only add CBB comparisons behind the established ladders. A standard
+        # market proves the same player and game, never a price or a grade.
+        if sport == "cbb" and comparisons and not period:
+            if len(extras) + len(comparisons) > ladders.LIMIT or len(groups) + len(comparisons) > ladders.MAX_GROUPS:
+                withheld += len(comparisons)
+            else:
+                candidates = Counter(_group(o) for o in comparisons)
+                people = {k[:3] for k in candidates}
+                supported = set()
+                for k, o in primary.items():
+                    if k[:3] in people and o and by_id[o["offer_id"]] == 1 and wire.valid(o):
+                        try:
+                            if _contract(o, raw, included):
+                                supported.add((*k[:3], o["start"]))
+                        except ERRORS:
+                            continue
+                for o in comparisons:
+                    k = _group(o)
+                    if (candidates[k] == 1 and k not in groups and k not in primary
+                            and (*k[:3], o["start"]) in supported and by_id[o["offer_id"]] == 1 and wire.valid(o)):
+                        groups[k].append(o)
         for k, group in groups.items():
             anchor = primary.get(k)
             if k in primary and (not anchor or by_id[anchor["offer_id"]] != 1 or not wire.valid(anchor)):
@@ -108,9 +129,16 @@ def prizepicks(parsed, extras, body, sport, at, *, period=False):
                 o = min(rows, key=lambda r: (wire.mask(r) != 3, r["variant"] != "goblin",
                                             -r["line"] if r["variant"] == "goblin" else r["line"], r["offer_id"]))
                 other.append([wire.pack(o), [wire.seal(o, prices), prices], None])
+                if sport == "cbb" and o["stat"] in CBB_PRICE_ONLY:
+                    appended += 1
             else:
                 withheld += len(prices)
         _publish(parsed, sport, wire.PP, at, main, other)
+        if appended and "research_prices" not in parsed:
+            # The final encoded envelope can be tighter than the group cap.
+            withheld += appended
+            del other[-appended:]
+            _publish(parsed, sport, wire.PP, at, main, other)
         if "research_prices" not in parsed:
             withheld += sum(len(prices[1]) for prices in main.values())
             withheld += sum(len(prices[1]) for _,prices,_ in other)
@@ -201,9 +229,15 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
     taken = {r["row_id"] for r in doc["rows"]}
+    listed = set()
+    if sport == "cbb" and cbb_double_prices_on():
+        for r in doc["rows"]:
+            o = r["offer"]
+            if o["platform"] == wire.PP and o.get("variant") == "standard" and o.get("observed_at") == at:
+                listed.add((*_group(o)[:3], o["start"]))
     past = _past(sport, previous, at, now.timestamp()) if previous else {}
     prior_locks, locks = _locks(locks_from), _locks(doc)
-    out, refs, bare, renewals = [], [], [], []
+    out, refs, bare, renewals, comparisons = [], [], [], [], []
     period_count = 0
     remember = (sport == "nhl" and directory is not None and
                 os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1")
@@ -220,6 +254,29 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     if sport == "cfb" and directory is not None and len(block["other"]) >= 400:
         from . import cfb_window
         remember = cfb_window.enabled() and os.getenv("SPORTS_CFB_PP_FACTS_1228", "1") == "1"
+
+    def finish():
+        # Charge established quotes and their history first. A comparison has
+        # no game log or model input, even when an exact quote is renewed.
+        if not comparisons:
+            return out
+        # A sibling lookup may have learned an earlier lock during this pass.
+        # Never show a comparison across it, even if its proof did not fit.
+        locked = {}
+        for r in bare:
+            if r.get("source_lock"):
+                event = r["offer"]["event_id"]
+                locked[event] = min(locked.get(event, float("inf")), wire.ts(r["source_lock"]))
+        spare = room
+        for item, size in comparisons:
+            earlier = locked.get(item[0][0])
+            if earlier is not None and (not item[2] or earlier < wire.ts(item[2][2])):
+                continue
+            if size > spare:
+                break
+            out.append(item)
+            spare -= size
+        return out
 
     def renew_periods():
         # Reserve all current prices and full-game histories first. An exact
@@ -252,7 +309,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if lock and wire.ts(lock) <= now_ts:
             continue
         checked, log = at, None
-        if prior and prior[0] == compact and prior[1] == prices[1]:
+        comparison = sport == "cbb" and o["stat"] in CBB_PRICE_ONLY
+        if comparison and (*group[:3], o["start"]) not in listed:
+            continue
+        if not comparison and prior and prior[0] == compact and prior[1] == prices[1]:
             age = now.timestamp() - wire.ts(prior[2])
             if 0 <= age < wire.ANALYSIS_LIFE or (sport != "nhl" and age == wire.ANALYSIS_LIFE):
                 checked, log = prior[2:]
@@ -269,6 +329,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             break
         primary.add(group)
         taken.add(rid)
+        if comparison:
+            comparisons.append((fresh, size))
+            continue
         out.append(fresh)
         room -= size
         if directory is not None and (not period or nhl_period.eligible(o)):
@@ -310,7 +373,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         renew_periods()
         if counts is not None and period_count:
             counts["nhl_pp_1p_logs"] = sum(bool(item[2] and item[2][3]) for item, _, _ in renewals)
-        return out
+        return finish()
     from . import member_research
     try:
         metrics = {}
@@ -363,7 +426,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if counts is not None:
             counts["nhl_pp_unavailable"] = len(bare)
         # A failed read cannot establish that an earlier match is still valid.
-        return out
+        return finish()
     pending = zip(refs, bare)
     if sport == "nhl" and any(r.get("_nhl_price_tail") or r.get("_nhl_pp_late") for r in bare):
         # Spend the remaining bytes on optional games only after all existing entries.
@@ -409,7 +472,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if period_count:
             counts["nhl_pp_1p_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e, r in zip(refs, bare)
                                             if r.get("price_ladder_only"))
-    return [r for r in out if r[0] is not None]
+    return [r for r in finish() if r[0] is not None]
 
 
 def _nhl_base(doc):
@@ -485,6 +548,9 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
             if app == wire.PP and block.get("other") and spare > 500:
                 if app not in sources:
                     current["other"] = list(wire.groups(doc["sport"],block["other"]))
+                    if doc["sport"] == "cbb" and not cbb_double_prices_on():
+                        pos = wire.OFFER.index("stat")
+                        current["other"] = [item for item in current["other"] if item[0][pos] not in CBB_PRICE_ONLY]
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish)
