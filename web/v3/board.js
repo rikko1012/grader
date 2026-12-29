@@ -78,6 +78,7 @@
     if (!s || !(Number(amount) > 0) || s.units_model !== 0) return 'Stake';
     return s.stake_basis === 'board' ? 'Board' : 'Guide';
   };
+  if (window.scoutCardUI) window.scoutCardUI.stakeLabel = V.stakeLabel;
   function paintStake(tr) {
     var r = V.rowRecord(tr), g = tr.querySelector('.h-scout-grade');
     if (!g) return;

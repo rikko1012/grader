@@ -2969,7 +2969,7 @@ export function mount(C) {
     h=h.replace(/<a (class="h-grade [^"]*?) rx-grade-link"[^>]*>([^<]*)<\/a>/,'<span $1">$2</span>');
     const m=/class="h-(?:grade h-grade|band)-[abcd][^"]*"[^>]*>([^<]+)</.exec(h), word=m?m[1].trim():'';
     const kind=/^[ABCD][+-]?$/.test(word)?word[0].toLowerCase():/>Lean (?:Over|Under)</.test(h)?'lean':/h-scout-nf|h-one-sided/.test(h)?'fact':/h-hold-why/.test(h)?'hold':h?'plain':'none';
-    const basis=window.ScoutV3?.stakeLabel?.(s,st)||'Stake';
+    const basis=window.scoutCardUI?.stakeLabel?.(s,st)||'Stake';
     return {kind,html:h&&`${h}${st==null?'':`<small class="pc-stake"${basis==='Stake'?'':` title="${basis==='Board'?'Board stake':'Grade guide'}. The sport model assigned 0U."`}>${basis} <b>${esc(st)}U</b></small>`}`};
   }
   /* a figure: a small label over its value, the same shape for every number on the card */
@@ -4502,7 +4502,7 @@ export function mount(C) {
   const ppCardOption=r=>V3UI()&&(r?.price_ladder_only||r?.offer?.platform==='prizepicks'&&['goblin','demon'].includes(r.market?.line_type));
   function currentCardOption(r,parent){
     if(!ppCardOption(r))return !retiredContract(r);
-    const proof=window.ScoutV3?.player?.lines, end=proof?.end(r,C.serverNow());
+    const proof=window.scoutCardUI?.lines, end=proof?.end(r,C.serverNow());
     if(!end||!parent||r.offer.platform!=='prizepicks'||!['goblin','demon'].includes(r.market.line_type)||
        !proof.samePlayer(r,parent)||unavailableReason(r))return false;
     noteDeadline(end);
@@ -4551,7 +4551,7 @@ export function mount(C) {
     if(!mine())return;
     const fresh=rec(id);
     if(option){
-      const valid=q=>ppCardOption(q)&&currentCardOption(q,r)&&window.ScoutV3.player.lines.sameQuote(r,q);
+      const valid=q=>ppCardOption(q)&&currentCardOption(q,r)&&window.scoutCardUI?.lines?.sameQuote?.(r,q);
       if(!currentCardOption(r,rec(H.detail))||!valid(fresh)||!valid(doc?.record)){
         H.going=null;markSwitch();C.say(researchMessage(issue||'changed'));return;
       }
@@ -4911,7 +4911,7 @@ export function mount(C) {
       ?`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${offFact(r)?.kind==='model_side_not_offered'?`${esc(offFact(r).label)}. ${esc(r.offer.platform_label)} does not offer ${sideWord(nfSide(r))} ${esc(line)}, the side Grader's model favours: no pick on this line.`:`Not offered: ${esc(r.offer.platform_label)} does not offer ${sideWord(s.side)} ${esc(line)}, Grader's side.`}${offeredAlt(r)?` ${esc(altText({side:nfSide(r),r:offeredAlt(r)}))} is the same line with ${sideWord(nfSide(r))} offered.`:''}</small>${altBtn(r,'h-dec-add h-dec-alt-add')}</div>`
       :`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${esc(r.offer.platform_label)} offers only ${sideWord(other)} ${esc(line)} on this line. Grader's side, ${sideWord(s.side)}, is not offered here.</small>${on?`<button class="h-dec-add is-on" data-hub="detail-add">On slip ✓</button>`:`<button class="h-dec-alt" data-hub="detail-add-other" ${otherOk?'':'disabled'}>Add ${sideWord(other)} ${esc(line)} (against Grader's side)</button>`}</div>`;
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
-    const sizeKind=window.ScoutV3?.stakeLabel?.(s,s.units);
+    const sizeKind=window.scoutCardUI?.stakeLabel?.(s,s.units);
     const sizeLabel=sizeKind==='Guide'?'Grade guide':sizeKind==='Board'?'Board stake':'Stake';
     const sizeTitle=sizeLabel==='Stake'?"Grader's stake on this line":sizeLabel+'. The sport model assigned 0U.';
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
@@ -5630,7 +5630,7 @@ export function mount(C) {
       if(window.ScoutResearch){
         const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
           (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
-        const current=new Map(), peers=[], proof=window.ScoutV3?.player?.lines;
+        const current=new Map(), peers=[], proof=window.scoutCardUI?.lines;
         for(const list of [H.records,H.extraRecs||[]])for(const x of list){
           if(same(x)&&!C.started(x)&&!unavailableReason(x)&&currentCardOption(x,r))current.set(key(x),x);
           if(r.pp_card_pair&&x.pp_card_pair&&proof?.pairedCard?.(x,r,C.serverNow())&&
@@ -7560,7 +7560,7 @@ export function mount(C) {
   // supplies both the selected number and the game log for that number.
   async function comparedLine(id,button) {
     const current=H.detail, parent=H.detailDoc?.record, box=$('hub-detail'), side=button.dataset.ladderOpen;
-    const proof=window.ScoutV3?.player?.lines, data=button.dataset, prop=data.propStat!=null;
+    const proof=window.scoutCardUI?.lines, data=button.dataset, prop=data.propStat!=null;
     const group=button.closest(prop?'[data-prop-owner]':'[data-ladder-id]')?.dataset, tick=()=>window.scoutNow?.()??Date.now();
     const owner=prop?group?.propOwner:group?.ladderId, expiry=Number(prop?group?.propUntil:group?.ladderUntil);
     const available=r=>proof?.end(r,tick())>0&&!C.started(r)&&!unavailableReason(r);

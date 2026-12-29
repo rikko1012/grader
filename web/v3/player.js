@@ -3945,6 +3945,7 @@
   /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
   V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
   V.player.lines = {end:lineEnd, samePlayer:samePlayer, pairedCard:pairedCard, sameQuote:sameQuote};
+  if (window.scoutCardUI) window.scoutCardUI.lines = V.player.lines;
 
   /* ================================================================ launch-1224: ui_v3.py LAUNCH names the parts that are on */
   function part(name) { return (' ' + (document.documentElement.dataset.launch || '') + ' ').indexOf(' ' + name + ' ') >= 0; }

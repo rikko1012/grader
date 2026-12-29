@@ -20,6 +20,13 @@ def test_member_navigation_tracks_selected_line_only(browser, env, monkeypatch):
     c, p = open_fixture(browser, env, monkeypatch, sport="nba", mode="details")
     try:
         p.wait_for_function("() => document.querySelector('.v3s-count')?.textContent.includes('of 24')")
+        # The shared hub must see the same helpers as the open player card.
+        assert p.evaluate("""() => {
+          const ui = window.scoutCardUI, card = window.ScoutV3;
+          return ui?.firstBoard === true && typeof ui.lines?.sameQuote === "function" &&
+            ui.lines === card.player.lines && typeof ui.stakeLabel === "function" &&
+            ui.stakeLabel === card.stakeLabel;
+        }""")
         price = p.locator("[data-split-line]").input_value()
         original = p.locator("#hub-decision .h-dec-chance > b").inner_text()
         p.locator(TOOLS + ' [data-study-go="study"]').click()

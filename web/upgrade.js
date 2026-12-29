@@ -368,8 +368,8 @@
      and on any 401 / 403, sign-out or other member. It sits beside the board's own indexes (R.boards[s].first, never .recs), so slips,
      Auto-build, alerts, the bell and counts read what they always read: nothing until the full board is here. ---- */
   const FIRST_ON = window.scoutFast === true && !TOKEN && !!(window.scoutFlags && window.scoutFlags.first);
-  // Match the page head and the v3-only endpoint. Both layouts may still prefetch preferences and the full board.
-  const FIRST = { packs: new Map(), busy: new Map(), asked: new Map(), holds: new Map(), gen: 0, off: !document.documentElement.hasAttribute("data-ui-v3"), timer: 0 };
+  // Only use the first-board route when the page head advertises it. Both layouts may still prefetch preferences and the full board.
+  const FIRST = { packs: new Map(), busy: new Map(), asked: new Map(), holds: new Map(), gen: 0, off: window.scoutCardUI?.firstBoard !== true, timer: 0 };
   const FIRST_PAINT_MS = 4000, FIRST_FACES_MS = 1500;
   const firstValid = (p) => !!p && serverNow() < p.until && p.starts.every((e) => !started({ event: e }));
   function firstPack(sport, doc) {                                 /* one sport's document, checked by the full board's own rules; null = not usable */

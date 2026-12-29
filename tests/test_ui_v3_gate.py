@@ -54,6 +54,12 @@ def v3env(env, monkeypatch):
     return env
 
 
+def test_only_member_shells_advertise_the_first_board_route():
+    for name, (stem, _) in ui_v3.PAGES.items():
+        html = ui_v3.head(name)[0]
+        assert (b"window.scoutCardUI={firstBoard:true};" in html) == (stem == "member"), name
+
+
 def test_the_page_files_carry_no_v3_code():
     for name in ("index.html", "lol.html", "sports.html", "landing.html", "record.html", "sports/app.js", "upgrade-hub.js", "upgrade.js"):
         body = (ROOT / "web" / name).read_bytes()

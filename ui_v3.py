@@ -406,6 +406,9 @@ def head(name):
     stem, sport = PAGES[name]
     lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
+            # Generic board scripts run before the member bundle. Advertise the
+            # first-board route here, then publish line helpers when available.
+            + (b"window.scoutCardUI={firstBoard:true};" if stem == "member" else b"")
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"")
             + (b"r.dataset.pgCards='1';" if stem == "member" and cards_on() else b"")
             + (b"r.dataset.pgSwitch='1';" if stem == "member" and switch_on() else b"") +
