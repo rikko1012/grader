@@ -3924,14 +3924,18 @@ def regrading(sport):
     return bool(enabled() and standard_line.on() and _OUT.get((sport, None)) and mark(sport) is None)
 
 
-def current_player_card(sport, book, rid, body, board, groups):
+def current_player_card(sport, book, rid, body, board, groups, rejected=None):
     """A foreground primary card during a league regrade. Repeat both grading
     passes on the same player's complete, audited input in board order. Never
     consult the previous publication's grades or install the partial result.
     Return None to wait for the full board whenever the join is uncertain.
     """
+    def decline(reason):
+        if rejected is not None:
+            rejected(reason)
+
     if not groups or groups[0] is not board or sport not in ("nba", "nfl"):
-        return None
+        return decline("group")
     def controls():
         return (_proof_stamp(sport), _zero_unsupported(), period_forecast.on(sport),
                 enabled(), standard_line.on())
@@ -3943,10 +3947,10 @@ def current_player_card(sport, book, rid, body, board, groups):
         if (rec["sport"] != sport or not _person_id(sport, pl) or " + " in pl["name"]
                 or rec["market"]["period"] != "full_game" or rec["market"]["line_type"] != "standard"
                 or (rec["offer"]["platform"], rec["offer"]["offer_id"]) != (book, rid)):
-            return None
+            return decline("identity")
         spans = groups[1].get(_name(sport, pl["name"]))
         if not spans:
-            return None
+            return decline("group")
         now, stamp = time.time(), controls()
         source = memoryview(board)
         subset = b'{"records":[' + b",".join(source[a:b] for a, b in spans) + b"]}"
@@ -3955,26 +3959,36 @@ def current_player_card(sport, book, rid, body, board, groups):
             offer = r["offer"]
             key = offer["platform"], offer["offer_id"]
             if key in indexed:
-                return None
+                return decline("duplicate")
             indexed[key] = r
             end = _poll_horizon(r, now, end)
         if indexed.get((book, rid)) != rec:
-            return None
+            return decline("record")
         for q in doc.get("books") or ():
-            o = indexed[q["platform"], q["row_id"]]["offer"]
+            sibling = indexed.get((q["platform"], q["row_id"]))
+            if sibling is None:
+                return decline("sibling")
+            o = sibling["offer"]
             if any(k in q and q[k] != o.get(k) for k in ("line", "revision", "over", "under")):
-                return None
+                return decline("terms")
         proof = {}
         _, reads, rows = build(sport, subset, now=now, funding=proof, report=False)
         read = reads.get(prop_key(rec))
         if read is None:
-            return None
+            return decline("read")
         deadlines = [end, read.donor_until]
         out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
-        if stamp == controls() and _proof_fresh({"funding": proof}) and time.time() < min(deadlines):
-            return out
+        if stamp != controls():
+            return decline("changed")
+        # Use the same NFL price-panel generation check as the full pass.
+        receipt = {"funding": proof}
+        if "listing_panel" in proof:
+            receipt["listing_panel"] = proof.pop("listing_panel")
+        if not _proof_fresh(receipt) or not time.time() < min(deadlines):
+            return decline("clock")
+        return out
     except (TypeError, ValueError, KeyError, IndexError, OverflowError, AttributeError, OSError):
-        return None
+        return decline("invalid")
 
 
 def card_body(sport, book, rid, body):
