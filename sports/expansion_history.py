@@ -70,6 +70,29 @@ def _write_catalog(f, value):
     f.write('}' if mapping else ']')
 
 
+def _same_catalog(path, value):
+    """Compare the exact on-disk JSON one game at a time, under the history lock.
+
+    Byte equality matters here. An equality check on the decoded dictionaries
+    would also accept a changed boolean, number type or field order. Never use
+    this for the results clock or the publication document itself.
+    """
+    class Different(Exception):
+        pass
+
+    class Compare:
+        def write(self, chunk):
+            if source.read(len(chunk)) != chunk.encode('ascii'):
+                raise Different
+
+    try:
+        with path.open('rb', buffering=65536) as source:
+            _write_catalog(Compare(), value)
+            return not source.read(1)
+    except (OSError, Different):
+        return False
+
+
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1338,6 +1361,28 @@ HISTORY_MAX_BYTES = 16_000_000   # sg-stability: ESPN answers here are <= ~2.3 M
 JOB_S = 165          # the history job's own end: its scheduler timeout is 180 s (startup + exit margin)
 
 
+def _request_window(sport, previous, cap):
+    """Reserve publication time after an interrupted or near-timeout soccer run.
+
+    A finished pass replaces the cursor file, so checkpoint_at without that
+    replacement records an actual interruption. Recover the original window
+    gradually as the job gets ahead, within the original request counts.
+    """
+    if sport != "soccer" or os.getenv("SPORTS_SOCCER_WINDOW_1229", "1") != "1" or cap <= 100:
+        return cap
+    if previous.get("checkpoint_at") or previous.get("stopped") == "sigterm":
+        return 100
+    elapsed = previous.get("elapsed_ms")
+    prior = previous.get("request_window_s")
+    if type(elapsed) not in (float, int) or type(prior) not in (float, int) or not (100 <= prior <= cap):
+        return cap
+    if elapsed >= 145000:
+        return max(100, prior - 20)
+    if elapsed < 125000:
+        return min(cap, prior + 10)
+    return prior
+
+
 def write_phase(feed, competition, phase, catalogs, now=None):
     """The storage phase of one write: 'live' stays 'live' unless every event the feed names (its matches, or the
     event of each event-bearing record) is known to have started more than BACKFILL_AGE_H ago. Unknown start = live."""
@@ -1541,7 +1586,10 @@ def collect(sport, max_requests=16, max_seconds=150):
     swept = sweep_orphan_temps(directory)
     if swept:
         counts['orphan_temps_removed'] = swept
-    deadline = time.monotonic() + max_seconds
+    max_seconds = _request_window(sport, state, max_seconds)
+    deadline = (began if sport == 'soccer' else time.monotonic()) + max_seconds
+    if sport == 'soccer':
+        counts['request_window_s'] = max_seconds
     # 2026-11-18: the ESPN / 365Scores phases stop requesting RESERVE_S early; the research sources run in that reserve
     # (expansion_collect), each with its own cap, never past the same request deadline.
     # With every research phase of this sport switched off there is no reserve: ESPN has 53dad0b's whole window.
@@ -1582,6 +1630,20 @@ def collect(sport, max_requests=16, max_seconds=150):
     width = 7 if sport == 'tennis' else 1
     dirty, last_checkpoint = set(), [time.monotonic()]
     new_rows = [0]                                         # audit-1215 #47: rows really stored (stored_at)
+    skip_identical = sport == 'soccer' and os.getenv('SPORTS_SOCCER_SAME_1229', '1') == '1'
+
+    def save_progress(phase):
+        snapshot = {**state, 'offset': next_offset(), 'checkpoint_at': now_utc()}
+        if sport == 'soccer':
+            # An unfinished run never replaces the last completed run's
+            # requests, research summary, finished_at, or source health.
+            snapshot['in_progress'] = {
+                'phase': phase, 'elapsed_ms': round(1000 * (time.monotonic() - began)),
+                **{k: counts[k] for k in ('catalog_write_ms', 'catalog_same', 'request_window_s',
+                                           'before_research_ms', 'research_ms') if k in counts}}
+        if new_rows[0]:
+            snapshot['stored_at'] = counts.get('stored_at') or now_utc()
+        atomic_json(state_path, snapshot)
 
     def stored_bytes():
         return stored_size(directory)
@@ -1639,18 +1701,22 @@ def collect(sport, max_requests=16, max_seconds=150):
                     remember_formats(folder, matches, today)   # before the 100-day prune drops the Grand Slam flag
                 except (OSError, ValueError, TypeError):
                     pass                                       # data only: never blocks the catalog write below
-            atomic_json(folder / 'matches.json',
-                        {key: match for key, match in matches.items() if (match.get('start') or '') >= cutoff})
+            retained = {key: match for key, match in matches.items() if (match.get('start') or '') >= cutoff}
+            target = folder / 'matches.json'
+            if skip_identical and _same_catalog(target, retained):
+                # The catalog's mtime is part of the published research proof.
+                counts['catalog_same'] = counts.get('catalog_same', 0) + 1
+            else:
+                atomic_json(target, retained)
         dirty.clear()
         earliest = (datetime.now(timezone.utc)-timedelta(hours=2)).isoformat().replace('+00:00','Z')
         atomic_json(directory / 'current-matches.json',
                     fit_matches([m for matches in catalogs.values() for m in matches.values()
                                  if (m.get('start') or '') >= earliest], offered(directory)))
-        if not final:
-            atomic_json(state_path, {**state, 'offset': next_offset(), 'checkpoint_at': now_utc(),
-                                     'stored_at': now_utc() if new_rows[0] else state.get('stored_at')})
         last_checkpoint[0] = time.monotonic()
         counts['catalog_write_ms'] = counts.get('catalog_write_ms', 0) + round(1000 * (last_checkpoint[0] - checkpoint_start))
+        if not final:
+            save_progress('collect')
 
     def next_offset():
         return (1 if offset+width>90 else offset+width) if advanced else offset
@@ -1866,6 +1932,7 @@ def collect(sport, max_requests=16, max_seconds=150):
         counts['sources'] = {}                               # all research off: graded collectors ran inline (53dad0b)
     checkpoint(final=True)                                   # every catalog, as before (byte-identical files)
     if sport == 'soccer':
+        save_progress('stages')
         try:                                               # sg-scope: stage facts of stored finals (extra-time rule)
             from .expansion_scope import update_stages
             counts['stages'] = update_stages(directory, catalogs)
@@ -1894,8 +1961,12 @@ def collect(sport, max_requests=16, max_seconds=150):
     seconds = research_budget(sport, state, remaining)
     publishing = time.monotonic()
     counts['before_research_ms'] = round(1000 * (publishing - began))
+    if sport == 'soccer':
+        save_progress('publish')
     counts['research'] = publish(sport, budget_s=seconds, results_at=counts['stored_at'])
     counts['research_ms'] = round(1000 * (time.monotonic() - publishing))
+    if sport == 'soccer':
+        save_progress('upkeep')
     # drain-1119: store upkeep in what is left of the job's 180 s, at most UPKEEP_S - lossless: cold results move to
     # verified archive files (sports/expansion_compact.py, SCOUT_EXPANSION_COMPACT=0 switches it off), then untidied
     # stores drop their unused indexes and VACUUM (sports/expansion_store.py)
@@ -1930,6 +2001,8 @@ def collect(sport, max_requests=16, max_seconds=150):
     except (OSError, sqlite3.Error) as e:
         counts['tidy'] = {'error': type(e).__name__}
     counts['finished_at'] = now_utc()
+    if sport == 'soccer':
+        counts['elapsed_ms'] = round(1000 * (time.monotonic() - began))
     atomic_json(state_path, {**counts, 'offset': next_offset()})
     try:
         record_storage(directory, stored_bytes(), counts['storage'])
@@ -2035,7 +2108,8 @@ def history_run_status(directory):
             return {'error': 'invalid_status'}
         fields = ('finished_at', 'stored_at', 'requests', 'ok_requests', 'records',
                   'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes', 'source_errors',
-                  'catalog_write_ms', 'before_research_ms', 'research_ms')
+                  'catalog_write_ms', 'before_research_ms', 'research_ms', 'elapsed_ms',
+                  'request_window_s', 'catalog_same', 'checkpoint_at', 'in_progress')
         return {k: rec[k] for k in fields if k in rec}
     except FileNotFoundError:
         return None

@@ -23,6 +23,7 @@ Nothing here requests a provider or opens a database: inputs are the history job
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -99,8 +100,11 @@ def update_stages(directory, catalogs):
                 entry['ev'] = {k: v for k, v in entry['ev'].items() if v != 'R'}
         while stages and len(json.dumps(out, separators=(',', ':'))) > STAGES_BYTES:
             del stages[next(iter(stages))]
-    from .expansion_history import atomic_json
-    atomic_json(path, out)
+    from .expansion_history import atomic_json, _same_catalog
+    # Every league's research signature includes this file. Only real
+    # changes to stage evidence invalidate all leagues at once.
+    if os.getenv('SPORTS_SOCCER_SAME_1229', '1') != '1' or not _same_catalog(path, out):
+        atomic_json(path, out)
     return len(stages)
 
 
