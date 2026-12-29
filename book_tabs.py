@@ -226,6 +226,13 @@ def build(srv, sport, pid, now, recs, snap, read=None, have=()):
             cov["line_only"] += 1
         r["offer"]["expires_at"] = o["expires_at"]
         n = count.get(wb._prop_key(q))
+        if sport in LEAGUES:
+            # Use the same comparison line as the player card. The source does
+            # not label a standard line, so keep all other rungs as alternates.
+            if n and n.get(pid) == o["line"]:
+                r["market"]["line_type"] = "book line"
+            # A matched pick'em row cannot grant entry rights at another book.
+            r["research_only"], r["slip_ok"] = True, False
         if n:
             r["extra"]["books"] = len(n)
         cov["same_line"] += r["extra"]["same_line_as"] is not None

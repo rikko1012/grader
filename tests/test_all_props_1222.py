@@ -225,6 +225,11 @@ def test_a_books_own_tab_and_the_card_of_a_line_no_app_lists(monkeypatch):
     alone = [r for r in doc["records"] if r["extra"].get("line_only")]
     same = [r for r in doc["records"] if not r["extra"].get("line_only")]
     assert alone and same
+    for r in alone + same:
+        assert r["research_only"] is True
+        assert r["slip_ok"] is False and r["offer"]["slip"] is False
+        assert r["market"]["line_type"] in ("book line", "alternate")
+    assert any(r["market"]["line_type"] == "book line" for r in same)
     for r in alone:
         assert not any(r["scout"][k] for k in ("side", "p_side", "p_over", "p_under", "projection", "grade", "units"))
         assert r["offer"]["platform"] == "fanduel" and r["offer"]["over"]["price"] > 1
@@ -233,6 +238,15 @@ def test_a_books_own_tab_and_the_card_of_a_line_no_app_lists(monkeypatch):
     assert card["forecast"] is None and card["books"][0]["line"] == alone[0]["offer"]["line"]
     assert book_tabs.card(same[0]) is None
     assert json.dumps(b["records"], sort_keys=True) == before              # the board's own rows are never touched
+
+
+def test_missing_comparison_index_cannot_promote_an_alternate(monkeypatch):
+    import card_books
+    b, snap, _ = serve(monkeypatch)
+    monkeypatch.setattr(card_books, "counts", lambda *_: {})
+    rows, *_ = book_tabs.build(Srv(), "nhl", "fanduel", NOW, b["records"], snap)
+    assert rows and all(r["market"]["line_type"] == "alternate" for r in rows)
+    assert all(r["slip_ok"] is False and r["offer"]["slip"] is False for r in rows)
 
 
 def test_every_line_of_every_books_tab_opens_its_card(monkeypatch):
