@@ -2240,7 +2240,7 @@ def check_leg(srv, leg, lg, now, *, automated=False):
             return {"ok": False, "problems": [_pr(1, "retry", f"The payout changed on {label}. Recheck this pick.", retry=True)], "current": None}
     # A successful recheck may arrive after the provider stopped this line.
     # Its new price does not extend the original deadline.
-    if not problems and x.get("lock_utc") and time.time() >= lock.timestamp():
+    if not problems and time.time() >= lock.timestamp():
         return {"ok": False, "problems": [_pr(0, "locked", "This line is locked.")], "current": None}
     offered = (x["m"] or [None, None])[0 if side == "over" else 1]
     return {"ok": not problems, "problems": problems,

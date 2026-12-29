@@ -161,3 +161,23 @@ def test_repricing_never_extends_a_native_offer_lock(monkeypatch, lg, during):
     closed = ws.check_leg(p.srv, leg, lg, datetime.fromtimestamp(current[0], timezone.utc))
     assert not closed["ok"]
     assert any(problem["code"] == "locked" for problem in closed["problems"])
+
+
+@pytest.mark.parametrize("lg", ["nba", "nfl"])
+@pytest.mark.parametrize("automated", [False, True])
+def test_ordinary_tipoff_during_price_check_blocks_even_without_a_provider_override(monkeypatch, lg, automated):
+    p = fixture(monkeypatch, lg)
+    start = wl._ts(p.x["start"])
+    assert not p.x.get("lock_utc")
+    called = []
+
+    def checked(*args):
+        called.append(True)
+        monkeypatch.setattr(ws.time, "time", lambda: start)
+        return {"ok": True}
+
+    monkeypatch.setattr(ws, "live_check", checked)
+    result = ws.check_leg(p.srv, p.leg, lg, datetime.fromtimestamp(p.now, timezone.utc), automated=automated)
+    assert called
+    assert not result["ok"] and result["current"] is None
+    assert [q["code"] for q in result["problems"]] == ["locked"]

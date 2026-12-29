@@ -1314,8 +1314,48 @@ def _check_sport(srv, l, snap, feeds, now, allowed, *, automated=False, generate
     return _own_check(srv, l, snap, feeds, now)
 
 
+def _entry_deadlines(legs, results):
+    """Absolute deadlines from successful server checks, never from the draft."""
+    for leg in legs:
+        sport = leg["sport"]
+        result = results[leg["id"]]
+        if sport not in ("nba", "nfl") or leg["book"] not in BOOKS or not result["ok"]:
+            continue
+        current = result.get("current") or {}
+        x = result.get("_x")
+        row = (x if "_every" in result else _leg_record(sport, x)) or {}
+        event = row.get("event") or {}
+        starts = (current.get("start_utc"), current.get("lock_utc"), event.get("start_utc"), event.get("lock_utc"))
+        lock = min((dt.timestamp() for stamp in starts if stamp and (dt := _ts(stamp))), default=None)
+        expiry = _ts((row.get("offer") or {}).get("expires_at"))
+        if lock is not None or expiry is not None:
+            yield leg["book"], result, lock, expiry.timestamp() if expiry else None
+
+
+def _expire_checked(deadlines, entries, at):
+    """A later leg, price read or link assembly may have crossed an earlier leg's cutoff."""
+    for book, result, lock, expiry in deadlines:
+        if not result["ok"]:
+            continue
+        if lock is not None and at >= lock:
+            issue = _pr(0, "locked", "This line is locked.")
+        elif expiry is not None and at >= expiry:
+            issue = _pr(1, "stale", "This price expired. Recheck the line.", retry=True)
+        else:
+            continue
+        result.update(ok=False, current=None)
+        result["problems"].append(issue)
+        if book in entries:
+            entry = entries[book]
+            entry.update(ok=False, trackable=False, ev={"available": False, "reason": "This entry has not passed its checks."})
+            entry.pop("open", None)
+            entry.pop("slip_header", None)
+
+
 def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
     """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all."""
+    # Replay an explicitly supplied clock while still counting time spent checking.
+    offset = now.timestamp() - time.time() if now is not None else 0
     now = now or datetime.now(timezone.utc)
     snap = snapshot(srv) if any(l["sport"] == "cs2" for l in legs) else None
     if snap is None and all(l["sport"] == "cs2" for l in legs):
@@ -1331,6 +1371,8 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
             results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
     _dup_checks(legs, results, st, member)
     entries = {}
+    deadlines = list(_entry_deadlines(legs, results))
+    _expire_checked(deadlines, entries, max(now.timestamp(), time.time() + offset))
     by_platform = {}
     for l in legs:
         by_platform.setdefault(l["book"], []).append(l)
@@ -1380,6 +1422,7 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
             if link:
                 e["open"] = link
         entries[platform] = e
+    _expire_checked(deadlines, entries, max(now.timestamp(), time.time() + offset))
     fails = [0, 0, 0, 0, 0]
     for r in results.values():
         for p in r["problems"]:

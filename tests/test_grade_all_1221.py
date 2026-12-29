@@ -355,7 +355,8 @@ def test_cached_soccer_grade_cannot_turn_into_pick_on_rollback(monkeypatch, swit
     _not_a_pick(rec)
 
 
-def test_personal_tracking_keeps_receipt_but_cannot_price_entry(cs2):
+def test_personal_tracking_keeps_receipt_but_cannot_price_entry(cs2, monkeypatch):
+    monkeypatch.setattr("time.time", NOW.timestamp)  # The live check returns at the same recorded instant.
     import json
     import types
     from unittest.mock import patch

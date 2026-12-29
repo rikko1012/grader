@@ -153,7 +153,8 @@ def _leg_snap(rec, x, side="over"):
 
 
 @pytest.mark.parametrize("strip", ["none", "flags", "x_mark"])
-def test_check_leg_refuses_ga_on_automated_paths_only(strip):
+def test_check_leg_refuses_ga_on_automated_paths_only(strip, monkeypatch):
+    monkeypatch.setattr("time.time", NOW.timestamp)  # Freeze the replay through the return of the RPC.
     import workspace_sports as ws
     rec, x = _rec()
     if strip != "none":
@@ -172,6 +173,7 @@ def test_check_leg_refuses_ga_on_automated_paths_only(strip):
 
 
 def test_check_leg_automated_rollback_and_plain_letter(monkeypatch):
+    monkeypatch.setattr("time.time", NOW.timestamp)
     import workspace_sports as ws
     rec, x = _rec()
     leg, snap = _leg_snap(rec, x)
@@ -288,10 +290,13 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
                        "genie_board.py",
                        # Exact form evidence and held alternate lines are member displays.
-                       "form_projection.py", "workspace_ladders.py", "workspace_expansion.py"}, readers
+                       "form_projection.py", "workspace_ladders.py", "workspace_expansion.py",
+                       "workspace_sports.py"}, readers
     for name, allowed in (
         ("form_projection.py", {"letter"}),
         ("workspace_ladders.py", {"bind_offered"}),
+        # The current-card shortcut reads expiry only. It cannot select from display grades.
+        ("workspace_sports.py", {"_donor_until"}),
         ("workspace_expansion.py", {"enabled", "bind_offered"}),
     ):
         tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
