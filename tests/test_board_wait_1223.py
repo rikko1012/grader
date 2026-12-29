@@ -104,10 +104,12 @@ def test_a_first_pass_that_is_over_at_once_counts_its_reader_too(board, monkeypa
     """The reader looks for the running pass a moment after starting it. Over by then = the admin page missed one "none yet"; two tests
     of this file failed now and then on GitHub for it."""
     def at_once(srv, sport, make, first=False):
-        t = threading.Thread(target=wr._run, args=(srv, sport, make, threading.Event(), first))
+        token = threading.Event()
+        t = threading.Thread(target=wr._run, args=(srv, sport, make, token, first))
         t.start()
         t.join()
-        return True
+        assert first and token.is_set()
+        return token
     monkeypatch.setattr(wr, "_start", at_once)
     assert wr.answer(SRV, "nba", board["make"])["body"] == board["body"] and board["n"] == 1 and wr.WAITED == {"none yet": 1}
 

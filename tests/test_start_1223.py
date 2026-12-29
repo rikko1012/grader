@@ -220,16 +220,27 @@ def test_an_odd_file_is_deleted_and_the_start_is_as_before(boards, tmp_path, raw
 
 
 def test_the_file_is_bounded_and_carries_nothing_personal(boards, monkeypatch, tmp_path):
-    _made("nba")
+    now = time.time()
+    proof_until = now + 30
+    body = _made("nba", until=now + 20)
+    wr._READY["nba"]["proof_until"] = proof_until
     _made("nfl")
+    monkeypatch.setenv("SCOUT_BOARD_GRACE", "1")
     monkeypatch.setenv("SCOUT_TEST_SECRET", "very-secret-value")
     monkeypatch.setattr(bh, "MOST_BYTES", len(wr._READY["nba"]["br"]) + 5)
-    wr._ASKED["nba"] = time.time()
-    assert len(bh.save(Srv, tmp_path)) == 1
+    wr._ASKED["nba"] = now
+    assert len(bh.save(Srv, tmp_path, now=now)) == 1
     raw = (tmp_path / bh.NAME).read_bytes()
     head = json.loads(raw[len(bh.MAGIC):].split(b"\n", 1)[1][:int(raw[len(bh.MAGIC):].split(b"\n", 1)[0])])
     assert set(head) == {"saved_at", "code", "asked", "boards"} and head["asked"] == ["nba"] and b"very-secret-value" not in raw
-    assert set(head["boards"][0]) == {"sport", "etag", "at", "snap_at", "until", "lock", "state", "size", "bytes", "sha"}
+    saved, = head["boards"]
+    assert set(saved) == {"sport", "etag", "at", "snap_at", "until", "proof_until", "lock", "state", "size", "bytes", "sha"}
+    assert saved["proof_until"] == proof_until and saved["until"] == now + 20
+    # Price grace is still active when the independent research proof ends.
+    assert bh.load(tmp_path, now=now) == ["nba"]
+    assert bh.first("nba", now=proof_until - .001)["body"] == body
+    assert bh.first("nba", now=proof_until) is None
+    assert bh.STATS["refused"] == {"research expired": 1}
 
 
 def test_a_reader_never_hangs_while_the_first_board_is_made(boards, quick_snapshot, monkeypatch):
