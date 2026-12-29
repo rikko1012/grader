@@ -2849,11 +2849,26 @@ def _league_board(srv, sport):
     listing = workspace_listings.view(srv, sport, snap)
     if background_turn.discovery_deferred() or not (listing or snap):
         return None, None, None
-    body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
-    if snap:
-        import member_coverage
-        with member_coverage.preparing(sport, snap, listing, body, grade_every):
-            body = grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0), wait=True)
+    if not snap:  # Cold inventory has its own receipt, checked at delivery.
+        return grade_every.board_body(sport, _held_body(sport, listing["body"], snap), wait=True), snap, listing
+
+    def still_current():
+        return workspace_ready.current_listing(sport, listing, snap)
+
+    # Cancel a confirmed pull before the full pass, including after waiting
+    # for another grader. Only the caller owns the bounded replacement read.
+    if not still_current():
+        raise workspace_ready.Superseded()
+    body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap),
+                                  wait=True, still_current=still_current)
+    if body is None or not still_current():  # A cache hit can skip the callback.
+        raise workspace_ready.Superseded()
+    import member_coverage
+    with member_coverage.preparing(sport, snap, listing, body, grade_every):
+        attached = _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0)
+        if attached is not body and not still_current():
+            raise workspace_ready.Superseded()
+        body = grade_every.tail_body(sport, body, attached, wait=True)
     return body, snap, listing
 
 

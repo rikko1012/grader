@@ -298,7 +298,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     for name, allowed in (
         ("form_projection.py", {"letter"}),
         ("workspace_ladders.py", {"bind_offered"}),
-        # The current-card shortcut reads expiry only. It cannot select from display grades.
+        # The shortcut reads expiry and verifies single-player identity. No selection from display grades.
         ("workspace_sports.py", {"_donor_until"}),
         ("workspace_expansion.py", {"enabled", "bind_offered"}),
         ("workspace_listings.py", {"_name"}),
@@ -312,6 +312,15 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                 for a in n.names}
         uses.update(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
                     and isinstance(n.value, ast.Name) and n.value.id in aliases | {"grade_every"})
+        if name == "workspace_sports.py":
+            # A pair refresh can validate only a single-player shortcut. Keep every reference confined there.
+            owner, = (node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "current_line")
+            refs = {node for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+                    and isinstance(node.value, ast.Name) and node.value.id in aliases | {"grade_every"}}
+            assert refs <= set(ast.walk(owner))
+            assert {node.func for node in ast.walk(owner) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func in refs} == refs
+            allowed |= {"_person_id", "_name"}
         if name == "nfl_listing_prices.py":
             # The NBA first-quarter ceiling checks the existing full-game
             # projection, owner and timestamp. Only the parent check may do it.
@@ -521,7 +530,10 @@ def test_client_automated_and_alert_paths_read_the_guard():
     # Manual tracking stays open. A one-sided estimate or recent form stays
     # read-only, including when the other app offers the same number.
     decision = hub.split("function decisionHtml(r) {", 1)[1].split("\n  }", 1)[0]
-    assert "const viewOnly=r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)&&!(against&&notOffered(r));" in decision
+    assert "const contract=contractLife(r.offer.platform);" in decision
+    assert "const eligible=!contractLife(r.offer.platform)&&" in decision
+    assert "const otherOk=!contractLife(r.offer.platform)&&" in decision
+    assert "const viewOnly=!!contract||r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)&&!(against&&notOffered(r));" in decision
     assert '${offered||formRead||viewOnly?`<div class="h-dec-act h-dec-view">' in decision
     assert "</small></div>`:against?againstHtml():offFact(r)?" in decision
     # A missing side allows only the matched offer on another app. It must

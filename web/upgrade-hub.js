@@ -8311,14 +8311,21 @@ export function mount(C) {
   /* bandwidth 2026-11-13: the timed refresh reads each on-screen sport when its own interval has passed - CS2 / LoL every 60 s, NBA / NFL
      (0.5-0.6 MB a changed board) every 120 s - and nothing while the page is hidden. Coming back to the page reads the sports that are
      due. The Refresh button still reads every on-screen sport at once (actions.refresh). */
-  const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
+  const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000, POLL_TICK=30000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>!boardRequests.has(s)&&(warmingSports.get(s)?.due||
-      now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500));
+    return active.filter(s=>{
+      const b=R.boards[s];
+      if(boardRequests.has(s)||b?.busy||b?.retryAt>now)return false;
+      // A repair can outlast the fast retries. Use the existing visible poll
+      // until a successful read clears starting, then resume the league cadence.
+      const repairing=b?.starting&&b.refreshFailed&&!b.retry;
+      const interval=repairing?POLL_TICK:POLL_MS[s]||POLL_DEFAULT;
+      return warmingSports.get(s)?.due||now-(H.polledAt[s]||0)>=interval-1500;
+    });
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due,false,true);}
-  setInterval(pollBoards,30000);
+  setInterval(pollBoards,POLL_TICK);
   function resumeBoards(){
     if(!isOpen()||document.hidden||H.section!=='board')return;
     resumeDiscovery();

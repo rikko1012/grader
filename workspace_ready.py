@@ -48,8 +48,8 @@ ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (le
 _BEHIND = threading.local()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
-_REPLACE = {s: threading.Lock() for s in SPORTS}  # only readers of a withdrawn answer wait for its replacement
-STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
+STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
+         "joined": 0, "deferred": 0, "superseded": 0}
 
 
 def on():
@@ -124,6 +124,24 @@ def withdrawn(sport, basis, now):
     return (ws._SNAP.get(sport) or {}).get("gen") == gen and not basis.pending.isdisjoint(v["omit"])
 
 
+class Superseded(Exception):
+    """An offer was confirmed withdrawn while this build was queued."""
+
+
+def current_listing(sport, listing, snap):
+    """Only the ready-board path has the retry contract. Other callers grade their own snapshot."""
+    return not getattr(_BEHIND, "check_listing", False) or not withdrawn(sport, _basis(snap, listing), time.time())
+
+
+def _make_checked(srv, sport, make):
+    previous = getattr(_BEHIND, "check_listing", False)
+    _BEHIND.check_listing = True
+    try:
+        return make(srv, sport)
+    finally:
+        _BEHIND.check_listing = previous
+
+
 def _why_not(srv, sport, e, now):
     """None while the kept answer may be served, else the reason a reader waits for a new one."""
     import workspace_sports as ws
@@ -134,11 +152,11 @@ def _why_not(srv, sport, e, now):
         return "board replaced"
     if withdrawn(sport, e.get("listing_basis"), now):
         return "offer withdrawn"                      # a hard stop even if a price deadline also just passed
-    if now >= _end(srv, e):
-        return "price or list ended" if now >= e["until"] else "board too old"
     same, have, prices = _sources(sport, now)
     if same != e["same"]:
         return "switch or hold changed"
+    if now >= _end(srv, e):
+        return "price or list ended" if now >= e["until"] else "board too old"
     if not e["have"] <= have:
         return "price source gone"
     return "newer prices" if now - e["at"] >= PRICES_S and prices != e["prices"] else None
@@ -180,12 +198,8 @@ def answer(srv, sport, make):
             return None
         if first is not None:
             return first
-    if why == "offer withdrawn":
-        with _REPLACE[sport]:
-            latest = _READY.get(sport)
-            if latest is not e and not _why_not(srv, sport, latest, time.time()):
-                return latest
-            return _inline(srv, sport, make, why)
+    if why and e is not None:
+        return _replacement(srv, sport, make, why, e)
     if why:
         return _inline(srv, sport, make, why)
     if _due(srv, sport, e, now, FRESH_S):
@@ -194,12 +208,79 @@ def answer(srv, sport, make):
     return e
 
 
+def _finish(sport, token):
+    with _GUARD:
+        if _RUNNING.get(sport) is token:
+            _RUNNING.pop(sport, None)
+    token.set()
+
+
+def _repair(srv, sport, make, why, token):
+    import board_handoff
+    try:
+        # Recheck after registering. A previous repair can finish between a reader's lookup and acquiring _GUARD.
+        latest = _READY.get(sport)
+        if _why_not(srv, sport, latest, time.time()):
+            token.repaired = _inline(srv, sport, make, why)
+    except board_handoff.NotYet:
+        pass                                       # two superseded attempts, a later read can try again
+    except Exception:                              # noqa: BLE001 - signal all waiters, keep the rejected board off the wire
+        STATS["errors"] += 1
+    finally:
+        _finish(sport, token)
+
+
+def _replacement(srv, sport, make, why, old):
+    """A busy or withdrawn board must not tie up a handler through serial rebuilds. Readers share the existing
+    warm pass or one demanded repair per sport. Total waiting time fits the same retry contract as cold start."""
+    import board_handoff
+    end = time.monotonic() + board_handoff.FIRST_WAIT_S
+    for _ in range(2):                             # a warm pass may finish without publishing
+        with _GUARD:
+            token = _RUNNING.get(sport)
+            start = token is None
+            if start:
+                _RUNNING[sport] = token = threading.Event()
+                token.repaired = None
+            else:
+                STATS["joined"] += 1
+        if start:
+            try:
+                ctx = contextvars.copy_context()
+                threading.Thread(target=ctx.run, args=(_repair, srv, sport, make, why, token),
+                                 name="board-repair-" + sport, daemon=True).start()
+            except Exception:
+                _finish(sport, token)
+                STATS["errors"] += 1
+                break
+        done = token.wait(max(0.0, end - time.monotonic()))
+        latest = _READY.get(sport)
+        if latest is old and done:
+            # An index may reset after a restart. No cached or transient result from a superseded generation.
+            import workspace_sports as ws
+            result = getattr(token, "repaired", None)
+            if result and "until" in result and result["gen"] == (ws._SNAP.get(sport) or {}).get("gen"):
+                latest = result
+        now = time.time()
+        rejected = _why_not(srv, sport, latest, now)
+        if latest is not old and (not rejected or _late_ok(latest, rejected, now)):
+            return latest
+        if hasattr(token, "repaired") or time.monotonic() >= end:
+            break
+    STATS["deferred"] += 1
+    raise board_handoff.NotYet()
+
+
 def _inline(srv, sport, make, why):
     STATS["inline"] += 1
     WAITED[why] = WAITED.get(why, 0) + 1
     for _ in range(2):                              # a withdrawal can arrive during grading or compression
         src = _sources(sport, time.time())
-        body, snap, listing = make(srv, sport)
+        try:
+            body, snap, listing = _make_checked(srv, sport, make)
+        except Superseded:
+            STATS["superseded"] += 1
+            continue
         if body is None:
             return None
         got = keep(srv, sport, body, snap, listing, src)
@@ -269,6 +350,9 @@ def keep(srv, sport, body, snap, listing, src):
     now = time.time()
     if not isinstance(body, bytes) or not snap or not snap.get("at"):
         return None
+    basis = _basis(snap, listing)
+    if withdrawn(sport, basis, now):
+        return None
     due = snap.get("price_due")                         # already passed: a board kept through a failed read, served as before
     ends = [x for x in (snap.get("exchange_due"), due if due and due > now else None, (listing or {}).get("stop")) if x is not None]
     cur = sq.CACHE.get(sport)
@@ -281,9 +365,10 @@ def keep(srv, sport, body, snap, listing, src):
     retry, proof_until = grade_every.cache_limits(sport, body, base, (listing or {}).get("proof_until"))
     coverage = member_coverage.bind(sport, snap, listing, base or body, now, grade_every)
     until = min(min(ends, default=float("inf")), retry)
-    basis = _basis(snap, listing)
     same, have, prices = src
     with _KEEP[sport]:
+        if withdrawn(sport, basis, time.time()):
+            return None
         old = _READY.get(sport)
         if old and (old["body"] is body or old["body"] == body):
             body, etag, br = old["body"], old["etag"], old["br"]
@@ -326,9 +411,7 @@ def _start(srv, sport, make, first=False):
         ctx = contextvars.copy_context()
         threading.Thread(target=ctx.run, args=(_run, srv, sport, make, token, first), name="board-ready", daemon=True).start()
     except BaseException:                               # no thread under load: the kept answer stands, the next reader tries again
-        with _GUARD:
-            _RUNNING.pop(sport, None)
-        token.set()
+        _finish(sport, token)
         return False
     return token if first else True
 
@@ -355,10 +438,7 @@ def _run(srv, sport, make, token, first=False):
         if first:                                       # not a refresh: the next one is due by the answer's own age
             _ENDED.pop(sport, None)
             _TRIED[sport] = time.time()
-        with _GUARD:
-            if _RUNNING.get(sport) is token:
-                _RUNNING.pop(sport, None)
-        token.set()
+        _finish(sport, token)
 
 
 def behind():
@@ -375,6 +455,20 @@ def missing_primary(srv, sport):
 def refresh(srv, sport, make, optional=False, token=None):
     """One pass: the current board (a build that is due is waited for here, not by a member), then the answer. A failure keeps the
     last answer until its own limits end (transient-failure rule)."""
+    if token is not None:
+        return _refresh(srv, sport, make, optional, token)
+    # The preview builder calls directly, not via _run. Register the pass so a full-board request can join.
+    with _GUARD:
+        if sport in _RUNNING:
+            return None
+        _RUNNING[sport] = token = threading.Event()
+    try:
+        return _refresh(srv, sport, make, optional, token)
+    finally:
+        _finish(sport, token)
+
+
+def _refresh(srv, sport, make, optional, token):
     import workspace_sports as ws
     t0 = time.time()
     _BEHIND.on = True
@@ -389,12 +483,12 @@ def refresh(srv, sport, make, optional=False, token=None):
             stop = time.time() + WAIT_NEW_S
             while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
                 time.sleep(0.05)
-        src = _sources(sport, time.time())                    # read before the build: a change meanwhile is a mismatch later
         with ONE:
             if optional and not membudget.optional_room():
                 return None                         # the snapshot or the shared lock took time
+            src = _sources(sport, time.time())       # lock wait is not part of the price/hold snapshot
             _BEHIND.miss = (srv, sport) if snap is None else None
-            body, snap, listing = make(srv, sport)
+            body, snap, listing = _make_checked(srv, sport, make)
             if background_turn.discovery_deferred():
                 return None
             if token is not None and snap is None and missing_primary(srv, sport):
@@ -406,6 +500,9 @@ def refresh(srv, sport, make, optional=False, token=None):
         STATS["refreshed"] += 1
         STATS["last_s"] = round(time.time() - t0, 2)
         return True
+    except Superseded:
+        STATS["superseded"] += 1
+        return None                                 # no feed failure or backoff for a retired offer
     except Exception:                                               # noqa: BLE001
         STATS["errors"] += 1
         _FAILED[sport] = time.time() + FAIL_S
