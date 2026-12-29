@@ -52,6 +52,21 @@ html[data-app-feel] tr.pg-card:not(#_#_#_#_#_#_) .h-prop-toggle[data-fe-down]{tr
 }
 @media (prefers-reduced-motion:reduce){html[data-app-feel] .fe-pull.is-on svg{animation:none}}
 
+/* The scaled app shows Community cards in one column or two when rotated.
+   Size the controls themselves so Like and Copy never share a touch area.
+   Let a large label move to a fresh line before it covers the game time. */
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-chip,.cs-feed button){min-width:60px;min-height:60px}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-chip,.cs-add,.cs-go)>span{height:auto;min-height:42px;font-size:15px}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-like,.cs-icon)>svg{width:22px;height:22px}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs .cs-acts{flex-wrap:wrap}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs .cs-starts{flex:1 1 min-content;min-width:min-content;overflow-wrap:normal;word-break:normal}
+@container (max-width:360px){
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs .cs-starts:not(:first-child){padding-inline:4px}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs .cs-starts:not(:first-child) svg{display:none}
+}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-line strong,.cs-who strong){font-size:17px}
+html[data-app-feel][data-fe-fit] #u-hub .rx-body .cs :is(.cs-est,.cs-pick,.cs-flag,.cs-stake,.cs-meta,.cs-starts,.cs-head p){font-size:15px}
+
 /* The compact iPhone viewport still shows the same number of columns. The controls
    are 60 CSS px tall (44.4 points even at 0.74), without extending a hit box over
    a neighbouring action. The minimum width fits the brand and four controls
