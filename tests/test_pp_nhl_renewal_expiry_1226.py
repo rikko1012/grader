@@ -83,6 +83,22 @@ def _check_expiry(snap, fresh, full, clock, monkeypatch):
     import league_ready
     import workspace_ready
     end = snap["history_until"]
+    # The independent full-game price in this fixture lasts 40s. It must
+    # retire even if a longer-lived period log still has time left.
+    price_end = snap["index"][prices.PP, full]["until"]
+    active = int(price_end >= end)
+    if not active:
+        clock.time = lambda: price_end - .001
+        assert web.snapshot(server, "nhl") is snap
+        clock.time = lambda: price_end
+        current = web.snapshot(server, "nhl")
+        assert set(current["index"]) == set(snap["index"]) - {(prices.PP, full)}
+        assert all(current["index"][k] is snap["index"][k] for k in current["index"])
+        assert current["history_until"] == end
+        assert current["hold_rev"] != snap["hold_rev"]
+        assert current["coverage"]["with_history"] == len(fresh)
+        assert current["coverage"]["pending_history"] == 1
+        snap = current
     clock.time = lambda: end - .001
     assert web.snapshot(server, "nhl") is snap
     assert league_ready._hard("nhl", snap) == end
@@ -119,15 +135,24 @@ def _check_expiry(snap, fresh, full, clock, monkeypatch):
     monkeypatch.setattr(web.remote, "call", lambda *a, **kw: pytest.fail("no second read"))
     with ThreadPoolExecutor(max_workers=4) as pool:
         copies = list(pool.map(lambda _: web.snapshot(server, "nhl"), range(12)))
+    if end == snap["built_at"] + web.SNAPSHOT_MAX_AGE_S:
+        # A log from this exact worker tick expires with the snapshot.
+        # No partial answer can survive the worker's own deadline.
+        assert copies == [None] * 12 and not built
+        assert server._RESULTS["ws_newsports", "nhl"] is before
+        return
     after = copies[0]
     assert after is not snap and all(x is after for x in copies) and built == [1]
     cached = server._RESULTS["ws_newsports", "nhl"]
     assert cached[2] is after["body"] and cached[:2] == before[:2] and cached[3:] == before[3:]
-    assert after["index"][prices.PP, full] is snap["index"][prices.PP, full]
+    if active:
+        assert after["index"][prices.PP, full] is snap["index"][prices.PP, full]
+    else:
+        assert (prices.PP, full) not in after["index"]
     assert all(snap[name] == after[name] for name in ("at", "built_at", "feeds", "open_until"))
     assert snap["hold_rev"] != after["hold_rev"] and "history_until" not in after
     doc = json.loads(after["body"])
-    assert doc["coverage"]["with_history"] == 1 and doc["coverage"]["pending_history"] == 5
+    assert doc["coverage"]["with_history"] == active and doc["coverage"]["pending_history"] == 5
     for o in fresh:
         rid = prices.rid(o)
         old = snap["index"][prices.PP, rid]

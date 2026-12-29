@@ -235,7 +235,13 @@ def test_the_ready_answer_is_graded_like_the_direct_one(env, monkeypatch):  # no
     from tests.test_grade_every_1223 import row
     ws.reset()
     grade_every.reset()
-    rows = [row(i, player=f"p{i}", line=20.5 + i) for i in range(4)]
+    # A payout alone cannot fund a play. Exercise both a real model
+    # decision and an unsupported row on the identical two serving paths.
+    from tests.test_explicit_allocation_1227 import quote
+    rows = [quote(n=0, p=.59)] + [row(i, player=f"p{i+1}", line=20.5 + i) for i in range(1,4)]
+    for item in rows:
+        item["event"].update(lock_utc="2099-01-01T00:00:00Z", start_utc="2099-01-01T00:00:00Z")
+        item["offer"]["seen_at"] = time.time() - 5
     monkeypatch.setattr(ws, "on", lambda h, q, owner: True)
     snap = dict(ws._SNAP["nba"], body=json.dumps({"sport": "nba", "records": rows}).encode(), gen=1, at=time.time(), as_of=None)
     ws._SNAP["nba"] = snap
@@ -268,8 +274,12 @@ def test_the_ready_answer_is_graded_like_the_direct_one(env, monkeypatch):  # no
     assert old == new and old[0] == 200 and "nba" in wr._READY and wr._READY["nba"]["until"] <= time.time() + 40
     doc = json.loads(new[1])
     assert len(doc["records"]) == 4 and len(doc["novig_rows"]) == 1
-    assert all(r["scout"]["side"] in ("over", "under") and r["scout"]["grade"] and r["scout"]["units"] > 0
-               for r in doc["records"] + doc["novig_rows"])
+    funded = doc["records"][0]["scout"]
+    assert (funded["side"], funded["grade"], funded["units"], funded["p_side"]) == ("over", "B", .5, .59)
+    for r in doc["records"][1:] + doc["novig_rows"]:
+        sc = r["scout"]
+        assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "missing_history"
+        assert not sc.get("side") and not sc.get("grade") and sc["hold"]["code"] == "no_side"
     ws.reset()
     grade_every.reset()
 

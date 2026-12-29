@@ -1108,6 +1108,50 @@ def _board_bytes(sport, records, feeds, coverage):
                       separators=(",", ":")).encode()
 
 
+def _bind_research(previous, publication):
+    """Invalidate prepared pages when a player's underlying research changes.
+
+    CBB can receive ten verified games without a provider revision or a forecast.
+    In hockey the same price can switch between a workload read and its baseline.
+    A newer card shouldn't sit behind an older first page in either case. The
+    existing hold revision is private to this process. Don't use it to change
+    the quote, tell a model what to predict or renew a deadline.
+    """
+    if os.getenv("SCOUT_NS_RESEARCH_SYNC_1228", "1") != "1":
+        return
+    revision = (previous or {}).get("hold_rev", 0)
+    if not previous or not revision:
+        publication["hold_rev"] = 1
+        return
+    before, after = previous["index"], publication["index"]
+    dirty = (previous.get("history_until") != publication.get("history_until")
+             or len(before) != len(after))
+    if not dirty and previous["body"] is not publication["body"]:
+        for k, item in after.items():
+            prev = before.get(k)
+            if prev is None:
+                dirty = True
+                break
+            a, b = prev["rec"], item["rec"]
+            # Ignore a heartbeat with the same quote and same research. No
+            # extra copy of the board or per-request scan is kept.
+            if (a["offer"].get("revision") != b["offer"].get("revision")
+                    or a["offer"].get("line") != b["offer"].get("line")
+                    or a["offer"].get("over") != b["offer"].get("over")
+                    or a["offer"].get("under") != b["offer"].get("under")
+                    or a.get("player") != b.get("player") or a.get("market") != b.get("market")
+                    or a.get("event") != b.get("event") or a.get("state") != b.get("state")
+                    or a.get("slip_ok") != b.get("slip_ok")
+                    or a.get("history") != b.get("history")
+                    or a.get("research_sample") != b.get("research_sample")
+                    or any(a["scout"].get(f) != b["scout"].get(f) for f in
+                           ("read_rev", "projection", "side", "p_side", "grade", "units", "units_model",
+                            "chance_withheld", "model_version", "source_hold", "hold", "no_stake", "offer_fact"))):
+                dirty = True
+                break
+    publication["hold_rev"] = (abs(revision) + 1 if dirty else revision)
+
+
 def _period_limit(snap, due):
     # The grade and first-page caches already compare hold revisions. Do
     # not let the previous read survive a change in the proof window.
@@ -1181,6 +1225,7 @@ def _retire_quotes(srv, sport):
         fresh = dict(s, body=body, index=index, feeds=feeds, props=props, coverage=coverage,
                      rows=len(index), left=left, price_due=due, etag=None,
                      open_until=max((i["until"] for i in index.values()), default=0))
+        _bind_research(s, fresh)
         _swap_shared(srv, sport, s["body"], body)
         _SNAP[sport] = fresh
         return fresh
@@ -1225,6 +1270,7 @@ def _retire_periods(srv):
         body = _board_bytes("nhl", [x["rec"] for x in index.values()], s["feeds"], coverage)
         fresh = dict(s, index=index, body=body, coverage=coverage)
         _period_limit(fresh, due)
+        _bind_research(s, fresh)
         _swap_shared(srv, "nhl", s["body"], body)
         _SNAP["nhl"] = fresh
         return fresh
@@ -1352,6 +1398,7 @@ def _build(srv, sport):
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)
     with _PERIOD_LOCK:
+        _bind_research(_SNAP.get(sport), publication)
         _SNAP[sport] = publication
     if not (prev and prev["body"] is body):
         import workspace_api
