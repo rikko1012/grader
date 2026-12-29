@@ -19,7 +19,7 @@ import shutil
 import time
 import zlib
 
-from . import nhl_pp_keep, nhl_sources, store
+from . import nhl_pp_keep, nhl_sources, nhl_window, store
 from .nhl_pp_facts import BAD, _publish
 
 NAME = ".nhl-board-pages-v1.bin"
@@ -29,6 +29,8 @@ MAX_PLAYERS = 512
 MAX_RAW = nhl_sources.MAX_PLAYER_BYTES
 LIFE = nhl_sources.MAX_SECONDS
 CHECK_SECONDS = 1.25
+PLAN_SECONDS = .15  # per file, inside the existing check and prime clocks
+MARK_GROUP = 32
 ERRORS = BAD + (zlib.error,)
 
 
@@ -56,12 +58,89 @@ class Pages:
         self.used = 0
         self.dirty = False
         self.hit = self.exact = self.changed = self.saved = 0
+        self.ready = set()
+        self.batched = 0
+        self.shared = {}
+        self.room = self.capacity = 0
         try:
             self._load()
         except ERRORS:
             self.slots.clear()
             self.used = 0
         self.pending = set(self.slots)
+
+    def plan(self, players, stop):
+        """Skip duplicate payload reads only. The actual get still verifies each frame."""
+        source = self.source
+        if not self.slots or not source.stamp or not source.alive():
+            return
+        current = [pid for pid in players if pid in self.slots]
+        ready = {pid for pid in current if self.slots[pid][2] == source.stamp}
+        # An unrelated coverage write invalidates the file stamp. The same
+        # covering index as Source.mark can check a whole group on this pin.
+        # Never assign a new frame stamp here, including on a complete group.
+        pending = [pid for pid in current if pid not in ready]
+        con = source.con
+        for i in range(0, len(pending), MARK_GROUP):
+            if time.monotonic() >= stop or not source.alive():
+                break
+            batch = pending[i:i + MARK_GROUP]
+            keys = ",".join("?" * len(batch))
+            con.set_progress_handler(lambda: int(time.monotonic() >= stop), 512)
+            try:
+                rows = con.execute("SELECT player,COUNT(*),MAX(rowid),MAX(observed) FROM observations "
+                                   "INDEXED BY revision_latest WHERE sport='nhl' AND player IN ("
+                                   + keys + ") GROUP BY player", batch).fetchall()
+            finally:
+                con.set_progress_handler(None, 0)
+            if time.monotonic() >= stop or not source.alive():
+                break
+            for pid, count, latest, observed in rows:
+                mark = [count, latest, observed]
+                source.marks[pid] = mark
+                self.batched += 1
+                if observed <= self.cutoff and mark == self.slots[pid][1]:
+                    ready.add(pid)
+        if source.alive():
+            self.ready = ready
+
+    def reserve(self, transfers):
+        """Only fill unused slots in the existing same-build price handoff."""
+        rows = transfers[self.path][2] if self.path in transfers else {}
+        if self.path.parent.name == "splits" and self.path in transfers and not rows:
+            # An interrupted split prime has its own reserved fallback. It
+            # may still fill every slot as individual cold reads complete.
+            return
+        self.capacity = nhl_window.MAX_PLAYERS - len(rows)
+        if self.capacity > 0:
+            self.room = nhl_window.MAX_TEXT - sum(len(raw) + len(when or "") + len(rev)
+                                                  for group in rows.values() for raw, when, rev in group)
+
+    def share(self, pid, rows):
+        # Inverse of store._unpack. Preserve the original known-at and
+        # import clocks separately. Never pass a mutable card or a reader.
+        if len(self.shared) >= self.capacity or self.room <= 0 or pid not in self.ready or pid in self.shared:
+            return
+        packed, used = [], 0
+        for row in rows:
+            item = dict(row)
+            revision = item.pop("_revision")
+            imported = item.pop("imported_at", None)
+            if imported:
+                known = item.pop("source_known_at", None)
+                if not known or item["known_at"] != max(imported, known):
+                    return
+                item["known_at"] = known
+            if (item["known_at"] != item.get("observed_at") or "source_known_at" in item
+                    or "imported_at" in row and not imported):
+                return
+            raw = json.dumps(item, allow_nan=False)
+            used += len(raw) + len(imported or "") + len(revision)
+            if used > self.room:
+                return
+            packed.append((raw, imported, revision))
+        self.room -= used
+        self.shared[pid] = packed
 
     def _load(self):
         with self.file.open("rb") as f:
@@ -211,8 +290,9 @@ def valid(rows, pid, at):
 class Slate:
     """Cap the optional validation cost inside the current board's time allowance."""
 
-    def __init__(self, history, at, end):
+    def __init__(self, history, at, end, *, share=False):
         self.history, self.at, self.end = history, at, end
+        self.share = share
         self.files = {}
         self.left = CHECK_SECONDS
         self.errors = 0
@@ -236,6 +316,76 @@ class Slate:
                 origin, alive, con = opened
                 return Pages(self.history, path, self.at, (None, {}, alive, con), origin)
 
+    def prime(self, path, players, deadline):
+        """Leave the two ordinary bulk reads their original snapshot, size and deadline."""
+        roster = list(dict.fromkeys(players))
+        start = time.monotonic()
+        stop = min(self.end, deadline, start + min(PLAN_SECONDS, self.left))
+        if (len(roster) >= 24 and stop > start
+                and os.getenv("SPORTS_NHL_BOARD_PLAN_1229", "1") == "1"):
+            # Only the original prime and prefetch roster can take these
+            # slots. A cache hit must not expand the board read to a new tail.
+            current = roster[:nhl_sources.NHL_SLATE]
+            try:
+                active = self._open(path) if path.with_name(NAME).is_file() else None
+                if active:
+                    self.files[path] = active
+                if active and time.monotonic() < stop:
+                    active.plan(current, stop)
+                    if (active.ready and active.source.alive()
+                            and time.monotonic() < min(self.end, deadline, start + self.left)):
+                        todo = [pid for pid in current if pid not in active.ready]
+                        # Preserve the ordinary overflow and price handoff
+                        # paths when a short, mixed cold group remains.
+                        if todo and len(todo) < 24:
+                            todo.extend([pid for pid in current if pid in active.ready][:24-len(todo)])
+                            active.ready.difference_update(todo)
+                        roster = todo
+                    else:
+                        active.ready.clear()
+            except ERRORS:
+                self.errors += 1
+            finally:
+                self.left -= time.monotonic() - start
+        if roster:
+            self.history.prime_nhl(path, roster, self.at, deadline)
+        active = self.files.get(path)
+        start = time.monotonic()
+        if self.share and active and active.ready and self.left > 0 and start < self.end:
+            try:
+                transfers = {}
+                self.history.bind_nhl(transfers, self.at, False)
+                active.reserve(transfers)
+            except ERRORS:
+                self.errors += 1
+            finally:
+                self.left -= time.monotonic() - start
+
+    def handoff(self, transfers):
+        """Keep the normal second pin, stamp, cutoff and capacity checks on the price pass."""
+        for path, active in self.files.items():
+            if not active or not active.shared or not active.source.alive():
+                continue
+            view = self.history.nhl_fact_source(path, self.at)
+            if not view or view[3] is not active.source.con or not view[2]():
+                continue
+            stamp, at, packed, priority, complete = transfers.get(path, (view[0], self.at, {}, frozenset(), view[1]))
+            # A later split fallback may have claimed the reserved slots.
+            if stamp != view[0] or at != self.at or len(packed) + active.capacity != nhl_window.MAX_PLAYERS:
+                continue
+            for pid, rows in active.shared.items():
+                packed.setdefault(pid, rows)
+            transfers[path] = stamp, at, packed, priority.union(active.shared), complete
+
+    def primed(self, path):
+        """In-memory scheduling hints. Every use still goes through read()."""
+        ready = self.history.primed_nhl(path, self.at)
+        active = self.files.get(path)
+        if (active and active.ready and self.left > 0 and time.monotonic() < self.end
+                and active.source.alive()):
+            return ready | active.ready
+        return ready
+
     def read(self, path, pid):
         start = time.monotonic()
         active = None
@@ -247,6 +397,11 @@ class Slate:
                 if active:
                     rows = active.get(pid, min(self.end, start + self.left))
                     if rows is not None:
+                        if self.share and time.monotonic() < min(self.end, start + self.left):
+                            try:
+                                active.share(pid, rows)
+                            except ERRORS:
+                                self.errors += 1
                         return rows
         except ERRORS:
             self.errors += 1
@@ -282,6 +437,10 @@ class Slate:
             if metrics is not None:
                 if not pages.source.stamp:
                     metrics[f"nhl_board_{kind}_unstamped"] = 1
+                if pages.ready:
+                    metrics[f"nhl_board_{kind}_prime_skipped"] = len(pages.ready)
+                if pages.batched:
+                    metrics[f"nhl_board_{kind}_batch_marks"] = pages.batched
                 for key in ("hit", "exact", "changed", "saved"):
                     metrics[f"nhl_board_{kind}_{key}"] = getattr(pages, key)
         if metrics is not None:

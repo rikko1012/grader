@@ -372,9 +372,12 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         elif bind and hasattr(history, "collect_nhl_splits"):
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
-                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages)
+                         form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
+                         bool(bind and not nhl_prices))
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
+            for reader in board_pages:
+                reader.handoff(nhl_handoff)
     for reader in board_pages:
         reader.finish(metrics)
     if prepared:
@@ -393,7 +396,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None, board_pages=None):
+            pending_cbb=None, board_pages=None, share_board=False):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -693,6 +696,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if shared and split_ready:
             prior_games = cfb_window.shared_reader(read_prior, shared)
         finish_end = cfb_window.wait_limit(started, seconds, form_deadline, len(ordered))
+    if (hockey_rows >= 400 and len(ordered) >= 1000 and form_deadline is not None and board_pages is not None
+            and hasattr(history, "nhl_fact_source") and os.getenv("SPORTS_NHL_BOARD_PAGES_1229", "1") == "1"
+            and time.monotonic() + .25 < end):
+        # A verified resident page can save a duplicate prime. The history
+        # read still requires a current identity, active pin and valid frame.
+        from . import nhl_board_pages
+        # Other sports can have used the shared extension before NHL starts.
+        # The ordinary pass still has its own clock, including for cache hits.
+        slate = nhl_board_pages.Slate(history, as_of, max(end, finish_end), share=share_board)
+        board_pages.append(slate)
     if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.
@@ -751,19 +764,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if end - now >= 1:
             # Reserve time for matching, reading uncovered ids, building logs and H2H.
             try:
-                history.prime_nhl(path, primary, as_of, min(usual_end,now + (usual_end - now) * .40))
+                prime = slate.prime if slate else lambda db, ids, until: history.prime_nhl(db, ids, as_of, until)
+                prime(path, primary, min(usual_end,now + (usual_end - now) * .40))
                 if secondary:
-                    history.prime_nhl(split_db, secondary, as_of, now + (usual_end - now) * .75)
+                    prime(split_db, secondary, now + (usual_end - now) * .75)
             except (sqlite3.Error, ValueError, OSError):
                 pass
-    if (hockey_rows >= 400 and len(ordered) >= 1000 and form_deadline is not None and board_pages is not None
-            and hasattr(history, "nhl_fact_source") and os.getenv("SPORTS_NHL_BOARD_PAGES_1229", "1") == "1"
-            and time.monotonic() + .25 < end):
-        # After the current snapshot's ordinary prime. Reuse requires the
-        # same official player, completed cutoff and unchanged source marks.
-        from . import nhl_board_pages
-        slate = nhl_board_pages.Slate(history, as_of, finish_end)
-        board_pages.append(slate)
     if large_nhl and metrics is not None:
         metrics["nhl_prepare_ms"] = int(1000 * (time.monotonic() - started))
         metrics["nhl_wait_limit_ms"] = int(1000 * (max(end, wait_end) - started))
@@ -799,9 +805,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             # A slow bulk read or early disk stall. Only the unvisited
             # history prefix can move. Keep all forecast and wire positions.
             check_primed = False
-            boxes = history.primed_nhl(path, as_of)
+            boxes = slate.primed(path) if slate else history.primed_nhl(path, as_of)
             if boxes:
-                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, history.primed_nhl(split_db, as_of))
+                details = slate.primed(split_db) if slate else history.primed_nhl(split_db, as_of)
+                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
