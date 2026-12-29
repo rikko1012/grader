@@ -215,6 +215,8 @@ class Observer:
         self.nba_player_ids = {}
         self.nba_openers = set()
         self.nba_period_tips = set()
+        self.nba_tip_markets = {}
+        self.nba_tip_games = set()
         self.fixture_caps = {}
         self.closed_prices = {lg: {} for lg in LEAGUES}
         self.minute_repeats = None
@@ -341,6 +343,19 @@ class Observer:
                 mode, tokens = pp_wager.classify(a.get("allowed_wager_types"))
                 if mode == "known" and (special or tokens == frozenset(pp_wager.KNOWN)):
                     self.nba_q1_terms.add(offer[0])
+                # A delayed rebound Demon needs the provider's exact market,
+                # independent of the display label or the ladder price.
+                if (offer[5] in ("Points", "Rebounds") and a.get("discount") is None
+                        and len(self.nba_tip_markets) < 4096
+                        and ((kind == "demon" and offer[5] == "Rebounds" and a.get("allowed_wager_types") == "over")
+                             or (not special and (offer[0] in self.nba_q1_terms or mode == "absent")))):
+                    edge = rel.get("stat_type")
+                    item = edge.get("data") if isinstance(edge, dict) else None
+                    sid = item.get("id") if isinstance(item, dict) and item.get("type") == "stat_type" else None
+                    if (isinstance(sid, str) and re.fullmatch(r"[1-9][0-9]{0,19}", sid)
+                            and isinstance(a.get("game_id"), str) and len(a["game_id"]) <= 90
+                            and a.get("group_key") == f"{offer[2][1]}-{sid}-{a['game_id']}-{offer[4][1]}-false"):
+                        self.nba_tip_markets[offer[0]] = sid
             if special:
                 self.ladder_buffer.append((kind, offer))
                 if (kind == "goblin" and a.get("league_ppid") == "NFL"
@@ -429,6 +444,11 @@ class Observer:
                         self.nfl_q1_started.add(pair)
                 if value[-1] == "NBA":
                     self.nba_clocks[pair] = a["external_game_id"]
+                    timing = a["metadata"].get("timing")
+                    if (value[1] == "scheduled" and len(self.nba_tip_games) < 512
+                            and re.fullmatch(r"NBA_game_[A-Za-z0-9]{6,64}", a["external_game_id"])
+                            and (timing is None or (isinstance(timing, dict) and timing.get("started_at") is None))):
+                        self.nba_tip_games.add(pair)
             else:
                 return
             for d in targets:
@@ -1005,6 +1025,57 @@ class Observer:
             elif key not in self.nba_openers:
                 rows[key] = None
                 self.drops["unconfirmed_tip"] += 1
+        self._prove_rebound_demons(rows, tips, occurrences)
+
+    def _prove_rebound_demons(self, rows, tips, occurrences):
+        """MIA @ DAL: only extend a verified single's earlier lock to its exact market."""
+        markets = self.nba_tip_markets
+        if (not self.ladder_buffer or tips.isdisjoint(markets)
+                or os.getenv("SPORTS_PP_NBA_ALT_TIP_1228", "1") != "1"):
+            return
+        # Require one regular and a different, independently scheduled Points
+        # line on this same native player/game. Neither can come from a ladder.
+        singles = {}
+        for t in self.buffer:
+            if t[5] in ("Points", "Rebounds") and t[3] in self.nba_tip_games:
+                singles.setdefault(t[1:5] + (t[5],), []).append(t)
+        counts = Counter(t[0] for _, t in self.ladder_buffer)
+        clock = r"\d{4}-\d\d-\d\dT\d\d:\d\d:00(?:\.0{1,6})?(Z|[+-](?:0\d|1[0-4]):00)"
+        for kind, t in self.ladder_buffer:
+            key, league, person, game, duration, stat, label, line, raw, sides, upcoming = t
+            if (kind != "demon" or stat != "Rebounds" or label != stat or not upcoming
+                    or key not in markets or counts[key] != 1 or occurrences[key]
+                    or not all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (league[1], duration[1]))
+                    or key not in self.nba_period_clocks or game not in self.nba_tip_games):
+                continue
+            try:
+                root, = singles[t[1:5] + ("Rebounds",)]
+                anchor, = singles[t[1:5] + ("Points",)]
+                rk, ak = root[0], anchor[0]
+                r, p = rows.get(rk), rows.get(ak)
+                if (not r or not p or rk not in tips or rk in self.nba_openers
+                        or ak in tips or ak in self.nba_stat_tips or ak not in self.nba_q1_terms
+                        or counts[rk] or counts[ak] or occurrences[rk] != 1 or occurrences[ak] != 1
+                        or markets.get(rk) != markets[key] or ak not in markets or markets[ak] == markets[key]
+                        or r[1:8] != p[1:8] or r[10] != "full_game" or r[14] or p[14]
+                        or not 0 < r[11] < (num(line) or 0) < 5000 or not 0 < p[11] < 5000):
+                    continue
+                begins = self.refs[game][0]
+                name = self.nba_player_ids[person][1]
+                stamp = (self.nba_clocks[game], r[6])
+                tip_time, fixture_time = re.fullmatch(clock, raw), re.fullmatch(clock, begins)
+                if (name != r[4] or not r[7] or len(name.split()) < 2 or any(c in name for c in "+/&,")
+                        or not all(re.fullmatch(r"[A-Z]{2,3}", team) for team in r[5:7])
+                        or any(self.refs[x] != self.ladder_refs[x] for x in t[1:5])
+                        or self.nba_period_clocks[key] != stamp or self.nba_clocks.get(ak) != stamp
+                        or anchor[8] != begins or raw != root[8]
+                        or not tip_time or not fixture_time or tip_time[1] != fixture_time[1]):
+                    continue
+                # _pp_row still validates the alternate and keeps its own ID,
+                # side, line and player. Nothing here can enable a standard.
+                self.nba_period_tips.add(key)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
+                continue
 
     def _check_tips(self, rows, tips, at):
         """Same response, exact fixture, team and full player name. No player ID substitutions."""
