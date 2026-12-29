@@ -128,6 +128,11 @@ _CONTRACTS = {
     # Feed the actual sports portrait response into the matching web adapter.
     # Bind only the official image contract in the member picture handoff test.
     "tests/test_major_portrait_clock_1229.py": {"sports.board_images"},
+    # Exercise the real producer and web image cache with identical named
+    # athlete fixtures. No runtime imports or additional services permitted.
+    "tests/test_nhl_named_art_1229_web.py": {
+        "sports.tests.test_nhl_named_art_1229.NAMES", "sports.tests.test_nhl_named_art_1229.named_pair",
+        "sports.tests.test_nhl_named_art_1229.switches"},
     "tests/test_period_portraits_1228_web.py": {
         "sports.new_sports.member", "sports.new_sports.player_images", "sports.tests.test_new_sports_member_1211",
         "sports.tests.test_period_portraits_1228.BEFORE", "sports.tests.test_period_portraits_1228.NOW",
