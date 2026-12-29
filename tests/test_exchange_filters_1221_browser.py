@@ -538,6 +538,14 @@ def test_primary_exchange_asks_expire_on_open_lines_tab(phone, env):
     row = p.locator('#hub-card .h-line-shop tbody tr:has([data-id^="nba|polymarket|"])')
     row.wait_for()
     assert row.locator("td").all_inner_texts()[1:3] == ["53¢", "56¢"]
-    row.locator("td").filter(has_text="Price unavailable").first.wait_for(timeout=12000)
-    assert row.locator("td").all_inner_texts()[1:3] == ["Price unavailable"] * 2
+    # Once the contract expires, even its selector must disappear. Keep the
+    # other quotes and the current player's Lines tab in place.
+    choices = p.locator('#hub-card .h-line-shop tbody tr [data-hub="detail-line"]')
+    ids = lambda: choices.evaluate_all("bs => bs.map(b => b.dataset.id)")
+    other = [i for i in ids() if not i.startswith("nba|polymarket|")]
+    assert other
+    row.wait_for(state="detached", timeout=12000)
+    assert ids() == other
+    assert choices.first.is_visible()
+    assert not p.locator('#hub-card-line option[value*="polymarket"]').count()
     assert not p.errors

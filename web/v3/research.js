@@ -189,7 +189,8 @@
      }
      // novig_quotes.TTL is the outer bound. The offer can expire sooner.
      const life=o.platform==='novig'?300000:(!secondary||o.price_kind==='ask'||o.platform==='dabble'||o.platform==='splash'||o.platform==='sleeper'?900000:1800000);
-     let end=Math.min(limit,seen+life);
+     const contract=env.contractLife?.(o.platform);
+     let end=Math.min(limit,contract?env.contractEnd(r,seen,contract):seen+life);
      for(const x of [o,m,t,r.state,...offered.map(sd=>o[sd])])if(x.expires_at!=null)end=Math.min(end,Date.parse(x.expires_at));
      if(now<end)return end;
    }
