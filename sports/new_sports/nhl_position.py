@@ -100,6 +100,8 @@ class Siblings:
 
     def __init__(self, rows, pending, history, path, split_path, at, end):
         self.wanted, self.ready = {}, {}
+        self.anchor_due = False
+        self.attempted = set()
         self.first, self.separate = {}, {}
         self.views = getattr(history, "nhl_fact_source", None)
         self.paths, self.at, self.pending = (path, split_path), at, pending
@@ -172,6 +174,8 @@ class Siblings:
             if data and len(json.dumps(data)) <= 4096 and time.monotonic() < stop:
                 saved = self.separate if separate else self.ready
                 saved[key] = row, proof, live, data
+                if not separate:
+                    self.anchor_due = True
         except FAIL:
             pass
         finally:
@@ -209,6 +213,16 @@ class Siblings:
         finally:
             self.separate.clear()
             self.pending.remaining -= time.monotonic() - start
+
+    def finish_anchors(self, rows, candidates, players, events, history, end):
+        """Use the original forecast check as soon as a skater's verified period is complete."""
+        self.anchor_due = False
+        ready = {id(saved[0]) for saved in self.ready.values()}
+        completed = [item for item in candidates if id(item[0]) in ready and id(item[0]) not in self.attempted]
+        if completed:
+            # A closed source or failed check must never be retried against a later window.
+            self.attempted.update(id(item[0]) for item in completed)
+            stage(rows, completed, self.pending, players, events, history, *self.paths, self.at, end, self)
 
 
 def stage(rows, candidates, pending, players, events, history, path, split_path, at, end, siblings=None):

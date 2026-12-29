@@ -18,7 +18,7 @@ from sports.new_sports.nhl_pending import Pending
 from sports.tests.test_nhl_position_1227 import NOW, UD, at, build, fixture, seal
 
 
-def slate(tmp_path, monkeypatch, linked=False, fault=None):
+def slate(tmp_path, monkeypatch, linked=False, fault=None, *, shot_forecast=False):
     # The first-goalscorer count is one, whereas this player's official first-period shots are two.
     append = store.append
 
@@ -43,7 +43,9 @@ def slate(tmp_path, monkeypatch, linked=False, fault=None):
     assists = seal(dict(full, label="Assists", stat="assists", line=.5, offer_id="v"))
     offers = [first, goals, period, assists]
     with closing(sqlite3.connect(tmp_path / forecast.DB_NAME)) as con, con:
-        if linked:
+        if shot_forecast:
+            offers.append(full)
+        elif linked:
             receipt = json.loads(con.execute("SELECT payload FROM forecasts").fetchone()[0])
             receipt["shadow"]["offer"] = goals
             receipt["quote"].update({k: goals[k] for k in receipt["quote"] if k != "fresh"})
@@ -122,9 +124,9 @@ def test_worker_reuses_only_current_source_pairs(tmp_path, monkeypatch, linked):
     assert on["rows"] == off["rows"]
 
 
-@pytest.mark.parametrize("linked", [False, True])
-def test_completed_group_survives_an_unrelated_later_timeout(tmp_path, monkeypatch, linked):
-    slate(tmp_path, monkeypatch, linked, "deadline")
+@pytest.mark.parametrize("linked, shot_forecast", [(False, False), (True, False), (True, True)])
+def test_completed_group_survives_an_unrelated_later_timeout(tmp_path, monkeypatch, linked, shot_forecast):
+    slate(tmp_path, monkeypatch, linked, "deadline", shot_forecast=shot_forecast)
     tick = [time.monotonic()]
     monkeypatch.setattr(member_research, "time", SimpleNamespace(monotonic=lambda: tick[0]))
     games = splits.games
@@ -139,6 +141,44 @@ def test_completed_group_survives_an_unrelated_later_timeout(tmp_path, monkeypat
     assert tick[0] > time.monotonic() + 400
     assert "nhl_position_form" in target(doc)
     assert doc["counts"]["nhl_position_forms"] == 1
+    if shot_forecast:
+        main = next(r for r in doc["rows"] if "forecast" in r)
+        assert main["offer"]["stat"] == "shots_on_goal"
+        log, stop = nhl_position.checked(target(doc), main, NOW.timestamp())
+        assert log["games"][0][-1] == 2 and stop == NOW.timestamp() + 180
+
+
+@pytest.mark.parametrize("fault", [None, "inferred", "wrong_proof", "closed", "empty_budget"])
+def test_early_forecast_receipt_keeps_its_proof_and_cannot_publish_twice(tmp_path, monkeypatch, fault):
+    from sports.new_sports import nhl_position as position
+
+    reads = slate(tmp_path, monkeypatch, True, "deadline", shot_forecast=True)
+    build(tmp_path, on="0")
+    before = list(reads)
+    reads.clear()
+    early = position.Siblings.finish_anchors
+    calls = []
+
+    def check(self, rows, candidates, players, events, history, end):
+        calls.append(1)
+        main = next(r for r in rows if "forecast" in r)
+        if fault == "inferred":
+            main["inferred_roster"] = True
+        if fault == "wrong_proof":
+            main["identity"]["proof_sha256"] = "b"*64
+        if fault == "closed":
+            self.views(self.paths[1], self.at)[3].rollback()
+        if fault == "empty_budget":
+            self.pending.remaining = 0
+        early(self, rows, candidates, players, events, history, end)
+
+    monkeypatch.setattr(position.Siblings, "finish_anchors", check)
+    doc = build(tmp_path)
+    assert calls == [1] and not doc["counts"].get("research_unavailable")
+    assert doc["counts"].get("nhl_position_forms", 0) == int(fault is None)
+    assert ("nhl_position_form" in target(doc)) is (fault is None)
+    if not fault:
+        assert reads == before
 
 
 @pytest.mark.parametrize("fault", ["same_id", "namesake", "inferred", "stale", "earlier", "live", "duplicate",

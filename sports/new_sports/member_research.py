@@ -785,10 +785,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     for offset, row, warm in turns:
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
-        if (siblings and siblings.separate and offset and room > 512
+        if (siblings and (siblings.anchor_due or siblings.separate) and offset and room > 512
                 and _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row)
                 and time.monotonic() < pending_end - .1 and process_time() - cpu_start < 10.9):
-            siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
+            if siblings.anchor_due:
+                siblings.finish_anchors(ordered, position_candidates, players, events, history, pending_end)
+            if siblings.separate:
+                siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
         if (check_primed and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
@@ -1164,6 +1167,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 info = row.get("join") or row.get("quote")
                 if info and info.get("expires_at") and identity.instant(info["expires_at"]) > identity.instant(lock):
                     info["expires_at"] = lock
+    if siblings and siblings.attempted:
+        position_candidates = [item for item in position_candidates if id(item[0]) not in siblings.attempted]
     if (position_candidates and time.monotonic() < position_stop - .1
             and process_time() - cpu_start < 10.9 and room > 512):
         from . import nhl_position
