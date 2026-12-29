@@ -43,6 +43,77 @@ def run(path, at=NOW, ids=IDS, *, select=None):
     return logs, calls, queries, hints, metrics
 
 
+@pytest.mark.parametrize("size", [24, 72, 128])
+def test_primary_marks_match_all_untrimmed_rows_including_single_reads(source, monkeypatch, size):
+    monkeypatch.setenv("SPORTS_NHL_BOARD_MARKS_1229", "1")
+    ids = [f"nhl:nhl:{1000+i}" for i in range(size)]
+    extra = "nhl:nhl:9999"
+    store.append(source, [game(pid, i, offset=-2) for pid in (ids[0], extra) for i in range(5, 50)])
+    store.append(source, [game(pid, 5, value=3, offset=-1) for pid in (ids[0], extra)])
+    store.append(source, [game(pid, 50, offset=-3) for pid in (ids[0], extra)])
+    with store.history_batch(reuse_nhl=True) as get:
+        get.collect_nhl_splits(source.parent / "splits" / "history.db", NOW)
+        con = get.rate_snapshot(source)
+        exact = {pid: [n, rowid, seen] for pid, n, rowid, seen in con.execute(
+            "SELECT player, COUNT(*), MAX(rowid), MAX(observed) FROM observations GROUP BY player")}
+        queries = []
+        con.set_trace_callback(lambda sql: queries.append(sql) if "MAX(rowid)" in sql else None)
+        reader = pages.Slate(get, NOW, time.monotonic()+11, share=True)
+        reader.prime(source, ids, time.monotonic()+3)
+        for pid in (ids[0], extra):
+            rows = reader.read(source, pid)
+            assert len(rows) == 40 and rows == store.history(source, "nhl", pid, 40, as_of=NOW)
+            assert reader.files[source].slots[pid][1] == exact[pid]
+        assert not queries
+    reader.finish({})
+    store.append(source, [game(ids[0], 0, value=9, offset=1)])
+    rows, _, _, _, m = run(source, later(90), ids, select=[ids[0]])
+    assert rows[ids[0]] == store.history(source, "nhl", ids[0], 40, as_of=later(90))
+    assert rows[ids[0]][0]["stats"]["shots_on_goal"] == 9
+    assert m["nhl_board_boxes_changed"] == 1
+
+
+@pytest.mark.parametrize("cause", ["import", "future", "overflow", "no_handoff", "late"])
+def test_unavailable_or_incomplete_reads_cannot_supply_primary_marks(source, monkeypatch, cause):
+    monkeypatch.setenv("SPORTS_NHL_BOARD_MARKS_1229", "1")
+    pid = IDS[0]
+    if cause == "import":
+        sql(source, "CREATE TABLE import_availability (revision TEXT PRIMARY KEY, imported_at TEXT)",
+            ("INSERT INTO import_availability SELECT revision, ? FROM observations WHERE player=? LIMIT 1",
+             (later(90), pid)))
+    if cause == "future":
+        store.append(source, [game(pid, 1, value=9, offset=2)])
+    if cause == "overflow":
+        monkeypatch.setattr(nhl_window, "MAX_OBSERVATIONS", 8)
+    with store.history_batch(reuse_nhl=True) as get:
+        if cause != "no_handoff":
+            get.collect_nhl_splits(source.parent / "splits" / "history.db", NOW)
+        reader = pages.Slate(get, NOW, time.monotonic()+11, share=True)
+        reader.prime(source, IDS, time.monotonic()+(-1 if cause == "late" else 3))
+        assert pid not in get.nhl_board_marks.get(source, {})
+        assert reader.read(source, pid) == store.history(source, "nhl", pid, 40, as_of=NOW)
+        if cause in ("import", "future"):
+            assert pid not in reader.files[source].slots
+
+
+def test_cached_trimmed_frames_require_a_new_index_mark(source, monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_BOARD_MARKS_1229", "1")
+    pid = IDS[0]
+    store.append(source, [game(pid, i) for i in range(5, 60)])
+    with store.history_batch(reuse_nhl=True) as get:
+        get.prime_nhl(source, IDS, NOW, time.monotonic()+3)
+    with store.history_batch(reuse_nhl=True) as get:
+        get.collect_nhl_splits(source.parent / "splits" / "history.db", NOW)
+        con = get.rate_snapshot(source)
+        queries = []
+        con.set_trace_callback(lambda sql: queries.append(sql) if "MAX(rowid)" in sql else None)
+        reader = pages.Slate(get, NOW, time.monotonic()+11, share=True)
+        reader.prime(source, IDS, time.monotonic()+3)
+        assert pid not in get.nhl_board_marks[source]
+        assert len(reader.read(source, pid)) == 40 and len(queries) == 1
+        assert reader.files[source].slots[pid][1][0] == 60
+
+
 def test_same_view_and_coverage_churn_do_not_prime_already_verified_players(source):
     baseline, calls, _, _, _ = run(source)
     assert calls == IDS

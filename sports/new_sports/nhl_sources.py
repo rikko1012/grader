@@ -104,6 +104,7 @@ class Window:
         self.priority = frozenset()
         self.primary_priority = None  # Same-build NHL roster only, never written to disk.
         self.primary_cutoff = None
+        self.board_marks = None
         self.full = False
         self.dirty = False
         self.reused = self.loaded = 0
@@ -294,6 +295,10 @@ class Window:
                     return None
                 values.append(row)
             self.cache(player, values, cutoff)
+            if (self.board_marks is not None and self.primary_cutoff == cutoff
+                    and self.complete_at.get(player) == cutoff and values
+                    and self.con.in_transaction and len(self.board_marks) < self.limit):
+                self.board_marks[player] = nhl_window.board_mark(values)
             return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, TypeError, sqlite3.Error):
             return None

@@ -173,6 +173,11 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 # Only the primary member pass sets up this same-build handoff.
                 # An optional price pass must not schedule another cold batch.
                 primary = split_path is not None and split_at == as_of
+                if (primary and active is not None and active.complete_at is not None
+                        and active.sport == "nhl" and path in read.nhl_board_marks):
+                    # Owned by this primary batch. Never relay or persist the
+                    # aggregate separately from the verified board frame.
+                    active.board_marks = read.nhl_board_marks[path]
                 cached[path] = (as_of, nhl_window.prime(con, group, cutoff, deadline, active, primary))
                 if active is not None and active.wide:
                     # A later player in this same slate is just as important
@@ -257,6 +262,8 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                     return active.stamp, active.complete_at, lambda: con.in_transaction
             read.cfb_fact_source = cfb_fact_source
         if reuse_nhl:
+            read.nhl_board_marks = {}
+
             def collect_nhl_splits(path, as_of):
                 nonlocal split_path, split_at, split_room
                 from . import nhl_window

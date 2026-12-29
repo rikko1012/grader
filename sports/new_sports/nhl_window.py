@@ -167,6 +167,11 @@ def pp_batch(window, players, cutoff, deadline):
         con.set_progress_handler(None, 0)
 
 
+def board_mark(rows):
+    """Same COUNT(*), MAX(rowid), MAX(observed) as Source.mark, before trimming."""
+    return [len(rows), max(r[4] for r in rows), max(r[3] for r in rows)]
+
+
 def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None, ranked=False):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
@@ -216,13 +221,31 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
         for rev, stamp in _available(con, needed, sport == "nhl" and getattr(window, "wide", False)):
             if rev in needed:
                 imported[rev] = stamp
+    # Only a complete, unfiltered primary read contains all revisions.
+    # Rank can discard older revisions, so count first and retain the mark
+    # only after the entire group succeeds on the original snapshot.
+    captured = getattr(window, "board_marks", None)
+    if (captured is not None and retain and sport == "nhl" and window.primary_cutoff == cutoff
+            and window.con is con and con.in_transaction and time.monotonic() < deadline):
+        pending = {pid: board_mark(rows) for pid, rows in recent.items()}
+    else:
+        pending = None
+
+    def finished(result):
+        if (pending and len(result) == len(players) and con.in_transaction
+                and time.monotonic() < deadline):
+            for pid, mark in pending.items():
+                if len(captured) < window.limit and pid in result and window.complete_at.get(pid) == cutoff:
+                    captured[pid] = mark
+        return result
+
     if slim:
         needed.clear()
         if room is not None:
-            return _ranked(con, recent, imported, players, cutoff, window, deadline, room=room)
+            return finished(_ranked(con, recent, imported, players, cutoff, window, deadline, room=room))
         if retain:
-            return _ranked(con, recent, imported, players, cutoff, window, deadline)
-        return _ranked(con, recent, imported, players, cutoff, window, deadline, retain=False)
+            return finished(_ranked(con, recent, imported, players, cutoff, window, deadline))
+        return finished(_ranked(con, recent, imported, players, cutoff, window, deadline, retain=False))
     out = {}
     staged = [] if room is not None else None
     for player in players:
@@ -246,7 +269,7 @@ def _read(con, players, cutoff, deadline, window=None, *, retain=True, room=None
             if time.monotonic() >= deadline:
                 break
             window.cache(player, values, cutoff)
-    return out
+    return finished(out)
 
 
 def _ranked(con, recent, imported, players, cutoff, window, deadline, *, retain=True, room=None):

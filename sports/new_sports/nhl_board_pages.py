@@ -60,7 +60,7 @@ class Pages:
         self.hit = self.exact = self.changed = self.saved = 0
         self.ready = set()
         self.validated = set()  # actual reads, never populated by a planning hint
-        self.batched = 0
+        self.batched = self.read_marks = 0
         self.shared = {}
         self.room = self.capacity = 0
         try:
@@ -241,6 +241,13 @@ class Pages:
             if not view or view[3] is not self.source.con:
                 return
             complete = view[1].get(pid) == self.cutoff
+            if complete:
+                # Same live pin, exhaustive primary read, no later imports.
+                # Preserve the independent mark and clock checks below.
+                marks = getattr(self.history, "nhl_board_marks", {}).get(self.path, {})
+                if pid in marks and pid not in self.source.marks:
+                    self.source.marks[pid] = marks[pid]
+                    self.read_marks += 1
         mark = self._mark(pid, stop, prove=not complete)
         if not mark or mark[0] < len(rows) or mark[2] > self.cutoff or not self.source.alive():
             return
@@ -351,6 +358,9 @@ class Slate:
             finally:
                 self.left -= time.monotonic() - start
         if roster:
+            if (self.share and hasattr(self.history, "nhl_board_marks")
+                    and os.getenv("SPORTS_NHL_BOARD_MARKS_1229", "1") == "1"):
+                self.history.nhl_board_marks[path] = {}
             self.history.prime_nhl(path, roster, self.at, deadline)
         active = self.files.get(path)
         start = time.monotonic()
@@ -444,6 +454,8 @@ class Slate:
                     metrics[f"nhl_board_{kind}_prime_skipped"] = len(pages.ready)
                 if pages.batched:
                     metrics[f"nhl_board_{kind}_batch_marks"] = pages.batched
+                if pages.read_marks:
+                    metrics[f"nhl_board_{kind}_read_marks"] = pages.read_marks
                 for key in ("hit", "exact", "changed", "saved"):
                     metrics[f"nhl_board_{kind}_{key}"] = getattr(pages, key)
         if metrics is not None:

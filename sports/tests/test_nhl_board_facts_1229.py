@@ -34,7 +34,7 @@ def source(tmp_path, monkeypatch):
     return root, rows
 
 
-def run(source, seconds, *, mutate=None, publish=False, before_write=None):
+def run(source, seconds, *, mutate=None, publish=False, before_write=None, handoff=None):
     root, raw = source
     now = datetime.fromisoformat(at(seconds))
     seen = at(seconds - 2)
@@ -60,7 +60,7 @@ def run(source, seconds, *, mutate=None, publish=False, before_write=None):
     before = deepcopy(rows)
     metrics = {}
     count = research.attach(root, "nhl", rows, at(seconds), 8_000_000, 30, metrics=metrics,
-                            form_deadline=time.monotonic() + 30, pending_hockey=pending)
+                            form_deadline=time.monotonic() + 30, pending_hockey=pending, nhl_handoff=handoff)
     assert rows[480:] == before[480:]
     assert count == sum("research_log" in r for r in rows)
     for original, row in zip(before[:480], rows[:480]):
@@ -120,6 +120,50 @@ def test_a_slow_first_cold_read_cannot_displace_proved_splits_or_double_count_de
     assert metrics["history_time_deferred"] == metrics["nhl_wall_deferred"] == 79
     assert sum("research_log" not in r for r in recovered[:480]) == 79
     assert [r["offer"] for r in baseline] == [r["offer"] for r in recovered]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_completed_primary_reads_keep_exact_period_facts_under_index_pressure(source, monkeypatch, enabled):
+    pages = facts.pages
+    monkeypatch.setenv("SPORTS_NHL_BOARD_MARKS_1229", str(int(enabled)))
+    wall, checks = [time.monotonic()], []
+    clock = SimpleNamespace(monotonic=lambda: wall[0])
+    for module in (pages, facts, research):
+        monkeypatch.setattr(module, "time", clock)
+    original = pages.Pages.__init__
+
+    def delay(sql):
+        if sql.startswith("SELECT COUNT(*),MAX(rowid),MAX(observed) FROM observations"):
+            checks.append(1)
+            wall[0] += .1
+
+    def watch(page, *args):
+        original(page, *args)
+        page.source.con.set_trace_callback(delay)
+
+    monkeypatch.setattr(pages.Pages, "__init__", watch)
+    first, metrics, _ = run(source, 0, publish=True, handoff={})
+    assert len(checks) == (0 if enabled else 13)
+    for kind in ("boxes", "splits"):
+        assert metrics.get(f"nhl_board_{kind}_read_marks", 0) == (40 if enabled else 0)
+    assert metrics["nhl_board_fact_candidates"] == (400 if enabled else 60)
+    assert sum("research_log" in r for r in first) == 480
+    # The next pass cannot afford even one additional skater. Only the
+    # freshly verified and independently published period facts may appear.
+    read = pages.Slate.read
+
+    def stall(reader, path, pid):
+        wall[0] += 25
+        return read(reader, path, pid)
+
+    monkeypatch.setattr(pages.Slate, "read", stall)
+    wall[0] = time.monotonic()
+    warm, stats, _ = run(source, 140, handoff={})
+    assert stats["nhl_board_fact_hits"] == metrics["nhl_board_fact_candidates"]
+    periods = [(a, b) for a, b in zip(first, warm)
+               if b["offer"]["scope"] == "first_period" and "research_log" in b]
+    assert len(periods) == (80 if enabled else 12)
+    assert all(a["research_log"] == b["research_log"] and a["quote"] != b["quote"] for a, b in periods)
 
 
 def test_new_quote_revision_side_status_and_pending_turn_cannot_take_old_games(source):

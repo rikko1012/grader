@@ -259,6 +259,22 @@ def test_unstable_file_still_requires_the_same_database_and_enabled_wal(source, 
     assert m["nhl_board_boxes_no_pin"] == 1 and "nhl_board_boxes_hit" not in m
 
 
+def test_archiving_a_skater_disables_board_frames_and_reads_the_union(source):
+    original, m = read(source)
+    assert m["nhl_board_boxes_saved"] == 1 and read(source, later(1))[1]["nhl_board_boxes_hit"] == 1
+    moved = store.source_archive.rotate(source.parent, "history", now=AT + timedelta(days=600), max_rows=40)
+    assert moved["status"] == "archived"
+    with closing(sqlite3.connect(source)) as con:
+        assert con.execute("SELECT COUNT(*) FROM observations WHERE player=?", (PID,)).fetchone()[0] < 40
+    after, m = read(source, later(2))
+    assert after == original and m["nhl_board_boxes_no_pin"] == 1
+    assert "nhl_board_boxes_hit" not in m
+    store.append(source, [game(PID, 0, value=9, offset=1)])
+    corrected, m = read(source, later(90))
+    assert corrected[PID][0]["stats"]["shots_on_goal"] == 9
+    assert len(corrected[PID]) == 40 and m["nhl_board_boxes_no_pin"] == 1
+
+
 def test_unavailable_writer_or_interrupted_reader(source, monkeypatch):
     with monkeypatch.context() as mp:
         mp.setattr(pages.shutil, "disk_usage", lambda *_: SimpleNamespace(free=10))
