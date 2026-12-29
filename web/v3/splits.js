@@ -261,7 +261,7 @@
     }
     c.fields = fieldsFor(c);
     const scope = hist.scope || original.scope;
-    c.comparable = data?.comparable !== false && !(scope && c.r.market.period && scope !== c.r.market.period);
+    c.comparable = data?.comparable !== false && [hist.scope, original.scope, data?.history_scope].every(s => !s || s === c.r.market.period);
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
   /* cardswitch-1223: a prop the member comes back to within two minutes shows its research at once and asks the server nothing */
@@ -423,7 +423,7 @@
     return ' · ' + pct(p) + (shown ? ' ' + (plain(shown.label) || 'excluding pushes') + ' · push ' + pct(shown.p_push) : '');
   }
   function gradeNote(c) {
-    if (c.line === c.offeredLine) return '';
+    if (!c.comparable || c.line === c.offeredLine) return '';
     const hit = matchingOffer(c);
     let msg = 'No published grade for this side and line.';
     if (hit) {
@@ -444,7 +444,7 @@
       : rows.length + ' ' + (rows.length === 1 ? ({games: 'game', matches: 'match', series: 'series'})[c.unit] : c.unit)) + '</span>' : '';
   }
   function rates(c, rows) {
-    if (c.line == null || !rows.length) return '';
+    if (!c.comparable || c.line == null || !rows.length) return '';
     const decided = rows.filter(g => g.value !== c.line);
     const hits = decided.filter(g => c.side === 'under' ? g.value < c.line : g.value > c.line);
     const label = c.side === 'under' ? 'Under' : 'Over';
@@ -602,7 +602,7 @@
     const count = keyCount(c.filters), preset = tonight(c);
     const top = button('open', sliders + 'Splits' + (count ? ' · ' + count : ''), 'aria-haspopup="dialog" class="v3s-filter" aria-label="Split filters' + (count ? ' · ' + count + ' active' : '') + '"')
       + (keyCount(preset) ? button('tonight', moon + 'Tonight', 'aria-label="Tonight’s setting" title="' + esc(Object.entries(preset).map(([k, vs]) => caption(c, k, vs)).join(', ')) + '"') : '');
-    const stepper = c.line == null || c.offeredLine < 0 ? '' : '<div class="v3s-step" role="group" aria-label="Test a line">'
+    const stepper = !c.comparable || c.line == null || c.offeredLine < 0 ? '' : '<div class="v3s-step" role="group" aria-label="Test a line">'
       + button('lower', '−', 'aria-label="Lower test line" ' + (c.line < stepSize(c) ? 'disabled' : ''))
       + '<label><span>Test line</span><input type="number" inputmode="decimal" aria-label="Test line" data-split-line min="0" step="any" value="' + esc(c.line) + '"></label>'
       + button('raise', '+', 'aria-label="Raise test line"') + '</div>';
@@ -611,8 +611,8 @@
       return button('remove', '<span>' + esc(title) + '</span>' + closeIcon, 'data-field="' + esc(k) + '" aria-label="Remove ' + esc(title) + '"');
     }).join('');
     const note = !c.comparable ? '<p class="v3s-scope">' + (c.r.sport === 'soccer' && /regulation/i.test(c.scope)
-      ? 'Regulation-only history. Check the book’s full-match settlement rules before comparing this line.'
-      : esc(c.scope || 'History') + ' covers a different period from this offer. Compare with care.') + '</p>' : '';
+      ? 'Regulation time only. The offered line covers a different period.'
+      : esc(c.scope || 'History') + ' covers a different period from this offer.') + '</p>' : '';
     return '<section class="v3s-tools v3s" aria-label="Explore past results">'
       + '<div class="v3s-row">' + top + stepper + '</div>' + gradeNote(c) + note
       + (c.researchState === 'loading' ? '<span class="v3s-sr" role="status">Loading additional split fields</span>' : '')
@@ -671,7 +671,7 @@
       ['date', 'Date', g => plain(g.date).slice(0, 10)],
       ['opponent', 'Opponent', g => g.opponent],
       ['value', stat || 'Value', g => g.value],
-      ['at', 'At line', g => c.line == null ? '' : g.value === c.line ? 'Push' : g.value > c.line ? 'Over' : 'Under'],
+      ['at', 'At line', g => !c.comparable || c.line == null ? '' : g.value === c.line ? 'Push' : g.value > c.line ? 'Over' : 'Under'],
       ['flags', 'Flags', flags]
     ];
     const first = ['maps', 'opponent_rank', 'rounds', 'win_pct'];
