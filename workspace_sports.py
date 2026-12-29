@@ -2537,6 +2537,63 @@ def withheld_lines_of(snap, x, keep_out=None, lg=None):
     return out - free if on else out
 
 
+def current_line(lg, book, rid):
+    """Pin the two *current* publications for this exact card, or let snapshot/view refresh them.
+
+    A member just opened the board. Its shared result can have been evicted
+    already or have a rebuild in flight. Use neither the stale grace period
+    nor a previous generation here. A special ladder id always goes through
+    its resolver. The caller checks both publications again after player I/O.
+    """
+    if (lg not in LEAGUES or book not in PICKEM or not rid.startswith(("s-", "i-")) or rid.startswith("i-v-")
+            or os.environ.get("SCOUT_RESEARCH_1220") == "0"):
+        return None
+    import workspace_listings as listings
+    if not listings.enabled():
+        return None
+    snap, view, now, key = _SNAP.get(lg), listings.LIVE.get(lg), time.time(), (book, rid)
+    if not (snap and view and snap.get("body") and view.get("body") and snap.get("gen") and snap["gen"] == view.get("gen")):
+        return None
+    try:
+        if (not 0 <= now - snap["at"] < BOARD_TTL or not 0 <= now - view["at"] < listings.READ_TTL
+                or not now < view["stop"] or not 0 <= now - view["stats"][book]["read_at"] < listings.FRESH
+                or snap["ua"] != units_all.key() or snap["exchange_on"] != _exchange_on()
+                or any(due is not None and not now < due for due in
+                       (snap.get("price_due"), snap.get("exchange_due"), view.get("proof_until"), view.get("hold")))
+                or any(key in view[k] for k in ("omit", "moved", "missing"))):
+            return None
+        if rid.startswith("s-"):
+            x = snap["index"][key]
+            if (x["started"] or x["line_type"] != "standard" or snap["feeds"][book]["state"] != "ok"
+                    or _feeds(snap["as_of"], [book], snap.get("built_at"), snap.get("src"))[book]["state"] != "ok"):
+                return None
+            rec = json.loads(x["rec"])
+            # When the app read is newer than the primary quote, require
+            # positive confirmation of this exact number, event and sides.
+            read_at = view["stats"][book]["read_at"]
+            if (listings._ts(rec["offer"]["seen_at"]) < read_at
+                    and (not listings.seen_again_on() or int(view["again"][key]) != read_at)):
+                return None
+            if ((x["p"], x["rid"], x["rev"], x["l"], x["read_rev"], x["e"], x["pkey"], x["st"], x["scope"]) !=
+                    (book, rid, rec["offer"]["revision"], rec["offer"]["line"], rec["scout"]["read_rev"], rec["event"]["id"],
+                     rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])):
+                return None
+        else:
+            rec = json.loads(view["cards"][key][0])
+            if not rec["inventory_only"] or not now < rec["inventory_until"]:
+                return None
+        import grade_every
+        offer = rec["offer"]
+        if (rec["sport"] == lg and (offer["platform"], offer["offer_id"]) == key
+                and offer["revision_kind"] == "exact" and offer["revision"] and offer["seen_at"]
+                and rec["market"]["line_type"] == "standard" and rec["state"]["kind"] == "ok"
+                and rec["event"]["start_utc"] and rec["event"]["lock_utc"] and now < grade_every._donor_until(rec, now)):
+            return snap, view
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        pass                                      # incomplete receipt: use the normal board read
+    return None
+
+
 def line_state(snap, book, rid, lg):
     """lw-1209: what a card's ladder / chart depends on in this snapshot - the opened record's revision, read revision (its
     hold and chances), withheld mark and hold version, and the prop's withheld lines / kept rungs (withheld_lines_of). It joins
@@ -2549,6 +2606,15 @@ def line_state(snap, book, rid, lg):
     wl = withheld_lines_of(snap, x, keep, lg)
     return (x.get("rev"), x.get("read_rev"), bool(x.get("wh")), x.get("hv"), tuple(sorted(wl)),
             None if keep[0] is None else tuple(sorted(keep[0])))
+
+
+def shared_line_state(snap, book, rid, lg):
+    """The raw card also carries publication-specific prices and confirmation times.
+    A clock-only change need not evict prepared cards, which verify their own content.
+    """
+    import workspace_listings as listings
+    confirmation = (listings.confirmed(lg, book, rid), listings.payout(lg, book, rid)) if book in PICKEM else None
+    return line_state(snap, book, rid, lg), snap.get("gen"), confirmation
 
 
 def line_doc(srv, lg, book, rid, snap=None):

@@ -2704,7 +2704,7 @@ _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when 
 STD_AGAIN_S = 5
 
 
-def std_ready(srv, sport, newest=False):
+def std_ready(srv, sport, newest=False, card=None):
     """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
     board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
     copy of the board of this moment. No board = nothing happens, and grade_every goes by the app's own word."""
@@ -2715,12 +2715,14 @@ def std_ready(srv, sport, newest=False):
             if grade_every.mark(sport) is not None and not newest or time.time() - _STD_FAILED.get(sport, 0) < STD_AGAIN_S:
                 return
             _STD_FAILED[sport] = time.time()                 # until it is made, below
-            snap = _league_snapshot(srv, sport)
-            listing = None
-            if sport in ("nba", "nfl"):
+            # Recheck after acquiring the lock. A previous reader may have
+            # spent seconds grading. Tracking still asks for its own snapshot.
+            current = _adapter(sport).current_line(sport, *card) if card and not newest else None
+            snap, listing = current or (_league_snapshot(srv, sport), None)
+            if sport in ("nba", "nfl") and not current:
                 import workspace_listings
                 listing = workspace_listings.view(srv, sport, snap)
-            elif snap:
+            elif not current and snap:
                 snap = dict(snap)
             if listing or snap:
                 grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
@@ -2787,9 +2789,46 @@ def _line_shared(h, srv, q):
     return _line_answer(srv, sport, book, rid)
 
 
+def _line_stage(sport, stage):
+    """Keep just the slow parts of a member's own card request in the existing timing ring."""
+    last = getattr(_LINE_TL, "member_step", None)
+    if last is not None:
+        now = _LINE_TL.member_step = time.perf_counter()
+        if now - last >= .25:
+            __import__("card_ready").note(sport, stage, (now - last) * 1000)
+
+
 def _line_answer(srv, sport, book, rid):
     """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
-    got = _line_for(srv, sport, book, rid)
+    if sport in ("nba", "nfl") and book in BOOKS:
+        mod = _adapter(sport)
+        current = getattr(mod, "current_line", None)
+        published = current(sport, book, rid) if current else None
+        if published:
+            result = _line_once(srv, sport, book, rid, published)
+            # A player read or a grading wait can span a move, hold, or expiry.
+            # Discard that answer. Retry once on a verified replacement only.
+            still = current(sport, book, rid)
+            if still and still[0] is published[0] and still[1] is published[1]:
+                return result
+            if not still:
+                import workspace_listings
+                snap = mod.snapshot(srv, sport)
+                if not snap or (rid.startswith("s-") and (book, rid) not in snap["index"]):
+                    return None
+                workspace_listings.view(srv, sport, snap)
+                still = current(sport, book, rid)
+                if not still:
+                    return None
+            result = _line_once(srv, sport, book, rid, still)
+            after = current(sport, book, rid)
+            return result if after and after[0] is still[0] and after[1] is still[1] else None
+    return _line_once(srv, sport, book, rid)
+
+
+def _line_once(srv, sport, book, rid, published=None):
+    got = _line_for(srv, sport, book, rid, published) if published else _line_for(srv, sport, book, rid)
+    _line_stage(sport, "detail_slow")
     if got is not None and sport in ("nba", "nfl") and book == "prizepicks" and str(rid).startswith("s-"):
         # The base card cache can outlive a set of special offers. Only attach
         # choices from the currently bound, unexpired listing at response time.
@@ -2797,8 +2836,14 @@ def _line_answer(srv, sport, book, rid):
         import workspace_ladders
         got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, got)
     if got is not None:
-        std_ready(srv, sport)
-    return got if got is None else _held_card(sport, book, rid, got)
+        if published:
+            std_ready(srv, sport, card=(book, rid))
+        else:
+            std_ready(srv, sport)
+        _line_stage(sport, "standard_slow")
+        got = _held_card(sport, book, rid, got)
+        _line_stage(sport, "grade_slow")
+    return got
 
 
 def _research_cut(snap):
@@ -2812,7 +2857,7 @@ def _research_cut(snap):
     return hashlib.sha256(body).digest() if isinstance(body, bytes) else None
 
 
-def _line_for(srv, sport, book, rid):
+def _line_for(srv, sport, book, rid, published=None):
     """(status, body bytes) of one line's research doc (shared single flight), or None when it is not on a board now."""
     import book_providers
     state = ()                                     # lw-1209: the NFL / NBA card's record + withheld-line state (line_state)
@@ -2852,10 +2897,13 @@ def _line_for(srv, sport, book, rid):
         fn = (lambda: mod.line_doc(srv, book, rid, snap=snap)) if pin else (lambda: mod.line_doc(srv, book, rid))
     else:
         mod = _adapter(sport)
-        snap = mod.snapshot(srv, sport)
+        snap = published[0] if published else mod.snapshot(srv, sport)
         if sport in ("nba","nfl") and book in BOOKS and str(rid).startswith("i-"):
             import workspace_listings
-            return workspace_listings.line(workspace_listings.view(srv,sport,snap),book,rid)
+            listing = published[1] if published else workspace_listings.view(srv, sport, snap)
+            _line_stage(sport, "snapshot_slow")
+            return workspace_listings.line(listing, book, rid)
+        _line_stage(sport, "snapshot_slow")
         if snap is None:
             return None
         if (book, rid) not in snap["index"]:
@@ -2876,7 +2924,7 @@ def _line_for(srv, sport, book, rid):
         if hasattr(mod, "line_state"):
             # lw-1209 (NFL / NBA): the card key carries the record's revision, hold / withheld mark and the prop's withheld
             # lines, and the doc is built from that same snapshot - a held line never gets a ladder cached while it was unheld
-            state = (mod.line_state(snap, book, rid, sport),)
+            state = (getattr(mod, "shared_line_state", mod.line_state)(snap, book, rid, sport),)
             fn = lambda: mod.line_doc(srv, sport, book, rid, snap=snap)
         elif pin and (sport in NEW_SPORTS or sport in ("soccer", "tennis", "dota")):
             snap = dict(snap)
@@ -2916,7 +2964,11 @@ def _line_for(srv, sport, book, rid):
 
 def get_line(h, srv, q, member, scratch, name):
     t = time.perf_counter()
-    got = _line_shared(h, srv, q)
+    _LINE_TL.member_step = t if q.get("sport") in ("nba", "nfl") else None
+    try:
+        got = _line_shared(h, srv, q)
+    finally:
+        _LINE_TL.member_step = None
     if got is None:
         return h.send(404, {"error": "not found"})
     __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only

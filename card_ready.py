@@ -418,9 +418,8 @@ _SCOUT = ("side", "p_side", "p_over", "p_under", "grade", "units", "projection",
 
 
 def _is_now(srv, api, sport, book, rid, doc):
-    """False when the shared answer was built from an earlier board. Every other sport's answer carries its board in its shared key; the
-    NBA / NFL key carries the revision, the read and the holds, not the stake or the other apps' prices, and a copy must not make an
-    answer that is up to 15 s behind live for 90."""
+    """False when the shared answer was built from an earlier board. Recheck the
+    NBA / NFL grade and companion prices before extending a 15 s answer to 90 s."""
     if sport not in ("nba", "nfl") or rid.startswith("i-") or extra_line(rid):
         return True
     import workspace_sports as ws
@@ -466,7 +465,7 @@ def _is_now(srv, api, sport, book, rid, doc):
         return True
     import self_audit                                 # a held line's card is scrubbed, so it differs from its row: its age decides
     import dfs_platforms
-    age = api._shared_age(srv, ("ws_line", sport, book, rid) + dfs_platforms.key(book) + (ws.line_state(s, book, rid, sport),))
+    age = api._shared_age(srv, ("ws_line", sport, book, rid) + dfs_platforms.key(book) + (ws.shared_line_state(s, book, rid, sport),))
     return bool(self_audit.holds_of(sport)) and age is not None and time.time() - age >= s["at"]
 
 
