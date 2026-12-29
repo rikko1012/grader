@@ -3038,6 +3038,43 @@ def _line_stage(sport, stage, fallback=None):
                 __import__("card_ready").note(sport, "standard_" + fallback, (now - last) * 1000)
 
 
+def _join_card_refresh(srv, sport):
+    """Give work already in progress a single short turn before a full league grade.
+
+    shared() serves the prior result while refreshing on another thread. Only
+    the actual primary and the merged listing can publish a new pair. A wakeup
+    never certifies a price. The caller must pin and read the card again.
+    """
+    import board_handoff
+    import workspace_listings
+    active, lock = getattr(srv, "_INFLIGHT", None), getattr(srv, "_RG", None)
+    if (not active or lock is None
+            or os.environ.get("SCOUT_FOREGROUND_JOIN_1229", "1").strip().lower() in ("0", "false", "no", "off")):
+        return False
+    end = time.monotonic() + 2.0
+
+    def join(key):
+        with lock:
+            flight = active.get(key)
+        left = end - time.monotonic()
+        if flight is None or left <= 0:
+            return None
+        return flight.wait(left)
+
+    done = join(board_handoff.primary_key(sport))
+    if done is False:
+        return True  # at the deadline, check once more without queuing
+    # A primary can replace the generation or just confirm it in place.
+    snap = _adapter(sport)._SNAP.get(sport)
+    if not snap or snap.get("gen") is None:
+        return done is not None
+    key = ("ws_period_listings", sport, snap["gen"])
+    prev = workspace_listings.LIVE.get(sport)
+    if prev and prev["gen"] == snap["gen"] and prev["stop"] <= time.time():
+        key += (prev["stop"],)
+    return join(smoke_ns.shared_key(key)) is not None or done is not None
+
+
 def _renewable_ud_points(got):
     """Only the full-game fantasy listing can opt into this second pin check."""
     from history_point import offer_stats
@@ -3101,10 +3138,16 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                 published = current(sport, book, rid)
                 # A stale listing at entry could not authorize any shortcut. Its replacement may already
                 # be renewing an unrelated pair. Verify the new single before joining a full league build.
-                if not published and single is None and grade_every.regrading(sport):
-                    single = current(sport, book, rid, player_only=True)
-                    if single and (result := read_single(single)):
-                        return result
+                if not published and grade_every.regrading(sport):
+                    fresh = current(sport, book, rid, player_only=True)
+                    if not fresh and _join_card_refresh(srv, sport):
+                        published = current(sport, book, rid)
+                        if not published:
+                            fresh = current(sport, book, rid, player_only=True)
+                    if fresh and (not single or fresh[0] is not single[0] or fresh[1] is not single[1]):
+                        single = fresh
+                        if result := read_single(single):
+                            return result
         if (listed and book == "underdog" and not published and single is None
                 and os.environ.get("SCOUT_FOREGROUND_UD_POINTS_1229", "1").strip().lower() not in ("0", "false", "no", "off")):
             # The ordinary listing read itself may renew both expired publications.
@@ -3113,6 +3156,12 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             got = _line_for(srv, sport, book, rid)
             if got and got[0] == 200 and grade_every.regrading(sport) and _renewable_ud_points(got):
                 published = current(sport, book, rid)
+                if not published and _join_card_refresh(srv, sport):
+                    published = current(sport, book, rid)
+                    if not published:
+                        # A completion could instead have removed the offer.
+                        # Never hand the old bytes to the fallback after a wait.
+                        got = _line_for(srv, sport, book, rid)
             if not published:
                 return _finish_line(srv, sport, book, rid, got)
         if published:
@@ -3137,7 +3186,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             result = _line_once(srv, sport, book, rid, still, focus=focus)
             after = current(sport, book, rid)
             return confirmed(result, still) if after and after[0] is still[0] and after[1] is still[1] else None
-        if focus and single is None:
+        if focus:
             # Shared reads can return immediately while either publication is
             # rebuilt. A player lookup can span that refresh. Reacquire both
             # proofs once before queuing for a full league grade. Never use the
@@ -3145,7 +3194,7 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             def after_read():
                 if grade_every.regrading(sport):
                     fresh = current(sport, book, rid, player_only=True)
-                    if fresh:
+                    if fresh and (not single or fresh[0] is not single[0] or fresh[1] is not single[1]):
                         return read_single(fresh)
             return _line_once(srv, sport, book, rid, focus=True, after_read=after_read)
     return _line_once(srv, sport, book, rid, focus=focus)
