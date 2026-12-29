@@ -393,17 +393,22 @@ def _signed(sport, stat):
     return sport == "nhl" and stat == "plus_minus"
 
 
+def _spread_table(sport, stat, size, label):
+    if _is_yards(stat, label) or _longest(stat):
+        return _YARDS
+    if sport == "soccer" and "pass" in str(stat).lower() and size >= 10:
+        return _PASSES
+    return _COUNT
+
+
 def spread(sport, stat, size, label=""):
     """The standard deviation of one result around a line of this size."""
     if _signed(sport, stat):
         # Regular-season skater games observed before Dec 13 2026 (n=48,597).
         # A differential can land on either side of zero, independent of line size.
         return 1.2
-    if _is_yards(stat, label) or _longest(stat):
-        return _interp(_YARDS, max(size, 1.5))
-    if sport == "soccer" and "pass" in str(stat).lower() and size >= 10:
-        return _interp(_PASSES, size)
-    return _interp(_COUNT, max(size, .3))
+    # _interp already floors sizes below the first knot.
+    return _interp(_spread_table(sport, stat, size, label), size)
 
 
 REC_EXTRA = .04                      # ap-3: receptions spread less than other counts. Off: SCOUT_NFL_REC_SPREAD=0
@@ -462,7 +467,31 @@ def _centre(p, line, sport, stat, label):
             else:
                 hi = m
         return (lo + hi) / 2
-    return (line + _probit(p) * spread(sport, stat, line, label)) / (_longest(stat) or 1.)
+    z = _probit(p)
+    factor = _longest(stat) or 1.
+    if line <= 0 or z <= 0 or _signed(sport, stat):
+        return (line + z * spread(sport, stat, line, label)) / factor
+
+    # _over uses the larger of the line and the scaled mean for spread.
+    # Above even, solve x - line = z * spread(x) in the first segment
+    # containing a root. Freezing spread at the line understates Overs.
+    knots = _spread_table(sport, stat, line, label)
+    if knots is _COUNT and line < 10 and sport == "soccer" and "pass" in str(stat).lower():
+        # The spread jumps at 10. Use the nearer (left) solution if one
+        # exists strictly before the jump. Otherwise cross onto passes.
+        if 10 - line <= z * _interp(_COUNT, 10):
+            knots = _PASSES
+    x, u = line, _interp(knots, line)
+    for y, v in knots:
+        if y <= x:
+            continue
+        if y - line >= z * v:
+            centre = x + (line - x + z * u) / (1 - z * (v - u) / (y - x))
+            return centre / factor
+        x, u = y, v
+    # The continuation past the final knot is proportional. Even at
+    # _probit(.995), z times the largest terminal slope is below one.
+    return line / (1 - z * knots[-1][1] / knots[-1][0]) / factor
 
 
 _EVEN = {}
