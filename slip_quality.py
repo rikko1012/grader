@@ -766,8 +766,10 @@ def make_leg(rec, table):
         # via their exact cell. Keep q for slip math and its own safety floor.
         import offer_sizing
         anchor = q
-        if typed and offer_sizing.selection_enabled():
-            anchor = (0.5 + (p_rank - 0.5) * RESEARCH_WEIGHT) * decided
+        # Zero-push offers skip the three-outcome conversion above but
+        # still use the same independent prior, with all outcomes decided.
+        if offer_sizing.selection_enabled() and (typed or sc.get("p_push") == 0):
+            anchor = (0.5 + (p_rank - 0.5) * RESEARCH_WEIGHT) * (decided if typed else 1.0)
         selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, anchor, PRIOR_K)
     if newer:                                       # its place counts what the side pays: 60% at 0.8x is not a 60% pick
         r = (offer.get(side) or {}).get("payout")
