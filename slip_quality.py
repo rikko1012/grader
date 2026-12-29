@@ -777,8 +777,12 @@ def make_leg(rec, table):
     if type(start) in (int, float):
         start = datetime.fromtimestamp(end, timezone.utc).isoformat()
     until = _quote_until(rec)
+    # Pin the actual observation on the private pool leg. A cache hit is
+    # not another observation. Only the audit of selected legs consumes it.
+    if offer.get("seen_at") is not None:
+        selection["seen_at"] = offer["seen_at"]
     if until is not None and 0 < until < end - LEAD_S:
-        selection = dict(selection, quote_until=until)
+        selection["quote_until"] = until
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
             "event_label": rec["event"].get("label") or "", "start": start, "player": rec["player"].get("name") or "", "pkey": rec["player"]["key"],

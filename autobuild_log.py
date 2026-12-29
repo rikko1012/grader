@@ -103,12 +103,23 @@ def enabled():
     return os.environ.get("AUTOBUILD_LOG", "1").strip() != "0"
 
 
+def quote_proof(leg):
+    """UTC epoch seconds, independent of decision identity. Never infer a
+    receipt from the build time or supply missing clocks on historical rows."""
+    if "seen_at" not in leg or "quote_until" not in leg:
+        return {}
+    from slip_quality import _leg_epoch, quote_end
+    seen, end = _leg_epoch(leg["seen_at"]), quote_end(leg)
+    return {"seen_at": seen, "quote_until": end} if 0 < seen < end else {}
+
+
 def _leg(l, slug=None, settle=None):
     d = {"sport": l.get("sport"), "book": l.get("book"), "row_id": l.get("row_id"), "side": l.get("side"), "line": l.get("line"),
          "line_type": l.get("line_type"), "player": l.get("player"), "team": l.get("team"), "stat": l.get("stat"), "period": l.get("period"),
          "event": l.get("event"), "start": l.get("start"), "p": l.get("p"), "rank_p": round(l["rank_p"], 4) if isinstance(l.get("rank_p"), float) else l.get("rank_p"),
          "grade": l.get("grade"), "model": l.get("model_version")}
     d.update((k, l[k]) for k in EVIDENCE if l.get(k) is not None)
+    d.update(quote_proof(l))
     if l.get("selection_evidence") and l.get("selection_score") is not None:
         d.update(selection_score=l["selection_score"], selection_evidence=l["selection_evidence"])
     if (l.get("band") or {}).get("n"):          # what the rank read (admin only: no member answer carries it)

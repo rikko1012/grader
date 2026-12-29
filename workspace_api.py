@@ -4592,7 +4592,7 @@ def _settle_of(l, sources=None):
     return None
 
 
-def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=None, shortage=None):
+def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=None, shortage=None, deadlines=None):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
@@ -4616,10 +4616,13 @@ def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=No
             opts["stats"] = list(o["stats"])
         if mode:
             opts["mode"] = build_modes.log_fields(mode)
+        if deadlines:
+            # Copy selected legs only, never stamp the shared pool or public batch.
+            slips = [dict(s, legs=[dict(l, quote_until=deadlines[id(l)]) for l in s["legs"]]) for s in slips]
         if os.environ.get("AUTOBUILD_RANK_C1_LOG") == "1":   # c1 shadow (default off): its rank beside the live rank_p, never used to rank
             import slip_rank_c1                                  # imported only when on, so the log never depends on it
             slips = [dict(s, legs=[dict(l, rank_p_c1=slip_rank_c1.rank_leg(l, table)) for l in s["legs"]]) for s in slips]
-        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=lambda leg: _settle_of(leg, sources))
+        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(), opts, slips, slug_of, source, settle_of=lambda leg: _settle_of(leg, sources))
     except Exception:
         import traceback
         traceback.print_exc()
@@ -4757,7 +4760,7 @@ def _gen_changed(before, after):
     return _gen_stop("publication")
 
 
-def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, parts=None):
+def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, parts=None, audit_deadlines=None):
     # A definitive withdrawal while the search ran already supersedes its
     # answer. Recheck just the selected legs before recording the batch.
     stamp = _gen_publication(sports, sources, parts)
@@ -4777,7 +4780,7 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
         for leg in slip["legs"]:
             selected.setdefault(leg["sport"], []).append(leg)
             start = sq._ts(leg.get("start"))
-            end = min(end, start.timestamp() - sq.LEAD_S if start else 0, sq.quote_end(leg))
+            stop = min(start.timestamp() - sq.LEAD_S if start else 0, sq.quote_end(leg))
             if leg["sport"] == "lol" and pool_age_lol_on():
                 import esports_stale
                 import workspace_lol
@@ -4785,19 +4788,29 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
                 index = (sources.get("lol") or {}).get("index") or {}
                 row = index.get((leg["book"], leg["row_id"])) or {}
                 checked = sq._ts(row.get("checked"))
-                end = min(end, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
+                stop = min(stop, checked.timestamp() + workspace_lol.QUOTE_MAX_AGE_S if checked else 0)
                 # Preflight includes the forecast limit itself. Use the next
                 # representable instant for the receipt's exclusive deadline.
                 until = esports_stale.lol_row_until(row.get("checked"), row.get("fresh_board"))
-                end = min(end, nextafter(until, float("inf")) if until is not None else 0)
+                stop = min(stop, nextafter(until, float("inf")) if until is not None else 0)
+            end = min(end, stop)
+            if audit_deadlines is not None:
+                # One cutoff per selected leg. An unrelated earlier leg must
+                # not shorten this quote in the private audit.
+                audit_deadlines[id(leg)] = min(stop, valid_until) if valid_until is not None else stop
     now = time.time()
     # A successful poll can confirm the same state, but cannot restart
     # the age limit of a batch already built from an earlier read.
     cs2 = sources.get("cs2")
+    cs2_end = None
     if cs2 and pool_age_more_on() and not _gen_aged("cs2", cs2, now):
-        end = min(end, (cs2.get("at") or 0) + AGED_MORE["cs2"])
+        cs2_end = (cs2.get("at") or 0) + AGED_MORE["cs2"]
+        end = min(end, cs2_end)
     for sport, legs in selected.items():
         snap = sources.get(sport)
+        if audit_deadlines is not None and sport == "cs2" and cs2_end is not None:
+            for leg in legs:
+                audit_deadlines[id(leg)] = min(audit_deadlines[id(leg)], cs2_end)
         if snap and _gen_aged(sport, snap, now):
             if parts is not None:
                 _gen_stop("age", sport)
@@ -4808,10 +4821,14 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             import workspace_newsports as newer
             try:
                 built = sq._leg_epoch(snap["built_at"])
-                end = min(end, built + newer.SNAPSHOT_MAX_AGE_S if 0 < built <= now else 0)
+                snapshot_end = built + newer.SNAPSHOT_MAX_AGE_S if 0 < built <= now else 0
+                end = min(end, snapshot_end)
                 for leg in legs:
                     item = snap["index"][leg["book"], leg["row_id"]]
-                    end = min(end, newer._tab_deadline(item["row"]))
+                    stop = newer._tab_deadline(item["row"])
+                    end = min(end, stop)
+                    if audit_deadlines is not None:
+                        audit_deadlines[id(leg)] = min(audit_deadlines[id(leg)], snapshot_end, stop)
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
                 end = 0
         if len(_held_legs(sport, legs)) != len(legs):
@@ -5091,7 +5108,12 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
                 leg['record'] = 'Ranked by book consensus at this exact line'
     cuts = _gen_same_cs2(sources, b["slips"]) if mixed else sources
     before = [] if mixed else None
-    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline, parts=before)
+    # The search can span a fresh feed. Date decisions at final selection,
+    # not at request start, and never attach private clocks to a cached reply.
+    selected_at = datetime.now(timezone.utc) if log and b["slips"] else now
+    deadlines = {} if log else None
+    batch = _gen_batch(doc, o["sports"], cuts, selected_slips=b["slips"], valid_until=deadline, parts=before,
+                       audit_deadlines=deadlines)
     if batch is not None and mixed and missing:
         # A missing pool supplies no snapshot. Its first publication can
         # otherwise be stamped as searched while another sport is grading.
@@ -5103,7 +5125,8 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     if batch is None or (mixed and not _gen_current(batch, o["sports"], before=before)):
         return (409 if ev_doc is not None else 503), b'{"error":"These lines changed. Refresh and generate again."}'
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
+        _log_generated(srv, o, b["slips"], selected_at,
+                       "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"], deadlines)
     return 200, batch
 
 

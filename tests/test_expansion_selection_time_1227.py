@@ -93,4 +93,6 @@ def test_shorter_clocks_and_other_sports_are_unchanged(clock):
     assert sq.quote_end(sq.make_leg(row, None)) == clock.at.timestamp() + 17
     other = rec("nba", now=clock.at)
     other["offer"]["seen_at"] = (clock.at - timedelta(minutes=8)).isoformat()
-    assert sq.quote_end(sq.make_leg(other, None)) == float("inf")
+    # The later native-quote guard applies the NBA 30-minute window, not
+    # the five-minute soccer/tennis clock or an unbounded lifetime.
+    assert sq.quote_end(sq.make_leg(other, None)) == clock.at.timestamp() + 22 * 60
