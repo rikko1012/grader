@@ -117,6 +117,13 @@ _CONTRACTS = {
     "sports/tests/test_nhl_refresh_1228.py": {"workspace_newsports"},
     # The quarter kick proof in e22b4c7e6 reads the member listing built from its native NFL fixture.
     "sports/tests/test_nfl_q1_goal_single_1229.py": {"workspace_listings"},
+    # Run the sealed catch receipts through both real card readers and check
+    # the original grade, prices, holds and board bytes remain identical.
+    "sports/tests/test_nfl_catch_1229.py": {"grade_every", "workspace_listings", "workspace_ladders"},
+    # Compare the web portrait index against the same actual offer binding.
+    "tests/test_tennis_tour_portraits_1229.py": {
+        "sports.expansion_history", "sports.expansion_images", "sports.expansion_offers",
+        "sports.tests.test_expansion_offers.ud_tennis"},
     # Tennis publication and frozen schedule fixtures check the opposite adapter's exact contract.
     "sports/tests/test_tennis_challenger_log_1229.py": {"form_projection", "grade_every", "workspace_expansion"},
     "tests/test_tennis_challenger_recheck_1229.py": {
