@@ -2159,8 +2159,40 @@ def settle(srv, sport, rows, now=None):
     return out
 
 
+def _ranking_bands(doc, sport):
+    """Use the verified soccer starter subset for ranking only. Older workers
+    and invalid secondary data retain the original published record."""
+    published = doc.get("bands") or []
+    scope, adjusted = doc.get("ranking_scope"), doc.get("ranking_bands")
+    if (sport != "soccer" or doc.get("sport") != sport or doc.get("basis") != "unique_prop"
+            or not isinstance(scope, dict) or scope.get("version") != "soccer-starter-1229"
+            or scope.get("basis") != "unique_prop"
+            or any(type(scope.get(k)) is not int or scope[k] <= 0 for k in ("games_verified", "excluded_nonstarters"))
+            or not isinstance(adjusted, list)):
+        return published
+    from slip_quality import SPORT_BANDS
+    if not len(published) == len(adjusted) == len(SPORT_BANDS):
+        return published
+    removed = 0
+    for (lo, hi, name), old, new in zip(SPORT_BANDS, published, adjusted):
+        if not all(isinstance(b, dict) and b.get("name") == name for b in (old, new)):
+            return published
+        for key in ("wins", "losses", "pushes"):
+            a, b = old.get(key), new.get(key)
+            if type(a) is not int or type(b) is not int or not 0 <= b <= a:
+                return published
+            removed += a - b
+        value = new.get("printed")
+        if new["wins"] + new["losses"]:
+            if type(value) not in (int, float) or not lo <= value <= min(hi, 1.):
+                return published
+        elif value is not None:
+            return published
+    return adjusted if removed == scope["excluded_nonstarters"] else published
+
+
 def record(srv, sport):
     """The sports service's settled chance bands for one sport, in the Results-file shape slip_quality.sport_bands_from_results reads."""
     doc, _ = remote.call(srv, '/api/sports/expansion/record', {'sport': sport})
     return {'groups': {'chance': [{'name': b.get('name'), 'wins': b.get('wins'), 'losses': b.get('losses'), 'printed': b.get('printed')}
-                                  for b in doc.get('bands') or []]}}
+                                  for b in _ranking_bands(doc, sport)]}}
