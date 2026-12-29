@@ -143,6 +143,22 @@ def listed(league, now, resolver=None, *, matchups=None):
     return {ticker: series for _, _, ticker, series in sorted(items)[:20]}
 
 
+def _retry_deadline(checked, when):
+    deadline = when + 1800
+    if pace.resume_enabled():
+        deadline = max(deadline, checked + 3600)
+    return deadline
+
+
+def pending_retry_deadline(checked, when):
+    """Boot priority only for this exact ordinary one-shot, never a long provider hold."""
+    if not pace.player_window() or when != checked + 360:
+        return None
+    issued = cycle._read("SELECT finished,retry FROM prop_series_cycle "
+                         "WHERE id=1 AND state='deferred' AND last_retry=finished", [])
+    return _retry_deadline(checked, when) if issued == [(checked, when)] else None
+
+
 def scheduled(leagues, now):
     """A *replacement* for one discovery request after an interrupted pass. No additional retry or poll.
     After a completely held sweep, combine both leagues' existing one-shot recovery
@@ -158,9 +174,7 @@ def scheduled(leagues, now):
     # An already-earned retry can sit behind the archive or a model job for
     # 30+ minutes. Within the original hourly credit, use just the shared
     # single batch rather than falling through to 19 more discovery reads.
-    deadline = when + 1800
-    if pace.resume_enabled():
-        deadline = max(deadline, previous.get("checked_at", when) + 3600)
+    deadline = _retry_deadline(previous.get("checked_at", when), when)
     recovery = state == "deferred" and 0 < when <= now < deadline
     elapsed = now - previous.get("checked_at", now)
     if state not in ("partial", "deferred") or when > now or not 0 <= elapsed <= 86400:

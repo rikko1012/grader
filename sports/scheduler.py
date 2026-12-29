@@ -1597,9 +1597,9 @@ class Scheduler:
                     and (due > t or "deferred_due" in rec) and type(doc.get("v")) is int and doc["v"] == 1
                     and "started" not in rec and "cuts" not in rec
                     and ("deferred_due" not in rec or num(rec["deferred_due"]) == due)):
-                # TABLE_AGAIN keeps its normal boot start. Preserve only a completed
-                # short deferral that had already used its retry. A second restart
-                # must revalidate the same worker receipt against the original due.
+                # TABLE_AGAIN keeps its normal boot start. A second restart
+                # must revalidate the same short worker deferral against the
+                # original due, including whether its retry was still pending.
                 done = num(rec.get("deferred_at"))
                 recent = st.get("recent_ran_s") or ()
                 if (done and 0 < done <= at and 0 < due - done <= 4020 and t - done < 7200
@@ -1608,10 +1608,22 @@ class Scheduler:
                     from . import kalshi_cycle
                     cycle = kalshi_cycle.last_cycle()
                     checked = num(cycle.get("checked_at")) if isinstance(cycle, dict) else None
-                    if (checked and cycle.get("state") == "deferred" and num(cycle.get("next_retry")) == 0
+                    if (checked and cycle.get("state") == "deferred"
                             and 0 < checked <= min(t, done + .1)
                             and done - recent[-1] - .2 <= checked and (ok is None or ok < checked)):
-                        st.update(deferred_carry_at=done, deferred_due=due)
+                        retry = num(cycle.get("next_retry"))
+                        if retry == 0 and "deferred_retry" not in rec:
+                            st.update(deferred_carry_at=done, deferred_due=due)
+                        elif (retry and _flag_on("SPORTS_SCHED_PENDING_RETRY_1229", True)
+                              and (("deferred_due" not in rec and "deferred_retry" not in rec and due == round(retry, 1))
+                                   or ("deferred_due" in rec and due == retry == num(rec.get("deferred_retry"))))):
+                            # Only the original table rounds to tenths. Keep the
+                            # exact worker time on subsequent boots. Never start a
+                            # clock early or substitute a spent retry for a live one.
+                            from . import kalshi_window
+                            until = kalshi_window.pending_retry_deadline(checked, retry)
+                            if until and t < until:
+                                st.update(deferred_carry_at=done, deferred_due=retry, deferred_retry_until=until)
             if due > t:
                 if self.specs[name].get("collector") or name in TABLE_AGAIN:
                     continue                            # the app reads follow every start at once, as before
@@ -1624,7 +1636,8 @@ class Scheduler:
                 continue
             self._table.setdefault(name, {})["cuts"] = cuts
             if (name == "ingest-kalshi" and self.catchup_1222 and not cuts and doc.get("v") == 1
-                    and rec.get("started") is None and not rec.get("cuts") and "deferred_due" not in rec):
+                    and rec.get("started") is None and not rec.get("cuts") and "deferred_due" not in rec
+                    and "deferred_retry" not in rec):
                 # A restart used to forget why a short, fully deferred pass
                 # left the last good price unchanged. Match the completed
                 # child to the same worker cycle before recovering priority.
@@ -1682,9 +1695,11 @@ class Scheduler:
                         a = min(a, (st.get("last_exit") or {}).get("at") or a)
                     rec["due"] = round(a, 1)
                     if (name == "ingest-kalshi" and self.catchup_1222 and st.get("deferred_due")
-                            and 0 <= t - st["deferred_carry_at"] < 7200):
+                            and 0 <= t - st["deferred_carry_at"] < 7200 and t < st.get("deferred_retry_until", float("inf"))):
                         rec.update(due=st["deferred_due"], deferred_due=st["deferred_due"],
                                    deferred_at=st["deferred_carry_at"])
+                        if st.get("deferred_retry_until"):
+                            rec["deferred_retry"] = st["deferred_due"]
                     elif name == "ingest-kalshi" and self.catchup_1222 and self._deferred_kalshi(st, t):
                         done = (st.get("last_exit") or {}).get("at") or st.get("deferred_carry_at")
                         if done and 0 < done <= a and 0 <= t - done < 7200:
@@ -1937,7 +1952,8 @@ class Scheduler:
         if job.get("last_exit"):
             return job.get("rate_deferred") and job["last_exit"].get("code") == 0
         done = job.get("deferred_carry_at")
-        return done is not None and 0 <= now - done < 7200 and now >= job.get("deferred_due", done)
+        return (done is not None and 0 <= now - done < 7200
+                and job.get("deferred_due", done) <= now < job.get("deferred_retry_until", float("inf")))
 
     @staticmethod
     def _prior_kalshi(job, now):
@@ -2659,6 +2675,7 @@ class Scheduler:
         st.pop("turn_wait_since", None)
         st.pop("deferred_carry_at", None)
         st.pop("deferred_due", None)
+        st.pop("deferred_retry_until", None)
         st.pop("deferred_scan_at", None)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
@@ -2757,6 +2774,7 @@ class Scheduler:
             st.pop("deferred_scan_at", None)
             st.pop("deferred_carry_at", None)
             st.pop("deferred_due", None)
+            st.pop("deferred_retry_until", None)
             st["rate_deferred"]=no_quotes
         if rc == 0 and not no_quotes:
             st["last_ok_at"] = self.now()
