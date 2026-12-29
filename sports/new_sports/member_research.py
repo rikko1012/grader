@@ -456,6 +456,34 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # supplies a separate hard stop shared across both sports.
     wait_end = (min(form_deadline, started + min(seconds, 17.0))
                 if form_deadline is not None and (cold or large_cfb) else end)
+    # CBB may finish missing standard logs on this same reader only. Leave
+    # 29 seconds of the shared worker window for CFB and NHL. Never enlarge
+    # the ordinary cutoff used for forecasts, meetings or renewals.
+    def cbb_ordinary(row):
+        offer = row["offer"]
+        return ("forecast" not in row and "research_log" not in row and not row.get("price_ladder_only")
+                and "_ladder_key" not in row and not offer.get("pair") and offer.get("sport") == "cbb"
+                and offer.get("variant") == "standard" and offer.get("platform") in ("prizepicks", "underdog")
+                and (row.get("quote") or {}).get("missing_reason") != "refresh_pending"
+                and offer.get("scope") == "full_game" and offer.get("stat") in research.MARKETS["cbb"])
+
+    cbb_rows = sum(map(cbb_ordinary, rows)) if sport == "cbb" and len(rows) >= 400 else 0
+    cbb_stop = None
+    if cbb_rows >= 400 and form_deadline is not None:
+        limit = min(form_deadline - 29.0, started + min(seconds, 10.0))
+        if limit > end:
+            cbb_stop = limit
+
+    def cbb_live(tick):
+        return tick < cbb_stop and process_time() - cpu_start < 7.0
+
+    def cbb_expired():
+        if cbb_live(time.monotonic()):
+            return False
+        if metrics is not None:
+            metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
+        return True
+
     scorer_tail, fcs, fcs_teams = set(), None, ()
     pages = {"cfb_pages": cfb_pages} if sport == "cfb" and cfb_pages else {}
     if sport == "nhl" and nhl_pages:
@@ -925,6 +953,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             attached * progress_scale >= hockey_rows if large_nhl else offset * 2 >= len(ordered))
         waiting = (tick >= cutoff and "forecast" not in row and attached > 0 and room >= 200
                    and (tick < wait_end or finishing) and process_time() - cpu_start < 11.0)
+        # Require a quarter of the missing standard logs to have been attached.
+        cbb_turn = cbb_stop is not None and attached * 4 >= cbb_rows and cbb_ordinary(row)
+        cbb_late = cbb_turn and tick >= end and room >= 200 and cbb_live(tick)
+        waiting = waiting or cbb_late
         if pending_turn:
             pending_end = (finish_end if finishing else wait_end) if waiting else end
         if waiting and metrics is not None:
@@ -1135,11 +1167,25 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                   and (sport == "nhl" or len(research.MARKETS["cfb"].get(o["stat"], ())) == 1)):
                 card = {"games": price_reader(prior_games(pid), o, proof, as_of)}
             else:
-                card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
+                # Identity and SQL can each cross the finish cutoff.
+                if cbb_turn and cbb_expired():
+                    continue
+                boxes = prior_games(pid)
+                if cbb_turn:
+                    if cbb_expired():
+                        continue
+                    cbb_late = time.monotonic() >= end
+                card = research.card(boxes, sport, pid, o["stat"], o["line"], o["scope"],
                                      positions=maps, before=o["start"], known_by=as_of, game_limit=120,
                                      include_map_stats=bool(maps and map_logs is not None and len(map_logs) < 96 and not shift),
-                                     include_box_stats=box_logs is not None and len(box_logs) < 96 and not shift,
-                                     context_filter={"title_id": titles[eid]} if sport == "cod" else None)
+                                     include_box_stats=box_logs is not None and len(box_logs) < 96 and not shift and not cbb_late,
+                                     context_filter={"title_id": titles[eid]} if sport == "cod" else None,
+                                     **({"games_only": True} if cbb_late else {}))
+                del boxes
+                # Card selection can pause after SQL. Skip optional work
+                # and recheck the finish deadline before publishing.
+                if cbb_turn and not cbb_late and time.monotonic() >= end:
+                    cbb_late = True
             if sport == "cod":
                 mix = [m for m in map_mix(eid) if m["position"] in maps]
                 if mix:
@@ -1154,11 +1200,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if not games or any(g[0] == eid for g in games):
                 continue
             logs = map_logs if maps else box_logs if o["scope"] == "full_game" else None
-            if (logs is not None and not extra and not detail and not final and not shift and row.get("row_id")
+            if (not cbb_late and logs is not None and not extra and not detail and not final and not shift and row.get("row_id")
                     and o.get("revision") and len(logs) < 96):
                 # Keep bounded references for the optional final pass. No new history reads.
                 logs[row["row_id"]] = ([o["revision"], pid, eid, o["stat"], o["scope"]], card["games"][:20])
-            if not price_reader and proof.get("opponent_id") is not None:
+            if not cbb_late and not price_reader and proof.get("opponent_id") is not None:
                 meetings = [g for g, raw in zip(games, card["games"]) if _against(raw, proof, tags)][:10]
                 if meetings:
                     size = len(json.dumps(meetings).encode()) + 30
@@ -1170,7 +1216,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
             import history_point
-            point = None if period else history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
+            point = None if period or cbb_late else history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
             if detail:
@@ -1213,10 +1259,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     continue
                 row["_nhl_price_tail"] = True  # local to price_options, never part of the log
             if needed <= room:
+                if cbb_late and cbb_expired():
+                    continue
+                if cbb_late and metrics is not None:
+                    metrics["cbb_wait_logs"] = metrics.get("cbb_wait_logs", 0) + 1
                 row["research_log"] = record
                 if exact_nhl or final:
                     row["link"] = link
-                if college_proofs is not None and not final and not cfb_prices:
+                if college_proofs is not None and not cbb_late and not final and not cfb_prices:
                     college_proofs.observe(row, proof, as_of)
                 if sport == "nhl" and not nhl_prices and getattr(pending_hockey, "game_proofs", None) is not None:
                     pending_hockey.game_proofs.observe(row, proof, as_of)
@@ -1321,6 +1371,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             pass  # Keep the original control and all existing logs.
     if pending_cbb is not None and sport == "cbb" and room >= 512:
         # member.build needs a quarter second left to publish the rows.
+        extra = {}
+        if cbb_stop is not None and attached * 4 >= cbb_rows:
+            extra = dict(finish_end=min(cbb_stop, started + seconds - .25), cpu_end=cpu_start + 7.0)
         pending_cbb.collect(events, players, as_of, memo, prior_games,
-                            min(end, started + seconds - .25), metrics=metrics, rows=rows)
+                            min(end, started + seconds - .25), metrics=metrics, rows=rows, **extra)
+    if cbb_rows >= 400 and metrics is not None:
+        metrics["cbb_elapsed_ms"] = int(1000 * (time.monotonic() - started))
+        metrics["cbb_cpu_ms"] = int(1000 * (process_time() - cpu_start))
+        metrics["cbb_box_reads"] = sum(read.cache_info().misses for read in box_reads)
+        limit = cbb_stop if cbb_stop is not None and attached * 4 >= cbb_rows else end
+        metrics["cbb_cutoff_ms"] = int(1000 * (limit - started))
+        metrics["cbb_time_deferred"] = (metrics.get("history_time_deferred", 0)
+                                        + metrics.get("cbb_pending_time_deferred", 0))
     return attached

@@ -85,7 +85,7 @@ def price_reader(sport):
 
 
 def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
-         known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False):
+         known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False,games_only=False):
     """A line-specific log, actual denominators and data provenance for the existing card.
 
     before is the prop's start time. Current research can use records collected later
@@ -125,6 +125,8 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
             by_event = {r['event_id']: r['stats'] for r in selected if r['scope'] == scope}
             for game in games[:20]:
                 game['box_stats'] = by_event[game['event_id']]
+    if games_only:  # Keep all market, cutoff and correction checks above.
+        return {"games": games[:game_limit]}
     def tally(n):
         w=games[:n]
         return {'n':len(w),'over':sum(g['value']>line for g in w),'under':sum(g['value']<line for g in w),

@@ -1050,7 +1050,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                           (pending_cbb.wait or pending_cbb.joined) else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
                                           (pending_hockey.n or pending_hockey.position_links is not None or nhl_proofs is not None) else {}),
-                                       **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") else {}),
+                                       **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") or
+                                          sport == "cbb" and env.get("SPORTS_CBB_FORM_WAIT_1229", "1") == "1" else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and

@@ -111,7 +111,8 @@ class Pending:
         except _BAD:
             return
 
-    def collect(self, events, players, at, memo, prior_games, end, *, metrics=None, rows=()):
+    def collect(self, events, players, at, memo, prior_games, end, *, metrics=None, rows=(),
+                finish_end=None, cpu_end=None):
         # Existing offers and optional research go first. Share the worker's
         # reader and its original cutoff, including all corrections and DNPs.
         # A cold first page can take the entire 750 ms without doing much
@@ -124,6 +125,11 @@ class Pending:
         def expired(i):
             tick = time.monotonic()
             if tick < end and (tick < stop or i < waiting and process_time() - cpu < .75):
+                return False
+            # A late turn belongs only to today's missing ordinary logs,
+            # never a joined renewal or split role. Both CPU clocks still run.
+            if (i < waiting and finish_end is not None and end <= tick < finish_end
+                    and process_time() < min(cpu_end, cpu + .75)):
                 return False
             if i < waiting and metrics is not None:
                 metrics["cbb_pending_time_deferred"] = waiting - i
@@ -167,7 +173,8 @@ class Pending:
                 if not boxes or any(b["source"] != "espn" or b["player_id"] != pid for b in boxes):
                     continue
                 card = research.card(boxes, "cbb", pid, o["stat"], o["line"], before=at, known_by=at,
-                                     context_filter={"completed": True}, game_limit=20)
+                                     context_filter={"completed": True}, game_limit=20,
+                                     **({"games_only": True} if finish_end is not None and time.monotonic() >= end else {}))
                 games = [[g["event_id"], g["start"], g["opponent"], g["value"]] for g in card["games"]]
                 if not games or any(not _ESPN.fullmatch(key) or key == eid or not member._num(value)
                                     or value < 0 or int(value) != value for key, _, _, value in games):
@@ -181,7 +188,10 @@ class Pending:
                     self.done.append(pending)
                     if metrics is not None and time.monotonic() >= stop:
                         metrics["cbb_pending_wait_logs"] = metrics.get("cbb_pending_wait_logs", 0) + 1
-                if rid in self.exact:
+                if finish_end is not None and time.monotonic() >= end:
+                    if metrics is not None:
+                        metrics["cbb_pending_finish_logs"] = metrics.get("cbb_pending_finish_logs", 0) + 1
+                elif rid in self.exact:
                     self.proofs.observe(pending, proof, at)
             except _BAD:
                 continue
