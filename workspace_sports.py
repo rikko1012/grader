@@ -2606,7 +2606,7 @@ def current_line(lg, book, rid):
     nor a previous generation here. A special ladder id always goes through
     its resolver. The caller checks both publications again after player I/O.
     """
-    if (lg not in LEAGUES or book not in PICKEM or not rid.startswith(("s-", "i-")) or rid.startswith("i-v-")
+    if (lg not in LEAGUES or book not in PICKEM or not rid.startswith(("s-", "i-"))
             or os.environ.get("SCOUT_RESEARCH_1220") == "0"):
         return None
     import workspace_listings as listings
@@ -2623,6 +2623,7 @@ def current_line(lg, book, rid):
                        (snap.get("price_due"), snap.get("exchange_due"), view.get("proof_until"), view.get("hold")))
                 or any(key in view[k] for k in ("omit", "moved", "missing"))):
             return None
+        special = rid.startswith("i-v-")
         if rid.startswith("s-"):
             x = snap["index"][key]
             if (x["started"] or x["line_type"] != "standard" or snap["feeds"][book]["state"] != "ok"
@@ -2640,17 +2641,30 @@ def current_line(lg, book, rid):
                      rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])):
                 return None
         else:
-            rec = json.loads(view["cards"][key][0])
+            cards = view
+            if special:
+                # Only a visible alternate lead bound to this exact group. Resolve
+                # its own sides, identity and expiry again, just as line() does.
+                import workspace_ladders
+                from history_point import ladders
+                if (book != workspace_ladders.APP or view["ladder_cards"][key] is not view["ladders"][rid]
+                        or not (cards := workspace_ladders.resolve(view, rid, now))):
+                    return None
+            rec = json.loads(cards["cards"][key][0])
             if not rec["inventory_only"] or not now < rec["inventory_until"]:
+                return None
+            if special and not (rec["price_ladder_only"] and rec["view_only"] and rec["slip_ok"] is False
+                                and rec["market"]["line_type"] in ladders.TYPES
+                                and listings._ts(rec["offer"]["seen_at"]) == view["stats"][book]["read_at"]):
                 return None
         import grade_every
         offer = rec["offer"]
         if (rec["sport"] == lg and (offer["platform"], offer["offer_id"]) == key
                 and offer["revision_kind"] == "exact" and offer["revision"] and offer["seen_at"]
-                and rec["market"]["line_type"] == "standard" and rec["state"]["kind"] == "ok"
+                and (special or rec["market"]["line_type"] == "standard") and rec["state"]["kind"] == "ok"
                 and rec["event"]["start_utc"] and rec["event"]["lock_utc"] and now < grade_every._donor_until(rec, now)):
             return snap, view
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError):
         pass                                      # incomplete receipt: use the normal board read
     return None
 

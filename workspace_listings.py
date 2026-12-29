@@ -4,12 +4,15 @@ No vendor calls, projections, changes to the actionable index or slip reads.
 The normal board can always be served if the additional inventory is absent.
 """
 
+from concurrent.futures import Future
 from datetime import datetime, timezone
 import hashlib
 import gzip
+import itertools
 import json
 import math
 import os
+import threading
 import time
 
 import workspace_sports as core
@@ -22,6 +25,10 @@ LIVE = {}
 # Keep just the same compressed inventory already held by shared(), one per league.
 # A 304 saves a potentially multi-MB transfer. It never extends an offer's lifetime.
 _SOURCES = {}
+_MERGES = {}  # Only in-flight joins of a specific snapshot and compressed inventory.
+_MERGE_LOCK = threading.Lock()
+_MERGE_ORDER = itertools.count()
+_PUBLISHED = {}  # Last successful merge order per league, including empty withdrawals.
 APPS = ("prizepicks", "underdog")
 FRESH = 225                           # how long one merged view stands before it is worked out again
 KEEP_S = 900                          # an app's lines stand this long after its list was read. The lists are read every 120 s, but a read that
@@ -1119,19 +1126,12 @@ def view(srv, lg, snap):
             _SOURCES.pop(lg, None)
         return 200, raw
 
-    def refresh():
+    def merge(raw, order):
         try:
-            # One upstream read per sport, independent of which browser,
-            # price-age rebuild or UI generation got here first. Re-bind to
-            # THIS board and re-check kickoff, withdrawal and quote age.
-            reply = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
-            code, raw = reply
-            if code != 200:
-                # Preserve the identity of a skipped optional read through
-                # both shared keys. A provider failure keeps its backoff.
-                return reply if reply is getattr(srv, "_ADMISSION_BUSY", None) else (code, b"")
             src = _SOURCES.get(lg)
-            tag = src[0] if src and src[1] is raw else None
+            if src and src[1] is not raw:
+                return 503, b""  # A new source superseded this one while a reader waited.
+            tag = src[0] if src else None
             new = _again(LIVE.get(lg), gen, tag, time.time())
             if new is None:
                 new = build(lg, snap, json.loads(gzip.decompress(raw)), time.time())
@@ -1139,16 +1139,64 @@ def view(srv, lg, snap):
                     new["tag"] = tag
         except Exception:
             return 503, b""
-        # An older, slower request cannot replace a newer board.
         current = LIVE.get(lg)
-        if current and (current["gen"] or 0) > (gen or 0) and current["stop"] > time.time():
-            return 503, b""
-        # Always publish new metadata and expiry checks. Preserve byte identity
-        # only for exact matches so board comparisons, holds and gzip stay warm.
+        # Preserve byte identity for exact matches. Keep large comparisons
+        # outside the lock that protects publication order.
         if current and new and current["body"] == new["body"]:
             new["body"] = current["body"]
-        LIVE[lg] = new
+        with _MERGE_LOCK:
+            current = LIVE.get(lg)
+            if current and (current["gen"] or 0) > (gen or 0) and current["stop"] > time.time():
+                return 503, b""
+            published_gen, published_order = _PUBLISHED.get(lg, (None, -1))
+            if published_order > order and (published_gen or 0) >= (gen or 0):
+                # A later merge already replaced this exact board's listing,
+                # possibly removing its last offer. Keep that newer result.
+                return (200 if published_gen == gen else 503), b""
+            LIVE[lg] = new
+            _PUBLISHED[lg] = gen, order
         return 200, b""
+
+    def refresh():
+        # Keep the original turn across source waits and any expiry recheck.
+        order = next(_MERGE_ORDER)
+        try:
+            # One upstream read per sport, independent of which browser,
+            # price-age rebuild or UI generation got here first.
+            reply = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
+            code, raw = reply
+            if code != 200:
+                # Preserve the identity of a skipped optional read through
+                # both shared keys. A provider failure keeps its backoff.
+                return reply if reply is getattr(srv, "_ADMISSION_BUSY", None) else (code, b"")
+        except Exception:
+            return 503, b""
+        # A refresh already running at kickoff and an expiring reader use
+        # different outer cache keys. Join only identical work, retaining no
+        # inventory or answer after the merge. A changed source runs separately.
+        identity = lg, gen, id(snap), id(raw)
+        with _MERGE_LOCK:
+            pending = _MERGES.get(identity)
+            if pending is None:
+                _MERGES[identity] = flight = Future()
+        if pending is not None:
+            reply = pending.result()
+            current = LIVE.get(lg)
+            if (reply[0] == 200 and current and current["gen"] == gen
+                    and time.time() >= min(current["stop"], current["hold"])):
+                # The merge itself crossed an expiry. Re-evaluate with the
+                # caller's clock so unaffected offers can still be shown.
+                return merge(raw, order)
+            return reply
+        try:
+            reply = merge(raw, order)
+            flight.set_result(reply)
+            return reply
+        finally:
+            with _MERGE_LOCK:
+                _MERGES.pop(identity, None)
+            if not flight.done():
+                flight.set_result((503, b""))
 
     prev = LIVE.get(lg)
     # A quote can cross the age limit inside a shared cache window.
