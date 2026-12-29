@@ -375,12 +375,14 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
             r.get("decision_id") or hashlib.sha256("|".join(sorted(f"{l.get('book')}:{l.get('row_id')}:{l.get('side')}" for l in r.get("legs") or [])).encode()).hexdigest()[:16],
             r.get("at"), r.get("platform"), r.get("entry_type"), None,
             {**{k: r[k] for k in ("batch", "position", "batch_size", "mode", "pairs") if k in r},
+             **({"origin": r["source"]} if r.get("source") in ("generate", "ev-slips") else {}),
+             **autobuild_log.policy_inputs(r.get("entry_policy")),
              **({"asked": r["options"]["count"]} if isinstance((r.get("options") or {}).get("count"), int) else {})},
             [_leg(l.get("sport"), l.get("player"), l.get("team"), l.get("stat"), _PERIOD_SCOPE.get(l.get("period"), l.get("period")), l.get("line"),
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),
                    **{k: l[k] for k in ("model", *autobuild_log.EVIDENCE, *autobuild_log.ORDER_EVIDENCE) if k in l},
-                   **autobuild_log.quote_proof(l), **_record(l), **_cs2_offer(l, r.get("platform")),
+                   **autobuild_log.screen_inputs(l), **autobuild_log.quote_proof(l), **_record(l), **_cs2_offer(l, r.get("platform")),
                    "book": l.get("book"), **({"awper_hs": True} if l.get("awper_hs") else {}),
                    **({"_settle": l["settle"]} if l.get("settle") else {})}) for l in r.get("legs") or []])], dedupe=True)
     elif source == "tracked":

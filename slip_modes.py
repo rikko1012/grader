@@ -575,6 +575,7 @@ def build_pairs(legs, opts, table):
         for k, g in links.items():
             if k in hit:
                 grown[k] = _grow(g, score, size, beam, cap, st)
+    sq.autobuild_entry.audit_inputs(slips, platform, et, size, linked=True)
     short = _pair_shortage(cands, links, slips, opts, table, used) if len(slips) < count else None
     other = None if slips or mode != "corr" or opts.get("probe") else _other_app(legs, opts, table)
     if other and not links and any(s in pair_sports(table, platform) for s in opts.get("sports") or ()):
@@ -722,6 +723,7 @@ def build_around(legs, opts, anchor):
             tail += screen.note(got)
         slips.append({"platform": platform, "entry_type": et, "legs": got, "all_hit": sq.all_hit(got), "payout": sq.payout(platform, et, got),
                       "same_match": len({_game(l) for l in got}) < len(got), "why": f"Built around {leg_words(anchor)}. {tail}", "mode": "around"})
+    sq.autobuild_entry.audit_inputs(slips, platform, et, size, screen)
     short = None
     if len(slips) < count:
         label, name = rules.LABEL.get(platform, platform), sq.SPORT_LABEL.get(anchor["sport"], anchor["sport"])

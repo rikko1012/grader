@@ -1538,6 +1538,7 @@ def build(legs, opts):
             slips[-1]["why"] = ("Selected another game with a similar grade to spread team risk."
                                 + (" Ranked using settled results by stat and side where available." if matched else "")
                                 + (screen.note(got) if screen else ""))
+    autobuild_entry.audit_inputs(slips, platform, et, size, screen)
     shortage = None
     if len(slips) < count:
         shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed, screen)

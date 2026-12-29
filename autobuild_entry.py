@@ -111,6 +111,34 @@ def screen(book, kind, size, legs):
     return Screen(book, kind or ("power" if book == "prizepicks" else "standard"), size, legs)
 
 
+def audit_inputs(slips, book, kind, size, screen=None, *, linked=False):
+    """Pin named settings and published references to newly built internal drafts only.
+
+    These are build-time inputs, not an offered payout, an upstream pool attestation
+    or a claim that a linked or same-event draft passed both arithmetic tests.
+    """
+    if not slips:
+        return
+    try:
+        enabled = offer_sizing.selection_enabled()
+        if not linked and enabled != (screen is not None):
+            return  # settings changed during search, so omit ambiguous evidence
+        kind = kind or ("power" if book == "prizepicks" else "standard")
+        rates = screen.rates if screen is not None else tiers(book, kind, size)
+        policy = {"version": "draft-inputs-1", "selection_enabled": enabled,
+                  "value_enabled": offer_sizing.value_enabled(),
+                  "reference_by_losses": [rates[i] for i in range(len(rates))] if rates else None,
+                  "reference_conflict": bool(rates and book == "underdog" and kind == "flex"
+                                             and size not in rules.UD_FLEX_LISTED)}
+        for slip in slips:
+            same = slip["same_match"]
+            path = ("linked_research" if linked else "disabled" if not enabled
+                    else "shared_game_research" if same else "distinct_game_reference")
+            slip["_entry_policy"] = dict(policy, path=path, same_event=same)
+    except Exception:  # missing audit metadata must never change the generated batch
+        return
+
+
 class Screen:
     """One per build, including retries. Keep the cached input legs immutable."""
     def __init__(self, book, kind, size, legs):

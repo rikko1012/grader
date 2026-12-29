@@ -47,6 +47,41 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()[:32]
 
 
+SCREEN_FLAGS = ("market_decided", "board", "unpriced")
+
+
+def screen_inputs(leg):
+    """Private receipt only. Do not infer absent inputs on a historical read."""
+    q = leg.get("rank_p_exact")
+    if (type(q) not in (int, float) or not 0 < q <= 1 or round(q, 4) != leg.get("rank_p")
+            or not all(type(leg.get(k)) is bool for k in SCREEN_FLAGS)):
+        return {}
+    return {"rank_p_exact": q, **{k: leg[k] for k in SCREEN_FLAGS}}
+
+
+def policy_inputs(value):
+    """Strict allowlist for the private audit. Never fill old receipts from current settings."""
+    flags = ("selection_enabled", "value_enabled", "reference_conflict", "same_event")
+    if (not isinstance(value, dict) or value.get("version") != "draft-inputs-1"
+            or set(value) != {"version", "path", "reference_by_losses", *flags}
+            or not all(type(value[k]) is bool for k in flags)):
+        return {}
+    rates, path = value["reference_by_losses"], value["path"]
+    if rates is not None and (not isinstance(rates, list) or not 1 <= len(rates) <= 8
+                              or not all(type(v) in (int, float) and 0 <= v <= 10000 for v in rates)
+                              or rates[0] <= 0 or any(a < b for a, b in zip(rates, rates[1:]))):
+        return {}
+    if path == "linked_research":
+        if not value["same_event"]:
+            return {}
+    elif not value["selection_enabled"]:
+        if path != "disabled":
+            return {}
+    elif not rates or path != ("shared_game_research" if value["same_event"] else "distinct_game_reference"):
+        return {}
+    return {"entry_policy": value}
+
+
 def _line_sig(rec):
     # Keep every historical signature byte-identical when no matched cell was used.
     def signature(leg):
@@ -54,10 +89,15 @@ def _line_sig(rec):
         ev = leg.get("selection_evidence")
         if isinstance(ev, dict) and ev:
             fields.extend([leg.get("selection_score"), {k: v for k, v in ev.items() if k not in ("as_of", "label")}])
+        # A tighter rank can change the complete entry check even when the old
+        # four-decimal display is identical. Legacy receipts retain their old IDs.
+        if proof := screen_inputs(leg):
+            fields.extend([rec.get("source"), proof])
         return _digest(fields)
     parts = sorted(signature(leg) for leg in rec.get("legs") or [])
     mode = (rec.get("mode"),) if rec.get("mode") else ()    # bm-1: the same legs reached through a build mode are their own line
-    return _digest([rec.get("platform"), rec.get("entry_type"), parts, *mode])
+    policy = policy_inputs(rec.get("entry_policy"))
+    return _digest([rec.get("platform"), rec.get("entry_type"), parts, *mode, *policy.values()])
 
 
 def _remember(key):
@@ -119,6 +159,9 @@ def _leg(l, slug=None, settle=None):
          "event": l.get("event"), "start": l.get("start"), "p": l.get("p"), "rank_p": round(l["rank_p"], 4) if isinstance(l.get("rank_p"), float) else l.get("rank_p"),
          "grade": l.get("grade"), "model": l.get("model_version")}
     d.update((k, l[k]) for k in EVIDENCE if l.get(k) is not None)
+    q = l.get("rank_p")
+    if type(q) in (int, float) and 0 < q <= 1:
+        d.update(rank_p_exact=q, **{k: bool(l.get(k)) for k in SCREEN_FLAGS})
     d.update(quote_proof(l))
     if l.get("selection_evidence") and l.get("selection_score") is not None:
         d.update(selection_score=l["selection_score"], selection_evidence=l["selection_evidence"])
@@ -179,6 +222,7 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
             rec = {"v": VERSION, "at": at, "source": source, "platform": s.get("platform"), "entry_type": s.get("entry_type"), "n": len(legs),
                    "same_match": bool(s.get("same_match")), "all_hit": round(s["all_hit"], 4) if isinstance(s.get("all_hit"), float) else s.get("all_hit"),
                    "options": options, "legs": [_leg(l) for l in legs],
+                   **policy_inputs(s.get("_entry_policy")),
                    # bm-1 (slip_modes): how the member asked for it, and the listed pairs that joined its same-game legs
                    **({"mode": s["mode"]} if s.get("mode") else {}),
                    **({"pairs": [{k: p.get(k) for k in ("a", "b", "id", "rel", "stats", "rho", "table")} for p in s["pairs"]]} if s.get("pairs") else {})}
