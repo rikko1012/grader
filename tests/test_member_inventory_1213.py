@@ -3,6 +3,9 @@
 import json
 import time
 from types import SimpleNamespace
+
+import pytest
+
 import workspace_api as api
 import workspace_listings as lists
 import workspace_sports as ws
@@ -52,6 +55,18 @@ def rows():
 
 def document(rr=None, book="prizepicks", at=FIXTURE):
     return {"books": [dict(v=1, league="nba", at=at, rows=rows() if rr is None else rr, book=book)]}
+
+
+def locked_inventory(*, early_single=0, other_game=False):
+    # PP shortens every later quote for this game after a verified tip change.
+    # An NBA Q1 single can also start ten minutes before the updated tip.
+    first, other = rows()
+    first[2] = "207497"
+    first.append(FIXTURE + 60)
+    other[2:7] = ["207498", "p2", "Other Guard", "BOS", "NYK"]
+    src = document([first, other] if other_game else [first])
+    src["books"][0]["prior_locks"] = {first[2]: [first[-1], first[1] + early_single]}
+    return src
 
 
 def ready(monkeypatch):
@@ -192,17 +207,23 @@ def test_other_fresh_app_survives_the_first_books_cutoff(monkeypatch):
     assert len(v["cards"]) == 2 and v["counts"] == {"underdog": 2}
 
 
-def test_early_lock_does_not_create_a_different_event_or_match_after_closing(monkeypatch):
+@pytest.mark.parametrize("early_single", [0, 600])
+def test_early_lock_does_not_create_a_different_event_or_match_after_closing(monkeypatch, early_single):
     ready(monkeypatch)
-    row = rows()[0] + [FIXTURE + 20]
-    v = lists.build("nba", None, document([row]), FIXTURE)
+    src = locked_inventory(early_single=early_single)
+    row, = src["books"][0]["rows"]
+    original = lists.build("nba", None, document([row[:-1]]), FIXTURE)
+    assert lists.build("nba", None, document([row]), FIXTURE) is None  # no matching proof
+    assert lists.build("nba", None, locked_inventory(early_single=300), FIXTURE) is None  # unsupported offset
+    v = lists.build("nba", None, src, FIXTURE)
     key = next(iter(v["cards"]))
     rec = json.loads(lists.line(v, *key)[1])["record"]
+    assert rec["event"]["id"] == json.loads(original["body"])["records"][0]["event"]["id"]
     assert rec["event"]["start_utc"] == lists._iso(FIXTURE + 300)
-    assert rec["event"]["lock_utc"] == lists._iso(FIXTURE + 20)
-    monkeypatch.setattr(time, "time", lambda: FIXTURE + 21)
+    assert rec["event"]["lock_utc"] == lists._iso(FIXTURE + 60)
+    monkeypatch.setattr(time, "time", lambda: FIXTURE + 60)
     assert lists.line(v, *key) is None
-    assert lists.build("nba", None, document([row]), FIXTURE + 22) is None
+    assert lists.build("nba", None, src, FIXTURE + 61) is None
 
 
 def test_period_reader_coalesces_different_generations_and_rechecks_expiry(monkeypatch):
@@ -311,8 +332,8 @@ def test_inventory_revalidates_reuses_bytes_and_rebinds(monkeypatch):
 def test_early_lock_drops_only_expired_row_inside_inventory_window(monkeypatch):
     ready(monkeypatch)
     monkeypatch.setattr(lists, "_SOURCES", {})
-    doc = document()
-    doc["books"][0]["rows"][0].append(FIXTURE + 4)
+    doc = locked_inventory(other_game=True)
+    monkeypatch.setattr(time, "time", lambda: FIXTURE + 56)
     calls = []
     cached = {}
 
@@ -328,9 +349,9 @@ def test_early_lock_drops_only_expired_row_inside_inventory_window(monkeypatch):
     monkeypatch.setattr(ws, "call", source)
     srv = SimpleNamespace(shared=shared)
     first = lists.view(srv, "nba", None)
-    assert len(first["cards"]) == 2
-    monkeypatch.setattr(time, "time", lambda: FIXTURE + 4)
+    assert len(first["cards"]) == 2 and first["stop"] == FIXTURE + 60
+    monkeypatch.setattr(time, "time", lambda: FIXTURE + 60)
     second = lists.view(srv, "nba", None)
     assert len(second["cards"]) == 1
     assert json.loads(second["body"])["records"][0]["offer"]["line"] == 11
-    assert calls == [FIXTURE + 1]
+    assert calls == [FIXTURE + 56]
