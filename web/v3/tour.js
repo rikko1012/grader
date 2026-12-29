@@ -356,18 +356,37 @@
       if (/^<b>Lean\b/.test(g)) g = '';                             /* the side in words, not a letter */
       if (g) out.push(g + ' is the grade');
       if (p) out.push(p + (g ? ' the chance' : ' is the chance of Grader\u2019s side'));
-      if (u && out.length) out.push(u + ' the stake');
+      var source = txt(el && el.querySelector('.pc-stake,.sc-stake'));
+      var label = /^Guide\b/.test(source) ? 'grade guide' : /^Board\b/.test(source) ? 'board stake' : 'stake';
+      if (u && out.length) out.push(u + ' the ' + label + (label === 'stake' ? '' : ' (sport model 0U)'));
       return say(out.length ? list(out) + '.' : 'Each card shows the player, the line and Grader\u2019s side.');
     }},
-    {id: 'open', title: 'Open it', low: true, has: STEPS[1].has, prep: function () {
+    {id: 'open', title: 'Open it', low: true, words: '#hub-detail', has: STEPS[1].has, prep: function () {
       /* the card's title is there before its line, chance and stake have their final places (player.js paintLine): they are what is pointed at */
       return openCard().then(function (ok) { return ok && wait(function () { return D.querySelector('#hub-detail>#hub-decision.v3p-line'); }, 1500); });
     }, target: function () { return pickRows() || first(['#hub-detail>.h-card-head']); }, body: function () {
-      return say('Tap a player\u2019s name to see the whole pick: its line, chance and stake.');
+      var info = ['line'], tools = [], tabs = cardTabs(), pick = $('hub-decision');
+      var amount = txt(pick && pick.querySelector('.h-dec-stake'));
+      if (/\d/.test(txt(pick && pick.querySelector('.h-dec-chance > b')))) info.push('chance');
+      if (amount) info.push(/^Grade guide/.test(amount) ? 'grade guide' : /^Board stake/.test(amount) ? 'board stake' : 'stake');
+      function offers(k) {
+        var tab = tabs && tabs.querySelector('[data-v3p-tab="' + k + '"], [data-hub="card-tab"][data-id="' + k + '"]');
+        return vis(tab) && !tab.disabled && tab.getAttribute('aria-disabled') !== 'true';
+      }
+      if (offers('matchup')) tools.push('explore Matchup');
+      var choices = $('hub-card-line');
+      if (offers('lines') && choices && choices.options.length > 1) {
+        var apps = new Set(Array.from(choices.options, function (o) { return o.value.split('|')[1]; }));
+        tools.push(apps.size > 1 ? 'compare apps in Lines' : 'compare Lines');
+      }
+      if (offers('ask') && me().features.genie === true) tools.push('Ask Genie');
+      return say('Tap a player for the ' + list(info) + (tools.length ? ', then ' + list(tools) : '') + '.');
     }},
     {id: 'slip', title: 'Build a slip', has: function () { return true; }, prep: function () { closeCard(); return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar .sc-slip', '.sc-v3-tabs [data-v3-nav="slips"]']); }, body: function () {
-        return say('Picks you add land in <b>Slip' + (vis(D.querySelector('.sc-v3-bar .sc-slip')) ? '' : 's') + '</b>, where Grader can also build a whole slip for you.');
+        var build = $('hub-studio-section') && modes(me()).length;
+        return say('Picks you add land in <b>Slip' + (vis(D.querySelector('.sc-v3-bar .sc-slip')) ? '' : 's') + '</b>' +
+          (build ? ', where Auto-build can create a whole slip for you' : '') + '.');
       }},
     {id: 'picks', title: 'Find it in My picks', last: true, has: function () { return true; }, prep: function () { return Promise.resolve(true); },
       target: function () { return first(['.sc-v3-bar .sc-nav [data-v3-nav="picks"]', '.sc-v3-tabs [data-v3-nav="picks"]']); }, body: function () {
@@ -560,22 +579,26 @@
   /* Late boards can replace both the sport count and the highlighted row. Re-read the current target. */
   function follow(step) {
     if (T.words) { T.words.disconnect(); T.words = null; }
+    if (T.size) { T.size.disconnect(); T.size = null; }
     /* a button that comes into the opened pick later makes it taller: the light and the card take their places again */
     var pick = step.low && first(['#hub-detail>#hub-decision']);
     if (pick && window.ResizeObserver) {
-      T.words = new ResizeObserver(function () {
+      T.size = new ResizeObserver(function () {
         if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
         reveal(step.target());
         soon();
       });
-      T.words.observe(pick);
-      return;
+      T.size.observe(pick);
     }
     var el = step.words && first([step.words]);
     if (!el || !window.MutationObserver) return;
     T.words = new MutationObserver(function () {
       if (!T.on || T.list[T.i] !== step) { this.disconnect(); return; }
-      D.getElementById('sc-tour-b').innerHTML = step.body(step.target());
+      // Research tabs can arrive after the decision. Mention only tools
+      // that this card has actually rendered, without delaying the tour.
+      var body = D.getElementById('sc-tour-b'), text = step.body(step.target());
+      if (body.innerHTML === text) return;
+      body.innerHTML = text;
       soon();
     });
     T.words.observe(el, {childList: true, subtree: true, characterData: true});
@@ -647,6 +670,7 @@
     if (!T.on) return;
     T.on = false; T.seq++;
     if (T.words) { T.words.disconnect(); T.words = null; }
+    if (T.size) { T.size.disconnect(); T.size = null; }
     T.el.hidden = true;
     root.classList.remove('sc-tour-on');
     root.removeAttribute('data-tour-step');

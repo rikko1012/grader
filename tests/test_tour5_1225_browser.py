@@ -201,6 +201,9 @@ def test_a_row_without_a_letter_is_read_as_it_is(visit, chip):
 
 def test_read_step_follows_replaced_row_and_changed_grade(visit):
     p = visit(store={"scout-tour-v1": "seen"})
+    # Finish the initial board requests before replacing its rows below.
+    # A real reply arriving mid-simulation can overwrite the injected grade.
+    p.wait_for_load_state("networkidle")
     p.evaluate("window.scoutTour.start()")
     p.wait_for_function(READY % "sports")
     press(p, "next")

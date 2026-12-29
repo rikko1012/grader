@@ -364,10 +364,22 @@ export function panels(X) {
     return best && rows.some(beats) ? best : null;
   }
   function oddsHtml(r, doc, ctx) {
-    const rows = oddsRows(r, doc, ctx).sort((a, b) => Number(a.line) - Number(b.line) || String(a.label).localeCompare(String(b.label)));
-    if (!rows.length) return '';
+    // A price repeated in the player file belongs to its selectable board
+    // row. Keep that row's own clock and both of its current side checks.
+    // Distinct lines and variants stay available as read-only references.
+    const fold = !!ctx.selectable?.length;
+    const key = (platform, line, type) => JSON.stringify([String(platform).split(':').pop().toLowerCase(), line, String(type || 'standard').toLowerCase()]);
+    const shown = new Set((ctx.selectable || []).map(q => key(q.offer.platform, q.offer.line, q.market.line_type)));
+    const all = oddsRows(r, doc, ctx);
+    if (!all.length) return '';
+    const rows = all.filter(x => !shown.has(key(x.platform, x.line, x.type)))
+      .sort((a, b) => Number(a.line) - Number(b.line) || String(a.label).localeCompare(String(b.label)));
+    const ka = (doc?.sports_card?.kalshi || []);
+    const ladder = ka.length ? `<details class="h-fx-more"><summary>Kalshi ladder · ${ka.length} ${ka.length === 1 ? 'rung' : 'rungs'}</summary>${table(['Rung (Over)', 'YES bid', 'YES ask', 'Volume', 'Open interest', 'Seen'], ka.map(k => `<tr><td>${esc(k.line)}</td><td>${k.bid != null ? Math.round(k.bid * 100) + '¢' : '–'}</td><td>${k.ask != null ? Math.round(k.ask * 100) + '¢' : '–'}</td><td>${k.volume != null ? esc(Math.round(k.volume)) : '–'}</td><td>${k.oi != null ? esc(Math.round(k.oi)) : '–'}</td><td>${k.seen_at ? esc(ctx.age ? ctx.age(k.seen_at) : when(k.seen_at)) : ''}</td></tr>`))}</details>` : '';
+    if (!rows.length) return ladder;
     const pref = ctx.oddsPref === 'decimal' ? 'decimal' : 'american';
-    const bo = bestOf(rows, 'over'), bu = bestOf(rows, 'under');
+    // A subset of reference prices cannot establish the best board offer.
+    const bo = fold ? null : bestOf(rows, 'over'), bu = fold ? null : bestOf(rows, 'under');
     const cell = (x, sd, best) => {
       const s = x[sd];
       const c = !s || s.offered === false ? {html: null} : s.text ? {html: esc(s.text)} : sideCell(s, x.kind, pref);
@@ -376,11 +388,10 @@ export function panels(X) {
     };
     const line = x => x.line === r.offer.line ? `<b>${esc(x.line)}</b>` : esc(x.line);
     const kinds = rows.filter(x => x.kind === 'book').length, apps = rows.length - kinds;
-    const ka = (doc?.sports_card?.kalshi || []);
-    return `<section class="h-odds" aria-labelledby="hub-odds-h"><div class="h-sec-head"><h4 id="hub-odds-h">All odds for this prop</h4><small>${rows.length} ${rows.length === 1 ? 'line' : 'lines'}${apps ? ` · ${apps} pick’em` : ''}${kinds ? ` · ${kinds} sportsbook` : ''}</small></div>
+    const tableHtml = `<section class="h-odds" aria-labelledby="hub-odds-h"><div class="h-sec-head"><h4 id="hub-odds-h">${fold ? 'Other prices' : 'All odds for this prop'}</h4><small>${rows.length} ${rows.length === 1 ? 'line' : 'lines'}${apps ? ` · ${apps} pick’em` : ''}${kinds ? ` · ${kinds} sportsbook` : ''}</small></div>
       <div class="h-scroll-x"><table class="h-odds-table"><thead><tr><th>Book</th><th>Line</th><th>Over</th><th>Under</th><th class="h-odds-seen">Seen</th></tr></thead><tbody>${rows.map(x => `<tr class="${x.mine ? 'is-selected' : ''}"><th scope="row">${esc(x.label || x.platform)}${x.type ? ` <small>${esc(x.type)}</small>` : ''}${x.seen ? `<small class="h-odds-seen-m">Seen ${esc(ctx.age ? ctx.age(x.seen) : when(x.seen))}</small>` : ''}</th><td>${line(x)}</td>${cell(x, 'over', x === bo)}${cell(x, 'under', x === bu)}<td class="h-odds-seen">${x.seen ? `<time datetime="${esc(x.seen)}" title="${esc(when(x.seen))}">${esc(ctx.age ? ctx.age(x.seen) : when(x.seen))}</time>` : ''}</td></tr>`).join('')}</tbody></table></div>
-      <p class="h-history-note">Best = the Over’s lowest line and the Under’s highest; at the same line, the better price or payout. Sportsbook prices in ${pref === 'decimal' ? 'decimal (American beside it)' : 'American (decimal beside it)'}; pick’em apps show their payout modifier. Odds are shown for comparison: they never move Grader’s grade.</p>
-      ${ka.length ? `<details class="h-fx-more"><summary>Kalshi ladder · ${ka.length} ${ka.length === 1 ? 'rung' : 'rungs'}</summary>${table(['Rung (Over)', 'YES bid', 'YES ask', 'Volume', 'Open interest', 'Seen'], ka.map(k => `<tr><td>${esc(k.line)}</td><td>${k.bid != null ? Math.round(k.bid * 100) + '¢' : '–'}</td><td>${k.ask != null ? Math.round(k.ask * 100) + '¢' : '–'}</td><td>${k.volume != null ? esc(Math.round(k.volume)) : '–'}</td><td>${k.oi != null ? esc(Math.round(k.oi)) : '–'}</td><td>${k.seen_at ? esc(ctx.age ? ctx.age(k.seen_at) : when(k.seen_at)) : ''}</td></tr>`))}</details>` : ''}</section>`;
+      <p class="h-history-note">${bo || bu ? 'Best marks the lowest Over line or highest Under line, then the better price at the same line. ' : ''}${kinds ? 'Sportsbook prices are ' + (pref === 'decimal' ? 'decimal with American odds' : 'American with decimal odds') + '. ' : ''}${apps ? 'Pick’em apps show payout modifiers. ' : ''}Comparing prices here doesn’t change this grade.</p>${fold ? '' : ladder}</section>`;
+    return fold ? `<details class="h-fx-more h-price-references"><summary>More prices · ${rows.length} ${rows.length === 1 ? 'line' : 'lines'}</summary>${tableHtml}</details>${ladder}` : tableHtml;
   }
 
   /* the sample's unit agrees with its count: 1 game, 1 map */

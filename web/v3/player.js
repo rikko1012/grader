@@ -1463,7 +1463,7 @@
          place and text (its stake text stays for screen readers); the labels and the big stake figure are aria-hidden copies */
       ch.classList.add('v3p-cgs');
       var b = ch.querySelector(':scope > b'), word = side === 'over' ? 'Over' : side === 'under' ? 'Under' : '';
-      var hubStake = ch.querySelector(':scope > .h-dec-stake'), sv = hubStake ? (/Stake\s*(\S+)/.exec(hubStake.textContent) || [])[1] : null;
+      var hubStake = ch.querySelector(':scope > .h-dec-stake'), sv = hubStake ? (/^(?:Stake|Board stake|Grade guide)\s*(\S+)/.exec(hubStake.textContent) || [])[1] : null;
       if (lean) sv = leanUnits(r) + 'U';
       var lab = function (cls, html, ref, before) {
         var n = ch.querySelector(':scope > .' + cls);
@@ -1774,10 +1774,14 @@
     var h = body.querySelector('.h-best-lines h4');
     /* qa-boards-1210 (boards-16): only when a sportsbook price is in it - a CS2 card with only pick'em apps keeps 'Best line per side' */
     if (h && h.textContent === 'Best line per side' && h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';
-    /* qa 1120: the Books and lines table's Seen column in the same words ("5 min ago"), and "Across 1 books" in the singular */
+    /* On the narrowest phones use the board's minute abbreviation. The cell's
+       title still carries the exact board check, independently of the card. */
+    var compactAge = matchMedia('(max-width: 360px)').matches;
     body.querySelectorAll('.h-line-shop tbody td:last-child').forEach(function (n) {
       if (n.children.length) return;
-      var w = wordAge(n.textContent); if (n.textContent !== w) n.textContent = w;
+      var w = wordAge(n.textContent);
+      if (compactAge) w = w.replace(/(\d+) min ago$/, '$1m ago');
+      if (n.textContent !== w) n.textContent = w;
     });
     body.querySelectorAll('.h-best-lines .h-history-note').forEach(function (n) {
       var f = n.firstChild;
@@ -2823,7 +2827,7 @@
         (r.sport === 'soccer' ? ' matches' : ' first halves') + '</p>';
     }
     if (!out && recent) return recent + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');
-    var size = st && /^Stake\s*([\d.]+)U$/.exec(st.stake || '');
+    var size = st && /^(?:Stake|Board stake|Grade guide)\s*([\d.]+)U$/.exec(st.stake || '');
     var sizeKind = size && V.stakeLabel && V.stakeLabel(sc, size[1]);
     var note = sizeKind === 'Board' || sizeKind === 'Guide'
       ? '<p class="v3p-cmp3__t v3p-cmp3__why" data-size-source>' + (sizeKind === 'Board' ? 'Board stake' : 'Grade guide') +

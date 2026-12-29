@@ -42,7 +42,7 @@
         '</div><p data-pool="sports"></p>'+presetsHtml+'<div class="rx-pool-opts">'+select('Picks per slip','size',[2,3,4,5,6].map(n=>[n,n]))+
         select('Slips','count',[1,2,3,4,5,6,7,8,9,10,11,12].map(n=>[n,n]))+select('Entry','type',[])+
         select('Repeats','repeat',[['none','No repeat props'],['players','No repeat players'],['allow','Allow repeats']])+'</div>'+
-        '<div class="rx-pool-detail"><strong>Only the lines you see here</strong><p>Uses the Grader’s side on standard lines across all pages. One pick per game. Excludes AWPer headshots. Every slip gets a final check.</p>'+
+        '<div class="rx-pool-detail"><strong>Only lines in this view</strong><p>Uses Grader’s side on standard lines across all pages. One pick per game.<span data-pool="awp"></span> Every slip gets a final check.</p>'+
         '<p>Generated slips replace your last batch. Your open slip stays separate.</p></div><p role="status" data-pool="note"></p></div>';
       openSheet(title+body,button('close','Cancel')+button('pool-run','Generate slips','','class="rx-primary"'),'pool');
       const box=dlg.querySelector('.rx-pool'), run=dlg.querySelector('[data-rx="pool-run"]');
@@ -74,6 +74,7 @@
         app=id;rows=[...byApp[app].values()];sports=[...new Set(rows.map(row=>row[0]))];
         box.querySelectorAll('[data-rx="pool-app"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.rid===app)));
         el('sports').textContent=sports.map(spName).join(' · ');
+        el('awp').textContent=sports.includes('cs2')?' Excludes AWPer headshots.':'';
         change();
       }
       box.addEventListener('change',()=>{if(!pending)change();});
