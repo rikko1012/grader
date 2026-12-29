@@ -124,6 +124,33 @@ def overdue_first(lg, now):
                 for at, ok, state in history.values()))
 
 
+def peer_only_first(lg, prices, finished, now):
+    """One normal turn only. The last batch refreshed the peer, then this
+    league's first discovery was refused in that same second. A gap, a
+    different series outcome or any recent lead price keeps the usual order.
+    """
+    if os.getenv("SPORTS_KALSHI_PEER_FIRST_1229", "1") != "1" or not pace.resume_enabled():
+        return None
+    lead, peer = prices
+    if not (all(type(t) in (float, int) and 0 < t <= finished <= now for t in prices)
+            and finished - lead > 6 * 3600 and finished - peer <= 120 and now - peer < 7200):
+        return None
+    from .kalshi import SERIES
+    active = SERIES[lg]
+    order, history = _rotation(lg, active)
+    if len(history) != len(active) or not order:
+        return None
+    refused = 0
+    for at, ok, state in history.values():
+        if not 0 < ok <= at <= finished or finished - ok <= 6 * 3600:
+            return None
+        if state == "limited" and peer <= at < peer + 1:
+            refused += 1
+        elif state != "ok" or at != ok:
+            return None
+    return (lg, order[0][0]) if refused == 1 else None
+
+
 def record(lg, results):
     """Only real attempts move the cursor. Call after the offer write succeeds."""
     if not enabled() or not results:

@@ -920,7 +920,8 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
                 kb = adapters.Batch()
                 failed.append("event recovery unavailable")
         work = list(work)
-        shared = None
+        shared = first_saved = None
+        swap = False
         if fair and not known and prop_plan and kalshi_window.pace.player_window():
             # The serial worker reuses one response across both leagues. During a
             # one-shot recovery no additional series may run, even after errors.
@@ -929,28 +930,39 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
             # Keep the received time for both. Never rebuild an unavailable batch or count a guessed success.
             if "read" not in prop_plan and "error" not in prop_plan:
                 work = work[:-1]
-                try:
-                    tickers = kalshi_window.dispatch_tickers(prop_plan, resolver, time.time(), con=con)
-                    prop_plan["read"] = kalshi_window.player_batch(tickers)
-                except (net.HttpError, ValueError) as e:
-                    prop_plan["error"] = net.error_label(e)
-                    prop_plan["blocked"] = getattr(e, "status", None) == 429 or getattr(e, "not_before", None) is not None
-            if "error" in prop_plan:
-                failed.append("player batch: " + prop_plan["error"])
-                if prop_plan["blocked"]:
-                    work = []
-            else:
-                shared = _save_player_batch(con, lg, resolver, prop_plan["read"])
+                swap = bool(work and prop_plan.get("first_series") == (league, work[0][0]))
+            # None is the one shared batch. Only exchange the first two
+            # existing turns. An early retry still has no series to exchange.
+            work.insert(int(swap), (None, None))
         # svc-1220 (D8): per-league counts of why series were not read - held by the shared pace gate (no request sent,
         # not recorded as an attempt), the sweep stopped by a 429 / hold, and series never reached - so a league that
         # goes hours without a read can be explained from the ingest output. Counting only: no request, order or gate
         # changes.
         why = {"held": 0, "blocked_at": None, "not_reached": 0}
-        if prop_plan and prop_plan.get("blocked"):
-            why.update(blocked_at="player_batch", not_reached=len(series_list))
-        elif shared is not None and len(work) < len(series_list):
-            why["batch_replaced"] = len(series_list) - len(work)
         for i, (series, market) in enumerate(work):
+            if series is None:
+                if "read" not in prop_plan and "error" not in prop_plan:
+                    try:
+                        tickers = kalshi_window.dispatch_tickers(prop_plan, resolver, time.time(), con=con)
+                        prop_plan["read"] = kalshi_window.player_batch(tickers)
+                    except (net.HttpError, ValueError) as e:
+                        prop_plan["error"] = net.error_label(e)
+                        prop_plan["blocked"] = getattr(e, "status", None) == 429 or getattr(e, "not_before", None) is not None
+                if "error" in prop_plan:
+                    failed.append("player batch: " + prop_plan["error"])
+                    if prop_plan["blocked"]:
+                        why.update(blocked_at="player_batch", not_reached=len(series_list) - i)
+                        break
+                else:
+                    if swap and kb.records:
+                        # Persist in receipt order if both reads quote the same
+                        # player. A single series cannot withdraw other offers.
+                        first_saved = _store_offers(con, "kalshi", league, kb, now_utc(), False)
+                        kb = adapters.Batch()
+                    shared = _save_player_batch(con, lg, resolver, prop_plan["read"])
+                    if len(work) - 1 < len(series_list):
+                        why["batch_replaced"] = len(series_list) - (len(work) - 1)
+                continue
             attempted=time.time()
             try:
                 with kalshi_window.pace.player_turn() if fair and not i and not prop_plan else nullcontext():
@@ -965,6 +977,8 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
                     why["held"] += 1
                 if fair and blocked:
                     why["blocked_at"], why["not_reached"] = series, len(work) - i - 1
+                    if swap and i == 0:
+                        prop_plan.update(error="discovery blocked", blocked=True)
                     break
                 continue
             # The ESPN lookup and the shared gate can take time. Don't mark
@@ -974,6 +988,13 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
             kb.extend(one)
         out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc(),
                                        not known and not failed and not kb.quarantine and shared is None)
+        if first_saved:
+            summary = out["kalshi"]
+            for field in ("inserted", "duplicate", "revision", "invalid", "quarantined"):
+                summary[field] = summary.get(field, 0) + first_saved.get(field, 0)
+            for reason, n in first_saved.get("quarantine_reasons", {}).items():
+                counts = summary.setdefault("quarantine_reasons", {})
+                counts[reason] = counts.get(reason, 0) + n
         if shared is not None:
             out["kalshi"]["window"] = shared
             out["kalshi"]["repriced"] = shared["repriced"]

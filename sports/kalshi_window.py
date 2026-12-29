@@ -178,6 +178,7 @@ def scheduled(leagues, now):
         if recovery:
             return {"wanted": {}, "recovery_only": True, "blocked": True, "error": "missing recent limit"}
         return None
+    first_series = None
     if state == "partial" and pace.resume_enabled():
         # Both leagues can be repriced by later game workers or by one
         # response in the previous short sweep. In the latter case the
@@ -196,6 +197,7 @@ def scheduled(leagues, now):
                 and (min(prices) > finished or (prices[0] == prices[1] and 0 <= finished - prices[0] <= 120))
                 and (completed < now - 6 * 3600 or cycle.overdue_first(leagues[0], now))):
             return None
+        first_series = cycle.peer_only_first(leagues[0], prices, finished, now)
     # Keep bounded matchup hints for both halves of the shared read, never
     # cached prices or markets. The leagues have disjoint series tickers.
     matchups = {}
@@ -210,7 +212,10 @@ def scheduled(leagues, now):
             if i < len(pool) and len(wanted) < 20:
                 k, series = pool[i]
                 wanted[k] = series
-    return {"wanted": wanted, "recovery_only": recovery, "matchups": matchups}
+    plan = {"wanted": wanted, "recovery_only": recovery, "matchups": matchups}
+    if first_series:
+        plan["first_series"] = first_series
+    return plan
 
 
 def _peer_schedule(con, league, now):
