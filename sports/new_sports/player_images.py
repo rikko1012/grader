@@ -7,8 +7,9 @@ import json
 import os
 import re
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from offer_contracts import research_portraits
@@ -16,7 +17,7 @@ from offer_contracts import research_portraits
 from ..expansion_images import PLACEHOLDER_MARKS
 from ..pp_portraits import filename_letters
 from .offers import PP_LEAGUES
-from .period_portraits import FILE as PERIOD_FILE, period_photos
+from .period_portraits import FILE as PERIOD_FILE, owner_path, period_photos
 
 SOURCES = {"cbb": "espn", "cfb": "espn", "wnba": "espn", "nhl": "nhl",
            "mlb": "mlb", "valorant": "vlr", "cod": "breakingpoint"}
@@ -32,11 +33,35 @@ def _id(value):
         r"[A-Za-z0-9_-]{1,96}", str(value)) is not None
 
 
+def _nhl_named(url):
+    return not url.isascii() or "/images/players/NHL/" in url and ("'" in url or "%" in url)
+
+
+def _nhl_label(url):
+    """The two provider filename forms outside the ordinary ASCII path grammar."""
+    if url.isascii():
+        match = re.fullmatch(r"https://static\.prizepicks\.com/images/players/NHL/"
+                             r"([A-Za-z]+(?:_[A-Za-z]+)*(?:'|%27)[A-Za-z]+(?:_[A-Za-z]+)*)_"
+                             r"(NHL_player_[A-Za-z0-9]{1,100})\.webp", url)
+        if match and "_" in match[1]:
+            return match[1].replace("%27", "'"), match[2]
+    else:
+        # Compare canonical spelling only. Keep the original path for the actual request and period digest.
+        match = re.fullmatch(r"https://static\.prizepicks\.com/images/manual/"
+                             r"([A-Za-zÀ-ÖØ-öø-ÿ]+(?:[_-][A-Za-zÀ-ÖØ-öø-ÿ]+)+)\.png", normalize("NFC", url))
+        if match and "_" in match[1] and not match[1].isascii():
+            return match[1], None
+
+
 def _valid(sport, source, pid, url):
-    if not _id(pid) or not isinstance(url, str) or len(url) > 500 or not url.isascii():
+    if not _id(pid) or not isinstance(url, str) or len(url) > 500:
         return False
     if (not url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in url)
             or any(mark in url.lower() for mark in (*PLACEHOLDER_MARKS, "placeholder", "default", "logo", "fallback"))):
+        return False
+    if sport == "nhl" and source == "prizepicks" and _nhl_named(url):
+        return bool(re.fullmatch(r"[1-9][0-9]{0,11}", str(pid)) and _nhl_label(url))
+    if not url.isascii():
         return False
     try:
         parts = urlsplit(url)
@@ -68,13 +93,34 @@ def _valid(sport, source, pid, url):
 
 def _pairs(body, sport, source, owners):
     if source == "prizepicks":
+        pending, seen = [], Counter()
         for row in body.get("included", ()):
             if not isinstance(row, dict) or row.get("type") != "new_player":
                 continue
             a = row.get("attributes")
-            if not isinstance(a, dict) or str(a.get("league_id")) != str(PP_LEAGUES[sport]) or a.get("combo"):
+            if not isinstance(a, dict) or str(a.get("league_id")) != str(PP_LEAGUES[sport]):
                 continue
             url = a.get("image_url")
+            if sport == "nhl":
+                pid, ext = str(row.get("id")), a.get("ppid")
+                seen["id", pid] += 1
+                if isinstance(ext, str):
+                    seen["ppid", ext] += 1
+                if isinstance(url, str) and len(url) <= 500 and ("%" in url or _nhl_named(url)):
+                    # Even a rejected row can prove another owner under an escaped spelling.
+                    path = owner_path(url)
+                    seen["path", path] += 1
+                    label = _nhl_label(url)
+                    name = a.get("name")
+                    if (label and a.get("league") == "NHL" and a.get("combo") is False
+                            and isinstance(name, str) and name == a.get("display_name")
+                            and normalize("NFC", name.replace(" ", "_")) == label[0]
+                            and isinstance(ext, str) and re.fullmatch("NHL_player_[A-Za-z0-9]{1,100}", ext)
+                            and label[1] in (None, ext)):
+                        pending.append((pid, ext, path, url))
+                    continue
+            if a.get("combo"):
+                continue
             if isinstance(url, str) and "/images/manual/" in url:
                 if len(url) <= 500:
                     owners[url].add(str(row.get("id")))  # even a mismatched filename can prove shared artwork
@@ -83,6 +129,9 @@ def _pairs(body, sport, source, owners):
                 if not stem or stem != filename_letters(a.get("name") or ""):
                     continue
             yield row.get("id"), url
+        for pid, ext, path, url in pending:
+            if seen["id", pid] == seen["ppid", ext] == seen["path", path] == 1:
+                yield pid, url
     elif source == "underdog":
         from .underdog import SPORT_IDS
         for row in body.get("players", ()):

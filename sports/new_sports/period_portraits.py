@@ -1,6 +1,7 @@
 """Private artwork references between two tabs of the same PrizePicks receipt."""
 import re
 from collections import defaultdict
+from unicodedata import normalize
 from urllib.parse import unquote
 
 from offer_contracts import new_sports_prices as wire
@@ -9,6 +10,11 @@ from .pp_period_prices import TABS, BAD
 
 FILE = "prizepicks-period"
 NUMBER = re.compile("[1-9][0-9]{0,11}")
+
+
+def owner_path(url):
+    """Only for rejecting shared artwork. Never change a fetched URL or its receipt."""
+    return normalize("NFC", unquote(url.partition("?")[0].partition("#")[0]))
 
 
 def _edge(row, field, kind):
@@ -33,7 +39,7 @@ def _index(body, owners):
                 players[ext] = key[1] if ext not in players else None
             if isinstance(url, str) and len(url) <= 600:
                 # Even rejected offers and an alternate spelling can prove sharing.
-                owners[unquote(url.partition("?")[0].partition("#")[0])].add(key[1])
+                owners[owner_path(url)].add(key[1])
     return records, players
 
 
@@ -68,7 +74,8 @@ def period_photos(sport, standard, period, teams, tail, seen):
             first = full["new_player", src]
             b = first["attributes"]
             url = b.get("image_url")
-            if (not url or a.get("image_url") not in (None, "", url) or owners[url] - {src, pid}
+            if (not isinstance(url, str) or not 0 < len(url) <= 600 or a.get("image_url") not in (None, "", url)
+                    or owners[owner_path(url)] - {src, pid}
                     or b["combo"] is not False or a["combo"] is not False
                     or a["league"] != tab or b["league"] != sport.upper()
                     or str(a["league_id"]) != lid or str(b["league_id"]) != primary
