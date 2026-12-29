@@ -8,12 +8,14 @@ import json
 import re
 import sqlite3
 import time
+from time import perf_counter
 
 from . import identity, member, research
 
 _FIELDS = ("event_id", "player_id", "source", "team_id", "opponent_id", "source_start", "role")
 _POSITION = {"D": "D", "LW": "L", "RW": "R", "C": "C"}
 _ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
+_SLOTS = 64
 
 
 def _same_forward_goals(offer, old, role):
@@ -50,10 +52,29 @@ class Pending:
         self.peers = []
         self.n = 0
         self.remaining = .08
+        # Never put later rows in wait. Membership in wait can schedule a read.
+        # Keep only validated bindings, never a page, forecast or old price.
+        self.observed_enabled = True
+        self._later = defaultdict(list)
+        self._later_n = self._checked = self._seen = self._primary = 0
+        self._later_left = .018  # part of, not in addition to, the existing 80 ms
 
     def stage(self, rid, offer, receipt):
-        if self.n >= 64:
+        if self.n < _SLOTS:
+            self._stage(rid, offer, receipt, False)
             return
+        # A busy slate can have more repricings than the first 64 by start
+        # time. At most 128 more checks. Leave time to use a page if one arrives.
+        if not self.observed_enabled or self._checked >= 128 or self._later_left <= .008:
+            return
+        start = perf_counter()
+        self._checked += 1
+        self._stage(rid, offer, receipt, True)
+        elapsed = perf_counter() - start
+        self.remaining -= elapsed
+        self._later_left -= elapsed
+
+    def _stage(self, rid, offer, receipt, later):
         try:
             old, proof = receipt["shadow"]["offer"], receipt["identity"]
             if (offer["sport"] != "nhl" or offer["platform"] != "underdog"
@@ -79,18 +100,37 @@ class Pending:
                 return
             # A receipt can veto a mismatched event or skater. Do not carry its
             # probability, games, projection, source time or validation.
-            self.wait[proof["player_id"]].append((rid, offer, tuple(proof[k] for k in _FIELDS)))
-            self.n += 1
+            binding = rid, offer, tuple(proof[k] for k in _FIELDS)
+            if later:
+                self._later[proof["player_id"]].append(binding)
+                self._later_n += 1
+            else:
+                self.wait[proof["player_id"]].append(binding)
+                self.n += 1
         except _ERRORS:
             pass
 
     def observe(self, pid, rows, events, players, at, memo, deadline):
         work = self.wait.pop(pid, ())
-        if not work or not rows or self.remaining <= 0:
+        later = self._later.pop(pid, ())
+        if not rows or self.remaining <= 0:
             return
+        if work:
+            self._read(work, pid, rows, events, players, at, memo, deadline, False)
+        if later and len(self.done) < _SLOTS and self._later_left > 0 and self.remaining > 0:
+            self._seen += len(later)
+            self._read(later, pid, rows, events, players, at, memo, deadline, True)
+
+    def _read(self, work, pid, rows, events, players, at, memo, deadline, later):
         start = time.monotonic()
+        stop = min(start + self.remaining, deadline)
+        # The caller's deadline stays on its own monotonic clock. Use the
+        # high-resolution interval clock for the much shorter optional work.
+        if later:
+            began = perf_counter()
+            cutoff = began + min(self._later_left, self.remaining)
         for rid, offer, prior in work:
-            if time.monotonic() >= min(start + self.remaining, deadline):
+            if time.monotonic() >= stop or (later and (len(self.done) >= _SLOTS or perf_counter() >= cutoff)):
                 break
             try:
                 proof = identity.resolve(offer, events, players, now=at, memo=memo)
@@ -110,12 +150,24 @@ class Pending:
                 pending = member._bare_row("nhl", rid, offer, self.now, pending=True)
                 pending["research_log"] = {"player_id": pid, "event_id": proof["event_id"], "stat": offer["stat"],
                                            "scope": offer["scope"], "games": games, "history_at": at}
+                if later and (time.monotonic() >= stop or perf_counter() >= cutoff):
+                    break
                 if self.game_proofs is not None:
                     self.game_proofs.observe(pending, proof, at)
-                self.done.append(pending)
+                if later:
+                    self.done.append(pending)
+                else:
+                    # Primary work always owns the first slots and the first
+                    # bytes on the wire, even if its page arrives last.
+                    self.done.insert(self._primary, pending)
+                    self._primary += 1
+                    del self.done[_SLOTS:]
             except _ERRORS:
                 continue
-        self.remaining -= time.monotonic() - start
+        elapsed = perf_counter() - began if later else time.monotonic() - start
+        self.remaining -= elapsed
+        if later:
+            self._later_left -= elapsed
 
     def finish_warm(self, history, path, events, players, at, memo, deadline, metrics):
         """A repriced skater can have no sibling asking for his box.
@@ -222,6 +274,14 @@ class Pending:
         if kept:
             doc["rows"].extend(kept)
             counts = doc["counts"]
+            # Write optional diagnostics only after the one-shot price size
+            # receipt is consumed and the rows fit inside the safety margin.
+            if self._checked:
+                extra = {r["row_id"] for r in self.done[self._primary:]}
+                counts.update(nhl_pending_later_checked=self._checked,
+                              nhl_pending_later_bound=self._later_n,
+                              nhl_pending_later_seen=self._seen,
+                              nhl_pending_later_logs=sum(r["row_id"] in extra for r in kept))
             counts["rows"] = len(doc["rows"])
             counts["nhl_pending_logs"] = len(kept)
             for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):

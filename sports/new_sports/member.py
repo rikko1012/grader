@@ -765,6 +765,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"):
         from .nhl_pending import Pending
         pending_hockey = Pending(now)
+        pending_hockey.observed_enabled = env.get("SPORTS_NHL_PENDING_OBSERVED_1229", "1") == "1"
         pending_hockey.game_proofs = nhl_proofs
         if nhl_proofs is not None and env.get("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1":
             nhl_proofs.board_source = (src, (feeds.get("underdog") or {}).copy())
