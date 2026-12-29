@@ -88,6 +88,8 @@ def test_failed_quarantine_cannot_poison_following_feeds_and_job_ledger(writers,
     assert requests == ["pp", "ud", "injuries", "polymarket"]
     outcomes = json.loads((config.DATA_DIR / worker.OUTCOMES).read_text())["nfl"]
     assert outcomes["prizepicks"]["sqlite_errorname"] == "SQLITE_BUSY"
+    if active:
+        assert outcomes["prizepicks"]["sqlite_stage"] == "quarantine"
     assert bool(outcomes["prizepicks"].get("sqlite_rolled_back")) == active
     for key in ("underdog", "injuries", "polymarket"):
         if active:
@@ -117,6 +119,8 @@ def test_busy_before_first_write_saves_captured_prices_once_and_respects_newer_l
     monkeypatch.setattr(store, "put_many", conflicting)
     result = worker.ingest_league(db, "nfl", ("pp",))["prizepicks"]
     assert result["sqlite_busy_recovered"] == 1 and result["inserted"] == 1 and result["removed"] == int(not partial)
+    saved = json.loads((config.DATA_DIR / worker.OUTCOMES).read_text())["nfl"]["prizepicks"]
+    assert saved["sqlite_stage"] == "records" and saved["sqlite_busy_recovered"] == 1
     assert requests == ["pp"] and len(attempts) == 2 and attempts[0][:2] == attempts[1][:2]
     assert [a[2] for a in attempts] == [5, 0] and db.execute("PRAGMA busy_timeout").fetchone()[0] == 5
     assert not db.in_transaction

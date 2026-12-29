@@ -592,25 +592,53 @@ def _one_tx_on():
     return os.environ.get("SPORTS_OFFERS_ONE_TX_1223", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def _owns_ingest_write(con, league):
-    # Only the scheduled serial worker owns this connection between sources.
-    return (league in ("nba", "nfl") and CONCURRENCY <= 1 and _isolate_on()
+def _owns_ingest_write(con, league, *, standalone_books=False):
+    # The standalone books command always visits one league at a time.
+    return (league in ("nba", "nfl") and (standalone_books or CONCURRENCY <= 1) and _isolate_on()
             and os.environ.get("SPORTS_INGEST_BUSY_1229", "1") == "1"
             and isinstance(con, sqlite3.Connection) and not con.in_transaction)
 
 
+def _ingest_failure(con, owned, exc):
+    # An interrupted implicit transaction pins the next source's SELECT.
+    # Another writer committing then breaks every write, including Jobs.
+    # Only roll back this source's uncommitted work, never a caller's.
+    detail = {}
+    if owned:
+        with store._WRITE_LOCK:
+            if con.in_transaction:
+                con.rollback()
+                detail["sqlite_rolled_back"] = 1
+    if isinstance(exc, sqlite3.Error) and getattr(exc, "sqlite_errorname", None):
+        detail["sqlite_errorname"] = exc.sqlite_errorname
+        if getattr(exc, "ingest_stage", None) in ("records", "quarantine"):
+            detail["sqlite_stage"] = exc.ingest_stage
+    return detail
+
+
 def _capture_write(con, league, report, save, *args, **kw):
     """One nonblocking retry of an unchanged database batch, never a feed read."""
-    if report is None or report or not _owns_ingest_write(con, league):
+    if report is None or not _owns_ingest_write(con, league):
         return save(con, *args, **kw)
+    stage = "quarantine" if save is store.quarantine_many else "records"
+
+    def attempt():
+        try:
+            return save(con, *args, **kw)
+        except sqlite3.Error as exc:
+            exc.ingest_stage = stage
+            raise
+
+    if report.get("sqlite_busy_recovered"):
+        return attempt()
     with store._WRITE_LOCK:
         before = con.total_changes
         try:
-            return save(con, *args, **kw)
+            return attempt()
         except sqlite3.OperationalError as exc:
             # A quarantine write can implicitly BEGIN even on SQLITE_BUSY.
             # Never repeat a batch that wrote anything, including sightings.
-            if (getattr(exc, "sqlite_errorcode", 0) & 255 != sqlite3.SQLITE_BUSY
+            if ((getattr(exc, "sqlite_errorcode", 0) or 0) & 255 != sqlite3.SQLITE_BUSY
                     or con.total_changes != before):
                 raise
             if con.in_transaction:
@@ -619,8 +647,8 @@ def _capture_write(con, league, report, save, *args, **kw):
         timeout = con.execute("PRAGMA busy_timeout").fetchone()[0]
         con.execute("PRAGMA busy_timeout=0")
         try:
-            result = save(con, *args, **kw)
-            report["sqlite_busy_recovered"] = 1
+            result = attempt()
+            report.update(sqlite_busy_recovered=1, sqlite_stage=stage)
             return result
         finally:
             con.execute(f"PRAGMA busy_timeout={int(timeout)}")
@@ -631,8 +659,10 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
     revision (never on a failed read). Both in one transaction (_one_tx_on): a board build that reads the store in between
     would show the new lines beside those the same read withdrew."""
     retry = {} if platform_prefix in ("prizepicks", "underdog") else None
+
     def write(save, *args, **kw):
         return _capture_write(con, league, retry, save, *args, **kw)
+
     one = read_ok and _one_tx_on()
     res = None if one else write(store.put_many, batch.records)
     if not one:
@@ -775,13 +805,7 @@ def _source(out, name, step, *, con=None):
     try:
         out[name] = step()
     except Exception as e:                              # noqa: BLE001 - recorded; the sources after it still run
-        # An interrupted implicit transaction pins the next source's SELECT.
-        # Another writer committing then breaks every write, including Jobs.
-        # Only roll back this source's uncommitted work, never a caller's.
-        rolled_back = owned and con.in_transaction
-        if rolled_back:
-            with store._WRITE_LOCK:
-                con.rollback()
+        detail = _ingest_failure(con, owned, e)
         if isinstance(e, (BudgetExceeded, flags.FlagOff)):
             raise
         if isinstance(e, (net.HttpError, ValueError)):
@@ -790,10 +814,7 @@ def _source(out, name, step, *, con=None):
             raise
         else:
             out[name] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}", "unexpected": True}
-        if isinstance(e, sqlite3.Error) and getattr(e, "sqlite_errorname", None):
-            out[name]["sqlite_errorname"] = e.sqlite_errorname
-        if rolled_back:
-            out[name]["sqlite_rolled_back"] = 1
+        out[name].update(detail)
     _give_back()
 
 
@@ -808,7 +829,7 @@ def _write_outcomes(league, out):
         except (OSError, ValueError):
             doc = {}
         keep = ("ok", "error", "unexpected", "inserted", "duplicate", "revision", "removed", "quarantined", "offers", "events",
-                "sqlite_errorname", "sqlite_rolled_back", "sqlite_busy_recovered")
+                "sqlite_errorname", "sqlite_stage", "sqlite_rolled_back", "sqlite_busy_recovered")
         rows = {k: {x: v[x] for x in keep if x in v} for k, v in out.items() if isinstance(v, dict) and k != "games"}
         games = out.get("games")
         if isinstance(games, dict):
@@ -1016,6 +1037,7 @@ def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=T
     probe: books.worker.run_once (the books job reads the pair tier of every league first)."""
     from .books import bridge, store as book_store, worker as book_worker
     with _COLLECT_LOCK:
+        owned = _owns_ingest_write(con, lg["key"], standalone_books=isinstance(resolver_for, _BookResolvers))
         bdb = book_store.connect()
         try:
             sink = bridge.sink(con, resolver_for or (lambda league: resolver))
@@ -1024,7 +1046,9 @@ def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=T
             res["sc1_offers"] = sink.totals
             return res
         except Exception as e:                          # noqa: BLE001 - one source never stops the cycle
-            return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            # books.db already recorded the read and its next due time.
+            # Clean only this pass's failed canonical write before reuse.
+            return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}", **_ingest_failure(con, owned, e)}
         finally:
             bdb.close()
 
@@ -1078,9 +1102,15 @@ class _BookResolvers:
         if self.league != league:
             self.league = self.resolver = None          # release the other league's resolver before building
             gc.collect()
+            owned = _owns_ingest_write(self.con, league, standalone_books=True)
             try:
                 r = build_resolver(self.con, config.league(league), self.observed_at, self.outs.setdefault(league, {}))
             except Exception as e:                      # noqa: BLE001 - re-raised; the league's reads are skipped
+                # The books worker catches failed preflights inside run_once.
+                # Do not leave its implicit transaction for the next league.
+                detail = _ingest_failure(self.con, owned, e)
+                if detail:
+                    self.outs.setdefault(league, {})["resolver_write"] = detail
                 self.errors[league] = e
                 raise
             self.league, self.resolver = league, r

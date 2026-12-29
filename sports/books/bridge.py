@@ -191,7 +191,8 @@ def sink(con, resolver_for):
             f"{lg['key']}:espn:{event_key.split(':', 1)[1]}" if event_key and event_key.startswith("espn:") else None)
         r = store_game(con, lg["key"], plats, eid, batch, observed_at, complete,
                        prefix=None if provider in DIRECT else f"{provider}:")
-        if provider in DIRECT:
+        # An outer transaction can still roll back these prices.
+        if provider in DIRECT and not con.in_transaction:
             try:
                 from . import live_prices
                 # Late/invalid rows did not become canonical heads. They cannot
