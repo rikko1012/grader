@@ -119,6 +119,10 @@ _CONTRACTS = {
     "sports/tests/test_nfl_q1_goal_single_1229.py": {"workspace_listings"},
     # Tennis publication and frozen schedule fixtures check the opposite adapter's exact contract.
     "sports/tests/test_tennis_challenger_log_1229.py": {"form_projection", "grade_every", "workspace_expansion"},
+    "tests/test_tennis_challenger_recheck_1229.py": {
+        "sports.expansion_history", "sports.expansion_offers", "sports.expansion_research",
+        "sports.tennis_challenger_recheck", "sports.tests.test_tennis_challenger_log_1229.draw",
+        "sports.expansion_board"},
     "sports/tests/test_tennis_recovery_1228.py": {"grade_every", "workspace_expansion"},
     "tests/test_tennis_schedule_freeze_1213.py": {"sports.expansion_forecasts", "sports.tennis_schedule"},
     # Feed the actual sports portrait response into the matching web adapter.
