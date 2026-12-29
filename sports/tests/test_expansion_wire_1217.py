@@ -163,6 +163,91 @@ def test_bounded_wait_does_not_serve_stale_or_block_other_sports(local, monkeypa
     assert boards.http_board(req) == (503, {"error":"stale"})
 
 
+@pytest.fixture
+def publishing(local, monkeypatch):
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
+    path = local / "soccer" / "board.json"
+    path.parent.mkdir()
+    clock = SimpleNamespace(at=datetime(2026, 12, 29, tzinfo=timezone.utc))
+    monkeypatch.setattr(boards, "datetime", SimpleNamespace(now=lambda zone: clock.at))
+
+    def publish(revision, offset=0):
+        stamp = (clock.at + timedelta(seconds=offset)).isoformat()
+        row = dict(platform="prizepicks", offer_id="id", revision=revision, sport="soccer",
+                   start=(clock.at + timedelta(hours=1)).isoformat(), observed_at=stamp)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(sport="soccer", built_at=stamp, offers=[row])), encoding="utf8")
+        tmp.replace(path)
+
+    publish("old")
+    return clock, publish, SimpleNamespace(query={"sport": "soccer"})
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_waiting_reader_checks_replacement_with_post_wait_clock(publishing, monkeypatch, warm):
+    clock, publish, req = publishing
+    if warm:
+        assert boards.board(req)[1]["offers"][0]["revision"] == "old"
+    waiting = threading.Event()
+    guard = boards._snapshot_guard
+
+    def announce():
+        waiting.set()
+        return guard()
+
+    monkeypatch.setattr(boards, "_snapshot_guard", announce)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with boards._SNAPSHOT_LOCK:
+            reader = pool.submit(boards.board, req)
+            assert waiting.wait(2)
+            clock.at += timedelta(seconds=1)
+            publish("replacement")
+        code, doc = reader.result(timeout=2)
+    assert code == 200 and doc["offers"][0]["revision"] == "replacement"
+    assert doc["built_at"] == clock.at.isoformat()
+
+
+@pytest.mark.parametrize("timing", ["before", "after", "always", "oversize"])
+def test_read_retries_only_one_changed_generation(publishing, monkeypatch, timing):
+    clock, publish, req = publishing
+    reads = []
+    read = boards._read_snapshot
+    monkeypatch.setattr(boards, "board_limit", lambda sport: 1024)
+
+    def replace(path, stamp, size):
+        reads.append(size)
+        if timing == "always" or (timing == "before" and len(reads) == 1):
+            publish("changed" * len(reads))
+        if timing == "oversize":
+            publish("x" * 1100)
+        data = read(path, stamp, size)
+        if timing == "after" and len(reads) == 1:
+            publish("changed")
+        return data
+
+    monkeypatch.setattr(boards, "_read_snapshot", replace)
+    code, doc = boards.board(req)
+    assert len(reads) == (1 if timing == "oversize" else 2)
+    if timing in ("always", "oversize"):
+        assert code == 503 and not boards._PREPARED
+    else:
+        assert code == 200 and doc["offers"][0]["revision"] == "changed"
+        assert len(boards._PREPARED) == 1
+
+
+def test_snapshot_wait_is_bounded_and_does_not_rescue_bad_clocks(publishing, monkeypatch):
+    from sports import web
+    clock, publish, req = publishing
+    monkeypatch.setattr(web, "REQUEST_BUDGET_S", 0.01)
+    with boards._SNAPSHOT_LOCK:
+        assert boards.board(req) == (503, {"error": "sports_busy"})
+    for offset in (-301, 1):
+        publish(str(offset), offset)
+        assert boards.board(req) == (503, {"error": "board_not_ready", "sport": "soccer"})
+    publish("current")
+    assert boards.board(req)[0] == 200
+
+
 def test_failed_build_releases_its_lock_and_preserves_other_sport(local, monkeypatch):
     monkeypatch.setattr(boards, "board", lambda req: (200, _doc(req.query["sport"])))
     soccer = SimpleNamespace(query={"sport":"soccer", "research":"1"})

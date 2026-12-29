@@ -5,6 +5,7 @@ Quotes are source-native research offers until sport-specific identity, historic
 features, model validation and house-rule settlement have been connected.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import heapq
 from datetime import datetime, timedelta, timezone
@@ -28,17 +29,42 @@ _SNAPSHOT_LOCK = threading.Lock()
 _PREPARED = {}  # At most two eligible, encoded boards; shared by concurrent members.
 
 
+@contextmanager
+def _snapshot_guard():
+    from . import web
+    if not _SNAPSHOT_LOCK.acquire(timeout=web.REQUEST_BUDGET_S):
+        raise web.Busy("expansion snapshot is being prepared")
+    try:
+        yield
+    finally:
+        _SNAPSHOT_LOCK.release()
+
+
+class _Replaced(ValueError):
+    """The publisher replaced the file between stat and open."""
+
+
 @wire.latest
 def _read_snapshot(path, stamp, size):
     # At most one parsed snapshot per new sport, rather than per member request.
-    return read_board(path)
+    return read_board(path, expected=(stamp, size))
 
 
-
-def read_board(path):
+def read_board(path, *, expected=None):
     """Decode the active offers once, with the same guards for every consumer."""
     from .expansion_inventory import expand
-    return expand(json.loads(Path(path).read_text(encoding="utf-8")))
+    if expected is None:
+        return expand(json.loads(Path(path).read_text(encoding="utf-8")))
+    with Path(path).open("rb") as stream:
+        st = os.fstat(stream.fileno())
+        if (st.st_mtime_ns, st.st_size) != expected:
+            raise _Replaced()
+        raw = stream.read(st.st_size + 1)
+        if len(raw) != st.st_size:
+            raise _Replaced()
+    text = raw.decode("utf-8")
+    del raw
+    return expand(json.loads(text))
 
 
 def _current_rows(candidates, sport, instant, deadlines):
@@ -70,22 +96,37 @@ def _current_rows(candidates, sport, instant, deadlines):
 
 def _prepared(path, st, now, sport):
     from . import tennis_current
-    source = (str(path), st.st_mtime_ns, st.st_size)
-    partition = tennis_current.partition(sport)
-    key = (*source, partition)
-    instant = now.timestamp()
-    with _SNAPSHOT_LOCK:
-        hit = _PREPARED.get(key)
-        if hit and hit['checked'] <= instant < hit['expires']:
-            return hit['data']
-        # Drop the service's reference to the previous generation before
-        # parsing its replacement. Requests in flight retain their own bytes.
-        if wire.bounded():
-            for old in tuple(_PREPARED):
-                if old[0] == key[0]:
-                    del _PREPARED[old]
-            hit = None
-        data = dict(_read_snapshot(*source))
+    with _snapshot_guard():
+        # A waiting reader must sample both the file and clock after the wait.
+        # Explicit signatures and times are for callers replaying a fixed snapshot.
+        for attempt in range(2):
+            current = path.stat() if st is None else st
+            if current.st_size > board_limit(sport):
+                raise ValueError("oversize")
+            source = (str(path), current.st_mtime_ns, current.st_size)
+            partition = tennis_current.partition(sport)
+            key = (*source, partition)
+            instant = (now or datetime.now(timezone.utc)).timestamp()
+            hit = _PREPARED.get(key)
+            if hit and hit['checked'] <= instant < hit['expires']:
+                return hit['data']
+            # Release the previous generation before loading its replacement.
+            if wire.bounded():
+                for old in tuple(_PREPARED):
+                    if old[0] == key[0]:
+                        del _PREPARED[old]
+                hit = None
+            try:
+                data = dict(_read_snapshot(*source))
+                if st is None and _signature(path) != source[1:]:
+                    del data
+                    raise _Replaced()
+                break
+            except _Replaced:
+                if attempt or st is not None:
+                    raise
+        if now is None:
+            instant = datetime.now(timezone.utc).timestamp()
         built = parse_utc(data['built_at']).timestamp()
         if not 0 <= instant - built <= MAX_AGE:
             raise ValueError('prices_stale')
@@ -156,8 +197,8 @@ def research_body(sport, data):
            _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'),
            _signature(directory / expansion_ladder.FILE) if expansion_ladder.enabled() else None,
            _signature(directory / expansion_ladder.SECOND) if sport == "soccer" and expansion_ladder.enabled() else None)
-    instant = datetime.now(timezone.utc).timestamp()
-    with _SNAPSHOT_LOCK:
+    with _snapshot_guard():
+        instant = datetime.now(timezone.utc).timestamp()
         hit = _RESEARCH_BODIES.get(key)
         if hit and hit.get("checked", instant) <= instant < hit['expires']:
             return hit['body']
@@ -182,7 +223,7 @@ def research_body(sport, data):
         out = {**out, 'images': images}
     body = wire.encode(out, research=True, sport=sport)
     body = expansion_ladder.append(body, directory, sport, out, instant, current=current_ladder)
-    with _SNAPSHOT_LOCK:
+    with _snapshot_guard():
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:
             _RESEARCH_BODIES.pop(next(iter(_RESEARCH_BODIES)))
@@ -221,7 +262,7 @@ def http_board(req):
         return _research_response(req, sport)
     code, data = board(req)
     if code == 200 and not data.get('unchanged'):
-        with _SNAPSHOT_LOCK:
+        with _snapshot_guard():
             body = next((v['body'] for v in _PREPARED.values() if v['data'] is data), None)
         if body is not None:
             return code, body, 'application/json'
@@ -2125,6 +2166,7 @@ def collect(sport):
 
 
 def board(req):
+    from . import web
     sport = req.query.get("sport", "soccer")
     if sport not in SPORTS:
         return 400, {"error": "sport must be soccer or tennis"}
@@ -2132,15 +2174,14 @@ def board(req):
         return 404, {"error": "not_found"}
     path = root(sport) / "board.json"
     try:
-        st = path.stat()
-        if st.st_size > board_limit(sport):
-            raise ValueError("oversize")
-        data = _prepared(path, st, datetime.now(timezone.utc), sport)
+        data = _prepared(path, None, None, sport)
         version = data['version']
-        with _SNAPSHOT_LOCK:
+        if req.query.get('version') != version:
+            return 200, data
+        with _snapshot_guard():
             # audit-1215 #44: an entry evicted since _prepared returned fails closed (full board, no shortcut)
             restamp = next((v.get('restamp', True) for v in _PREPARED.values() if v['data'] is data), False)
-        if req.query.get('version') == version and restamp:
+        if restamp:
             # The soccer page (web/sports/expansion.js) DOES use this shortcut: it keeps
             # its rows and re-stamps each one's observed_at with its source's checked_at
             # (and hides a row 300 s after that stamp). That is only right when every
@@ -2152,6 +2193,8 @@ def board(req):
             # (workspace_expansion asks with research=1 and never sends a version.)
             return 200, {k:data[k] for k in ('sport','built_at','sources','version')} | {'unchanged':True}
         return 200, data
+    except web.Busy:
+        return 503, {"error": "sports_busy"}
     except (OSError, ValueError, KeyError, TypeError):
         return 503, {"error": "board_not_ready", "sport": sport}
 
