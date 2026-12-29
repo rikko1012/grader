@@ -7,6 +7,7 @@ game, price, probability, projection, grade or stake.
 """
 import re
 import time
+from time import process_time
 
 from . import identity, member, research
 
@@ -62,15 +63,32 @@ class Pending:
         except _BAD:
             return
 
-    def collect(self, events, players, at, memo, prior_games, end):
+    def collect(self, events, players, at, memo, prior_games, end, *, metrics=None):
         # Existing offers and optional research go first. Share the worker's
         # reader and its original cutoff, including all corrections and DNPs.
-        stop = min(end, time.monotonic() + .75)
+        # A cold first page can take the entire 750 ms without doing much
+        # CPU work. Only current missing logs may use spare wall time inside
+        # this pass. Neither a renewal nor a later worker gets a longer clock.
+        started, cpu = time.monotonic(), process_time()
+        stop = started + .75
+        waiting = len(self.wait)
+
+        def expired(i):
+            tick = time.monotonic()
+            if tick < end and (tick < stop or i < waiting and process_time() - cpu < .75):
+                return False
+            if i < waiting and metrics is not None:
+                metrics["cbb_pending_time_deferred"] = waiting - i
+            return True
+
+        if expired(0):
+            return
         roster = {(p["id"], p["team_id"]): p for p in players}
         # Never spend an existing pending row's time on a future renewal.
         by_player = lambda item: item[1][1][1]  # noqa: E731
-        for rid, (o, expected) in sorted(self.wait.items(), key=by_player) + sorted(self.joined.items(), key=by_player):
-            if time.monotonic() >= stop:
+        queue = sorted(self.wait.items(), key=by_player) + sorted(self.joined.items(), key=by_player)
+        for i, (rid, (o, expected)) in enumerate(queue):
+            if expired(i):
                 break
             try:
                 proof = identity.resolve(o, events, players, now=at, memo=memo)
@@ -87,9 +105,12 @@ class Pending:
                 status = (player.get("context") or {}).get("status")
                 if status is not None and status.get("type") != "active":
                     continue
+                if expired(i):
+                    break
                 boxes = prior_games(pid)
-                if (not boxes or time.monotonic() >= stop
-                        or any(b["source"] != "espn" or b["player_id"] != pid for b in boxes)):
+                if expired(i):
+                    break
+                if not boxes or any(b["source"] != "espn" or b["player_id"] != pid for b in boxes):
                     continue
                 card = research.card(boxes, "cbb", pid, o["stat"], o["line"], before=at, known_by=at,
                                      context_filter={"completed": True}, game_limit=20)
@@ -100,8 +121,12 @@ class Pending:
                 pending = member._bare_row("cbb", rid, o, self.now, pending=True)
                 pending["research_log"] = dict(event_id=eid, player_id=pid, stat=o["stat"], scope=o["scope"],
                                                games=games, history_at=at)
+                if expired(i):
+                    break
                 if rid not in self.joined:
                     self.done.append(pending)
+                    if metrics is not None and time.monotonic() >= stop:
+                        metrics["cbb_pending_wait_logs"] = metrics.get("cbb_pending_wait_logs", 0) + 1
                 if rid in self.exact:
                     self.proofs.observe(pending, proof, at)
             except _BAD:
