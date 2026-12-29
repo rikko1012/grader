@@ -7,7 +7,7 @@ from workspace_expansion_ladder import _regulation_point, _ts
 
 _INVALID = (ValueError, TypeError, KeyError, IndexError, AttributeError, ArithmeticError, OSError)
 _LABELS = {"saves": "Goalie Saves", "shots_assisted": "Shots Assisted",
-           "passes_attempted": "Passes Attempted", "shots": "Shots",
+           "passes_attempted": "Passes Attempted", "shots": "Shots", "clearances": "Clearances",
            "fantasy_outfield": "Outfield Fantasy Score", "fantasy_goalie": "Goalie Fantasy Score"}
 
 
@@ -26,6 +26,11 @@ def bind(r, o, q, f, games, published, now, age):
     try:
         s, h, e, m, a = r["scout"], r["history"], r["event"], r["market"], r["offer"]
         stat, identity = o["stat"], q["identity"]
+        if f.get("reliability") or stat == "clearances":
+            from offer_contracts import expansion_reliability
+            if (not expansion_reliability.protected(f) or not f.get("scope_rule")
+                    or any(q["scope_rule"].get(k) != v for k, v in f["scope_rule"].items())):
+                return
         if (s.get("chance_withheld") is not True or s["hold"]["short"] != "Model used 0 past games"
                 or not r["research_only"] or r["slip_ok"] is not False or s["units"] != 0
                 or r.get("point_estimate") or r.get("price_ladder_only") or r.get("forecast_pending")
@@ -55,7 +60,7 @@ def bind(r, o, q, f, games, published, now, age):
         for g in games:
             if (g.get("player_id", identity["player_id"]) != identity["player_id"] or g.get("stat", stat) != stat
                     or g.get("competition") or g.get("scope", "regulation") != "regulation" or g.get("zero_filled")
-                    or (stat in ("shots_assisted", "saves", "passes_attempted", "shots")
+                    or (stat in ("shots_assisted", "saves", "passes_attempted", "shots", "clearances")
                         and int(g["value"]) != g["value"])):
                 return
         point = _regulation_point(o, q, games, now, standard=True)

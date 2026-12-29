@@ -80,6 +80,26 @@ def applies(f):
     return _base_applies(f) and not ga_opened(f)
 
 
+def _held_regulation(f):
+    """One flat, closed contract for source-confirmed regular-season form.
+    Never forward an arbitrary nested object through the reliability hold.
+    """
+    if (f.get("sport") != "soccer" or f.get("platform") != "prizepicks"
+            or f.get("model_version") != COUNT or f.get("scope") != "full_game"
+            or f.get("stat") not in ("passes_attempted", "shots", "clearances")
+            or f.get("history_scope") != "regulation" or f.get("settlement_scope") != "regulation"
+            or type(f.get("sample")) is not int or f["sample"] != 0):
+        return None
+    rule = f.get("scope_rule")
+    code = rule.get("stage_type") if type(rule) is dict else None
+    if not (type(code) is str and 0 < len(code) <= 10 and code.isascii() and code.isdigit()):
+        return None
+    allowed = {"version": "sg-scope-1", "extra_time": "none", "basis": "stage_draws",
+               "stage": "regular-season", "stage_type": code}
+    if rule == allowed:
+        return allowed
+
+
 def protected(f):
     """Only accept a withheld packet as research. Never trust it as a prediction."""
     return (f.get("reliability") == RULE and f.get("sport") in SPORTS
@@ -89,14 +109,16 @@ def protected(f):
             and bool(f.get("id")) and isinstance(f.get("sample"), int)
             and f["sample"] >= 0 and isinstance(f.get("projection"), (int, float))
             and math.isfinite(f["projection"]) and f["projection"] >= 0
-            and set(f) <= set(FIELDS) | {"reliability", "grade", "units"})
+            and ("scope_rule" not in f or _held_regulation(f) is not None)
+            and set(f) <= set(FIELDS) | {"reliability", "grade", "units", "scope_rule"})
 
 
 def member_copy(f):
     """Keep the original forecast ID linked to its review, never edit the log."""
     if not isinstance(f, dict) or not applies(f):
         return f
-    return {**{k: f[k] for k in FIELDS if k in f}, "reliability": RULE,
+    rule = _held_regulation(f)
+    return {**{k: f[k] for k in FIELDS if k in f}, **({"scope_rule": rule} if rule else {}), "reliability": RULE,
             "grade": "Lean" if f.get("grade") else None, "units": 0.0}
 
 
