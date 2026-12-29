@@ -743,24 +743,36 @@
     return s.model_grade;
   }
   function periodHistory(r, doc, t = serverNow()) {
-    if (r?.history_until == null || r.sport !== "nhl" || !r.price_ladder_only ||
-        r.offer.platform !== "prizepicks" || r.market.period !== "first_period") return false;
+    if (r?.history_until == null || r.sport !== "nhl") return false;
+    const linked = r.offer?.platform === "underdog" &&
+      (r.history?.nhl_linked_games === true || r.history?.nhl_position_reference === true);
+    if (!linked && (!r.price_ladder_only || r.offer?.platform !== "prizepicks" ||
+        r.market.period !== "first_period")) return false;
     const end = r.history_until * 1000;
     if (Number.isFinite(end) && t < end) {
       armHistory(end, t);
       return false;
     }
     const {scope, scope_label, listed_ids} = r.history, old = r.key;
-    const [event, player] = listed_ids || ["", ""];
-    r.event = {...r.event, id: event, id_kind: "provider"};
-    r.player = {...r.player, id: player, key: player};
-    r.key = [event, player, ...old.split("|").slice(2)].join("|");
+    if (!linked) {
+      const [event, player] = listed_ids || ["", ""];
+      r.event = {...r.event, id: event, id_kind: "provider"};
+      r.player = {...r.player, id: player, key: player};
+      r.key = [event, player, ...old.split("|").slice(2)].join("|");
+      r.scout.validation = {...r.scout.validation, label: "Listed line", detail: "No matching game log for this market and period."};
+    } else {
+      // The comparison log did not supply this offer's identity or grade.
+      const v = r.scout?.validation, prefix = "The NHL game log is shown for comparison. ";
+      if (v?.detail?.startsWith(prefix)) r.scout.validation = {...v, detail: v.detail.slice(prefix.length)};
+      else if (r.history.nhl_position_reference && v?.detail?.includes(", so game history is shown separately."))
+        r.scout.validation = {...v, detail: v.detail.replace(", so game history is shown separately.", ".")};
+    }
     r.history = {scope, scope_label, recent: null, avg: null, l5: null, l10: null, l20: null};
-    r.scout.validation = {...r.scout.validation, label: "Listed line", detail: "No matching game log for this market and period."};
     delete r.history_until;
     if (doc) {
       doc.history = {scope, series: [], tally: null, avg: null};
-      if (doc.context?.rows) doc.context.rows = doc.context.rows.filter(x => !["NHL scoring log", "Verified results"].includes(x.label));
+      if (doc.context?.rows) doc.context.rows = doc.context.rows.filter(x =>
+        !["NHL scoring log", "NHL game log", "Forward position", "Verified results"].includes(x.label));
       for (const b of doc.books || []) if (b.key === old) b.key = r.key;
     }
     return true;

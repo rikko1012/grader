@@ -537,7 +537,7 @@ def _bare_record(row, sport):
     if games and sport in ("valorant", "nhl") and (row.get("research_log") or {}).get("prior_only"):
         rec["history"]["prior_only"] = True
     if games and sport == "nhl" and row.get("_nhl_reference"):
-        rec["history"]["nhl_position_reference"] = True
+        rec["history"]["nhl_linked_games" if row.get("_linked_games") else "nhl_position_reference"] = True
         rec["history_until"] = row["period_until"]
     current_form = False
     if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
@@ -1069,8 +1069,8 @@ def _nhl_references(checked, now, feed=None):
     for row, why in checked:
         if not why:
             key = splits.get(id(row))
-            if "_nhl_reference" in row or "period_until" in row or "_peer_stamp" in row:
-                row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until", "_peer_stamp")}
+            if "_nhl_reference" in row or "period_until" in row or "_peer_stamp" in row or "_linked_games" in row:
+                row = {k: v for k, v in row.items() if k not in ("_nhl_reference", "period_until", "_peer_stamp", "_linked_games")}
             if "nhl_position_form" in row and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1":
                 try:
                     main = anchors.get(row["nhl_position_form"][1][0])
@@ -1172,10 +1172,28 @@ def _match_nhl_forwards(index, now, doc, checked):
             item["rec"].update(history=view["history"], history_until=stop)
 
 
+def _nhl_linked_games(index, now, doc, checked):
+    """Recount game values at the target line. Only the display history and its expiry may change."""
+    from workspace_nhl_games import references
+    from offer_contracts.nhl_peer import BAD
+    try:
+        for item, (games, stop, stamp) in references(doc, checked, index, now, _tab_deadline):
+            source = dict(item["row"], _nhl_reference=games, _linked_games=True,
+                          period_until=stop, _peer_stamp=stamp)
+            series = _past_games(source, "nhl")
+            if series and len(series) == len(games["games"]):
+                tally = _past_tally(series, item["offer"])
+                tally["nhl_linked_games"] = True
+                item["row"] = source
+                item["rec"].update(history=tally, history_until=stop)
+    except BAD:
+        return  # Optional game logs never block a fresh board.
+
+
 def _without_period(row):
     if "_nhl_reference" in row:
         # Keep the independently verified full-game identity as before.
-        return {k: v for k, v in row.items() if k not in ("_nhl_reference", "nhl_position_form", "period_until", "_peer_stamp", "nhl_peer")}
+        return {k: v for k, v in row.items() if k not in ("_nhl_reference", "nhl_position_form", "period_until", "_peer_stamp", "nhl_peer", "_linked_games")}
     return {k: v for k, v in row.items() if k not in ("research_log", "link", "period_until")}
 
 
@@ -1396,6 +1414,9 @@ def _retire_periods(srv):
 def _price_flags(sport):
     """One publication signature for the board and the matching photo index."""
     base = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
+    if sport == "nhl":
+        from workspace_nhl_games import enabled
+        return base + (enabled(),)
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
 
 
@@ -1435,7 +1456,8 @@ def _build(srv, sport):
     open_until = 0
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
-    if sport == "nhl" and any(not why and ("nhl_position_form" in row or "_nhl_reference" in row or "period_until" in row)
+    if sport == "nhl" and any(not why and ("nhl_position_form" in row or "_nhl_reference" in row or "period_until" in row
+                                           or "_linked_games" in row or "_peer_stamp" in row)
                               for row, why in checked):
         checked = _nhl_references(checked, now, doc["feeds"].get(prices.UD))
     shared = _shared_workload([row for row, why in checked if not why], sport)
@@ -1478,6 +1500,8 @@ def _build(srv, sport):
     if (sport == "nhl" and os.getenv("SCOUT_NHL_POSITION_FORM_1227", "1") == "1"
             and any(not why and "nhl_peer" in row for row, why in checked)):
         _match_nhl_forwards(index, now, doc, checked)
+    if sport == "nhl" and price_flags[-1] and doc.get("research_prices"):
+        _nhl_linked_games(index, now, doc, checked)
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -1674,7 +1698,10 @@ def line_doc(srv, sport, book, rid, snap=None):
                         context.extend(data)
             except (ValueError,KeyError,TypeError,IndexError,AttributeError,OverflowError):
                 pass
-        if games and sport in ("cfb","nhl") and (row.get("_nhl_reference") or row["research_log"].get("verified_splits")):
+        if games and sport == "nhl" and row.get("_linked_games"):
+            context.append({"label":"NHL game log", "group":"Game log",
+                            "value":"Official results counted at this Underdog line. The game log is shown for comparison."})
+        elif games and sport in ("cfb","nhl") and (row.get("_nhl_reference") or row["research_log"].get("verified_splits")):
             market = row["offer"]["stat"]
             if sport=="cfb":
                 desc = ("Opening touchdown of the game. A pass goes to the receiver." if market=="first_td_scorer"

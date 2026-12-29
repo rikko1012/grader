@@ -856,8 +856,16 @@ def _donor_until(rec, now):
         _, end = _price_deadline(o, now, _price_source(rec), rec.get("sport"))
         if now >= end:
             return 0.
+    history_end = rec.get("history_until")
+    # Only the independently attached comparison panel expires on this clock.
+    # It cannot supply form, forecasts or a stake. Keep every quote deadline.
+    if (history_end is not None and rec.get("sport") == "nhl" and o.get("platform") == "underdog"
+            and (rec.get("history") or {}).get("nhl_linked_games") is True
+            and s.get("read_rev") == "no-forecast" and not rec.get("point_estimate")
+            and rec.get("research_only") is True and rec.get("slip_ok") is False):
+        history_end = None
     for value in (e.get("start_utc"), e.get("lock_utc"), o.get("expires_at"),
-                  rec.get("expires_at"), rec.get("inventory_until"), rec.get("history_until"),
+                  rec.get("expires_at"), rec.get("inventory_until"), history_end,
                   s.get("donor_until"), s.get("exchange_until"), s.get("alternate_until"), s.get("stake_until")):
         if value is not None:
             end = min(end, value if _num(value) else _stamp(value) or 0.)
@@ -1288,7 +1296,7 @@ def _set_price_only(rec, sc):
 def _form(rec):
     """(centre, games, how sure: 2 the model's projection, 1 a form estimate, 0 an average) of the row, or None."""
     sc, h, pe = rec.get("scout") or {}, rec.get("history") or {}, rec.get("point_estimate") or {}
-    if h.get("prior_only") or h.get("nhl_position_reference") or _population_only(sc) or sc.get("ap") == "usual":
+    if h.get("prior_only") or h.get("nhl_position_reference") or h.get("nhl_linked_games") or _population_only(sc) or sc.get("ap") == "usual":
         return None
     n = 0
     for k in ("l20", "l10", "l5"):
@@ -1307,7 +1315,7 @@ def _form(rec):
 def _share(rec, side):
     """One side offered: the player's own share past this line pulled to what the payout asks. -> (chance, games, over count)"""
     h, m = rec.get("history") or {}, rec.get("market") or {}
-    if h.get("prior_only") or h.get("nhl_position_reference"):
+    if h.get("prior_only") or h.get("nhl_position_reference") or h.get("nhl_linked_games"):
         h = {}
     won = lost = 0
     for k in ("l20", "l10", "l5"):
@@ -1515,7 +1523,7 @@ def _nhl_missing_log(rec):
     return (rec.get("sport") == "nhl" and (rec.get("offer") or {}).get("platform") == "underdog"
             and (rec.get("scout") or {}).get("read_rev") == "no-forecast"
             and rec.get("research_only") is True and not rec.get("slip_ok")
-            and not (rec.get("history") or {}).get("l10")
+            and (not (rec.get("history") or {}).get("l10") or (rec.get("history") or {}).get("nhl_linked_games"))
             and not (rec.get("history") or {}).get("nhl_position_reference")
             and not rec.get("research_sample"))
 
@@ -1529,7 +1537,8 @@ def _basis(how, x, rec, side, p, one):
         text = (f"Over in {x['over']} of the last 20 games at this line. "
                 "The estimate adjusts for the small sample and excludes the one-sided asking price.")
     elif how in ("model", "form", "payout") and _nhl_missing_log(rec):
-        text = "Game history is unavailable for this listing. "
+        text = ("The NHL game log is shown for comparison. " if (rec.get("history") or {}).get("nhl_linked_games")
+                else "Game history is unavailable for this listing. ")
         if how == "model":
             text += "The estimate uses a model forecast for a related line."
         elif how == "form":
@@ -1837,7 +1846,7 @@ def _alternate_sample(rec, now):
             or e["status"] != "scheduled" or e["id_kind"] != "canonical"
             or o["revision_kind"] != "exact" or not o["offer_id"] or not o["revision"]
             or protected(s) or s.get("offer_fact") or s.get("uncalibrated") or s.get("no_stake")
-            or h.get("prior_only") or h.get("nhl_position_reference") or point.get("previous_clubs_only")
+            or h.get("prior_only") or h.get("nhl_position_reference") or h.get("nhl_linked_games") or point.get("previous_clubs_only")
             or point["model"] != "history-p1" or not _num(point["projection"])
             or not _num(line) or (not soccer and period != h["scope"]) or period not in (
                 ("full_game", "q1", "first_half") if sport in ("nba", "nfl") else
