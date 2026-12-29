@@ -263,3 +263,55 @@
 #u-hub .h-gi-lvu-more > .h-gi-note {
   margin: 0;
 }
+
+/* On the classic board Ask and Add share one cell. Keep the player column
+   intact on desktop and use the free space beside Watch on a phone. */
+#u-hub #hub-table .h-ask-btn {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 8px;
+  color: #b9d6ff;
+  font-size: 17px;
+}
+@media (min-width: 1101px) {
+  #u-hub #hub-table:has(.h-ask-btn) .h-c-add { width: 100px; }
+  #u-hub #hub-table:has(.h-ask-btn) .h-c-market { width: 116px; }
+  #u-hub #hub-table:has(.h-ask-btn) > tbody > tr[data-record] > td.h-c-watch { padding-inline: 0; }
+  #u-hub #hub-table:has(.h-ask-btn) > tbody > tr[data-record] > td.h-c-market { padding-inline: 2px; }
+  #u-hub #hub-table > tbody > tr[data-record] > td.h-c-add:has(.h-ask-btn) { padding-inline: 2px; }
+  #u-hub #hub-table .h-ask-btn + .h-add {
+    display: inline-grid;
+    vertical-align: middle;
+    width: 52px;
+    margin-left: 4px;
+    white-space: normal;
+  }
+}
+@media (min-width: 1401px) and (max-width: 1439px) {
+  #u-hub.h-cols #hub-table:has(.h-ask-btn) .h-c-hits { width: 168px; }
+  #u-hub #hub-table:has(.h-ask-btn) .h-c-scout { width: 100px; }
+}
+@media (max-width: 1100px) {
+  #u-hub #hub-table > tbody > tr[data-record] > td.h-c-add:has(.h-ask-btn) { display: contents; }
+  #u-hub #hub-table .h-ask-btn { grid-area: watch; justify-self: start; align-self: start; margin-left: -8px; width: 44px; height: 44px; }
+  #u-hub #hub-table .h-ask-btn + .h-add { grid-area: add; height: 44px; }
+  #u-hub #hub-table .u-face + .h-player b { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+  #u-hub #hub-table > tbody > tr[data-record] > td.h-c-line small.h-book-price-summary { white-space: normal; }
+}
+@media (max-width: 414px) {
+  #u-hub #hub-table.h-has-edge > tbody > tr[data-record]:has(.h-book-price-summary) {
+    grid-template-columns: minmax(68px, 1fr) minmax(0, 1fr) minmax(0, .76fr) 44px 80px;
+  }
+}
+@media (max-width: 349px) {
+  #u-hub #hub-table.h-has-edge > tbody > tr[data-record]:has(.u-face) {
+    grid-template-columns: 64px minmax(0, 1fr) minmax(0, .76fr) 40px 80px;
+    column-gap: 4px;
+  }
+  #u-hub #hub-table .h-ask-btn { margin-left: -4px; }
+  #u-hub #hub-table tr[data-record]:has(.u-face) .h-direction { flex-wrap: wrap; }
+}

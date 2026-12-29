@@ -451,6 +451,36 @@ def test_nba_nfl_faces_on_rows_card_slip_and_picks_esports_unchanged(ctx, env, s
     assert not p.errors
 
 
+def test_classic_genie_and_add_have_separate_usable_targets(ctx, env):
+    p = board(ctx, env)
+    sport(p, 'nba')
+    first = p.locator('#hub-rows tr[data-record]').first
+    for width in (1440, 1401, 1281, 1101, 390, 320):
+        p.set_viewport_size(dict(width=width, height=900))
+        first.scroll_into_view_if_needed()
+        got = first.evaluate("""r => {
+          const buttons = [...r.querySelectorAll('.h-ask-btn,.h-add,.h-star')].filter(e=>e.offsetWidth);
+          const targets = buttons.map(e=>{
+            const b=e.getBoundingClientRect();
+            const hit=[.1,.5,.9].every(x=>[.1,.5,.9].every(y=>
+              e.contains(document.elementFromPoint(b.left+x*b.width,b.top+y*b.height))));
+            return [e.dataset.hub,b.width,b.height,hit];
+          });
+          const player=r.querySelector('.h-c-player'), name=r.querySelector('.h-player b');
+          return {targets,nameFits:name.scrollWidth<=name.clientWidth+1 && player.scrollWidth<=player.clientWidth+1};
+        }""")
+        actions = {action for action, *_ in got['targets']}
+        assert {'ask-card', 'add'} <= actions and got['nameFits'], (width, got)
+        if width <= 1100 or width > 1400:  # The compact desktop puts Watch on the player card.
+            assert 'watch' in actions, (width, got)
+        for action, w, h, hit in got['targets']:
+            assert min(w, h) >= (44 if width <= 1100 and action != 'watch' else 40) and hit, (width, got)
+        no_h_scroll(p)
+    first.locator('.h-ask-btn').click()
+    p.wait_for_selector('#hub-detail #hub-ask-q', timeout=6000)
+    assert p.locator('#hub-slip-count').inner_text() == '0' and not p.errors
+
+
 def test_auto_build_legs_and_the_lineup_image_carry_faces(ctx, env):
     p = board(ctx, env)
     asked = []

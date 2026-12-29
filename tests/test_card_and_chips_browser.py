@@ -286,9 +286,24 @@ def test_phone_extra_book_rows_on_nba_and_nfl_show_counted_windows(browser, rich
                 p.wait_for_function(f"{SHOWN_BOOKS}.includes('{b}')", timeout=20000)
                 in_sheet(p, f'#hub-platform [data-hub="book"][data-id="{b}"]').click(); close_sheet(p)
                 p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length>0 && !document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
-                p.wait_for_function(f"[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('{sp}|'))", timeout=20000)
+                p.wait_for_function(f"[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('{sp}|{b}|'))", timeout=20000)
+                main, other = ('Karl Anders', 'Reed Lean') if sp == 'nba' else ('Dee Route', 'Sam Field')
+                if b == 'sleeper':
+                    # The second quote is off the standard line. Verify both the
+                    # ordinary board and the member's opt-in at this exact price.
+                    assert [r['name'] for r in phone_rows(p)] == [main]
+                    alts = in_sheet(p, '#hub-alts')
+                    assert alts.get_attribute('aria-pressed') == 'false'
+                    alts.click()
+                    assert alts.get_attribute('aria-pressed') == 'true'
+                    close_sheet(p)
+                    quote = p.locator('#hub-rows tr[data-record]', has_text=other).locator('td.h-c-line > b')
+                    assert quote.inner_text() == ('7.5' if sp == 'nba' else '259.5')
                 rows = phone_rows(p)
                 assert len(rows) == 2, (sp, b, rows)
+                assert {r['name'] for r in rows} == {main, other}, (sp, b, rows)
+                prices = p.locator('#hub-rows tr[data-record] .h-book-price-summary')
+                assert prices.count() == 4 and prices.evaluate_all('xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)')
                 for r in rows:
                     assert r['shown'] and not r['nohits'], (sp, b, r)
                     w = {c['label'].split()[0]: c for c in r['cells']}
