@@ -506,6 +506,56 @@ def batch(sport,day,root,max_details=4,client=None):
 
 # One member build may cross a schedule refresh. Only remember calendar bytes
 # read by this call, never a prior board, forecast, price, game log or roster.
+def pin_nhl(directory, at):
+    """Only this build's local schedule. Never carry a roster, grade, log or price."""
+    if directory.name != "nhl":
+        return {}
+    pages, room, stop = {}, 65536, time.monotonic() + .025
+    for offset in (0, -1, 1):
+        if room <= 0 or time.monotonic() >= stop:
+            break
+        day = at.date() + timedelta(days=offset)
+        path = directory / "calendar" / (day.isoformat() + ".json")
+        try:
+            with path.open("rb") as f:
+                raw = f.read(room + 1)
+            if 0 < len(raw) <= room:
+                pages[path] = at, raw
+            room -= len(raw)
+        except OSError:
+            continue
+    return pages
+
+
+def _same_nhl_day(path, at, updated, stamp, pinned):
+    """A later clock alone may confirm the original page, never contribute a fact."""
+    cutoff, raw = pinned[path]
+    wall = datetime.now(timezone.utc)
+    if at != cutoff or not at < stamp <= wall or (wall - at).total_seconds() > 60:
+        return
+    old = json.loads(raw)
+    seen = instant(old["observed_at"])
+    if seen > at or (wall - seen).total_seconds() > 21600:
+        return
+
+    def schedule(doc, when):
+        rows = doc["events"]
+        if set(doc) != {"events", "observed_at"} or not isinstance(rows, list) or not 0 < len(rows) <= 32:
+            raise ValueError("invalid schedule")
+        games = {}
+        for row in rows:
+            key = row["id"]
+            if (row["sport"] != "nhl" or row["source"] != "nhl" or row["status"] != "scheduled"
+                    or not key.startswith("nhl:nhl:") or not key[8:].isdecimal() or key in games
+                    or instant(row["observed_at"]) != when or instant(row["start"]) <= wall):
+                raise ValueError("invalid NHL event")
+            games[key] = {k: v for k, v in row.items() if k != "observed_at"}
+        return json.dumps(games, sort_keys=True, allow_nan=False)
+
+    if schedule(old, seen) == schedule(updated, stamp):
+        return old, seen
+
+
 def pin_cfb(directory, at):
     if directory.name != 'cfb':
         return {}
@@ -560,7 +610,7 @@ def _same_cfb_day(path, at, updated, stamp, pinned):
         return earlier, seen
 
 
-def _recent(path, field, at, pinned=None, conflicts=None):
+def _recent(path, field, at, pinned=None, conflicts=None, recovered=None):
     """A partial local file cannot make a different team's catalog unavailable."""
     try:
         raw = path.read_bytes()
@@ -576,7 +626,12 @@ def _recent(path, field, at, pinned=None, conflicts=None):
                 if isinstance(row, dict) and isinstance(row.get("id"), str):
                     conflicts[row["id"]] = conflicts.get(row["id"], 0) + 1
         if pinned and path in pinned and field == "events" and stamp > at:
-            old = _same_cfb_day(path, at, data, stamp, pinned)
+            if recovered is not None:
+                old = _same_nhl_day(path, at, data, stamp, pinned)
+                if old:
+                    recovered.add(path)
+            else:
+                old = _same_cfb_day(path, at, data, stamp, pinned)
             if old:
                 return old
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
@@ -595,7 +650,7 @@ def _latest(index, key, row, stamp):
         index[key] = (stamp, None)
 
 
-def load(directory,now,scorer_tail=None,*,cfb_pages=None):
+def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     """Only bounded recent catalog snapshots; no member request fetches sources."""
     directory=Path(directory);at=datetime.fromisoformat(now.replace('Z','+00:00'))
     if directory.name in ('cod','valorant'):
@@ -607,13 +662,16 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None):
     events={};players={}
     tails = {}
     paths = sorted((directory/'calendar').glob('*.json'))[-16:]
-    pages = cfb_pages if sport == "cfb" else None
+    pages = cfb_pages if sport == "cfb" else nhl_pages if sport == "nhl" else None
+    recovered = set() if pages and sport == "nhl" else None
+    backup = {}
     if pages:
         for missing in pages.keys() - set(paths):
             pages.pop(missing)
     conflicts = {} if pages else None
     for p in paths:
-        data, stamp = _recent(p, "events", at, pages, conflicts)
+        data, stamp = _recent(p, "events", at, pages, conflicts, recovered)
+        source_events = backup if recovered and p in recovered else events
         for e in data.get("events", ()):
             if not isinstance(e, dict) or not str(e.get("id") or "").startswith(prefix):
                 continue
@@ -628,7 +686,7 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None):
                 valid = False
             # An official reschedule can cross midnight or the year boundary.
             # The capture clock wins over the date on the filename.
-            _latest(events, e["id"], e if valid else None, stamp)
+            _latest(source_events, e["id"], e if valid else None, stamp)
             if valid and scorer_tail is not None and sport == "cfb":
                 hints = data.get("scorer_tail")
                 book = hints.get(e["id"]) if isinstance(hints, dict) else None
@@ -637,6 +695,16 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None):
                 pair = e["id"], stamp
                 # An ordinary copy at the same clock retains its original priority.
                 tails[pair] = book if tails.get(pair, book) == book else None
+    # Only recover the single blank slate. An ordinary calendar, a second
+    # replacement or conflicting observations always win over the pin.
+    if recovered is not None:
+        if (len(recovered) == 1 and not events and backup
+                and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())):
+            events = backup
+        else:
+            for path in recovered:
+                pages.pop(path, None)
+        conflicts = None  # Never change the ordinary NHL result on another date.
     live = [e for _, e in events.values() if e is not None
             and (not conflicts or conflicts.get(e["id"], 0) < 2)]
     if scorer_tail is not None:

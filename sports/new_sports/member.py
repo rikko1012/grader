@@ -703,6 +703,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         counts[k] = counts.get(k, 0) + n
     offers, aged = [], {}
     price_sources = {}
+    nhl_pages = None
+    if (sport == "nhl" and budget_s > .025 and env.get("SCOUT_RESEARCH_1220") != "0"
+            and env.get("SPORTS_NHL_CALENDAR_PIN_1229", "1") == "1"):
+        from . import discover
+        nhl_pages = discover.pin_nhl(root / sport, now)
     for p, o in read_offers(root, sport, now, counts, feeds, price_sources):
         before = counts.get("quote_stale", 0)
         if _offer_ok(sport, p, o, now, counts):
@@ -1013,6 +1018,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
     if cfb_pages:
         research_scope["cfb_pages"] = cfb_pages
+    if nhl_pages:
+        research_scope["nhl_pages"] = nhl_pages
     if src_ok and (rows or pending_cbb and pending_cbb.wait) and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:

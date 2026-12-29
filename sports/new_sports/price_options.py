@@ -224,7 +224,7 @@ def _locks(doc):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None):
+            nhl_finish=None, nhl_pages=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -392,6 +392,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
+        if sport == "nhl" and nhl_pages:
+            options["nhl_pages"] = nhl_pages
         if sport == "cfb":
             options = {"cfb_prices": True, "metrics": metrics}
             if cfb_pages:
@@ -484,7 +486,7 @@ def _nhl_base(doc):
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None, nhl_publish=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -553,7 +555,7 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                         current["other"] = [item for item in current["other"] if item[0][pos] not in CBB_PRICE_ONLY]
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
-                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish)
+                                               max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages)
             block_bytes = len(_encode(current))
             size = block_bytes + 32
             panel_cost = 0

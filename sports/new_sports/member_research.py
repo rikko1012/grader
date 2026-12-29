@@ -397,7 +397,7 @@ def _nhl_repeats(rows):
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None, cfb_pages=None,
-           pending_cbb=None, college_proofs=None):
+           pending_cbb=None, college_proofs=None, nhl_pages=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
     board_pages = []
@@ -409,7 +409,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
-                         bool(bind and not nhl_prices), college_proofs)
+                         bool(bind and not nhl_prices), college_proofs, nhl_pages)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:
@@ -432,7 +432,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None):
+            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -458,6 +458,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if form_deadline is not None and (cold or large_cfb) else end)
     scorer_tail, fcs, fcs_teams = set(), None, ()
     pages = {"cfb_pages": cfb_pages} if sport == "cfb" and cfb_pages else {}
+    if sport == "nhl" and nhl_pages:
+        pages["nhl_pages"] = nhl_pages
     if sport == "cfb" and cfb_prices and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
         events, players = discover.load(directory, as_of, scorer_tail, **pages)
         from . import cfb_spare
