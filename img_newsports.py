@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import img_cache as ic
 import img_profiles
-from offer_contracts import research_portraits
+from offer_contracts import cbb_identity, research_portraits
 
 ESPN = {"cbb": "mens-college-basketball", "cfb": "college-football", "wnba": "wnba"}
 SPORTS = {**dict.fromkeys(ESPN, "espn"), "nhl": "nhl", "mlb": "mlb", "valorant": "vlr", "cod": "breakingpoint"}
@@ -64,6 +64,43 @@ def _checked(sport, pid, url):
     return None
 
 
+def _cbb_photo_row(row, rec, now):
+    """A forecast may corroborate a CBB history row, never replace its proof.
+
+    Recheck both sides of the current quote. All links stay private, and the
+    only art eligible on the history row is that app player's own photo.
+    """
+    import workspace_newsports as board
+    try:
+        o, shown, event = row["offer"], rec["offer"], rec["event"]
+        if (board._row_problem(row, "cbb", now) or row.get("price_ladder_only")
+                or not _period_receipt(row, o["observed_at"])
+                or rec["player"]["role"] != o["role"] or event["status"] != "scheduled"
+                or event["lock_utc"] != (row.get("source_lock") or o["start"])
+                or now >= board._ts(event["lock_utc"])
+                or event["teams"] != board._event_teams(o)
+                or (o.get("teams") and o["teams"] != event["teams"])
+                or (shown["offer_id"], shown["revision"], shown["seen_at"], shown["line"]) !=
+                   (row["row_id"], o["revision"], o["observed_at"], o["line"])
+                or (rec["market"]["stat"], rec["market"]["period"]) != (o["stat"], o["scope"])):
+            return False
+        if "forecast" not in row:
+            return True
+        ident = row["identity"]
+        if (row.get("link") or row.get("research_log") or ident["source"] != "espn"
+                or not isinstance(ident.get("proof_sha256"), str)
+                or not re.fullmatch(r"cbb:espn:[1-9][0-9]{0,11}", ident["event_id"])
+                or rec["scout"]["read_rev"] != row["forecast"]["id"]):
+            return False
+        if o["platform"] == "underdog":
+            # The numeric jersey proof is private to the worker. Only
+            # independently reproducible direct receipts are usable here.
+            return ident["cbb_binding"] == cbb_identity.binding(o, row)
+        return "cbb_binding" not in ident
+    except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError, OSError):
+        return False
+
+
 def _own_portraits(sport, snap, aliases, logs):
     """A research line and a linked alternate can have two display IDs for one app ID.
 
@@ -74,7 +111,10 @@ def _own_portraits(sport, snap, aliases, logs):
               if len(ids) == 1 and aliases[pid] == {pid, *ids}}
     if not wanted:
         return {}
-    labels = {}
+    labels, fixtures = {}, {}
+    mixed = {(item["row"].get("offer") or {}).get("player_id") for item in snap["index"].values()
+             if "forecast" in (item.get("row") or {})} if sport == "cbb" else set()
+    now = time.time()
     for item in snap["index"].values():
         row, rec = item.get("row") or {}, item.get("rec") or {}
         offer = row.get("offer") or {}
@@ -86,13 +126,22 @@ def _own_portraits(sport, snap, aliases, logs):
         log = row.get("research_log") or {}
         link = row.get("link") or {}
         eid = log.get("event_id")
+        official = research_portraits.roster_id(sport, row, allow_link=True)
+        if pid in mixed:
+            fixture = tuple(offer.get(k) for k in ("observed_at", "teams", "team_name", "opponent_name", "match"))
+            if not _cbb_photo_row(row, rec, now) or fixtures.setdefault(pid, fixture) != fixture:
+                wanted.pop(pid)
+                continue
+            if "forecast" in row:
+                link = row["identity"]
+                eid, official = link["event_id"], link.get("player_id")
         fields = tuple(offer.get(k) for k in ("event_id", "start", "team", "opponent", "role", "player"))
         if (offer.get("sport") != sport or offer.get("platform") != app
                 or rec.get("sport") != sport or (rec.get("offer") or {}).get("platform") != app
                 or not all(isinstance(v, str) and v.strip() for v in fields)
                 or not re.fullmatch(rf"{sport}:{app}:[1-9][0-9]{{0,11}}", fields[0])
                 or fields[2] == fields[3] or "+" in fields[-1] or row.get("inferred_roster")
-                or research_portraits.roster_id(sport, row, allow_link=True) != wanted[pid]
+                or official != wanted[pid]
                 or (link.get("player_id") and link.get("event_id") != eid)
                 or (player.get("team"), player.get("opponent"), player.get("name")) != (*fields[2:4], fields[-1])
                 or event.get("start_utc") != fields[1] or labels.setdefault(pid, (fields, eid)) != (fields, eid)
