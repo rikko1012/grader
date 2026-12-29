@@ -754,6 +754,25 @@
        .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',note:el.dataset.inventory,
          amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
    }
+   // The strip can stop halfway through a word when the final item is
+   // selected. Observe its own viewport, without measuring on each swipe.
+   // Keep the full tab in the layout and available to keyboard navigation.
+   const sportEdges=sportsBar&&typeof IntersectionObserver!=='undefined'
+     ?new IntersectionObserver(changes=>{
+       for(const change of changes){
+         change.target.toggleAttribute('data-rx-fragment',
+           change.isIntersecting&&change.intersectionRatio<.9);
+       }
+     },{root:sportsBar,threshold:[0,.9]}):null;
+   let observedSports=[];
+   function watchSportEdges(){
+     if(!sportEdges)return;
+     const buttons=Array.from(sportsBar.querySelectorAll('button[data-hub=sport][data-id]'));
+     if(buttons.length===observedSports.length&&buttons.every((b,i)=>b===observedSports[i]))return;
+     for(const b of observedSports)if(!buttons.includes(b))sportEdges.unobserve(b);
+     for(const b of buttons)if(!observedSports.includes(b))sportEdges.observe(b);
+     observedSports=buttons;
+   }
    let lastSport='', alignFrame=0;
    // A count update is not a request to move the strip. Avoid measuring layout
    // during mutation delivery, especially while a board is still being built.
@@ -801,6 +820,7 @@
      sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
      const content='<span>'+(count?label:'Sports')+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
+     watchSportEdges();
      anchorSport(all);
      if(!open)return;
      const pick=({id,on,amount,note})=>{

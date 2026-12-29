@@ -129,6 +129,31 @@ def test_startup_taps_refresh_and_member_scroll(slate):
     assert not p.errors
 
 
+def test_clipped_sport_labels_are_quiet_and_swipe_back_into_use(slate):
+    launch, _ = slate
+    p = launch('nhl', 390)
+    selected(p, 'nhl')
+    # Leave half of NBA at the left edge. A partial label must not take
+    # taps, and its space must still be there when the user swipes back.
+    tab = p.locator(STRIP + ' [data-id=nba]')
+    tab.evaluate("""el => {
+      const bar = el.parentElement, box = el.getBoundingClientRect();
+      bar.scrollLeft += box.left - bar.getBoundingClientRect().left + box.width / 2;
+    }""")
+    p.wait_for_function("""() => {
+      const el = document.querySelector('#hub-sports [data-id=nba]');
+      const s = getComputedStyle(el);
+      return s.opacity === '0' && s.pointerEvents === 'none' && el.offsetWidth > 0;
+    }""")
+    p.locator(STRIP).evaluate('bar => bar.scrollLeft = 0')
+    p.wait_for_function("""() => {
+      const s = getComputedStyle(document.querySelector('#hub-sports [data-id=nba]'));
+      return s.opacity === '1' && s.pointerEvents !== 'none';
+    }""")
+    tab.tap()
+    selected(p, 'nba')
+
+
 def test_favorites_leave_hidden_sports_available_in_picker(slate):
     launch, _ = slate
     p = launch()

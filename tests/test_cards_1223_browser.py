@@ -338,6 +338,14 @@ def test_the_views_and_buttons_of_the_second_row_are_whole(browser, v3, width):
            empty:[...a,...b].filter(e=>!says(e)).map(e=>e.className||e.dataset.rx||e.dataset.rid)}}""")
         assert got["tabs"] == 4 and got["over"] <= 0 and got["gap"] >= 0 and got["left"] >= 0 and got["right"] >= 0, got
         assert got["empty"] == [], got
+        if width <= 374:
+            # The labels need their own air even when all the controls fit.
+            gap = p.locator('.rx-tabs [data-rid]').evaluate_all("""buttons => {
+              const boxes = buttons.filter(b => b.offsetWidth && ['board','form','community'].includes(b.dataset.rid))
+                .map(b => { const range = document.createRange(); range.selectNodeContents(b); return range.getBoundingClientRect(); });
+              return boxes.length === 3 ? Math.min(boxes[1].left-boxes[0].right, boxes[2].left-boxes[1].right) : 0;
+            }""")
+            assert gap >= 7, gap
     finally:
         c.close()
 
