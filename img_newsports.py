@@ -523,6 +523,135 @@ def _nhl_bound(group, pid, seen, now, wire, app, built=None):
     return proof if proof and players == {proof} and len(games) == 1 else None
 
 
+def _cbb_ladder_athlete(group, pid, seen, built, now):
+    """Only a currently linked, sealed PP alternative can authorize the ESPN file.
+
+    A pending standard's carried results can veto a conflict, never prove identity.
+    No games, player links or offer fields are replaced.
+    """
+    from offer_contracts import new_sports_prices as wire, pp_final
+    fixture, claims, markets = set(), set(), set()
+    proof = None
+    for item in group:
+        row, rec = item["row"], item["rec"]
+        o, q, log = row["offer"], row["quote"], row["research_log"]
+        p, event, shown = rec["player"], rec["event"], rec["offer"]
+        expires = _period_receipt(row, seen)
+        checked = wire.ts(q["evaluated_at"])
+        labels = tuple(o[k] for k in ("event_id", "start", "team", "team_name", "opponent", "opponent_name", "match", "player", "role"))
+        if (not expires or not built <= checked <= now < wire.ts(expires) <= min(wire.ts(o["start"]), wire.ts(seen) + wire.LIFE)
+                or item["until"] != wire.ts(expires) or item["offer"] != o or o["sport"] != "cbb" or rec["sport"] != "cbb"
+                or o["platform"] != wire.PP or o["player_id"] != pid or not wire.valid(o)
+                or not re.fullmatch(r"cbb:prizepicks:[1-9][0-9]{0,11}", o["event_id"])
+                or not all(isinstance(v, str) and v.strip() for v in labels) or "+" in o["player"]
+                or any(k in row for k in ("identity", "forecast", "join", "inferred_roster", "source_lock"))
+                or row.get("price_ladder_only") is not rec.get("price_ladder_only")
+                or ("price_ladder_only" not in row and not _cbb_photo_row(row, rec, now))
+                or rec["research_only"] is not True or rec["slip_ok"] is not False or shown["revision_kind"] != "exact"
+                or (shown["platform"], shown["offer_id"], shown["revision"], shown["line"], shown["expires_at"]) !=
+                   (wire.PP, wire.rid(o), o["revision"], o["line"], expires)
+                or row["row_id"] != shown["offer_id"] or o["observed_at"] != seen or shown["seen_at"] != seen
+                or p["key"] != p["id"] or event["id_kind"] != ("provider" if p["id"] == pid else "canonical")
+                or (p["name"], p["team"], p["opponent"], p["role"]) != (o["player"], o["team"], o["opponent"], o["role"])
+                or (event["status"], event["start_utc"], event["lock_utc"], event["teams"]) !=
+                   ("scheduled", o["start"], o["start"], o["teams"])
+                or rec["market"]["stat_label"] != o["label"] or o["scope"] != "full_game"
+                or (rec["market"]["stat"], rec["market"]["period"], rec["market"]["line_type"]) !=
+                   (o["stat"], o["scope"], o["variant"]) or (log["stat"], log["scope"]) != (o["stat"], o["scope"])
+                or not isinstance(log["games"], list) or not 0 < len(log["games"]) <= 20
+                or rec["history"]["l10"]["n"] != min(10, len(log["games"])) or o["stat"] in markets):
+            return None
+        # Reproduce the original PP revision only for a literal full-game opponent.
+        raw = {k: v for k, v in o.items() if k not in ("revision", "observed_at", "opponent_name")}
+        raw.update(identity_status="provider_only", source_description=o["opponent"])
+        if hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest() != o["revision"]:
+            return None
+        markets.add(o["stat"])
+        fixture.add((labels, tuple(o["teams"])))
+        claims.add((log["player_id"], log["event_id"]))
+        if len(claims) != 1 or len(fixture) != 1:
+            return None
+        if p["id"] == pid:
+            if ("link" in row or "price_ladder_only" in row or event["id"] != o["event_id"]
+                    or row["no_forecast"] != "no_forecast" or q.get("missing_reason") != "refresh_pending"
+                    or o["variant"] != "standard" or set(o["sides"]) != {"over", "under"}
+                    or set(log) != {"player_id", "event_id", "scope", "stat", "games", "history_at"}
+                    or wire.ts(log["history_at"]) != built):
+                return None
+            continue
+        if (row["no_forecast"] != "stat_not_graded" or row["link"] != {"player_id": p["id"], "event_id": event["id"]}
+                or research_portraits.roster_id("cbb", row, allow_link=True) != p["id"]):
+            return None
+        if row.get("price_ladder_only") is True:
+            if (o["variant"] not in wire.ladders.TYPES or checked != built or "missing_reason" in q
+                    or set(log) - {"player_id", "event_id", "scope", "stat", "games", "point"}
+                    or not wire.public(item["price_data"], o, now, wire.ts(expires))):
+                return None
+            proof = p["id"]
+        elif not ("price_ladder_only" not in row and q.get("missing_reason") == "forecast_not_ok"
+                  and o["variant"] == "standard" and pp_final.matches(row, rec)):
+            return None
+    return proof
+
+
+def _cbb_ladder_siblings(snap, sources):
+    from offer_contracts import new_sports_prices as wire
+    try:
+        now, built, feed = time.time(), snap["built_at"], snap["feeds"][wire.PP]
+        seen = feed["at"]
+        if (not snap.get("portrait_gen") or not wire.enabled(wire.PP) or feed["state"] != "ok"
+                or not wire.ts(seen) <= built <= now < built + wire.ANALYSIS_LIFE
+                or now >= min(wire.ts(seen) + wire.LIFE, snap["price_due"], snap["open_until"],
+                              snap.get("history_until", float("inf")))):
+            return {}
+        # Only inspect mixed groups with an exact current pending result. The
+        # other app and older worker publications never supply an identity.
+        wanted = set()
+        for item in snap["index"].values():
+            row = item["row"]
+            at = (row.get("research_log") or {}).get("history_at")
+            if (at and row["offer"]["platform"] == wire.PP and wire.ts(at) == built
+                    and (row.get("quote") or {}).get("missing_reason") == "refresh_pending"):
+                wanted.add(row["offer"]["player_id"])
+        if not wanted:
+            return {}
+        groups, aliases, owners = defaultdict(list), defaultdict(set), defaultdict(set)
+        for key, item in snap["index"].items():
+            pid = item["row"]["offer"]["player_id"]
+            visible = item["rec"]["player"]["id"]
+            if visible in wanted and visible != pid:
+                return {}
+            if (_identity("cbb", pid) or (None,))[0] == wire.PP:
+                if pid in wanted:
+                    if key != (wire.PP, item["row"]["row_id"]):
+                        return {}
+                    groups[pid].append(item)
+                aliases[visible].add(pid)
+        for key, raw in snap["images"].items():
+            url = ic.safe_url(raw)
+            if url:
+                owners[url.partition("?")[0]].add(key)
+        out = {}
+        for pid, group in groups.items():
+            if (pid in sources or not any(x["rec"]["player"]["id"] == pid for x in group)
+                    or not any(x["row"].get("price_ladder_only") for x in group)):
+                continue
+            try:
+                player = _cbb_ladder_athlete(group, pid, seen, built, now)
+                if not player or aliases[player] != {pid}:
+                    continue
+                url = _league_url("cbb", player.split(":")[-1])
+                own = _checked("cbb", pid, snap["images"].get(pid))
+                if (sources.get(player) == [url] and snap["images"].get(player) == url and owners[url] == {player}
+                        and own and urlsplit(own).hostname == "static.prizepicks.com" and owners[own.partition("?")[0]] == {pid}):
+                    out[pid] = player
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError, OSError):
+                continue
+        return out
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+        return {}
+
+
 def college_siblings(sport, snap, sources):
     """Fresh quote-only siblings of an already verified athlete in this exact provider fixture.
 
@@ -570,7 +699,11 @@ def college_siblings(sport, snap, sources):
             official = _league_url(sport, athlete.split(":")[-1])
             if sources.get(athlete) == [official]:
                 proven.add(pid)
-    return {pid: joined[pid][0] for pid in (pending & proven) - blocked}
+    out = {pid: joined[pid][0] for pid in (pending & proven) - blocked}
+    if sport == "cbb" and os.getenv("SCOUT_CBB_PP_PHOTO_1229", "1") == "1":
+        for pid, player in _cbb_ladder_siblings(snap, sources).items():
+            out.setdefault(pid, player)
+    return out
 
 
 def published(sport):

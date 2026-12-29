@@ -160,3 +160,197 @@ def test_both_current_receipts_required_even_after_image_has_been_seen(app, issu
     elif issue == "stale":
         monkeypatch.setattr(time, "time", lambda: NOW + 270)
     assert pid not in photos.sources("cbb", snap)
+
+
+def _stamp_cbb_offer(o):
+    raw = {k: v for k, v in o.items() if k not in ("revision", "observed_at", "opponent_name")}
+    raw.update(source_description=o["opponent"], identity_status="provider_only")
+    o["revision"] = hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest()
+
+
+def _pending_ladder_board(mp):
+    """Rebuild a real compact alternate and a same-publication pending standard."""
+    from offer_contracts import new_sports_prices as wire
+
+    provider, sample = example("prizepicks")
+    seen, built = stamp(-30), stamp(-20)
+    row = sample["index"][0]["row"]
+    primary, alternate = row["offer"], sample["index"][1]["row"]["offer"]
+    primary["sides"]["under"] = {"multiplier": None}
+    alternate["variant"] = "demon"
+    for o in (primary, alternate):
+        _stamp_cbb_offer(o)
+    row["row_id"] = wire.rid(primary)
+    row["quote"].update(missing_reason="refresh_pending", evaluated_at=stamp(-10))
+    log = dict(row["research_log"], stat=alternate["stat"])
+    row["research_log"]["history_at"] = built
+    compact = wire.pack(alternate)
+    options = [[alternate["variant"], alternate["line"], wire.mask(alternate)]]
+    sealed = wire.digest(["cbb", seen, compact, built, None, log])
+    group = [compact, [wire.seal(alternate, options), options], [sealed, built, None, log]]
+    block = dict(sport="cbb", platform=wire.PP, seen=seen, main={}, other=[group])
+    doc = dict(schema=adapter.SCHEMA, sport="cbb", built_at=built, rows=[row], research_prices={wire.PP:block},
+               feeds={wire.PP:dict(state="ok", at=seen)},
+               images={provider:sample["images"][provider], OFFICIAL:photos._league_url("cbb", "711")})
+    mp.setenv("SCOUT_NEWSPORT_MEMBER_CBB", "1")
+    mp.setenv("SCOUT_NS_CLOCK_1228", "1")
+    mp.setenv("SCOUT_PP_LADDERS", "1")
+    mp.setenv("SCOUT_RESEARCH_1220", "1")
+    mp.setenv("SCOUT_CBB_PP_PHOTO_1229", "1")
+    mp.setattr(adapter, "_SNAP", {})
+    mp.setattr(adapter.remote, "call", lambda *a, **kw: (doc, None))
+    assert adapter._build(None, "cbb")[0] == 200
+    snap = adapter._SNAP["cbb"]
+    target, anchor = snap["index"].values()
+    assert target["rec"]["player"]["id"] == provider and anchor["rec"]["player"]["id"] == OFFICIAL
+    return provider, snap, target, anchor
+
+
+def test_pending_standard_can_reuse_only_one_already_available_espn_file(cache, monkeypatch):
+    from tests.test_new_sports_images_1221 import _first_page_photo
+
+    pid, snap, target, anchor = _pending_ladder_board(monkeypatch)
+    before = deepcopy(snap)
+    sources = photos.sources("cbb", snap)
+    assert set(sources) == {OFFICIAL}
+    assert photos.college_siblings("cbb", snap, sources) == {pid: OFFICIAL}
+    assert not _first_page_photo(monkeypatch, "cbb", target["rec"], snap)
+    assert not json.loads(img_index.build(None, "cbb", snapshot=snap)[1])["p"]
+    key = "p", "cbb", "espn711"
+    assert set(img_index.ic._SRC) == {key}
+    assert img_index.ic.fetch_one(key, get=lambda _: png()) == "stored"
+    first = _first_page_photo(monkeypatch, "cbb", target["rec"], snap)
+    full = json.loads(img_index.build(None, "cbb", snapshot=snap)[1])
+    preview = json.loads(img_index._picture_list("cbb", img_index._roster_records(snap), snap, memory=True))
+    assert first == full["p"][pid][0] == full["p"][OFFICIAL][0] and first
+    assert preview == full and not full["n"]
+    assert set(img_index.ic._SRC) == {key} and snap == before
+    for item in (target, anchor):
+        assert item["rec"]["research_only"] and not item["rec"]["slip_ok"]
+        assert item["rec"]["history"]["l10"]["n"] == 1
+    assert not photos.college_siblings("cfb", snap, sources)
+    monkeypatch.setenv("SCOUT_CBB_PP_PHOTO_1229", "0")
+    assert not _first_page_photo(monkeypatch, "cbb", target["rec"], snap)
+    assert pid not in json.loads(img_index.build(None, "cbb", snapshot=snap)[1])["p"]
+
+
+@pytest.mark.parametrize("issue", [
+    "built", "deadline", "clock", "life", "inactive", "feed", "other_feed", "stale", "lag", "future",
+    "quote", "lock", "event", "team", "role", "opponent", "player", "missing_proof", "missing_target",
+    "unverified", "scope", "bound", "forecast", "prior", "inferred", "tally", "seal", "revision", "wrong_line",
+    "other_official", "ambiguous", "duplicate", "shared", "shared_official", "other_source", "no_file", "own",
+])
+def test_pending_standard_needs_the_current_sealed_alternate_and_no_conflict(monkeypatch, issue):
+    pid, snap, target, anchor = _pending_ladder_board(monkeypatch)
+    sources = photos.sources("cbb", snap)
+    assert photos.college_siblings("cbb", snap, sources) == {pid: OFFICIAL}
+    row, peer = target["row"], anchor["row"]
+    log = peer["research_log"]
+    if issue == "built":
+        snap.pop("portrait_gen")
+    elif issue == "deadline":
+        snap["price_due"] = NOW
+    elif issue == "clock":
+        snap["built_at"] = NOW + 1
+    elif issue == "life":
+        # The underlying quote outlives the publication.
+        monkeypatch.setattr(time, "time", lambda: NOW + 159)
+        assert photos.college_siblings("cbb", snap, sources) == {pid: OFFICIAL}
+        monkeypatch.setattr(time, "time", lambda: NOW + 160)
+    elif issue == "inactive":
+        monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
+    elif issue == "feed":
+        snap["feeds"]["prizepicks"]["state"] = "stale"
+    elif issue == "other_feed":
+        snap["feeds"]["prizepicks"]["at"] = stamp(-29)
+    elif issue == "stale":
+        row["research_log"]["history_at"] = stamp(-21)
+    elif issue == "lag":
+        peer["quote"]["evaluated_at"] = stamp(-21)
+    elif issue == "future":
+        row["quote"]["evaluated_at"] = stamp(1)
+    elif issue == "quote":
+        peer["quote"]["fresh"] = False
+    elif issue == "lock":
+        row["source_lock"] = stamp(0)
+    elif issue == "event":
+        row["research_log"]["event_id"] = "cbb:espn:740"
+    elif issue == "team":
+        anchor["rec"]["player"]["team"] = "Other"
+    elif issue == "role":
+        row["offer"]["role"] = target["rec"]["player"]["role"] = "F"
+    elif issue == "opponent":
+        peer["offer"]["opponent_name"] = "Other"
+    elif issue == "player":
+        row["research_log"]["player_id"] = "cbb:espn:740"
+    elif issue == "missing_proof":
+        peer.pop("link")
+    elif issue == "missing_target":
+        row.pop("research_log")
+    elif issue == "unverified":
+        peer["quote"]["missing_reason"] = "identity_not_bound"
+    elif issue == "scope":
+        peer["offer"]["scope"] = "first_half"
+    elif issue == "bound":
+        row["link"] = deepcopy(peer["link"])
+    elif issue == "forecast":
+        peer["forecast"] = {}
+    elif issue == "prior":
+        log["prior_only"] = True
+    elif issue == "inferred":
+        log["inferred_roster"] = True
+    elif issue == "tally":
+        anchor["rec"]["history"]["l10"]["n"] = 0
+    elif issue == "seal":
+        anchor["price_data"][0] = "a" * 64
+    elif issue == "revision":
+        row["offer"]["revision"] = target["rec"]["offer"]["revision"] = "a" * 64
+    elif issue == "wrong_line":
+        anchor["rec"]["offer"]["line"] = 99.5
+    elif issue == "other_official":
+        anchor["rec"]["player"]["id"] = "cbb:espn:740"
+    elif issue in ("ambiguous", "duplicate"):
+        other = deepcopy(anchor)
+        other["row"]["row_id"] = "n-" + "f" * 24
+        if issue == "ambiguous":
+            other["row"]["offer"]["player_id"] = "cbb:prizepicks:272"
+        snap["index"]["prizepicks", other["row"]["row_id"]] = other
+    elif issue in ("shared", "shared_official"):
+        copy = pid if issue == "shared" else OFFICIAL
+        snap["images"]["cbb:prizepicks:272"] = snap["images"][copy] + "?other"
+    elif issue == "other_source":
+        sources[OFFICIAL] = [snap["images"][pid]]
+    elif issue == "no_file":
+        snap["images"].pop(OFFICIAL)
+    elif issue == "own":
+        sources[pid] = [snap["images"][pid]]
+    assert pid not in photos.college_siblings("cbb", snap, sources)
+
+
+def test_current_fantasy_receipt_can_only_veto_a_sealed_alternate(monkeypatch):
+    from offer_contracts import new_sports_prices as wire, pp_final
+
+    pid, snap, target, anchor = _pending_ladder_board(monkeypatch)
+    row = deepcopy(target["row"])
+    o = row["offer"]
+    o.update(stat=pp_final.HOOPS, label="Fantasy Score", offer_id="3")
+    _stamp_cbb_offer(o)
+    row.update(row_id=wire.rid(o), no_forecast="stat_not_graded", link=dict(anchor["row"]["link"]))
+    row["quote"]["missing_reason"] = "forecast_not_ok"
+    log = row["research_log"]
+    log.pop("history_at")
+    log["stat"] = o["stat"]
+    parts = [[16, 0, 0, 0, 0, 0]]
+    log["pp_final"] = [pp_final.seal(row, log, parts), parts]
+    record = adapter._record(row, "cbb")
+    assert pp_final.matches(row, record)
+    snap["index"][wire.PP, row["row_id"]] = dict(row=row, offer=o, rec=record)
+    adapter._clock_records(snap["index"], snap["built_at"])
+    sources = photos.sources("cbb", snap)
+    assert photos.college_siblings("cbb", snap, sources) == {pid: OFFICIAL}
+    key = wire.PP, anchor["row"]["row_id"]
+    snap["index"].pop(key)
+    assert not photos.college_siblings("cbb", snap, sources)
+    snap["index"][key] = anchor
+    parts[0][0] += 1
+    assert not photos.college_siblings("cbb", snap, sources)
