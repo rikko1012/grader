@@ -109,7 +109,9 @@
     var opts = {credentials: 'same-origin'};
     if (control) opts.signal = control.signal;
     var req = early || fetch('/img/index/' + sport + '.json', opts).then(function (r) {
-      return r.ok ? r.json() : null;
+      if (r.ok) return r.json();
+      if (r.body) r.body.cancel().catch(function () {});
+      return null;
     });
     req.then(function (d) {
       if (!finish(d && d.p && d.n)) return;

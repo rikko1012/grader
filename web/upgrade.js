@@ -89,13 +89,16 @@
     }
     return err;
   }
+  const discardBody = (r) => { if (r?.body && !r.bodyUsed) r.body.cancel().catch(() => {}); };
   /* speed-1217: an answer the page head already asked for (server.FAST_HEAD), taken once; null = ask as always */
   const early = async (path) => {
     const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null;
     const r = p ? await p : null;
     // The preloaded GET already counts as the first attempt. Keep its receipt time.
     const initial = path === "me" || path === "board" || path.startsWith("board?");
-    return r && (r.ok || (initial && [429, 502, 503].includes(r.status))) ? r : null;
+    if (r && (r.ok || (initial && [429, 502, 503].includes(r.status)))) return r;
+    discardBody(r);
+    return null;
   };
   // Optional suggestions never outlive their tab. Keep the member's draft save independent.
   const adviceReads = new Set();
@@ -360,7 +363,8 @@
      and on any 401 / 403, sign-out or other member. It sits beside the board's own indexes (R.boards[s].first, never .recs), so slips,
      Auto-build, alerts, the bell and counts read what they always read: nothing until the full board is here. ---- */
   const FIRST_ON = window.scoutFast === true && !TOKEN && !!(window.scoutFlags && window.scoutFlags.first);
-  const FIRST = { packs: new Map(), busy: new Map(), asked: new Map(), holds: new Map(), gen: 0, off: false, timer: 0 };
+  // Match the page head and the v3-only endpoint. Both layouts may still prefetch preferences and the full board.
+  const FIRST = { packs: new Map(), busy: new Map(), asked: new Map(), holds: new Map(), gen: 0, off: !document.documentElement.hasAttribute("data-ui-v3"), timer: 0 };
   const FIRST_PAINT_MS = 4000, FIRST_FACES_MS = 1500;
   const firstValid = (p) => !!p && serverNow() < p.until && p.starts.every((e) => !started({ event: e }));
   function firstPack(sport, doc) {                                 /* one sport's document, checked by the full board's own rules; null = not usable */
@@ -386,6 +390,7 @@
         const head = window.scoutEarly ? window.scoutEarly(path) : null;
         const r = head ? await head : await fetch(API + path, Object.assign({ signal: ctl.signal, credentials: "same-origin", cache: "no-store" }, now ? {} : { priority: "low" }));
         if (!r) return false;
+        if (!r.ok) discardBody(r);                                   /* only the status is used, also on a later sport switch */
         if (r.status === 401 || r.status === 403) { firstClear(); return false; }
         if (r.status === 404) FIRST.off = true;                    /* switched off on the server: never asked again in this visit */
         if (!r.ok) return false;

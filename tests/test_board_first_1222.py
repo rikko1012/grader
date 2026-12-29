@@ -473,7 +473,7 @@ def test_the_me_answer_does_not_wait_for_a_stuck_refresh(site, stuck, monkeypatc
 
 # ---------------------------------------------------------------------------------------------------------------- S4: the head
 
-OLD_HEAD = "81bf564d8e8feccc1a36c8d2"         # blake2b of the early script as it was before this change (with the picture list's early ask)
+OLD_HEAD = "957b59590a2193388c02df88"         # board-first off, with the v3-only picture list and failed-body cleanup
 plain = lambda page: re.sub(rb"(/upgrade/[a-z-]+\.(?:js|css))\?v=[0-9a-f]+", rb"\1", page)                    # without the file versions
 
 

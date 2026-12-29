@@ -6112,15 +6112,17 @@ else if(document.body.classList.contains('locked')){document.body.classList.remo
 # older than that is simply asked for again. Each is stamped when it lands (scoutAt): the page sets its clock by the answer's Date, and
 # an answer that waited for the scripts must not set it back (prices would look newer). The board here is the one the address opens;
 # the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
+# Only the v3 page can use board-first and the portrait index. Cancel their unused error bodies even if the scripts never take them.
 _FAST_OLD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
 window.scoutFast=true;
 if(!document.documentElement.classList.contains('scout-boot'))return;
 var q=new URLSearchParams(location.search),h=location.hash,e={};if(q.has('token'))return;
-var ask=function(p,low){var c=new AbortController(),o={credentials:'same-origin',cache:'no-store',signal:c.signal},ms=low?30000:15000;if(low)o.priority='low';setTimeout(function(){c.abort();},ms);e[p]={end:Date.now()+ms,r:fetch('/api/upgrade/'+p,o).then(function(r){r.scoutAt=Date.now();return r;}).catch(function(){return null;})};};
+var v3=document.documentElement.hasAttribute('data-ui-v3'),discard=function(r){if(r.body)r.body.cancel().catch(function(){});};
+var ask=function(p,low,preview){var c=new AbortController(),o={credentials:'same-origin',cache:'no-store',signal:c.signal},ms=low?30000:15000;if(low)o.priority='low';setTimeout(function(){c.abort();},ms);e[p]={end:Date.now()+ms,r:fetch('/api/upgrade/'+p,o).then(function(r){r.scoutAt=Date.now();if(preview&&!r.ok)discard(r);return r;}).catch(function(){return null;})};};
 ask('me');
 var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null;
 if(!q.has('player'))s=m?new URLSearchParams(m[1]||'').get('sport'):!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h)?(location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null):null;
-if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s)){ask(s==='cs2'?'board':'board?sport='+s,1);window.scoutEarlyImg=window.scoutEarlyImg||{};window.scoutEarlyImg[s]=fetch('/img/index/'+s+'.json',{credentials:'same-origin',priority:'low'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});}
+if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s)){ask(s==='cs2'?'board':'board?sport='+s,1);if(v3){window.scoutEarlyImg=window.scoutEarlyImg||{};window.scoutEarlyImg[s]=fetch('/img/index/'+s+'.json',{credentials:'same-origin',priority:'low'}).then(function(r){if(r.ok)return r.json();discard(r);return null;}).catch(function(){return null;});}}
 window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?x.r:null;};
 })();</script>"""
 
@@ -6128,11 +6130,11 @@ window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?
 # board (/api/upgrade/board-first, board_first.py) is asked for right after the sign-in answer, the whole board after it at low priority;
 # "#/board" with no sport (and the first run's ?welcome=1) opens All, whose first page comes from the sports' packs in one answer.
 _FAST_ASKS = _FAST_OLD[_FAST_OLD.index(b"var m=/^#"):_FAST_OLD.index(b"window.scoutEarly=")]
-_FAST_IMG = _FAST_ASKS[_FAST_ASKS.index(b"window.scoutEarlyImg="):_FAST_ASKS.rindex(b"}")]      # the picture list, asked for beside the board
+_FAST_IMG = _FAST_ASKS[_FAST_ASKS.index(b"if(v3){"):_FAST_ASKS.rindex(b"}")]      # the picture list, asked for beside the board
 _FIRST_ASKS = br"""var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null,b;
 if(!q.has('player')){if(m){b=new URLSearchParams(m[1]||'');s=b.get('welcome')==='1'?'all':b.get('sport')||'all';}
 else if(!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h))s=location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null;}
-if(s&&/^[a-z0-9]{2,12}$/.test(s)){ask('board-first?sport='+s);if(s!=='all'){ask(s==='cs2'?'board':'board?sport='+s,1);""" + _FAST_IMG + b"""}}
+if(s&&/^[a-z0-9]{2,12}$/.test(s)){if(v3)ask('board-first?sport='+s,0,1);if(s!=='all'){ask(s==='cs2'?'board':'board?sport='+s,1);""" + _FAST_IMG + b"""}}
 """
 
 

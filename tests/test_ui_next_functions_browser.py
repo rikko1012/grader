@@ -69,10 +69,15 @@ class Hub:
             env.mp.delenv("UI_NEXT", raising=False)
         self.ui, self.size, self.env = ui, size, env
         self.c = context(browser, env, size)
-        self.p = p = open_page(self.c, env, path, size)
-        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
-        p.wait_for_function("!document.querySelector('#hub-rows .h-medge-wait')", timeout=20000)
-        p.wait_for_load_state("networkidle")                  # the price reads that repaint the board have landed
+        # Both price reads can repaint the rows. Wait for their bodies and the usable board independently of background preloads.
+        def prices(path):
+            return self.c.expect_event("requestfinished", predicate=lambda req: req.url == env.url + "/api/upgrade/" + path, timeout=30000)
+        with prices("book-lines") as books, prices("market-edge?sport=cs2") as edge:
+            self.p = p = open_page(self.c, env, path, size)
+        assert books.value.response().ok and edge.value.response().ok
+        p.wait_for_selector("#hub-rows tr[data-record] .h-player", timeout=30000)
+        p.wait_for_function("""() => document.querySelector('#hub-sports[aria-busy="false"] [aria-pressed="true"]')
+            && !document.querySelector('#hub-rows .h-medge-wait')""", timeout=20000)
         assert p.locator("html").get_attribute("data-ui") == ("next" if ui == "next" else None)
 
     def __enter__(self):
