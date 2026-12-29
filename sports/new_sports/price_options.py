@@ -377,6 +377,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     from . import member_research
     try:
         metrics = {}
+        spare_periods = {}
+        if remember and period_count and previous is None:
+            metrics["_nhl_pp_compact"] = spare_periods
         if (reuse and nhl_finish is not None and len(bare) >= 400
                 and os.getenv("SPORTS_NHL_PP_FINISH_1229", "1") == "1"):
             # Private to this one worker call. Only allowlisted counts leave it.
@@ -430,11 +433,13 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         # A failed read cannot establish that an earlier match is still valid.
         return finish()
     pending = zip(refs, bare)
-    if sport == "nhl" and any(r.get("_nhl_price_tail") or r.get("_nhl_pp_late") for r in bare):
+    if sport == "nhl" and (spare_periods or any(r.get("_nhl_price_tail") or r.get("_nhl_pp_late") for r in bare)):
         # Spend the remaining bytes on optional games only after all existing entries.
         # Each envelope stays in its original position in out.
         def priority(pair):
-            row = pair[1]
+            entry, row = pair
+            if id(row) in spare_periods and not row.get("source_lock") and entry[2] is None:
+                return 4
             if row.get("_nhl_pp_late"):
                 return 3 if row["offer"]["scope"] == "first_period" else 2
             return int(bool(row.get("_nhl_price_tail")))
@@ -445,6 +450,16 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
             entry[0] = None
             continue
+        spare = False
+        if not log and not lock:
+            # Only this worker's newly verified, otherwise bare 1P quotes.
+            # Never replace a lock, an existing log or its evidence clock.
+            if entry[2] is not None or id(row) not in spare_periods:
+                continue
+            if room < 200 or time.monotonic() >= deadline:
+                break  # all remaining entries are optional compact periods
+            log = spare_periods[id(row)]
+            spare = True
         if log and any(log.get(k) for k in ("schedule_difference", "participants", "late_roster_at", "prior_only")):
             log = None
         if not log and not lock:
@@ -461,6 +476,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 size = _size(extra) - _size(entry[2])
         else:
             size = len(_encode(extra)) + 5
+        if spare and time.monotonic() >= deadline:
+            break
         if size <= room:
             entry[2] = extra
             room -= size

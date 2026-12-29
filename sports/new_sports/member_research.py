@@ -836,6 +836,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # A price-only pass used to repeat hundreds of box reads before its
     # first period. Stage exact companions, reserving bytes for full games.
     staged = {}
+    # The ordinary estimate includes spaces and a link that do not cross
+    # the compact PP wire. Never increase room here: it controls read turns.
+    # Offer a bounded number of already checked, pinned periods to the
+    # publisher for exact sizing *after* all the established entries.
+    compact = metrics.pop("_nhl_pp_compact", None) if nhl_prices and sport == "nhl" and metrics else None
+
+    def spare_period(row, record, needed):
+        if (compact is not None and len(compact) < 128 and needed <= 4096
+                and row.get("_games_matched") and record["scope"] == "first_period"):
+            compact[id(row)] = record
+
     board = None
     proofs = getattr(pending_hockey, "game_proofs", None)
     if (slate and check_primed and getattr(proofs, "board_source", None) and slate.left > 0
@@ -1192,6 +1203,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 continue
             if id(row) in nhl_tail or row.get("_nhl_pp_late"):
                 if needed + sum(entry[3] for entry in staged.values()) > room:
+                    if period:
+                        spare_period(row, record, needed)
                     if row.get("_nhl_pp_late"):
                         metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + 1
                     continue
@@ -1220,6 +1233,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                             qb_room -= len(prior)
                     if pid in qb_history:
                         qb.append((row, proof, qb_history[pid]))
+            elif period:
+                spare_period(row, record, needed)
         except (KeyError, ValueError, TypeError):
             continue
     # Spend only what the full-game pass left. A companion can never
@@ -1232,6 +1247,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 attached += 1
                 kept += 1
                 room -= needed
+            else:
+                spare_period(row, record, needed)
         if metrics is not None:
             metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + len(staged)
             metrics["nhl_1p_warm"] = kept
