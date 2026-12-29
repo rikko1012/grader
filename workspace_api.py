@@ -3013,6 +3013,31 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False):
             return None
         got = _held_card(sport, book, rid, got)
         _line_stage(sport, "grade_slow")
+    # A pinned read is rechecked by _line_answer. A fallback may have waited
+    # behind a league grade while its app withdrew a line.
+    return got if published else _visible_primary(sport, book, rid, got)
+
+
+def _visible_primary(sport, book, rid, got, snap=None):
+    """Apply actual withdrawals to a shared card without rewriting the cached answer.
+
+    The full board can still index a moved or pulled offer. A first absence
+    isn't a withdrawal. Never match or substitute another offer by number.
+    """
+    if not got or sport not in ("nba", "nfl") or not str(rid).startswith("s-"):
+        return got
+    import workspace_listings
+    omitted = workspace_listings.card_omissions(sport, book, rid, snap)
+    if not omitted:
+        return got
+    if (book, rid) in omitted:
+        return None
+    if got[0] == 200 and b'"books"' in got[1]:
+        doc = json.loads(got[1])
+        rows = doc.get("books") or []
+        kept = [r for r in rows if (r.get("platform"), r.get("row_id")) not in omitted]
+        if len(kept) != len(rows):
+            return 200, json.dumps(dict(doc, books=kept), separators=(",", ":")).encode()
     return got
 
 
@@ -3030,6 +3055,7 @@ def _research_cut(snap):
 def _line_for(srv, sport, book, rid, published=None):
     """(status, body bytes) of one line's research doc (shared single flight), or None when it is not on a board now."""
     import book_providers
+    snap = None
     state = ()                                     # lw-1209: the NFL / NBA card's record + withheld-line state (line_state)
     pin = os.environ.get("SCOUT_RESEARCH_1220") != "0"
     if book not in BOOKS and book in book_providers.providers() and str(rid).startswith("x-"):
@@ -3076,6 +3102,10 @@ def _line_for(srv, sport, book, rid, published=None):
         _line_stage(sport, "snapshot_slow")
         if snap is None:
             return None
+        if sport in ("nba", "nfl") and book in BOOKS and str(rid).startswith("s-"):
+            import workspace_listings
+            if workspace_listings.gone(sport, book, rid):
+                return None
         if (book, rid) not in snap["index"]:
             card = snap.get("pending_cards", {}).get((book, rid))
             if sport in ("soccer", "tennis"):
@@ -3129,7 +3159,9 @@ def _line_for(srv, sport, book, rid, published=None):
     if book == "dabble":
         return book_providers.shared_with_dabble(srv, key, compute, (sport,), ttl=LINE_TTL)
     result = srv.shared(key, compute, ttl=LINE_TTL)
-    return None if book == "epick" and book_providers.state(book).get("withdrawn") is True else result
+    if book == "epick" and book_providers.state(book).get("withdrawn") is True:
+        return None
+    return _visible_primary(sport, book, rid, result, snap)
 
 
 def get_line(h, srv, q, member, scratch, name):

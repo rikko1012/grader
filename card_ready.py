@@ -258,14 +258,15 @@ def _current(sport, rid, now):
     return dict(s), sport                             # CS2 and LoL publish by replacing fields of one mapping: one whole board, not a mix
 
 
-def _listed(sport, book, rid):
+def _listed(sport, book, rid, board):
     """What the app's newest list says about an NBA / NFL board row since the full board (fresh-1223): taken down, the payout it shows now,
     and when it was listed last. GET line prints the last two."""
     if sport not in ("nba", "nfl") or rid.startswith("i-"):
         return (False, None, None)
     import workspace_listings as wl
     at = wl.confirmed(sport, book, rid)
-    return wl.gone(sport, book, rid), at and wl.payout(sport, book, rid), at and int(at)
+    gone = wl.card_omissions(sport, book, rid, board)
+    return gone, at and wl.payout(sport, book, rid), at and int(at)
 
 
 def signature(sport, book, rid, now=None):
@@ -283,7 +284,7 @@ def signature(sport, book, rid, now=None):
     kept = _SIGS.get(slot)
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
-    k = (book, rid) + _listed(sport, book, rid)
+    k = (book, rid) + _listed(sport, book, rid, s)
     # A quarter or half can borrow the other app's period input. The
     # primary publication may not move when that input is withdrawn.
     period = None
@@ -456,7 +457,11 @@ def _is_now(srv, api, sport, book, rid, doc):
                 mark = None
         p, g = (mark[1], mark[0]) if mark and (not sc["grade"] or grade_every.reread(sport)) else (sc.get("p_side"), sc.get("grade"))
         return [r["offer"]["line"], r["offer"]["over"], r["offer"]["under"], p, g]
-    now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []) if (bk, i) in s["index"]}
+    omitted = workspace_listings.card_omissions(sport, book, rid, s)
+    if (book, rid) in omitted:
+        return False
+    now = {i: side(bk, i) for bk, i in s["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), [])
+           if (bk, i) in s["index"] and (bk, i) not in omitted}
     then = {b["row_id"]: [b["line"], b["over"], b["under"], b["p_side"], b["grade"]] for b in doc.get("books") or []}
     own = here["books"][0]
     if rid in now and "over" in own:                  # the payout the app shows now, as the card prints it
@@ -861,10 +866,12 @@ def parse(q):
 
 def answer(srv, items, sports, parts=PARTS, now=None):
     """The batch: (pieces, not ready, none, busy). sports: the ones this member sees. Copies only; nothing is read or built here."""
+    import workspace_listings
     now = time.time() if now is None else now
     got, waiting, none = [], [], []
     for item, key in items:
-        if key is None or key[0] not in sports:
+        if key is None or key[0] not in sports or (
+                key[0] in ("nba", "nfl") and key[2].startswith("s-") and workspace_listings.gone(*key)):
             none.append(item)
             continue
         e = ready(key, now)

@@ -644,6 +644,27 @@ def gone(lg, book, rid):
     return bool(v) and (book, rid) in v["omit"]
 
 
+def card_omissions(lg, book, rid, snap=None):
+    """Exact withdrawals affecting the opened row or its printed companion lines.
+
+    A first absence is only in missing. Both moves and confirmed withdrawals
+    are in omit. With no pinned source, filter the answer's actual rows.
+    """
+    omitted = (_now(lg) or {}).get("omit")
+    if not omitted:
+        return ()
+    if snap is None:
+        return omitted
+    key = book, rid
+    if key in omitted:
+        return (key,)
+    x = snap["index"].get(key)
+    if not x:
+        return ()
+    prop = x["e"], x["pkey"], x["st"], x["scope"]
+    return tuple((b, i) for b, i in snap.get("props", {}).get(prop, ()) if (b, i) in omitted)
+
+
 def now_row(lg, book, rid):
     """The row members read in place of board row `rid`, whose line its app has moved since the last full board, or the extra row with
     that id itself; None = there is none (pulled, or the board row still stands). One lookup, nothing is built."""
