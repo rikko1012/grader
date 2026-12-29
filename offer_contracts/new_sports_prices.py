@@ -125,9 +125,11 @@ def valid(o):
     if sport not in SPORTS or app not in (PP, UD) or not number(o["line"]):
         return False
     keys = ("event_id", "player_id", "offer_id", "player", "team", "opponent", "label", "scope", "stat", "start")
-    if not all(isinstance(o.get(k), str) and 0 < len(o[k]) <= 160 and o[k].strip() == o[k]
-               and not any(c in o[k] for c in "\n\r\0") for k in keys):
-        return False
+    for k in keys:
+        value = o.get(k)
+        if (not isinstance(value, str) or not 0 < len(value) <= 160 or value.strip() != value
+                or "\n" in value or "\r" in value or "\0" in value):
+            return False
     prefix = sport + ":" + app + ":"
     pair = o.get("teams")
     # On esports PP sends the exact opponent + duration as the description,
