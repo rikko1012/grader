@@ -12,7 +12,8 @@ HOW A CHANCE IS MADE. One read per prop (event, player, stat, period), so two ap
   books      the no-vig chance of the independent books at this line, or of their nearest line moved with the stat's spread
   model      a chance the model itself held back: a small weight next to a price, close to even without one
   form       the projection or average, as a typical game, against the line: a small push only
-  share      one side offered: the player's own results at this line, pulled hard to what the payout asks
+  share      single app payout with recent results. Never use an unpaired exchange ask as a probability.
+  form (xf-1)  on an exchange half-line without a price pair or model, use 20 verified NBA/NFL full games and no stake
   usual      no directional evidence: keep the offer for research without a pick
 Weights fitted on games before Dec 1, 2026 and checked on games after it (cs2_scout_ops/logs/grade_all_1223/weights.py): next to a
 book price the held model chance earned 0.11 of 0.85 in the NBA and nothing in the NFL. See MODEL_VERSIONS.md "ap-1".
@@ -154,7 +155,7 @@ def soft(rec, po, both=False, read=None, now=None):
             single = read.fallback(rec["offer"]["line"], rec, one[0], now)
             if single:
                 at = _logit(single[3][0]) * (1 if single[1] == "over" else -1)
-        elif _price_input(rec, now)[2] and not _unpriced_exchange(rec, now):
+        elif _price_source(rec) not in EXCHANGES and _price_input(rec, now)[2]:
             at = _logit(_share(rec, one[0])[0]) * (1 if one[0] == "over" else -1)
     po = _sig(at + k * (_logit(po) - at))
     return po if both or len(one) != 1 else _in_order(read, rec["offer"]["line"], po)
@@ -1017,7 +1018,7 @@ class Read:
         side = "over" if _side(rec, "over") else "under"
         price = ratio(rec, side) if current else None
         candidate = None
-        if price is not None and (book not in EXCHANGES or _decimal(rec, side) is not None):
+        if price is not None and book not in EXCHANGES:
             rank = standard_line.named(rec), _FIRST.get(book, 2), book
             candidate = rank, side, price, _share(rec, side)
         if prev and prev[0] == at and prev[1] != candidate:
@@ -1025,8 +1026,8 @@ class Read:
         by[book] = at, candidate
 
     def fallback(self, line, rec, side, now):
-        """Prefer a current app payout in owner order. A lone exchange ask is
-        usable on that exchange only, never as support for a sibling."""
+        """Prefer a current app payout in owner order. An exchange ask
+        is a cost to buy, never a probability prior, even on its own row."""
         by = (self._singles or {}).get(line, {})
         book = _price_source(rec)
         if one_on() and by:
@@ -1034,9 +1035,7 @@ class Read:
                 pick = min((x for src, (_, x) in by.items() if src not in EXCHANGES and x), default=None)
                 if pick or book in by or book in EXCHANGES:
                     return pick
-            elif book in EXCHANGES:
-                return None if _unpriced_exchange(rec, now) else by[book][1]
-        if (book in EXCHANGES and _decimal(rec, side) is None) or not _price_input(rec, now)[2]:
+        if book in EXCHANGES or not _price_input(rec, now)[2]:
             return None
         return (False, 0, book), side, ratio(rec, side), _share(rec, side)
 
@@ -1211,11 +1210,15 @@ def _share(rec, side):
         if isinstance(x, dict) and _num(x.get("over")) and _num(x.get("under")) and x["over"] + x["under"] > 0:
             won, lost = (x["over"], x["under"]) if side == "over" else (x["under"], x["over"])
             break
-    r, plat = ratio(rec, side), str((rec.get("offer") or {}).get("platform") or "").split(":", 1)[0]
+    r, plat = ratio(rec, side), _price_source(rec)
+    if plat in EXCHANGES:
+        # No size or payout interpretation can turn an unpaired ask into
+        # a fair probability. Never infer the missing side from 1 - ask.
+        return .5, 0, 0
     d = _decimal(rec, side) if plat not in ("underdog", "prizepicks") else None
     lt = str(m.get("line_type") or "").lower()
     if d is not None:
-        ask = min(.97, (.95 if plat in EXCHANGES else .88) / d)
+        ask = min(.97, .88 / d)
     elif r is None:
         ask = .55 if lt == "goblin" else .42
     else:
@@ -1300,6 +1303,10 @@ def chance(rec, read, now=None):
         # Only when there is no model, player estimate or outside price. Never
         # move a payout to a different line or describe it as corroboration.
         return _sig(wb * read.modifiers[line]), "payout", {"modifier_pair": True}
+    if not both and form and _price_source(rec) in EXCHANGES:
+        sample = _exchange_form(rec, time.time() if now is None else now)
+        if sample:
+            return sample[0], "form", sample[1]
     mid = read.centre()
     if mid is not None and round(mid, 2) != line:
         return _sig(FORM_SLOPE.get(sport, FORM) * z(mid)), "form", {"n": form[1] if form else 0}
@@ -1325,7 +1332,7 @@ def _no_better(name, rec, side, both):
     if name not in RANK:
         return name
     sport, r = rec.get("sport"), ratio(rec, side)
-    if both:
+    if both or _price_source(rec) in EXCHANGES:
         p = _sig(FORM_SLOPE.get(sport, FORM) * CLAMP)
     else:
         p, n, won = _share(rec, side)
@@ -1411,7 +1418,10 @@ def _basis(how, x, rec, side, p, one):
     n = x.get("n") or 0
     own_payout = one and (not x.get("source") or x["source"] == _price_source(rec))
     payout_app = _PAYOUT_APPS.get(x.get("source")) if one and not own_payout else None
-    if how in ("model", "form", "payout") and _nhl_missing_log(rec):
+    if "exchange_form" in x:
+        text = (f"Over in {x['over']} of the last 20 games at this line. "
+                "The estimate adjusts for the small sample and excludes the one-sided asking price.")
+    elif how in ("model", "form", "payout") and _nhl_missing_log(rec):
         text = "Game history is unavailable for this listing. "
         if how == "model":
             text += "The estimate uses a model forecast for a related line."
@@ -1622,6 +1632,71 @@ def _alternate_native(rec, now):
             market.get("stat"), market.get("period")), due
 
 
+def _history_probability(over, under, weight=4):
+    return (over + weight) / (over + under + 2 * weight)
+
+
+def _window_counts(h, size):
+    # These windows overlap. Only the largest is counted, the smaller ones
+    # detect mismatched refreshes and impossible push counts.
+    prev = (0, 0, 0)
+    for length in (5, 10, 20):
+        row = h[f"l{length}"]
+        counts = tuple(row[k] for k in ("over", "under", "push"))
+        if (type(row["n"]) is not int or row["n"] != min(length, size)
+                or any(type(x) is not int or x < y for x, y in zip(counts, prev))
+                or sum(counts) != row["n"]):
+            return
+        prev = counts
+    return prev
+
+
+def _exchange_form(rec, now):
+    """Display only. Same exact count evidence as a half-line alternate,
+    with no probability or projection inferred from the cost of an order.
+    Check the game log's clock separately from the live order's clock.
+    """
+    if rec.get("sport") not in ("nba", "nfl") or not _on("SCOUT_EXCHANGE_FORM"):
+        return
+    try:
+        sport, e, p, o = rec["sport"], rec["event"], rec["player"], rec["offer"]
+        m, h, point = rec["market"], rec["history"], rec["point_estimate"]
+        stat, line, pid, eid = m["stat"], o["line"], p["id"], e["id"]
+        if (m["period"] != "full_game" or h.get("scope", "full_game") != "full_game"
+                or stat not in _ALT_STATS[sport] or line % 1 != .5 or h.get("prior_only")
+                or rec.get("stale") or h.get("stale") or point.get("previous_clubs_only")
+                or point["model"] != "history-p1" or not _num(point["projection"])
+                or type(point["n"]) is not int or point["n"] != 20
+                or not re.fullmatch(_SOURCES[sport] + r"[1-9]\d*", pid)
+                or p["key"] != pid.replace(":", "") or not p["name"] or " + " in p["name"]
+                or not re.fullmatch(sport + r":espn:[1-9]\d*", eid)
+                or len(set(e["teams"])) != 2 or {p["team"], p["opponent"]} != set(e["teams"])
+                or rec["key"] != f"{sport}.{eid}.{p['key']}.{stat}.full_game.{line}"
+                or not o["offer_id"] or not o["revision"] or e["status"] != "scheduled"
+                or o.get("available") is False or any(d.get(k) for d in (o, e)
+                    for k in ("started", "locked", "closed", "withdrawn", "canceled", "cancelled", "suspended"))):
+            return
+        from market_column import _stamp
+        seen = _stamp(o["seen_at"])
+        if not seen or seen > now or date.fromisoformat(point["through"]) >= datetime.fromtimestamp(seen, timezone.utc).date():
+            return
+        until = min(_stamp(e["start_utc"]), _stamp(e["lock_utc"]))
+        for v in (rec.get("history_until"), rec.get("inventory_until"), rec.get("expires_at"), o.get("expires_at")):
+            if v is not None:
+                until = min(until, v if _num(v) else _stamp(v) or 0.)
+        if not now < until:
+            return
+        counts = _window_counts(h, 20)
+        if not counts or counts[2]:
+            return
+        # Same prior as the NBA/NFL alternate history reader. All twenty
+        # games count once. A 0/20 sample is neither a certainty nor 50%.
+        return _history_probability(*counts[:2]), {
+            "n": 20, "over": counts[0], "exchange_form": point["projection"], "until": until}
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, OSError):
+        return
+
+
 def _alternate_sample(rec, now):
     """Recheck the compact, validated worker receipt. No sibling's history or price."""
     sport, o, e = rec["sport"], rec["offer"], rec["event"]
@@ -1693,17 +1768,9 @@ def _alternate_sample(rec, now):
     if (not now < until or date.fromisoformat(point["through"]) >= datetime.fromtimestamp(now, timezone.utc).date()
             or type(point["n"]) is not int or not 5 <= point["n"] <= 20):
         return
-    # These windows overlap. Only the largest is counted, the smaller ones
-    # detect mismatched refreshes and impossible push counts.
-    prev = (0, 0, 0)
-    for length in (5, 10, 20):
-        row = h[f"l{length}"]
-        counts = tuple(row[k] for k in ("over", "under", "push"))
-        if (type(row["n"]) is not int or row["n"] != min(length, point["n"])
-                or any(type(x) is not int or x < y for x, y in zip(counts, prev))
-                or sum(counts) != row["n"]):
-            return
-        prev = counts
+    prev = _window_counts(h, point["n"])
+    if not prev:
+        return
     over, under, pushes = prev
     if pushes and line != int(line) and stat != "sacks":
         return
@@ -1861,7 +1928,7 @@ def _special_view(rec, read, now):
         weight = 4
         if rec["sport"] == "nhl":
             weight = 1 if rec["market"]["period"] == "first_period" else 2
-        po, how = (over + weight) / (over + under + 2 * weight), "history"
+        po, how = _history_probability(over, under, weight), "history"
     elif read and (line in read.books or line in read.own):
         price = read.price(line)
         if price and price[2] == line and price[1] >= 2:
@@ -2860,18 +2927,19 @@ def _view(rec, read=None, now=None):
     # A book tab can arrive after the parent board. Never leave a standalone
     # exchange payout in the shared cache for that unrelated app to inherit.
     solitary = (len(one) == 1 and _price_source(rec) in EXCHANGES and line not in read.both
-                and len((read._singles or {}).get(line, {})) <= 1)
+                and not any(src not in EXCHANGES and x for src, (_, x) in (read._singles or {}).get(line, {}).items()))
     po, how, x = chance(rec, read, now) if solitary else read.once(line, lambda: chance(rec, read, now))
     if po is None:
         return _no_pick(real, read)
     if round(po, 6) == .5:
-        evidence = _basis(how, x, rec, None, po, None) if how in ("books", "model+books") else ""
+        evidence = _basis(how, x, rec, None, po, None) if how in ("books", "model+books") or "exchange_form" in x else ""
         return _no_pick(real, read, even=True, evidence=evidence)
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
     r = ratio(rec, side)
     name = letter(sport, p, r)
-    if x.get("modifier_pair") and name != "D":
+    exchange_form = how == "form" and len(one) == 1 and _price_source(rec) in EXCHANGES
+    if (x.get("modifier_pair") or exchange_form) and name != "D":
         name = "Lean"
     if sport in CROWDED and how in ("books", "model+books") and name in ("A+", "A", "A-"):
         name = "B"
@@ -2889,7 +2957,12 @@ def _view(rec, read=None, now=None):
         name = "Lean"
     u = stake(sport, name, r)
     m = rec.get("market") or {}
-    mid = sc["projection"] if _measured_point(sc) else shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
+    if _measured_point(sc):
+        mid = sc["projection"]
+    elif "exchange_form" in x:
+        mid = x["exchange_form"]
+    else:
+        mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
     text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period is not None), rec, side, p, one[0] if len(one) == 1 else None)
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
@@ -2899,6 +2972,12 @@ def _view(rec, read=None, now=None):
     new.update(side=side, p_side=round(p, 6), p_over=round(po, 6), p_under=round(1 - po, 6), p_push=0.0, grade=name, units=u,
                units_model=0.0, hold=None, ga=MARK, ap=how, stake_reason=_stake_text(name, u),
                validation={"kind": "every_prop", "label": "Model grade", "detail": text})
+    if exchange_form:
+        new.update(units=0., no_stake="exchange_only", stake_reason=_OFFER_ZERO["exchange_only"])
+        new["validation"]["label"] = "Recent form"
+        if "exchange_form" in x:
+            new["donor_until"] = x["until"]
+            new["validation"]["basis"] = "xf-1"
     if how in ("model", "form", "payout") and _nhl_missing_log(rec):
         new["validation"]["label"] = "Research grade"
     if protected(sc):
@@ -2923,7 +3002,7 @@ def _view(rec, read=None, now=None):
     if _short(rec, side):
         new["pays_less"] = True
     if not new.get("model_version"):
-        new["model_version"] = VERSION
+        new["model_version"] = "xf-1" if "exchange_form" in x else VERSION
     out = dict(real, scout=new, slip_ok=False, research_only=True)    # the same marks the new sports' grade-only rows carry
     out.pop("manual_track", None)
     if (rec.get("state") or {}).get("kind") == "held":

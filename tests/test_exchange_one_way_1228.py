@@ -1,4 +1,4 @@
-"""A lone exchange ask cannot set a different app's chance for a player."""
+"""A single exchange ask can set cost but never the chance for a player."""
 import itertools
 import json
 
@@ -66,14 +66,18 @@ def test_expired_or_missing_ask_is_neither_a_price_nor_a_stake(case):
     assert s["ap"] == "form" and s["units"] == 0
 
 
-def test_live_exchange_own_price_is_kept_until_exact_expiry(monkeypatch):
+def test_ask_keeps_its_own_exact_expiry_without_becoming_evidence(monkeypatch):
     ex = single(1, "polymarket", .97, age=299)
     src = body(ex)
-    current = read(g.board_body("nba", src))["o1"]["scout"]
-    assert current["p_over"] == .8472 and current["ap"] == "share"
+    live = read(g.board_body("nba", src))["o1"]
+    current = live["scout"]
+    assert live["offer"]["over"]["ask"] == .97
+    assert current["p_over"] == .518741 and current["ap"] == "form"
+    assert current["units"] == 0 and current["no_stake"] == "exchange_only"
     monkeypatch.setattr(g.time, "time", lambda: NOW+1)
     stale = read(g.board_body("nba", src))["o1"]["scout"]
     assert stale["ap"] == "form" and stale["units"] == 0
+    assert stale["no_stake"] == "price_old" and stale["p_over"] == current["p_over"]
 
 
 def test_opposite_exchange_halves_never_make_a_pair():
@@ -150,7 +154,9 @@ def test_standalone_card_and_member_read_expire_with_quote(monkeypatch):
     src = json.dumps({"record": ex}, separators=(",", ":")).encode()
     def get():
         return json.loads(g.card_body("nba", "polymarket", "o1", src))["record"]["scout"]
-    assert get()["p_over"] == .8472
+    current = get()
+    assert current["p_over"] == .518741 and current["ap"] == "form"
+    assert current["units"] == 0 and current["no_stake"] == "exchange_only"
     monkeypatch.setattr(g.time, "time", lambda: NOW+1)
     assert get()["units"] == 0 and get()["ap"] == "form"
     monkeypatch.setattr(g.time, "time", lambda: NOW)
