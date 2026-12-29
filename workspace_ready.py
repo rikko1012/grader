@@ -638,7 +638,14 @@ def _refresh(srv, sport, make, optional, token):
 def warm_once(srv, make, now=None):
     now = time.time() if now is None else now
     done = []
-    for sport in SPORTS:
+
+    def needs_replacement(sport):
+        # A confirmed withdrawal disables the whole compressed board. Give it
+        # the first available turn without starting any extra work.
+        entry = _READY.get(sport)
+        return bool(entry and withdrawn(sport, entry.get("listing_basis"), now))
+
+    for sport in sorted(SPORTS, key=needs_replacement, reverse=True):
         e = _READY.get(sport)
         if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or now < _FAILED.get(sport, 0):
             continue

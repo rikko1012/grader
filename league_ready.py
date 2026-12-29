@@ -463,7 +463,10 @@ def _next(sport, now):
     e = _READY.get(sport)
     if e is None or sport in _DUE:
         return now
-    return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + _limits(sport)[2], e["until"] - wr.LEAD_S))
+    # An unchanged compressed body may have acquired a shorter service deadline.
+    # It cannot be offered past either clock, even in the usual grace period.
+    end = min(e["until"], e["hard"])
+    return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + _limits(sport)[2], end - wr.LEAD_S))
 
 
 def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
@@ -472,7 +475,13 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
     now = time.time() if now is None else now
     own = lambda s: now - _ASKED.get(s, 0) < ASKED_S
     todo = [s for s in SPORTS if _wanted(s, now) and _open(s) and _next(s, now) <= now and now >= _LATER.get(s, 0) and (own(s) or ready())]
-    todo.sort(key=lambda s: not own(s))
+    def priority(s):
+        # Keep the same single pass. Don't put a requested league which is
+        # about to go blank behind routine work on a usable board.
+        current = _READY.get(s)
+        return (not own(s), bool(current and current["hard"] > now + wr.LEAD_S))
+
+    todo.sort(key=priority)
     for i, sport in enumerate(todo):
         with membudget.optional_turn() as allowed:
             result = refresh(srv, sport, make, snapshot) if allowed else None
