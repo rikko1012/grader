@@ -24,6 +24,11 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # Replay a verified box score through the member adapter and exercise
+    # the college quote refresh. Only these test symbols may cross services.
+    "tests/test_research_joins_1229.py": {
+        "sports.tests.test_research_athlete_boxes.NOW", "sports.tests.test_research_athlete_boxes.build"},
+    "sports/tests/test_college_quote_history_1229.py": {"workspace_newsports"},
     # Cross-service tests bind the exact Sports and member adapter symbols.
     # Every production module still passes the bidirectional isolation check.
     "sports/tests/test_auto_build_roundtrip_1228.py": {"auto_build_evidence", "slip_quality"},
