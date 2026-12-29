@@ -674,7 +674,7 @@ def add_weather(doc, data, max_bytes):
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
-          form_deadline=None, nhl_proofs=None, cbb_proofs=None):
+          form_deadline=None, nhl_proofs=None, cbb_proofs=None, college_proofs=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown new sport")
@@ -1020,6 +1020,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        free_bytes() - 128, budget_s - (clock() - t0),
                                        metrics=counts, **research_scope,
+                                       **({"college_proofs": college_proofs} if college_proofs is not None else {}),
                                        **({"pending_cbb": pending_cbb} if pending_cbb and
                                           (pending_cbb.wait or pending_cbb.joined) else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
@@ -1184,6 +1185,11 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 deadline = min(deadline - 11.0, time.monotonic() + 17.0)
             proofs = None
             cbb_proofs = None
+            college_proofs = None
+            if sport in ("cbb", "cfb"):
+                from . import college_refresh
+                if college_refresh.enabled(env):
+                    college_proofs = college_refresh.Proofs(root / sport)
             if sport == "cbb":
                 from . import cbb_refresh
                 if cbb_refresh.enabled(env):
@@ -1193,6 +1199,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 if env.get(nhl_refresh.SWITCH, "1") == "1":
                     proofs = nhl_refresh.Proofs()
             doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
+                        **({"college_proofs": college_proofs} if college_proofs is not None else {}),
                         **({"cbb_proofs": cbb_proofs} if cbb_proofs is not None else {}),
                         **({"nhl_proofs": proofs} if proofs is not None else {}))
             n = write(root / sport / SNAPSHOT_NAME, doc)
@@ -1201,6 +1208,9 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             verified=read_snapshot(root, sport, now, cache=False)
             if verified is None:
                 raise ValueError("written snapshot does not read back")
+            if college_proofs is not None and verified["built_at"] == built:
+                counts["college_game_proofs"] = college_proofs.publish(verified)
+                del college_proofs
             if cbb_proofs is not None and verified["built_at"] == built:
                 try:
                     counts["cbb_verified_game_logs"] = cbb_proofs.publish(root / sport, verified)

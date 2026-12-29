@@ -437,6 +437,11 @@ def current(root, sport, env, now=None):
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
         game_file = None
         cbb_file = None
+        college_file = None
+        if sport in ("cfb", "cbb") and prior and not base and histories and research_on:
+            from . import college_refresh
+            college_file = college_refresh.key(directory, prior, env, now)
+            key += (college_file,)
         if sport == "cbb" and histories and prior:
             from . import cbb_refresh
             if cbb_refresh.enabled(env):
@@ -487,6 +492,8 @@ def current(root, sport, env, now=None):
             nhl_refresh.restore(directory, result, prior.get("built_at"), now, base=base, captures=captures)
         if cbb_file and result and result["counts"].get("awaiting_analysis"):
             result = cbb_refresh.restore(directory, result, prior, now)
+        if college_file and captures and result and result["counts"].get("awaiting_analysis"):
+            result = college_refresh.restore(directory, result, prior, captures, now, college_file)
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:
