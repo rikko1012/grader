@@ -126,10 +126,12 @@ def test_unchanged_cache_key_cannot_keep_expired_prices(monkeypatch, fresh):
     src = {"tennis": {"at": NOW-5, "ua": expansion.units_all.key(), "price_due": NOW}}
     monkeypatch.setattr(expansion, "_SNAP", src)
     monkeypatch.setattr(expansion.time, "time", lambda: NOW)
-    def shared(key, fn, ttl):
-        calls.append(key)
-        if "again" in key and fresh:
+    def shared(key, fn, ttl, *, stale):
+        calls.append((key, ttl, stale))
+        if fresh:
             src["tennis"] = dict(src["tennis"], at=NOW, price_due=NOW+60)
     result = expansion.snapshot(SimpleNamespace(shared=shared), sport)
-    assert len(calls) == 2
+    # Expired prices join a single replacement under the original shared key.
+    # No stale result or previous TTL can carry the expired price through.
+    assert calls == [(("ws_expansion", sport, expansion.units_all.key()), 0, 0)]
     assert result is (src[sport] if fresh else None)

@@ -115,7 +115,8 @@ def test_alert_tick_never_sees_a_partial_batch_and_keeps_its_normal_delay(held, 
         held["container_anon_mb"] = 1900
 
     monkeypatch.setattr(wa, "configured", lambda: len(naps) < 3)
-    monkeypatch.setattr(wa, "time", SimpleNamespace(time=time.time, sleep=nap))
+    monkeypatch.setattr(wa, "_notify", lambda: None)  # Exercise the saved-filter path independent of local notification setup.
+    monkeypatch.setattr(wa, "time", SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=nap))
     monkeypatch.setattr(wa, "threading", SimpleNamespace(Thread=lambda target, **k: SimpleNamespace(start=target)))
     monkeypatch.setattr(api, "snapshot", lambda srv: read("cs2"))
     monkeypatch.setattr(api, "_adapter", lambda sport: SimpleNamespace(snapshot=lambda *a: read("nba")))
