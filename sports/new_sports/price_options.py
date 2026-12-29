@@ -473,7 +473,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         else:
             accelerate = False
         if accelerate:
-            cbb_sources.attach_prices(directory, bare, member._iso(now), room, deadline-time.monotonic())
+            hits = cbb_sources.attach_prices(directory, bare, member._iso(now), room, deadline-time.monotonic())
+            # These count source reads in this worker pass only. A reprice
+            # can remove a receipt later. Never count these as hits on a prop.
+            if isinstance(doc.get("counts"), dict) and type(hits) is int:
+                doc["counts"].update(cbb_pp_window_candidates=len(bare), cbb_pp_window_reads=hits)
         else:
             reserve = 0
             member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)

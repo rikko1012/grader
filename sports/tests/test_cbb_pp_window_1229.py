@@ -60,7 +60,7 @@ def board(tmp_path, monkeypatch, clean):
     return SimpleNamespace(directory=d, primary=primary, prices=prices, at=at, artifact=file)
 
 
-def _read(b, patch, enabled, *, delay=0, sec=0, room=member.MAX_BYTES, pending=(), seconds=6):
+def _read(b, patch, enabled, *, delay=0, sec=0, room=member.MAX_BYTES, pending=(), seconds=6, counts=None):
     tick = SimpleNamespace(t=0., reads=0)
     tick.monotonic = lambda: tick.t
     source = store.source_archive.history_snapshot
@@ -83,11 +83,25 @@ def _read(b, patch, enabled, *, delay=0, sec=0, room=member.MAX_BYTES, pending=(
         mp.setattr(sources, "_publish", lambda *_: pytest.fail("the optional pass cannot replace a primary file"))
         block = dict(sport="cbb", platform=wire.PP, seen=b.at, main={}, other=deepcopy(b.prices))
         doc = dict(sport="cbb", rows=b.primary, feeds={wire.PP:dict(state="ok", at=b.at)})
+        if counts is not None:
+            doc["counts"] = counts
         now = fx.NOW+timedelta(seconds=sec)
         price_options.attach(doc, {wire.PP:block}, now, room, directory=b.directory, seconds=seconds,
                              cbb_pending=pending)
         assert block["other"] == b.prices
         return doc.get("research_prices", {}).get(wire.PP, {}).get("other", []), tick.reads
+
+
+def test_window_diagnostics_distinguish_ordinary_reads_from_verified_reuse(board, monkeypatch):
+    counts = {}
+    result, _ = _read(board, monkeypatch, False, counts=counts)
+    assert counts == {}
+    assert _read(board, monkeypatch, True, counts=counts)[0] == result
+    assert counts == {"cbb_pp_window_candidates": 80, "cbb_pp_window_reads": 80}
+    board.artifact.unlink()
+    fresh = {}
+    assert _read(board, monkeypatch, True, counts=fresh)[0] == result
+    assert fresh == {"cbb_pp_window_candidates": 80, "cbb_pp_window_reads": 0}
 
 
 def test_delayed_source_uses_only_current_player_games_and_never_writes(board, monkeypatch):

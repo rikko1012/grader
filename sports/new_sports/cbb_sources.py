@@ -165,4 +165,5 @@ def attach_prices(directory, rows, at, room, seconds):
     from . import member_research
     with store.history_batch() as history:
         pages = _PricePages(directory, history, at)
-        return member_research._attach(directory, "cbb", rows, at, room, seconds, history, cbb=pages)
+        member_research._attach(directory, "cbb", rows, at, room, seconds, history, cbb=pages)
+        return pages.hits
