@@ -40,6 +40,14 @@ def hub_lol(ctx, env, size, book):
     p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length && [...document.querySelectorAll('#hub-rows tr[data-record]')]"
                         ".every(r => r.dataset.record.startsWith('lol|'))", timeout=20000)
     in_sheet(p, f'#hub-platform [data-hub="book"][data-id="{book}"]').click(); close_sheet(p)
+    if book == "prizepicks":
+        # Harky's only PrizePicks row is a Goblin. Standard lines remain the default.
+        alts = in_sheet(p, "#hub-alts")
+        assert alts.get_attribute("aria-pressed") == "false"
+        assert p.locator("#hub-rows tr[data-record]", has_text="Harky").count() == 0
+        alts.click()
+        assert alts.get_attribute("aria-pressed") == "true"
+        close_sheet(p)
     p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].some(r => r.innerText.includes('Harky'))", timeout=20000)
     return p
 
