@@ -50,6 +50,7 @@ import threading
 import time
 import unicodedata
 from datetime import date, datetime, timezone
+from functools import lru_cache
 
 import dota_funding
 import standard_line
@@ -593,6 +594,32 @@ def _stat_key(rec, m):
     return stat
 
 
+@lru_cache(maxsize=512)
+def _game_identity(event, start, team, opponent, a, b):
+    # Canonical event identity only. A site's earlier offer lock is not
+    # a different kickoff. Team order and equivalent UTC offsets do not matter.
+    team, opponent, a, b = (x.strip().upper() for x in (team, opponent, a, b))
+    if a and b:
+        other = b if team == a else a if team == b else None
+        if other is None or (opponent and other != opponent):
+            opponent = opponent, min(a, b), max(a, b)
+        else:
+            opponent = other
+    return event, _epoch(start), team, opponent
+
+
+def _verified_game(sport, ev, pl):
+    if sport not in ("nba", "nfl"):
+        return None
+    event = ev.get("id")
+    if not isinstance(event, str) or not event.startswith(sport + ":espn:") or not event[9:].isdecimal():
+        return None
+    teams = ev.get("teams")
+    a, b = teams if isinstance(teams, (list, tuple)) and len(teams) == 2 else ("", "")
+    return _game_identity(event, str(ev.get("start_utc") or ""), str(pl.get("team") or ""),
+                          str(pl.get("opponent") or ""), str(a), str(b))
+
+
 def prop_key(rec):
     m, pl, sport = rec.get("market") or {}, rec.get("player") or {}, rec.get("sport")
     key = pl.get("key")
@@ -610,7 +637,11 @@ def prop_key(rec):
         key = pl.get("id") or ((pl.get("team"), norm) if norm else (offer.get("platform"), offer.get("offer_id")))
     elif not pl.get("id") and not str(pl.get("name") or "").isascii() and not _person_id(sport, pl):
         key = (key, _name(sport, pl["name"]))
-    return ((rec.get("event") or {}).get("id"), key, _stat_key(rec, m), m.get("period"))
+    ev = rec.get("event") or {}
+    game = _verified_game(sport, ev, pl)
+    if game:
+        key = key, game
+    return (ev.get("id"), key, _stat_key(rec, m), m.get("period"))
 
 
 _NAMES, _GROUPS = {}, {}
@@ -650,11 +681,14 @@ def person(rec, bindings=None):
     if not norm:
         return None
     identity = _person_id(sport, pl)
+    game = _verified_game(sport, ev, pl)
     # Keep a provider-only spelling connected to the same verified player.
     # Scope the binding to this pass, never a previous slate or another team.
     if sport in _HANDLES or bindings is None:
         if identity:
             norm = (norm, identity)
+        if game:
+            norm = (norm, game)
     else:
         group = norm, team, start
         if identity and bindings.setdefault(group, identity) != identity:
@@ -663,6 +697,17 @@ def person(rec, bindings=None):
             if not identity:
                 return None
             norm = (norm, identity)
+        if sport in ("nba", "nfl"):
+            # Keep provider spellings and the ten-minute schedule tolerance
+            # unless two canonical fixtures disagree. The existing second
+            # pass also detaches an ambiguous alias encountered first.
+            fixture = ("game", group)
+            if game and bindings.setdefault(fixture, game) != game:
+                bindings[fixture] = None
+            if bindings.get(fixture, "") is None:
+                if not game:
+                    return None
+                norm = (norm, game)
     return norm, team, start, _stat_key(rec, m), m.get("period")
 
 
@@ -3460,7 +3505,7 @@ def _slip_bindings(recs):
     bindings = {}
     for r in recs:
         try:
-            if r.get("sport") not in _HANDLES and _person_id(r.get("sport"), r.get("player") or {}):
+            if r.get("sport") in ("nba", "nfl") or (r.get("sport") not in _HANDLES and _person_id(r.get("sport"), r.get("player") or {})):
                 person(r, bindings)
         except (AttributeError, TypeError, ValueError, OverflowError):
             continue
