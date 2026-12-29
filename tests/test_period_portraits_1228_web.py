@@ -1,6 +1,7 @@
 """A confirmed period sibling reads the same local photo, without registering a second key."""
 import json
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -10,12 +11,31 @@ import img_index
 import img_newsports as photos
 import workspace_newsports as adapter
 from offer_contracts import new_sports_prices as wire
-from sports.tests.test_period_portraits_1228 import NOW, PHOTO, published, switches  # noqa: F401
+from sports.new_sports import member, player_images
+from sports.tests import test_new_sports_member_1211 as fixtures
+from sports.tests.test_period_portraits_1228 import BEFORE, NOW, PHOTO, published, switches  # noqa: F401
 from tests.test_new_sports_images_1221 import _first_page_photo, isolated, png  # noqa: F401
 
 
-def snapshot(tmp_path, monkeypatch, sport="nhl", standard=True):
+def snapshot(tmp_path, monkeypatch, sport="nhl", standard=True, *, joined=False):
     doc = published(tmp_path, monkeypatch, sport, standard)
+    if joined:
+        monkeypatch.setattr(fixtures, "NOW", BEFORE)
+        source = photos.SPORTS[sport]
+        offer = doc["rows"][0]["offer"]
+        identity = dict(fixtures.proof(offer), source=source, player_id=f"{sport}:{source}:125",
+                        event_id=f"{sport}:{source}:902")
+        fixtures.put(tmp_path, fixtures.receipt(offer, ident=identity))
+        fixtures.source_ok(tmp_path, sport, BEFORE - timedelta(minutes=2))
+        root = tmp_path / sport
+        roster = (dict(forwards=[dict(id="125", headshot="https://assets.nhle.com/mugs/nhl/20262027/ANA/125.png")])
+                  if sport == "nhl" else
+                  dict(athletes=[dict(id="125", headshot=dict(href=cache.espn_headshot("college-football", "125")))]))
+        player_images.remember(root, sport, "roster", roster)
+        env = fixtures.on(sport)
+        member.write(root / member.SNAPSHOT_NAME, member.build(tmp_path, sport, env=env, now=BEFORE))
+        doc = json.loads(member.board(tmp_path, sport, env=env, now=BEFORE)[1])
+        assert doc["rows"][0]["join"]["quote_fresh"] and "quote" not in doc["rows"][0]
     clock = SimpleNamespace(time=lambda: NOW + 1)
     monkeypatch.setattr(adapter, "time", clock)
     monkeypatch.setattr(photos, "time", clock)
@@ -25,6 +45,82 @@ def snapshot(tmp_path, monkeypatch, sport="nhl", standard=True):
     snap = adapter._SNAP[sport]
     assert len(snap["index"]) == 2
     return snap
+
+
+@pytest.mark.parametrize("sport", ["nhl", "cfb"])
+def test_joined_primary_and_unlinked_price_share_one_ready_official_key(tmp_path, monkeypatch, sport):
+    snap = snapshot(tmp_path, monkeypatch, sport, joined=True)
+    (pid, src), = snap["period_photo_refs"].items()
+    main, period = snap["index"].values()
+    athlete = main["rec"]["player"]["id"]
+    assert athlete != src and period["rec"]["player"]["id"] == pid
+    assert photos.period_siblings(sport, snap, photos.sources(sport, snap)) == {pid: athlete}
+    # A second full-game market uses the provider ID. Its app photo cannot
+    # become a new source under either of the two display IDs.
+    o = dict(main["offer"], offer_id="90288", stat="other")
+    row = member._bare_row(sport, wire.rid(o), o, BEFORE)
+    other = dict(row=row, offer=o, rec=adapter._bare_record(row, sport))
+    snap["index"][wire.PP, row["row_id"]] = other
+    records = [i["rec"] for i in snap["index"].values()]
+    monkeypatch.setattr(img_index, "_records", lambda *_: (b"same", records, snap))
+    assert photos.sources(sport, snap) == {athlete: [snap["images"][athlete]]}
+    before = deepcopy(snap)
+    assert not _first_page_photo(monkeypatch, sport, period["rec"], snap)
+    assert not json.loads(img_index.build(None, sport)[1])["p"]
+    key = ("p", sport, photos.SPORTS[sport] + "125")
+    assert set(cache._SRC) == {key}
+    assert cache.fetch_one(key, get=lambda _: png()) == "stored"
+    found = json.loads(img_index.build(None, sport)[1])["p"]
+    assert found[pid][0] == found[athlete][0] == _first_page_photo(monkeypatch, sport, period["rec"], snap)
+    assert set(cache._SRC) == {key} and snap == before
+    # Neither another app's picture nor an unrelated official key is a substitute.
+    for url in (f"https://assets.underdogfantasy.com/player-images/{sport}/other.png",
+                photos._league_url(sport, "126")):
+        snap["images"][athlete] = url
+        assert not photos.period_siblings(sport, snap, photos.sources(sport, snap))
+
+
+def test_bad_join_cannot_borrow_an_official_portrait(tmp_path, monkeypatch):
+    snap = snapshot(tmp_path, monkeypatch, joined=True)
+    main, period = snap["index"].values()
+    row = main["row"]
+    sources = photos.sources("nhl", snap)
+    assert photos.period_siblings("nhl", snap, sources)
+    for block, name, replacement in [
+        ("join", "quote_observed_at", wire.iso(NOW-1)), ("join", "quote_fresh", False),
+        ("join", "expires_at", wire.iso(NOW)), ("join", "forecast_receipt_id", "unrelated"),
+        ("join", "offer_revision", "unrelated"), ("identity", "proof_sha256", ""),
+    ]:
+        with monkeypatch.context() as patch:
+            patch.setitem(row[block], name, replacement)
+            assert not photos.period_siblings("nhl", snap, sources), name
+
+
+@pytest.mark.parametrize("sport", ["nhl", "cfb"])
+def test_event_only_link_and_conflicts_are_scoped_to_one_player(tmp_path, monkeypatch, sport):
+    snap = snapshot(tmp_path, monkeypatch, sport)
+    (pid, src), = snap["period_photo_refs"].items()
+    main, period = snap["index"].values()
+    other, target = f"{sport}:prizepicks:89", f"{sport}:prizepicks:99001"
+    snap["period_photo_refs"][target] = other
+    snap["images"][other] = PHOTO.replace("Player", "Second")
+    for item, player in ((main, other), (period, target)):
+        clone = deepcopy(item)
+        clone["row"]["offer"].update(player_id=player, player="Other player")
+        clone["rec"]["player"].update(id=player, key=player, name="Other player")
+        snap["index"][player] = clone
+    event = f"{sport}:{photos.SPORTS[sport]}:902"
+    main["row"]["link"] = {"event_id": event}
+    main["rec"] = adapter._bare_record(main["row"], sport)
+    sources = photos.sources(sport, snap)
+    assert photos.period_siblings(sport, snap, sources) == {pid: src, target: other}
+    for value in (event + "1", "other:sport:123", None):
+        period["row"]["link"] = {"event_id": value}
+        period["rec"]["event"]["id"] = value
+        assert photos.period_siblings(sport, snap, sources) == {target: other}
+    period["row"]["link"] = {"player_id": f"{sport}:{photos.SPORTS[sport]}:125"}
+    period["rec"] = adapter._bare_record(period["row"], sport)
+    assert photos.period_siblings(sport, snap, sources) == {target: other}
 
 
 @pytest.mark.parametrize("sport,standard,official", [

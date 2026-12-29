@@ -191,6 +191,24 @@ def period_stamp(sport, snap):
     return frozenset(refs.items())
 
 
+def _period_receipt(row, seen):
+    """The adapter retains either a bare quote or a joined forecast, with different clocks."""
+    if "forecast" not in row:
+        quote = row.get("quote") or {}
+        if (not row.get("join") and not row.get("identity") and quote.get("fresh") is True
+                and quote.get("observed_at") == seen):
+            return quote.get("expires_at")
+        return None
+    join = row.get("join") or {}
+    ident = row.get("identity") or {}
+    if (not row.get("quote") and join.get("quote_fresh") is True and join.get("quote_observed_at") == seen
+            and join.get("offer_revision") and join["offer_revision"] == row["offer"].get("revision")
+            and join.get("forecast_receipt_id") and join["forecast_receipt_id"] == row["forecast"].get("id")
+            and re.fullmatch("[0-9a-f]{64}", str(ident.get("proof_sha256")))):
+        return join.get("expires_at")
+    return None
+
+
 def period_siblings(sport, snap, sources):
     """Reuse only a ready full-game portrait under a worker-proven period ID.
 
@@ -214,6 +232,7 @@ def period_siblings(sport, snap, sources):
             return {}
         owners, fixtures, visible = defaultdict(set), defaultdict(set), defaultdict(set)
         players, official, events, bad = {}, {}, {}, set()
+        bound = defaultdict(set)
         for key, raw in snap["images"].items():
             url = ic.safe_url(raw)
             if url:
@@ -225,36 +244,47 @@ def period_siblings(sport, snap, sources):
             if pid not in refs and pid not in wanted:
                 continue
             src = refs.get(pid, pid)
-            p, event = rec["player"], rec["event"]
-            quote = row.get("quote") or {}
-            link = row.get("identity") or row.get("link") or {}
-            who = o["player"], o["team"], o["team_name"], o["role"]
-            eid = o["event_id"]
-            if (o["sport"] != sport or o["platform"] != wire.PP or rec["sport"] != sport
-                    or rec["offer"]["platform"] != wire.PP or quote.get("fresh") is not True
-                    or o["observed_at"] != feed["at"] or quote["observed_at"] != feed["at"]
-                    or now >= min(wire.ts(o["start"]), wire.ts(quote["expires_at"]), wire.ts(event["lock_utc"]))
-                    or not ids.fullmatch(eid) or "+" in who[0] or row.get("inferred_roster")
-                    or not all(isinstance(v, str) and v.strip() for v in who)
-                    or (p["name"], p["team"], p["opponent"], p["role"]) != (*who[:2], o["opponent"], who[3])
-                    or o["team"] == o["opponent"] or players.setdefault(src, who) != who
-                    or len(o["teams"]) != 2 or set(o["teams"]) != {o["team"], o["opponent"]}
-                    or event["start_utc"] != o["start"] or event["id"] != link.get("event_id", eid)
-                    or p["id"] != link.get("player_id", pid)
-                    or rec["market"]["period"] != o["scope"]
-                    or o["scope"] != (wire.PERIOD_SCOPE[sport] if pid in refs else "full_game")
-                    or (pid in refs and not row.get("price_ladder_only"))):
-                bad.add(src)
-                continue
-            for proof in (row.get("identity"), row.get("link"), row.get("research_log")):
-                if proof and (proof.get("player_id") or proof.get("event_id")):
-                    athlete, game = proof["player_id"], proof["event_id"]
-                    if (not league_id.fullmatch(athlete) or not league_id.fullmatch(game)
-                            or official.setdefault(src, athlete) != athlete
-                            or events.setdefault((src, eid), game) != game):
-                        bad.add(src)
-            fixtures[pid].add((eid, o["start"], o["opponent"], tuple(o["teams"])))
-            visible[pid].add(p["id"])
+            try:
+                p, event = rec["player"], rec["event"]
+                expires = _period_receipt(row, feed["at"])
+                link = row.get("identity") or row.get("link") or {}
+                who = o["player"], o["team"], o["team_name"], o["role"]
+                eid = o["event_id"]
+                if (o["sport"] != sport or o["platform"] != wire.PP or rec["sport"] != sport
+                        or rec["offer"]["platform"] != wire.PP or not expires or o["observed_at"] != feed["at"]
+                        or rec["offer"]["seen_at"] != feed["at"] or rec["offer"]["revision"] != o["revision"]
+                        or now >= min(wire.ts(o["start"]), wire.ts(expires), wire.ts(event["lock_utc"]))
+                        or not ids.fullmatch(eid) or "+" in who[0] or row.get("inferred_roster")
+                        or not all(isinstance(v, str) and v.strip() for v in who)
+                        or (p["name"], p["team"], p["opponent"], p["role"]) != (*who[:2], o["opponent"], who[3])
+                        or o["team"] == o["opponent"] or players.setdefault(src, who) != who
+                        or len(o["teams"]) != 2 or set(o["teams"]) != {o["team"], o["opponent"]}
+                        or event["start_utc"] != o["start"] or event["id"] != link.get("event_id", eid)
+                        or p["id"] != link.get("player_id", pid)
+                        or rec["market"]["period"] != o["scope"]
+                        or o["scope"] != (wire.PERIOD_SCOPE[sport] if pid in refs else "full_game")
+                        or (pid in refs and not row.get("price_ladder_only"))):
+                    bad.add(src)
+                    continue
+                for field in ("identity", "link", "research_log"):
+                    proof = row.get(field)
+                    if not proof:
+                        continue
+                    # member.build links a game and a player independently. A game-only
+                    # link can veto a conflicting game, never supply a player ID.
+                    for name, mapping, key in (("player_id", official, src), ("event_id", events, (src, eid))):
+                        if field == "link" and name not in proof:
+                            continue
+                        value = proof[name]
+                        if not league_id.fullmatch(value) or mapping.setdefault(key, value) != value:
+                            bad.add(src)
+                fixture = eid, o["start"], o["opponent"], tuple(o["teams"])
+                fixtures[pid].add(fixture)
+                visible[pid].add(p["id"])
+                if pid == src and link.get("event_id") and link.get("player_id"):
+                    bound[src].add(fixture)
+            except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
+                bad.add(src)  # An invalid proof blocks just this player's group.
         out = {}
         for pid, src in refs.items():
             if (src in bad or pid not in visible[pid] or pid in snap["images"] or pid in sources
@@ -264,10 +294,19 @@ def period_siblings(sport, snap, sources):
             if (not url or urlsplit(url).hostname != "static.prizepicks.com"
                     or not owners[url.partition("?")[0]] <= {src, official.get(src)}):
                 continue
-            for candidate in (src, official.get(src)):
-                if candidate in visible[src] and url in sources.get(candidate, ()):
-                    out[pid] = candidate
-                    break
+            if src in visible[src] and url in sources.get(src, ()):
+                out[pid] = src
+                continue
+            # A full-game app ID can display under both its own and an official
+            # key. sources() intentionally withholds that app URL as ambiguous.
+            # Only a complete same-game link can reuse the official key instead.
+            athlete = official.get(src)
+            if athlete not in visible[src] or not fixtures[pid] <= bound[src]:
+                continue
+            urls = sources.get(athlete, ())
+            roster = _checked(sport, athlete, snap["images"].get(athlete))
+            if url in urls or (roster and roster in urls and urlsplit(roster).hostname in ("a.espncdn.com", "assets.nhle.com")):
+                out[pid] = athlete
         return out
     except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
         return {}
