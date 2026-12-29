@@ -1017,7 +1017,7 @@
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
-  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 || s.sizing?.manual === true || s.units === 0 && s.ga === "ga-1" && ["usual", "model", "model+books", "books", "payout", "share", "form"].includes(s.ap) && r.manual_track !== false && !r.price_ladder_only && ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(s.no_stake) && r.research_only === true && r.slip_ok === false && !s.std && !s.chance_withheld && !s.letter_held) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
+  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 && !stakeExpired(r) || s.sizing?.manual === true || s.units === 0 && s.ga === "ga-1" && ["usual", "model", "model+books", "books", "payout", "share", "form"].includes(s.ap) && r.manual_track !== false && !r.price_ladder_only && ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(s.no_stake) && r.research_only === true && r.slip_ok === false && !s.std && !s.chance_withheld && !s.letter_held) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
   /* A draft can outlive a row, and a provider can reuse a row ID and line.
      Never borrow a new side, a new price or another read for a saved pick.
      The board's offer revision includes its side availability and multipliers.
@@ -1218,8 +1218,18 @@
      open where the server tracks the row (manual_track, or a row with no flags at all): 0U, no EV (#499). manual_track is read
      whatever features.ga_guards says (it exists only under SCOUT_GA_ROW_FLAGS), so each rollback restores #499 on its own. */
   const gaGuards = () => R.me?.features?.ga_guards === true;
+  // Board and priced allocations can expire while the quote, grade and
+  // personal tracking remain current. Use the service clock on every action.
+  function stakeExpired(r) {
+    const s = r?.scout;
+    if (s?.stake_basis !== "board" && s?.stake_until == null) return false;
+    const o = r.offer, now = serverNow();
+    return !!s.no_stake || !Number.isFinite(s.stake_until) || !(now < s.stake_until * 1000)
+      || !r.event?.start_utc || started(r) || !o || o.closed || o.suspended || o.locked || o.promotional
+      || (o.expires_at != null && !(now < Date.parse(o.expires_at)));
+  }
   const gaRow = (r) => { const s = (r && r.scout) || {}; return !!(s.ga || s.no_stake === 'grade_only' || (r && r.research_only && r.slip_ok !== true)); };
-  const gaBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || gaGuards() && gaRow(r);
+  const gaBlocked = (r) => stakeExpired(r) || ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || gaGuards() && gaRow(r);
   /* gen-1 (features.gen_all; rollback SCOUT_GEN_ALL_SPORTS=0): in the newer sports the generator picks from the board's own grades, so
      a slip takes these rows there. Alerts, highlights and the released sports keep gaBlocked. */
   const newerGen = (r) => R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport];
@@ -1227,7 +1237,7 @@
      better with a stake on the board is a pick for the generator too. The server's pool and its check decide (gen_sports.board_row). A line
      only the app's newest list has (inventory_only) needs a box score behind it: every_track.settle_of's rule for it. */
   const boardGen = (r) => { const s = r && r.scout, o = (r && r.offer) || {}; return !!(R.me?.features?.gen_board === true && s && gaRow(r) && ["cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota"].includes(r.sport)
-    && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
+    && ["A+", "A", "A-", "B+", "B"].includes(s.grade) && s.units > 0 && !stakeExpired(r) && !s.hold && !s.std && !s.letter_held && !s.chance_withheld && !r.extra && r.state?.kind === "ok"
     && (r.market?.line_type || "standard") === "standard" && o.over?.offered && o.under?.offered && slipOffer(r)
     && !(r.inventory_only && (r.view_only || !r.history?.l10 || !/^(nba|nfl):espn:\d+$/.test(String(r.event?.id))))); };
   const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));
@@ -1418,7 +1428,7 @@
               || (l.stat != null && l.stat !== r.market.stat)
               || (l.period != null && l.period !== r.market.period)
               || (l.player_key != null && l.player_key !== r.player.key)
-              || r.scout?.chance_withheld || (R.me?.features?.ga_guards && autoBlocked(r))) return null;
+              || r.scout?.chance_withheld || (R.me?.features?.ga_guards ? autoBlocked(r) : stakeExpired(r))) return null;
           return r;
         });
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
@@ -1567,10 +1577,11 @@
            any recheck: the slip reads needs_recheck and the hub / EV cards print no chance for it (owner: no unsupported
            percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
         const held = !!(row && row.scout && row.scout.chance_withheld);
+        const timed = row?.scout?.stake_basis === "board" || row?.scout?.stake_until != null;
         const terms = R.me?.features?.draft_terms === true ? draftInfo(l, now) : null;
         if (terms?.until > now) next = Math.min(next, terms.until);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (held || (row && R.me?.features?.ga_guards && autoBlocked(row))) st = "refused";
+        else if (held || (timed && stakeExpired(row)) || (row && R.me?.features?.ga_guards && autoBlocked(row))) st = "refused";
         else if (terms && terms.state !== "unchanged" && (!got || got.state === "unchanged" || got.state === "retry")) {
           st = terms.state === "retry" ? "refused" : terms.state;
           if (st === "moved" && row && row.offer.line !== l.line) { from = l.line; to = row.offer.line; }
@@ -1644,7 +1655,7 @@
     }
     const rec = R.boards[rep.sport]?.recs?.get(offerKey(rep.book, rep.row_id));
     if (!rec || started(rec)) { say("That line has left the board."); return; }
-    if (gaGuards() && (autoBlocked(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false)) {
+    if (stakeExpired(rec) || (gaGuards() && (autoBlocked(rec) || !rec.offer[rep.side]?.offered || rec.scout?.offer_fact?.actionable === false))) {
       say("That replacement is no longer eligible. Refresh your slip."); return;
     }
     const old = T.legs[i], next = makeLeg(rec, rep.side);
@@ -2345,11 +2356,12 @@
     const label = refused && !info.withheld ? "Recheck this pick" : legLabel(l), against = refused || /^(?:Grader|Scout) side/.test(label);
     const read = personal ? `${esc(label)} ${pct(current.shown.p)}` : against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const seen = info ? null : layerShown(l), stake = personal ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
-    const boardStake = l.gen && stake > 0 && info?.row?.scout?.stake_basis === "board";
-    if (stake > 0 && isNum(info?.row?.scout?.stake_until)) HUB?.noteDeadline?.(info.row.scout.stake_until * 1000);
+    const boardStake = stake > 0 && info?.row?.scout?.stake_basis === "board";
+    const stakeUntil = stake > 0 && isNum(info?.row?.scout?.stake_until) ? Math.min(info.until, info.row.scout.stake_until * 1000) : null;
+    if (stakeUntil != null) HUB?.noteDeadline?.(stakeUntil);
     const plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · ${boardStake ? "Board stake" : "Stake"} ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const term = !refused && info?.term ? " · " + esc(info.term) : "";
-    const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"${boardStake ? ' data-stake-basis="board"' : ''}` : "";
+    const stamp = info ? ` data-draft-terms="1" data-draft-lock="${esc(info.row?.event?.lock_utc || l.start_utc || "")}"${stakeUntil != null ? ` data-stake-until="${stakeUntil}"` : ""}${boardStake ? ' data-stake-basis="board"' : ''}` : "";
     const noResult = c && c.ok && c.current && c.current.no_result ? `<div class="u-leg-notes"><p>${esc(c.current.no_result)}</p></div>` : "";
     const notes = legNotes(l, launched("slip")), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";

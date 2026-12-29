@@ -923,7 +923,8 @@ export function mount(C) {
     if(H.section==='board')paintBoard();
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
-    if(document.querySelector('#u-hub .u-leg-pick .u-pays, #u-hub .u-leg[data-stake-basis="board"]'))refreshSlip();
+    if(H.section==='studio'&&H.studioTab==='build'&&$('hub-build-q')?.value)aroundHits($('hub-build-q').value);
+    if(document.querySelector('#u-hub .u-leg-pick .u-pays, #u-hub .u-leg[data-stake-until]'))refreshSlip();
     if(H.section==='studio'&&($('hub-generated')?.querySelector('.u-pays')||
        H.studioTab==='build'&&H.batch?.slips?.length&&batchReads()!==H.batchReads))paintBatch();
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
@@ -5713,6 +5714,7 @@ export function mount(C) {
       await Promise.allSettled(sports.map(s=>C.loadBoard(s,true)));
       H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
       const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
+      if(options.mode==='around'&&!canAnchor(named))throw new Error(anchorUnavailable);
       if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
       if(held&&!dropped)narrow=heldNarrow(sports);
       const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
@@ -6329,10 +6331,14 @@ export function mount(C) {
     paintModes([`Building from ${g.label}.`,note].filter(Boolean).join(' '));
     return generate();
   }
-  const bmPool=()=>allowed().flatMap(s=>R.boards[s]?.recs?[...R.boards[s].recs.values()]:[]).filter(r=>C.PLATFORMS[r.offer?.platform]&&r.scout?.side&&r.offer[r.scout.side]?.offered&&!C.started(r)&&!unavailableReason(r)&&!offFact(r)&&!personalSide(r));
+  const openPick=r=>!!r?.scout?.side&&!!C.PLATFORMS[r.offer?.platform]&&r.offer[r.scout.side]?.offered
+    &&!C.started(r)&&!unavailableReason(r)&&!offFact(r)&&!personalSide(r);
+  const bmPool=()=>allowed().flatMap(s=>R.boards[s]?.recs?[...R.boards[s].recs.values()]:[]).filter(openPick);
   /* the choice panel closes under the focus: the build's own button takes it */
   function bmFocus(id){if($('hub-build-panel').contains(document.activeElement))document.querySelector(`#hub-build-modes .bm-b[data-id="${id}"]`)?.focus({preventScroll:true});}
   const bmLeg=r=>`${r.player.name} ${sideWord(r.scout.side)} ${r.offer.line} ${r.market.stat_label||r.market.stat}`;
+  const anchorUnavailable='This pick is no longer available for Auto-build. Refresh the board or choose another pick.';
+  const canAnchor=r=>openPick(r)&&C.buildable(r);
   function aroundPanel(){
     const panel=$('hub-build-panel');
     panel.innerHTML=`<label class="bm-find">Find a player<input id="hub-build-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Player name"></label><div id="hub-build-hits" class="bm-list" aria-live="polite"></div>`;
@@ -6348,12 +6354,14 @@ export function mount(C) {
     const q=String(text||'').trim().toLowerCase();
     if(q.length<2){box.innerHTML='<p class="bm-wait">Type two letters of a name, or use “Build around this” on any card or slip pick.</p>';return;}
     const found=bmPool().filter(r=>String(r.player.name).toLowerCase().includes(q)),hits=found.filter(C.buildable).sort((a,b)=>((b.scout.p_side||0)-(a.scout.p_side||0))||key(a).localeCompare(key(b)));
+    for(const r of hits.slice(0,12))if(num(r.scout.stake_until))noteDeadline(r.scout.stake_until*1000);
     box.innerHTML=hits.length?hits.slice(0,12).map(r=>`<button type="button" data-hub="build-around" data-id="${esc(key(r))}"><b>${esc(r.player.name)}</b><small>${esc(sideWord(r.scout.side))} ${esc(r.offer.line)} ${esc(r.market.stat_label||r.market.stat)} · ${esc(r.market.period_label||'')} · ${esc(r.offer.platform_label)} · ${esc(r.scout.grade)}</small></button>`).join('')+(hits.length>12?`<p class="bm-wait">${hits.length-12} more. Type more of the name.</p>`:'')
-      :found.length?'<p class="bm-wait">Every open pick for that name is a Lean or below the letter grades Auto-build uses. Try another player.</p>':'<p class="bm-wait">No open PrizePicks or Underdog pick for that name in the sports you ticked.</p>';
+      :found.length?'<p class="bm-wait">No picks for that player currently qualify for Auto-build. Try another player.</p>':'<p class="bm-wait">No open PrizePicks or Underdog pick for that name in the sports you ticked.</p>';
   }
   async function buildAround(id){
     if(!bmHas('around')||bmBusy())return;
-    const r=rec(id);if(!r||!r.scout?.side||!C.PLATFORMS[r.offer.platform]){C.say('That pick is no longer on the board.');return;}
+    // A tap may arrive after the allocation deadline but before the next paint.
+    const r=rec(id);if(!canAnchor(r)){C.say(anchorUnavailable);return;}
     H.studioTab='build';if(cardOpen())closeCard(false);section('studio');paintStudio();
     bmPick({id:'around',around:id,label:bmLeg(r)});bmFocus('around');
     bmSet('hub-generation-book',r.offer.platform);
