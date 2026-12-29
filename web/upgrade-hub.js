@@ -5584,7 +5584,7 @@ export function mount(C) {
     finally {if(G.seq===tok){G.busy=false;paintBody();$('hub-ask-ai')?.focus({preventScroll:true});}else if(!G.busy&&!G.perm&&H.cardTab==='ask')paintBody();}   /* another side or line by now: only the switch is new */
   }
   function tabHtml(r) {
-    const warn=H.detailState==='error'?`<p class="h-warning">${researchMessage(H.detailIssue)} <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
+    const warn=H.detailState==='error'?`<p class="h-warning h-research-warning"><span role="status">${researchMessage(H.detailIssue)}</span> <span class="h-research-actions"><button type="button" data-hub="detail-retry">Retry research</button> <button type="button" data-hub="refresh">Refresh board</button></span></p>`:'';
     if(H.detailIssue==='missing'||H.detailIssue==='changed')return warn||'<p class="h-detail-loading">Checking this line…</p>';
     return warn+(H.cardTab==='lines'?linesHtml(r):H.cardTab==='stats'?statsTabHtml(r):H.cardTab==='ask'?askHtml(r):workloadHtml(r,H.detailDoc)+overviewHtml(r));
   }

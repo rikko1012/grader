@@ -776,9 +776,23 @@ def test_card_rejected_and_late_replies_never_supply_history_or_face(browser, en
         panel = p.locator("#hub-detail .mp-form")
         assert (avatar.get_attribute("src"), panel.count()) == (urls[pid], 0)
         assert retry.is_visible()
+        # A withheld selection has no decision, even if its container has
+        # padding and the phone theme normally draws a colored top rail.
+        assert not p.locator('#hub-decision:empty').is_visible()
+        notice = p.locator('#hub-card-body .h-research-warning')
+        assert notice.locator('[role=status]').is_visible()
+        assert notice.evaluate("""n => {
+            const bottom = n.querySelector('[role=status]').getBoundingClientRect().bottom;
+            const buttons = [...n.querySelectorAll('button')];
+            return buttons.length === 2 && n.scrollWidth <= n.clientWidth + 1 && buttons.every(b => {
+                const r = b.getBoundingClientRect();
+                return r.height >= 44 && r.top > bottom && b.scrollWidth <= b.clientWidth + 1;
+            });
+        }""")
         reject = False
         retry.click()
         panel.wait_for()
+        assert p.locator('#hub-decision').is_visible() and not notice.count()
         expected = panel.inner_text()
         assert "999" not in expected
         # A later read for the same key must not repaint a validated card.

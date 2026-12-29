@@ -229,7 +229,25 @@ html[data-ui-v3][data-pg-iphone] #u-hub#u-hub #hub-detail#hub-detail :is(.h-ask,
 html[data-ui-v3] #u-hub #hub-detail .h-warning{color:var(--sc-text);background:var(--sc-poor-tint);border-color:transparent}
 /* bugfix-1216: the failed-research box had no padding: its words and buttons ran to its edges */
 html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail #hub-card-body p.h-warning{margin:16px 0;padding:12px 14px;border-radius:var(--sc-r-md)}
-html[data-ui-v3] #u-hub #hub-detail #hub-card-body p.h-warning button{margin:8px 6px 0 0}
+/* A withdrawn or rechecking line keeps its DOM slot for the next verified
+   quote. Keep the empty slot out of the layout, including its accent rail. */
+html[data-ui-v3] #u-hub #hub-detail>#hub-decision:empty{display:none!important}
+html[data-ui-v3] #u-hub #hub-detail #hub-card-body p.h-research-warning{
+  color:var(--sc-text)!important;background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-edge);
+  line-height:1.45;text-wrap:pretty
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-card-body .h-research-actions{
+  display:flex;flex-wrap:wrap;gap:10px;margin-top:14px
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-card-body p.h-warning .h-research-actions button{
+  margin:0;flex:1 1 8.5em;min-width:0;min-height:44px;height:auto;padding:9px 8px;
+  white-space:normal;overflow-wrap:anywhere;border:1px solid var(--sc-edge);border-radius:var(--sc-r-md);
+  background:var(--sc-s2);color:var(--sc-text);font-size:14px;font-weight:600;line-height:1.25
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-card-body p.h-warning .h-research-actions button[data-hub="detail-retry"]{
+  color:var(--sc-link);background:color-mix(in srgb,var(--sc-link) 11%,var(--sc-s1));
+  border-color:color-mix(in srgb,var(--sc-link) 38%,var(--sc-s1))
+}
 html[data-ui-v3] #u-hub #hub-detail .h-detail-loading{color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-detail .h-history-chart svg text,html[data-ui-v3] #u-hub #hub-detail .h-lh-chart svg text{fill:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-detail .h-history-chart svg .grid,html[data-ui-v3] #u-hub #hub-detail .h-lh-chart svg .grid{stroke:var(--sc-hair)}
