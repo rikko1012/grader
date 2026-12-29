@@ -137,7 +137,9 @@ class Read:
             # A suspended or repeated copy of the ID must not supply it.
             if (self.book == PP and not isinstance(terms, str) and rid not in self.pending[lg]
                     and (a.get("event_type") == "team_with_duration" or (
-                        lg == "nfl" and a.get("event_type") == "combo" and terms[0] == "standard"
+                        lg == "nfl" and a.get("event_type") == "combo"
+                        and (terms[0] == "standard" or
+                             (terms[0] == "goblin" and terms[7] is True and terms[8] is None))
                         and a.get("projection_type") == "Single Stat"
                         and a.get("stat_type") == a.get("stat_display_name") == "FG Made (Combo)"
                         and a.get("is_live") is False and a.get("in_game") is False
@@ -350,8 +352,13 @@ class Read:
                         continue
                     away, home = game[2:4]
                     names = player[0].split(" + ")
-                    if (not away or not home or away == home or player[1] != f"{away}/{home}"
-                            or combo != f"{home}/{away} 2nd Half" or len(names) != 2
+                    orders = {(f"{away}/{home}", f"{home}/{away} 2nd Half")}
+                    if terms[0] == "goblin":
+                        # The two kicker names may start with the home team.
+                        # The quote must independently contain the reversed pair.
+                        orders.add((f"{home}/{away}", f"{away}/{home} 2nd Half"))
+                    if (not away or not home or away == home or (player[1], combo) not in orders
+                            or len(names) != 2
                             or not all(names) or names[0].casefold() == names[1].casefold()):
                         continue
                 if game and game[1] in ("in-progress", "halftime"):
