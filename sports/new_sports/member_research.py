@@ -285,7 +285,7 @@ def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=())
             cpu -= process_time() - began
 
 
-def _pp_order_hint(rows, players, *, aliases=None):
+def _pp_order_hint(rows, players, *, aliases=None, alias_limit=None):
     """Suggest page locality only. Never use these names to attach evidence."""
     roster = {}
     for p in players:
@@ -296,16 +296,52 @@ def _pp_order_hint(rows, players, *, aliases=None):
             if roster.setdefault(alias, pid) != pid:
                 roster[alias] = None
     seen = {}
-    for row in rows:
+    for i, row in enumerate(rows):
         o = row["offer"]
         if o.get("platform") != "prizepicks" or o.get("scope") != "full_game":
             continue
         pid = roster.get(identity.key(o.get("player")))
         if pid:
             seen[pid] = None
-            if aliases is not None:
+            if aliases is not None and (alias_limit is None or i < alias_limit):
                 aliases[id(row)] = pid
     return list(seen)
+
+
+def _pp_window(ordered, todo, late, room):
+    """A bounded, contiguous prefix of the unread full games after saved lines.
+
+    Large slates can exceed the whole-slate 2 KiB allowance even before
+    one price has been charged. Keep the same allowance for each hint.
+    Never reach over a saved period, rotated cold turn or late fixture.
+    """
+    start = len(ordered) - len(todo)
+    stop = min(len(ordered) - len(late), start + room // 2048)
+    if stop - start < 400:
+        return
+    for i in range(start, stop):
+        r = ordered[i]
+        if r is not todo[i - start] or "forecast" in r or r["offer"].get("platform") != "prizepicks":
+            return
+        if r["offer"].get("scope") != "full_game":
+            stop = i
+            break
+    if stop - start >= 400:
+        return start, stop
+
+
+def _pp_window_end(ordered, aliases, start, stop, room):
+    """Refit after the saved prefix. Never split a skater at either end or on ambiguous names."""
+    stop = min(stop, start + room // 2048)
+    if stop < len(ordered):
+        next_id = ordered[stop]["offer"].get("player_id")
+        while stop > start and ordered[stop - 1]["offer"].get("player_id") == next_id:
+            stop -= 1
+    # Different spellings on the same skater must not move just one market.
+    for _, group in groupby(ordered[start:stop], key=lambda r: r["offer"].get("player_id")):
+        if len({aliases.get(id(r)) for r in group}) > 1:
+            return start
+    return stop
 
 
 def _pp_resident_first(ordered, aliases, boxes, details):
@@ -629,7 +665,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         ordered = _nhl_order(ordered)
     reserve = _nhl_repeats(ordered) if large_nhl and split_ready else ()
     keep = ()
-    aliases = None
+    aliases, hint_start, hint_stop = None, 0, None
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
@@ -653,15 +689,21 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         ordered.sort(key=lambda row: id(row) in nhl_tail)
     if (large_nhl and nhl_prices and hasattr(history, "plan_nhl") and end - time.monotonic() >= .5
             and os.getenv("SPORTS_NHL_PP_BATCH_1226", "1") == "1"):
-        if (metrics is not None and len(ordered) * 2048 <= room and hasattr(history, "resident_nhl")
-                and os.getenv("SPORTS_NHL_PP_RESIDENT_1227", "1") == "1"):
-            aliases = {}
         todo = ordered
         if archived_games and archived_games.ready:
-            aliases = None
             todo = [r for r in ordered if r.get("_ladder_key") not in archived_games.ready]
         if todo:
-            history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases), as_of, end)
+            if (metrics is not None and hasattr(history, "resident_nhl")
+                    and os.getenv("SPORTS_NHL_PP_RESIDENT_1227", "1") == "1"):
+                if todo is ordered and len(ordered) * 2048 <= room:
+                    aliases = {}
+                elif not turn and os.getenv("SPORTS_NHL_PP_WINDOW_1229", "1") == "1":
+                    window = _pp_window(ordered, todo, nhl_tail, room)
+                    if window:
+                        hint_start, hint_stop = window
+                        aliases = {}
+            limit = hint_stop - hint_start if hint_stop is not None else None
+            history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases, alias_limit=limit), as_of, end)
     if (large_nhl and nhl_prices and form_deadline is None and metrics is not None
             and archived_games and archived_games.first_reads and archived_games.ready):
         # After all read plans have their original deadlines. Only the
@@ -833,8 +875,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             tick = time.monotonic()
             if board and row.get("row_id") in board.used:
                 continue
-        if (aliases and not warm and tick + .025 < cutoff
-                and tick >= started + (end - started) / 3 and offset * 3 < len(aliases)):
+        if (aliases and not warm and tick + .025 < cutoff and tick >= started + (end - started) / 3
+                and 0 <= (offset - hint_start) * 3 < len(aliases)):
             # Less than a third of the full-game hints reached after a third
             # of the allowance. A slow split can do this even when the
             # box queries succeed. Leave the current skater's turn intact.
@@ -844,6 +886,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 start += 1
             boxes = history.resident_nhl(path, as_of)
             stop = len(ordered) - len(nhl_tail)
+            if boxes and hint_stop is not None:
+                stop = _pp_window_end(ordered, aliases, start, hint_stop, room)
             if boxes and start < stop:
                 details = history.resident_nhl(split_db, as_of) if split_ready else ()
                 tail = _pp_resident_first(ordered[start:stop], aliases, boxes, set(details))
