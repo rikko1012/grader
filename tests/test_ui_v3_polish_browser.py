@@ -1,6 +1,6 @@
 """Section 7 polish (2026-11-30) in a real browser against the real Handler with FIXTURE data only (no network, no production read):
 the source-health line follows the server's own feed state (never a client offer-age rule) with one text on the board and on Slips;
-a board read that failed says so; board numbers are Inter tabular figures and the desktop number columns line up; OS light with no
+a board read that failed says so; board numbers use the loaded tabular fonts and the desktop columns line up; OS light with no
 saved theme keeps each sport's light accent; the accent marks selection and state only; the rarer filters sit behind one "More
 filters" disclosure (same ids, remembered); the first load shows skeleton rows; reduced motion stops the refresh spin. Display only:
 no grade, chance, stake or request changes."""
@@ -212,13 +212,34 @@ NUMS = ["#hub-count", "td.h-c-line>b", "td.h-c-proj", ".h-direction>span", "td.h
 def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, theme):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, theme)
     try:
-        got = p.evaluate("""(sels) => sels.map(s => { const e = document.querySelector('#hub-board-section ' + s);
-            return [s, e ? getComputedStyle(e).fontVariantNumeric : null, e ? getComputedStyle(e).fontFamily : null]; })""", NUMS)
-        present = [g for g in got if g[1] is not None]
-        assert len(present) >= 6, got
-        bad = [g for g in present if "tabular-nums" not in g[1]]
-        assert not bad, bad
-        assert all(g[2].startswith("Inter") for g in present), present
+        got = p.evaluate("""async sels => {
+          await document.fonts.ready;
+          return sels.map(selector => {
+            const el = document.querySelector('#hub-board-section ' + selector);
+            if (!el) return null;
+            const style = getComputedStyle(el), face = style.fontFamily.split(',')[0];
+            const loaded = [...document.fonts].some(f => f.family === face && f.status === 'loaded');
+            const probe = document.createElement('span');
+            probe.style.cssText = 'position:fixed;left:-1000px;visibility:hidden;width:max-content;white-space:pre';
+            for (const k of ['fontFamily','fontWeight','fontStyle','fontSize','fontVariantNumeric','fontFeatureSettings'])
+              probe.style[k] = style[k];
+            document.body.appendChild(probe);
+            const widths = [...'0123456789'].map(d => {
+              probe.textContent = d.repeat(8);
+              return probe.getBoundingClientRect().width;
+            });
+            probe.remove();
+            return {selector, face, loaded, numeric:style.fontVariantNumeric, widths};
+          }).filter(Boolean);
+        }""", NUMS)
+        assert len(got) >= 6, got
+        strong = {"td.h-c-line>b", "td.h-c-proj", ".h-direction>span"} if size["width"] <= 1100 else set()
+        for cell in got:
+            expected = "PGBoardStrong" if cell["selector"] in strong else "Inter"
+            assert cell["loaded"] and cell["face"] == expected, cell
+            assert "tabular-nums" in cell["numeric"], cell
+            widths = cell["widths"]
+            assert min(widths) > 0 and max(widths) - min(widths) < .05, cell
         assert not p.errors, p.errors
     finally:
         c.close()
