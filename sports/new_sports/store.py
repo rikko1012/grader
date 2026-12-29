@@ -295,6 +295,18 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 return active.stamp, ready, lambda: windows.get(path) is active and active.con.in_transaction, active.con
             read.nhl_fact_source = fact_source
 
+            def primed_nhl(path, as_of):
+                """Scheduling hints for this pass only. Never open or unpack a page."""
+                path = Path(path)
+                packed = cached.get(path)
+                active = windows.get(path)
+                if (not as_of or not packed or packed[0] != as_of or active is None
+                        or not active.wide or active.sport != "nhl" or active.sample != 40
+                        or not active.con.in_transaction):
+                    return frozenset()
+                return frozenset(pid for pid, rows in packed[1].items() if rows)
+            read.primed_nhl = primed_nhl
+
             def resident_nhl(path, as_of):
                 """IDs for scheduling only. Never return a page or issue a player query."""
                 path = Path(path)

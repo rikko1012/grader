@@ -5,6 +5,7 @@ import os
 import sqlite3
 import time
 from functools import lru_cache
+from itertools import groupby
 from time import process_time
 
 from offer_contracts import nhl_period, pp_final
@@ -127,6 +128,40 @@ def _nhl_order(ordered):
             return index
         return first.setdefault((event, player, start), index)
     return [row for _, row in sorted(enumerate(ordered), key=position)]
+
+
+def _nhl_read_group(row):
+    """Use the existing group or, for unlinked rows, the provider's own skater."""
+    hint, o = row.get("link") or {}, row["offer"]
+    pid, eid = hint.get("player_id"), hint.get("event_id")
+    if (isinstance(pid, str) and pid.startswith("nhl:nhl:")
+            and isinstance(eid, str) and eid.startswith("nhl:nhl:")):
+        return pid, eid, o.get("start")
+    return None, o.get("platform"), o.get("player_id"), o.get("event_id"), o.get("start")
+
+
+def _nhl_primed_first(rows, as_of, boxes, details):
+    """Schedule full-game groups with every required page already on hand.
+
+    The links are read hints only. Keep one early turn for a different cold
+    group each minute so the same disk miss cannot block the rest forever.
+    """
+    from . import splits
+    ready, cold = [], []
+    for key, group in groupby(rows, _nhl_read_group):
+        batch = list(group)
+        if any("forecast" in r or r.get("price_ladder_only") for r in batch):
+            return rows
+        if (key[0] in boxes and any(r["offer"].get("scope") == "full_game" for r in batch)
+                and (key[0] in details or not any(splits.supported("nhl", r["offer"]) for r in batch))):
+            ready.append(batch)
+        else:
+            cold.append(batch)
+    if not ready or not cold:
+        return rows
+    at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
+    ready.insert(4, cold.pop(at))
+    return [r for group in ready + cold for r in group]
 
 
 def _pp_hint(o):
@@ -615,10 +650,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         from . import nhl_position
         siblings = nhl_position.Siblings(ordered, pending_hockey, history, path, split_db, as_of, end)
     finish_end = wait_end
-    hockey_rows = 0
+    hockey_rows = sum("forecast" not in r for r in ordered) if large_nhl and not nhl_prices else 0
+    check_primed = (hockey_rows >= 24 and split_ready and room >= len(ordered) * 2048
+                    and hasattr(history, "primed_nhl") and os.getenv("SPORTS_NHL_PRIMED_FIRST_1228", "1") == "1")
     progress_scale = 2
     if large_nhl and form_deadline is not None and not nhl_prices:
-        hockey_rows = sum("forecast" not in r for r in ordered)
         # A mixed slate can still require hundreds of independent cold
         # reads. Only let it finish while making measurable progress. Keep
         # the half-complete rule for large slates and no extension for H2H.
@@ -724,6 +760,20 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     for offset, row, warm in turns:
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
+        if (check_primed and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
+                and (not offset or _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row))):
+            # A slow bulk read or early disk stall. Only the unvisited
+            # history prefix can move. Keep all forecast and wire positions.
+            check_primed = False
+            boxes = history.primed_nhl(path, as_of)
+            if boxes:
+                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, history.primed_nhl(split_db, as_of))
+                if metrics is not None:
+                    metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
+                ordered[offset:hockey_rows] = tail
+                row = ordered[offset]
+                del tail
+            tick = time.monotonic()
         if (aliases and not warm and tick + .025 < cutoff
                 and tick >= started + (end - started) / 3 and offset * 3 < len(aliases)):
             # Less than a third of the full-game hints reached after a third
