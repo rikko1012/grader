@@ -132,7 +132,10 @@
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
       if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
-      noteServerTime(r);
+      // A card or book-link response can finish after kickoff carrying a
+      // pre-kickoff Date. It may advance the board clock, never rewind it.
+      const lineReply = path === "book-line" || path.startsWith("line?");
+      if (!lineReply || Date.parse(r.headers.get("Date") || "") >= (r.scoutAt || Date.now()) + SKEW) noteServerTime(r);
       if (r.status === 304 && priorHits && priorHits.member === hitsMember) {
         if (SESSION.changed || R.me?.member !== hitsMember) throw accountChanged();
         if (SESSION.ended) throw sessionError();
@@ -1711,15 +1714,57 @@
     }
   }
   function openLine(rec,side){
-    if(rec&&rec.offer.platform==='underdog')return openBookLeg(makeLeg(rec,side));
+    if(rec&&rec.offer.platform==='underdog')return openBookLeg(makeLeg(rec,side),rec);
   }
-  async function openBookLeg(l){
+  // Keep the original cutoff even when a later board moves the same row.
+  // A saved slip may carry only the lock, while its game starts sooner.
+  function bookLineEnd(l,source){
+    const row=R.boards[l.sport]?.recs.get(offerKey(l.book,l.row_id));
+    const times=[l.start_utc];
+    for(const r of [source,row]){
+      if(!r)continue;
+      if(r.event.id!==l.event_id||r.offer.revision!==l.rev||r.offer.line!==l.line||started(r))return 0;
+      times.push(r.event.start_utc,r.event.lock_utc,r.offer.expires_at);
+    }
+    return Math.min(...times.filter(t=>t!=null).map(t=>Date.parse(t)));
+  }
+  function watchBookLine(box,remaining){
+    const events=new AbortController(), signal=events.signal;
+    let timer;
+    function stop(){
+      clearTimeout(timer);events.abort();box.remove();
+    }
+    function check(e){
+      clearTimeout(timer);
+      if(!box.open)return stop();
+      const left=remaining();
+      if(left>0){
+        timer=setTimeout(check,Math.max(1,Math.min(2147483647,Math.ceil(left))));
+        return;
+      }
+      if(e?.type==='click'){e.preventDefault();e.stopImmediatePropagation();}
+      box.close();stop();say('This line has closed.');
+    }
+    box.addEventListener('close',stop,{signal});
+    box.addEventListener('click',check,{capture:true,signal});
+    document.addEventListener('visibilitychange',check,{signal});
+    window.addEventListener('pageshow',check,{signal});
+    check();
+  }
+  async function openBookLeg(l,source){
     if(!l||l.book!=='underdog')return;
+    const end=bookLineEnd(l,source);
+    const remaining=()=>Math.min(end,bookLineEnd(l,source))-serverNow();
+    if(!Number.isFinite(end)||!(end>serverNow()))return say('This line has closed.');
     try{
       const d=await api('book-line',{legs:[wireLeg(l)]});
+      if(!(remaining()>0))return say('This line has closed.');
       if(!safeBookLink(d.url,'underdog'))throw Error('invalid link');
-      let box=$('u-book-line');if(!box){box=document.createElement('dialog');box.id='u-book-line';box.className='u-book-dialog';box.setAttribute('aria-label','Open book line');document.body.appendChild(box);}
+      if($('u-book-line')?.open)return;
+      $('u-book-line')?.remove();
+      const box=document.createElement('dialog');box.id='u-book-line';box.className='u-book-dialog';box.setAttribute('aria-label','Open book line');document.body.appendChild(box);
       box.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book link">×</button></form><h2>${esc(l.player)}</h2><p>${cap(l.side)} ${esc(l.line)} ${esc(l.stat_label)} · ${esc(l.period_label)}</p><p>Choose the side in Underdog.</p><a class="u-btn u-gold" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open in Underdog</a>`;copyableBookLinks(box,"underdog");box.showModal();
+      watchBookLine(box,remaining);
     }catch(e){say(e.status===409?'We could not verify this Underdog line. Refresh the board and check the current offer.':e.status===429?'Please wait a minute before opening another line.':'Could not open Underdog. Refresh and try again.');}
   }
   async function checkGenerated(slip){     /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
