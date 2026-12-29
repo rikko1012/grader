@@ -3092,20 +3092,20 @@ def _above(seen):
     return list({id(r): r for r in bad}.values())
 
 
-def build(sport, body, base=None, now=None, drop=True, funding=None):
+def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=True):
     """(answer body, {prop: Read}, {(app, offer id): member scout block}) from one board body. Two passes over the rows: first
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
     board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
     now = time.time() if now is None else now
     bindings = {}
-    result = _build(sport, body, base, now, drop, bindings, False, funding)
+    result = _build(sport, body, base, now, drop, bindings, False, funding, report)
     # A namesake found late must not let an earlier provider-only row inherit
     # either athlete. Only ambiguous boards repeat the read pass, after its
     # first allocations have been released. No snapshot is kept for retries.
-    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding)
+    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report)
 
 
-def _build(sport, body, base, now, drop, bindings, retry, funding=None):
+def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True):
     text = body.decode("utf-8")
     start = _rows(text)
     if start is None:
@@ -3252,7 +3252,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None):
         due = min(due, own_until)
         if math.isfinite(due):
             funding["donor_until"] = due
-    STATS["rows"], STATS["graded"] = len(spans), changed
+    if report:
+        STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
         return body, reads, rows
     first, last = (text[:start].encode("utf-8"), text[i:].encode("utf-8")) if raw is None else (raw[:start], raw[i:])
@@ -3867,6 +3868,64 @@ def member_rows(sport, recs):
     return out
 
 
+def regrading(sport):
+    """A published board needs its proof renewed. A first read still builds it."""
+    return bool(enabled() and standard_line.on() and _OUT.get((sport, None)) and mark(sport) is None)
+
+
+def current_player_card(sport, book, rid, body, board, groups):
+    """A foreground primary card during a league regrade. Repeat both grading
+    passes on the same player's complete, audited input in board order. Never
+    consult the previous publication's grades or install the partial result.
+    Return None to wait for the full board whenever the join is uncertain.
+    """
+    if not groups or groups[0] is not board or sport not in ("nba", "nfl"):
+        return None
+    def controls():
+        return (_proof_stamp(sport), _zero_unsupported(), period_forecast.on(sport),
+                enabled(), standard_line.on())
+
+    try:
+        doc = json.loads(body)
+        rec = doc["record"]
+        pl = rec["player"]
+        if (rec["sport"] != sport or not _person_id(sport, pl) or " + " in pl["name"]
+                or rec["market"]["period"] != "full_game" or rec["market"]["line_type"] != "standard"
+                or (rec["offer"]["platform"], rec["offer"]["offer_id"]) != (book, rid)):
+            return None
+        spans = groups[1].get(_name(sport, pl["name"]))
+        if not spans:
+            return None
+        now, stamp = time.time(), controls()
+        source = memoryview(board)
+        subset = b'{"records":[' + b",".join(source[a:b] for a, b in spans) + b"]}"
+        indexed, end = {}, math.inf
+        for r in json.loads(subset)["records"]:
+            offer = r["offer"]
+            key = offer["platform"], offer["offer_id"]
+            if key in indexed:
+                return None
+            indexed[key] = r
+            end = _poll_horizon(r, now, end)
+        if indexed.get((book, rid)) != rec:
+            return None
+        for q in doc.get("books") or ():
+            o = indexed[q["platform"], q["row_id"]]["offer"]
+            if any(k in q and q[k] != o.get(k) for k in ("line", "revision", "over", "under")):
+                return None
+        proof = {}
+        _, reads, rows = build(sport, subset, now=now, funding=proof, report=False)
+        read = reads.get(prop_key(rec))
+        if read is None:
+            return None
+        deadlines = [end, read.donor_until]
+        out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
+        if stamp == controls() and _proof_fresh({"funding": proof}) and time.time() < min(deadlines):
+            return out
+    except (TypeError, ValueError, KeyError, IndexError, OverflowError, AttributeError, OSError):
+        return None
+
+
 def card_body(sport, book, rid, body):
     """A line's card with the same grade and stake the board shows for it (its own record, and the other apps' rows it lists)."""
     if not enabled() or not isinstance(body, (bytes, bytearray)):
@@ -3939,7 +3998,7 @@ def _cs2_payout_evidence(doc, rec):
     g["stake"] = {"units": s["units"], "rule": reason}
 
 
-def _card(sport, body, deadlines=None):
+def _card(sport, body, deadlines=None, *, prepared=None):
     try:
         doc = json.loads(body)
         rec = doc.get("record") if isinstance(doc, dict) else None
@@ -3950,7 +4009,7 @@ def _card(sport, body, deadlines=None):
         if sport == "tennis" and "form_projection" in rec:
             doc["record"] = view(rec)
             return json.dumps(doc, default=str, separators=(",", ":")).encode()
-        base = _OUT.get((sport, None)) or {}
+        base = prepared if prepared is not None else (_OUT.get((sport, None)) or {})
         read, period = _member_read(sport, rec, base)
         if read is not None and (time.time() >= read.donor_until or read.expired_pair(rec, time.time())):
             base = {}  # The secondary book list must not restore the expired grade.
@@ -4041,7 +4100,7 @@ def _card(sport, body, deadlines=None):
         return json.dumps(doc, default=str, separators=(",", ":")).encode() if hit else body
     except Exception:                                        # noqa: BLE001 - the card opens as it was
         STATS["errors"] += 1
-        return body
+        return None if prepared is not None else body
 
 
 def receipt(sport, payload, rec=None):

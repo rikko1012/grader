@@ -762,6 +762,49 @@ def _period_portrait(verified, lg, app, row, rec, evidence):
         verified[pid] = None
 
 
+def _card_groups(lg, body, extra, players, index, omit, stamped):
+    """Byte ranges in this exact listing, in board order. No extra copy of the records.
+
+    Group more broadly than grade_every.person so every spelling, provider,
+    period and namesake participates in the same identity checks. A player key
+    crossing names cannot safely be split. Leave those cards to the full board.
+    """
+    import grade_every
+
+    def rows():
+        for i, row in enumerate(extra):
+            # Only the additional ladder leads are assembled outside this pass.
+            if i < len(players):
+                yield (*players[i], row)
+            else:
+                player = json.loads(row)["player"]
+                yield player["key"], player["name"], row
+        for key, x in index.items():
+            if key not in omit:
+                yield x["pkey"], x["name"], stamped.get(key) or x["rec"]
+
+    try:
+        start = body.index(b'"records":[') + len(b'"records":[')
+        groups, seen, blocked = {}, {}, set()
+        for key, name, row in rows():
+            if not key or not name or not body.startswith(row, start):
+                return None
+            who = grade_every._name(lg, name)
+            first = seen.setdefault(key, who)
+            if first != who or " + " in name:
+                blocked.update((who, first))
+            end = start + len(row)
+            groups.setdefault(who, []).append((start, end))
+            start = end + 1
+        if body[start - 1:start] != b"]":
+            return None
+        for who in blocked:
+            groups.pop(who, None)
+        return body, groups
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None  # Older or incomplete indexes still use the full-board pass.
+
+
 def build(lg, snap, src, now):
     """Create once per refresh. Reuse the canonical bytes of every unaffected record."""
     if not isinstance(src, dict) or not isinstance(src.get("books"), list):
@@ -804,7 +847,7 @@ def build(lg, snap, src, now):
     pp_extra = None
     display_games = {}
     ladders, ladder_cards = {}, {}
-    extra = []
+    extra, players = [], []
     allocated = 0
     portraits = {}
     import major_portraits
@@ -957,6 +1000,7 @@ def build(lg, snap, src, now):
                     if evidence_row:
                         fantasy_details[app, rid] = evidence_row
                 extra.append(blob)
+                players.append((rec["player"]["key"], rec["player"]["name"]))
                 portrait_rows.add(major_portraits.row(rec))
                 if app == "prizepicks" and witnesses:
                     major_portraits.observe(verified, witnesses, lg, r, rec)
@@ -1056,6 +1100,7 @@ def build(lg, snap, src, now):
         body = b'{"sport":' + _dump(lg) + b',"feeds":{},"platforms":{},"records":[' + b",".join(extra) + b"]}"
     return {
         "body": body,
+        "card_groups": _card_groups(lg, body, extra, players, index, omit, stamped) if snap else None,
         "images": portraits,
         "portrait_rows": frozenset(portrait_rows),
         "period_portraits": verified,
@@ -1159,6 +1204,8 @@ def view(srv, lg, snap):
         # outside the lock that protects publication order.
         if current and new and current["body"] == new["body"]:
             new["body"] = current["body"]
+            if new.get("card_groups"):
+                new["card_groups"] = new["body"], new["card_groups"][1]
         with _MERGE_LOCK:
             current = LIVE.get(lg)
             if current and (current["gen"] or 0) > (gen or 0) and current["stop"] > time.time():

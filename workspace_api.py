@@ -2888,6 +2888,8 @@ def _line_shared(h, srv, q):
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
+    if sport in ("nba", "nfl") and book in BOOKS:
+        return _line_answer(srv, sport, book, rid, foreground=True)
     return _line_answer(srv, sport, book, rid)
 
 
@@ -2900,14 +2902,24 @@ def _line_stage(sport, stage):
             __import__("card_ready").note(sport, stage, (now - last) * 1000)
 
 
-def _line_answer(srv, sport, book, rid):
+def _line_answer(srv, sport, book, rid, *, foreground=False):
     """GET line's answer for one card, the same for every member (cards-1222: card_ready makes its early copies through this)."""
     if sport in ("nba", "nfl") and book in BOOKS:
         mod = _adapter(sport)
         current = getattr(mod, "current_line", None)
         published = current(sport, book, rid) if current else None
+        focus = (foreground and current is not None and rid.startswith("s-")
+                 and grade_every.regrading(sport))
+        if focus and not published:
+            # A stale listing cannot authorize a shortcut. Run the same snapshot
+            # and listing reads std_ready would need, then pin only a verified pair.
+            import workspace_listings
+            snap = mod.snapshot(srv, sport)
+            if snap and (book, rid) in snap["index"]:
+                workspace_listings.view(srv, sport, snap)
+                published = current(sport, book, rid)
         if published:
-            result = _line_once(srv, sport, book, rid, published)
+            result = _line_once(srv, sport, book, rid, published, focus=focus)
             # A player read or a grading wait can span a move, hold, or expiry.
             # Discard that answer. Retry once on a verified replacement only.
             still = current(sport, book, rid)
@@ -2922,13 +2934,34 @@ def _line_answer(srv, sport, book, rid):
                 still = current(sport, book, rid)
                 if not still:
                     return None
-            result = _line_once(srv, sport, book, rid, still)
+            result = _line_once(srv, sport, book, rid, still, focus=focus)
             after = current(sport, book, rid)
             return result if after and after[0] is still[0] and after[1] is still[1] else None
     return _line_once(srv, sport, book, rid)
 
 
-def _line_once(srv, sport, book, rid, published=None):
+def _member_player_card(sport, book, rid, body, published):
+    """A member needn't queue behind the warmers grading every other player.
+    Leave the ordinary path in charge of startup, holds and incomplete joins.
+    _line_answer validates both publications again after this read.
+    """
+    if not grade_every.regrading(sport):
+        return None
+    import self_audit
+    snap, listing = published
+    live = _adapter(sport).current_line(sport, book, rid)
+    if not live or live[0] is not snap or live[1] is not listing:
+        return None
+    generation = self_audit.gen()
+    board = _held_body(sport, listing["body"], snap)
+    if board is not listing["body"] or self_audit.card_body(sport, book, rid, body) is not body:
+        return None
+    result = grade_every.current_player_card(sport, book, rid, body, board, listing.get("card_groups"))
+    if generation == self_audit.gen():
+        return result
+
+
+def _line_once(srv, sport, book, rid, published=None, *, focus=False):
     got = _line_for(srv, sport, book, rid, published) if published else _line_for(srv, sport, book, rid)
     _line_stage(sport, "detail_slow")
     if got is not None and sport in ("nba", "nfl") and book == "prizepicks" and str(rid).startswith("s-"):
@@ -2938,6 +2971,12 @@ def _line_once(srv, sport, book, rid, published=None):
         import workspace_ladders
         got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, got)
     if got is not None:
+        if focus and published and got[0] == 200:
+            start = time.perf_counter()
+            card = _member_player_card(sport, book, rid, got[1], published)
+            if card is not None:
+                __import__("card_ready").note(sport, "player_grade", (time.perf_counter() - start) * 1000)
+                return 200, card
         if published:
             ready = std_ready(srv, sport, card=(book, rid), published=published)
         else:
