@@ -1945,6 +1945,41 @@ class Scheduler:
         return (done is not None and due is not None and not job.get("last_exit") and not job.get("starts")
                 and 0 <= now - done < 7200 and now - due >= 1200)
 
+    def _context_catchup(self, t):
+        """Age a short, already queued context build only on a turn it can use."""
+        name = "player-context"
+        anchor = self._carry.get(name)
+        if not (self.launch and self.carry_on and self.table_path and anchor and anchor <= self.boot_t
+                and 1800 <= t - anchor <= CARRY_MAX_AGE_S):
+            return False
+        job = JOBS[name]
+        good = job.get("last_ok_at")
+        runs = job.get("recent_ran_s") or ()
+        # A normal saved due time includes up to 10% cadence jitter.
+        if (job.get("starts") or job.get("failures_in_a_row") or self._table.get(name, {}).get("cuts")
+                or job.get("every_s") != 1800 or not good or not 0 < anchor - good <= job["every_s"] * 1.1
+                or t - good < 3600 or len(runs) != RECENT_RUNS or not 0 < min(runs) <= max(runs) <= 90):
+            return False
+        # Let each collector finish its first pass. Keep the ordinary queue
+        # when a full collector interval has already been missed.
+        for n in ("ingest-nba", "ingest-nfl"):
+            if n in self.specs and JOBS[n]["enabled"]:
+                reader = JOBS[n]
+                if ((reader.get("last_ok_at") or 0) < self.boot_t
+                        or t - reader["next_start"] >= reader["every_s"]):
+                    return False
+        if "settle" in self.specs and JOBS["settle"]["enabled"] and JOBS["settle"]["next_start"] <= t:
+            if self._urgency("settle", t) or self._settle_carry_age(t) is not None:
+                return False
+            # A due settlement also inherits its waiting follow-up's priority.
+            post = "settle-post"
+            if (self.specs.get(post, {}).get("inherit_yield_priority") and JOBS[post]["enabled"]
+                    and post not in self.running and JOBS[post]["next_start"] <= t and self._urgent(post, t)):
+                return False
+        # Never reserve a heavy slot behind a busy games lock or memory
+        # limit. The usual admission, drain and handoff checks still apply.
+        return self._fit_gate(name) is None
+
     def _starve_after(self, name):
         """Seconds overdue after which a non-exclusive job counts as starved: SPORTS_JOB_STARVE_S (0 = the rule is off),
         or the job's own shorter starve_after_s (heavy-1118, ARCHIVE_STARVE_S: the archive shares the canonical lock with
@@ -1953,6 +1988,10 @@ class Scheduler:
         if not self.starve_s:
             return 0.0
         own = self.specs[name].get("starve_after_s")
+        # A 30-minute cadence plus the ordinary one-hour wait reaches
+        # context's stale warning before the build has even started.
+        if self.catchup_1222 and name == "player-context" and self._context_catchup(self.now()):
+            own = min(1800., float(own or 1800.))
         # Observed 84 / 79 min queue delays for history / Kalshi despite runs under one minute.
         # Age only short successful jobs. No changes to due times, locks, slots or provider holds.
         if self.catchup_1222 and name in ("history", "ingest-kalshi"):
