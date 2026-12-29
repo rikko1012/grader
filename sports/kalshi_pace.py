@@ -4,6 +4,7 @@ A slot is reserved in the existing transport DB. No locks survive a sleep or
 request. A second worker can publish a Retry-After while another waits. A
 scheduled poll skips if its turn is too far away. No quote or player data.
 """
+import math
 import os
 import sqlite3
 import threading
@@ -307,6 +308,51 @@ def _series_coverage(c, props, now):
         sports[lg]["series_6h"] = dict(at=now, read=len(recent), expected=len(active))
 
 
+def _dispatch_status(c, gate, props, now, until):
+    """Admin evidence only. Neither a player reservation nor a 429 identifies who sent a request.
+
+    Match an expansion send only by the exact timestamp written in the same transaction
+    as sent_at. The retry floor describes scheduler eligibility, never a launch estimate.
+    """
+    def valid(at):
+        return type(at) in (int, float) and 0 < at <= now
+
+    info = {"expansion_sent_at": {}, "last_expansion": None, "player_turn_at": None}
+    try:
+        rows = c.execute("SELECT sport,at FROM kalshi_expansion_recent "
+                         "WHERE sport IN ('soccer','tennis') LIMIT 3").fetchall()
+        if len(rows) == len({sport for sport, _ in rows}):
+            sent = {sport: at for sport, at in rows if valid(at)}
+            info["expansion_sent_at"] = sent
+            latest = [sport for sport, at in sent.items() if at == gate["sent_at"]]
+            if len(latest) == 1:
+                info["last_expansion"] = latest[0]
+    except sqlite3.Error:
+        pass  # Legacy gates may have no expansion or reservation table.
+    try:
+        row = c.execute("SELECT started FROM kalshi_player_turn WHERE id=1").fetchone()
+        if row and valid(row[0]):
+            info["player_turn_at"] = row[0]
+    except sqlite3.Error:
+        pass
+    retry = props.get("next_retry")
+    if (props.get("state") == "deferred" and type(retry) in (int, float)
+            and math.isfinite(retry) and retry > 0):
+        floor = max(retry, until)
+        try:
+            # Same read-only minute gate as kalshi_window.waiting. Never call
+            # _window, which can create tables or record a provider request.
+            if (os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") == "1"
+                    and recovering(c, now, gate["last_limit"], gate["streak"])):
+                row = c.execute("SELECT at FROM kalshi_recent ORDER BY at DESC LIMIT 1 OFFSET 3").fetchone()
+                if row and valid(row[0]):
+                    floor = max(floor, row[0] + 60)
+        except (TypeError, sqlite3.Error):
+            pass
+        info.update(retry_not_before=floor, retry_wait_s=max(0, math.ceil(floor - now)))
+    return info
+
+
 def status():
     try:
         if not enabled():
@@ -320,9 +366,10 @@ def status():
                     if row:
                         from . import kalshi_cycle
                         props = kalshi_cycle.summary()
-                        _series_coverage(c, props, time.time())
-                        return dict(row, state="observed", host=HOST, hold_s=round(max(0, _until(c)-time.time()), 1),
-                                    props=props)
+                        now, until = time.time(), _until(c)
+                        _series_coverage(c, props, now)
+                        return dict(row, state="observed", host=HOST, hold_s=round(max(0, until-now), 1),
+                                    props=props, dispatch=_dispatch_status(c, row, props, now, until))
         return {"state": "pending"}
     except Exception as exc:
         return {"state": "unavailable", "error": type(exc).__name__}
