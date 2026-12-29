@@ -427,7 +427,7 @@ def _counts(line, sport, stat, label):
     return (line < 7 or _extra(sport, stat) != .09) and not _is_yards(stat, label) and not _longest(stat)
 
 
-def _over(mean, line, sport, stat, label):
+def _over(mean, line, sport, stat, label, *, count_tail=False):
     """P(result over line) for a prop whose centre is `mean`: a count model on low lines, a normal one above."""
     if sport == "nfl" and stat in _SEGMENTS:
         # A number of qualifying quarters/halves has finite support. The
@@ -438,8 +438,13 @@ def _over(mean, line, sport, stat, label):
         over = sum(w for k, w in enumerate(mass) if k > line)
         under = sum(w for k, w in enumerate(mass) if k < line)
         return over / (over + under) if over + under else .5
-    if _counts(line, sport, stat, label):
+    if count_tail or _counts(line, sport, stat, label):
         m = max(mean, .01)
+        if count_tail and line >= 256:
+            # Only reachable from a sub-7 count anchor, so _centre is at
+            # most 32. Even the variance bound puts this conditional tail
+            # below our .005 floor. Never loop to an untrusted target.
+            return .005
         r = 1 / _extra(sport, stat)
         q = r / (r + m)
         p = q ** r
@@ -455,6 +460,35 @@ def _over(mean, line, sport, stat, label):
         return min(.995, max(.005, (1 - tot - push) / max(1e-9, 1 - push)))
     mean *= _longest(stat) or 1.
     return _phi((mean - line) / spread(sport, stat, max(line, mean), label))
+
+
+def _over_at(mean, source, line, sport, stat, label):
+    """Move a price across the small-count boundary without a jump up.
+
+    The calibrated families need not meet at seven. Only intervene when
+    their adjacent survival chances are reversed for this exact centre.
+    Never change an anchor price, or compare a game to a different period.
+    """
+    # When a Gaussian price implies a negative location, the growth of
+    # the spread with the target can outweigh the extra yard. Similarly,
+    # soccer passes switch spread tables at ten. Fix the scale to the
+    # source in those two cases. A count anchor retains its own tail.
+    if ((mean < 0 or (sport == "soccer" and "pass" in str(stat).lower() and mean < 10))
+            and _on("SCOUT_CURVE_ORDER")):
+        if _counts(source, sport, stat, label):
+            return _over(mean, line, sport, stat, label, count_tail=line >= 7)
+        scale = mean * (_longest(stat) or 1.)
+        return _phi((scale - line) / spread(sport, stat, max(scale, source), label))
+    if ((source < 7) != (line < 7) and _on("SCOUT_CURVE_ORDER")
+            and _counts(6.5, sport, stat, label) and not _counts(7., sport, stat, label)
+            and not (sport == "nfl" and stat in _SEGMENTS)
+            and _over(mean, 6.5, sport, stat, label) < _over(mean, 7., sport, stat, label)):
+        if source < 7:
+            return _over(mean, line, sport, stat, label, count_tail=True)
+        # Continue the Gaussian on the easier side with its boundary
+        # spread, so the cumulative probability cannot turn back down.
+        return _phi((mean - line) / spread(sport, stat, max(mean, 7.), label))
+    return _over(mean, line, sport, stat, label)
 
 
 def _centre(p, line, sport, stat, label):
@@ -1143,7 +1177,8 @@ class Read:
         """The nearest known line's chance moved to this line."""
         best = min(table, key=lambda x: (abs(x - line), x))
         p = _sig(table[best])
-        got = _over(_centre(p, best, self.sport, self.stat, self.label), line, self.sport, self.stat, self.label)
+        mean = _centre(p, best, self.sport, self.stat, self.label)
+        got = _over_at(mean, best, line, self.sport, self.stat, self.label)
         return _logit(got), best
 
     def price(self, line):
