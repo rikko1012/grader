@@ -47,6 +47,24 @@ def latest(loader):
 
 _CHUNK = 64
 _COMPACT_AT = 15 * 1024 * 1024
+_TAB_TO_SPACE = bytes.maketrans(b'\t', b' ')
+
+
+def _finish_spacing(target, compact):
+    """Resolve separator tabs in place without holding a second slate.
+
+    JSON escapes every tab in string data. Only our separators can contain raw
+    tabs, each exactly as wide as a normal space. Writes never overtake reads.
+    """
+    end = target.tell()
+    read = write = 0
+    while read < end:
+        target.seek(read)
+        block = target.read(65536)
+        read += len(block)
+        target.seek(write)
+        write += target.write(block.translate(None, b'\t') if compact else block.translate(_TAB_TO_SPACE))
+    target.truncate()
 
 
 def _encode(doc, compact, default, stop=None):
@@ -57,6 +75,9 @@ def _encode(doc, compact, default, stop=None):
     """
     sep, kv = (b',', b':') if compact else (b', ', b': ')
     options = dict(default=default, separators=(',', ':') if compact else None)
+    if stop is not None:
+        sep, kv = b',\t', b':\t'
+        options['separators'] = (',\t', ':\t')
     with io.BytesIO() as target:
         target.write(b'{')
         for i, (key, value) in enumerate(doc.items()):
@@ -78,11 +99,15 @@ def _encode(doc, compact, default, stop=None):
                     encoded = json.dumps(group, **options).encode('ascii')
                     target.write(memoryview(encoded)[1:-1])
                     if stop is not None and target.tell() > stop:
-                        return None
+                        # Keep the encoded prefix and finish directly in compact form.
+                        _finish_spacing(target, True)
+                        stop = None
+                        sep, kv = b',', b':'
+                        options['separators'] = (',', ':')
                 target.write(b'}' if mapping else b']')
         target.write(b'}')
-        if stop is not None and target.tell() > stop:
-            return None
+        if stop is not None:
+            _finish_spacing(target, target.tell() > stop)
         return target.getvalue()
 
 
@@ -95,5 +120,4 @@ def encode(doc, *, research=False, sport=None):
         if limit is None or len(raw) <= limit:
             return raw
         return json.dumps(doc, default=default, separators=(',', ':')).encode()
-    body = _encode(doc, not research, default, limit)
-    return body if body is not None else _encode(doc, True, default)
+    return _encode(doc, not research, default, limit)
