@@ -121,12 +121,13 @@
     req.then(function (d) {
       if (!finish(d && d.p && d.n)) return;
       if (d && d.p && d.n) {
-        if ((sport === 'cfb' || sport === 'nba' || sport === 'nfl') && d.warming === true && !Object.keys(d.p).length) {
+        if (d.warming === true && /^(cfb|cbb|nhl|nba|nfl)$/.test(sport)) {
           building[sport] = true;
           clearTimeout(retry[sport]);
           retry[sport] = 0;
           retryVisible(sport);
-          return;
+          // Keep a verified partial roster visible while the full list is built.
+          if (!Object.keys(d.p).length) return;
         }
         /* right after a start the list is empty while its first build runs: the first board's pictures stay for that one answer.
            Not for CS2, where an empty list can mean a portrait was taken back */

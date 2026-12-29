@@ -4221,7 +4221,23 @@ def _alternate_peer_end(sport, rec, peer, board, now):
     """Only the current, independently listed Underdog row for this exact player and game."""
     import workspace_listings as wl
     listing = wl.LIVE.get(sport)
-    if (sport != "nfl" or not _on("SCOUT_FOREGROUND_ALT_UD_1229") or not listing or listing.get("body") is not board
+    period = rec["market"]["period"]
+    if period == "full_game":
+        if sport != "nfl":
+            return 0.
+    else:
+        # The fitted period is an input to the standard letter, never a
+        # forecast for the alternate. Require both independently bound rows.
+        if (not _on("SCOUT_FOREGROUND_ALT_PERIOD_1229") or not period_forecast.on(sport)
+                or period not in period_forecast.PERIODS or rec["market"]["stat"] not in period_forecast.STATS[sport]
+                or any(not r.get("point_estimate") or protected(r["scout"]) or r["history"]["scope"] != period
+                       or r["scout"].get("read_rev") != "line-only" or r.get("slip_ok") is not False
+                       or r.get("research_only") is not True for r in (rec, peer))
+                or closed(rec, now) or rec["scout"].get("period_forecast") or (rec["scout"].get("hold") or {}).get("code")
+                or not (part := period_forecast.read(peer["scout"].get("period_forecast")))
+                or part[0] != period_forecast.part(sport, rec["market"]["stat"], period)):
+            return 0.
+    if (not _on("SCOUT_FOREGROUND_ALT_UD_1229") or not listing or listing.get("body") is not board
             or not _num(listing.get("proof_until")) or not now < listing["proof_until"]
             or not 0 <= now - listing["at"] < wl.READ_TTL or now >= min(listing["stop"], listing["hold"])):
         return 0.
@@ -4246,7 +4262,7 @@ def _alternate_peer_end(sport, rec, peer, board, now):
     if (not identity or not identity.rsplit(":", 1)[-1].isdecimal() or player["id"] != identity
             or not _verified_game(sport, event, player) or not event.get("teams")
             or not player["team"] or not player["opponent"] or not event["start_utc"] or not event["lock_utc"]
-            or peer["sport"] != sport or peer["market"]["period"] != "full_game"
+            or peer["sport"] != sport or peer["market"]["period"] != period
             or peer["market"]["stat"] != rec["market"]["stat"]
             or any(peer["event"][k] != event[k] for k in ("id", "start_utc", "lock_utc", "teams"))
             or any(peer["player"][k] != player[k] for k in ("id", "key", "team", "opponent"))
@@ -4324,10 +4340,12 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
                     or len(doc["books"]) != 1 or doc["books"][0]["row_id"] != rid
                     or doc["books"][0]["platform"] != book):
                 return decline("alternate")
+        period_alt = alternate and rec["market"]["period"] in period_forecast.PERIODS
         boxes = not _person_id(sport, pl)
         if (rec["sport"] != sport or (boxes and not _ud_box_receipt(sport, book, rid, doc, board, time.time()))
                 or " + " in pl["name"]
-                or rec["market"]["period"] != "full_game" or (not alternate and rec["market"]["line_type"] != "standard")
+                or (rec["market"]["period"] != "full_game" and not period_alt)
+                or (not alternate and rec["market"]["line_type"] != "standard")
                 or (rec["offer"]["platform"], rec["offer"]["offer_id"]) != (book, rid)):
             return decline("identity")
         spans = groups[1].get(_name(sport, pl["name"]))
@@ -4360,7 +4378,7 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
         peer = None
         if alternate:
             others = [r for key, r in indexed.items() if key != (book, rid) and prop_key(r) == prop]
-            if _other_tab_reads(sport, prop) or len(others) > 1:
+            if _other_tab_reads(sport, prop) or len(others) > 1 or (period_alt and not others):
                 return decline("sibling")
             if others:
                 peer = others[0]
@@ -4373,6 +4391,7 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             if not now < end:
                 return decline("clock")
         proof = {}
+        period_source = _period_source(sport) if period_alt else None
         _, reads, rows = build(sport, subset, now=now, funding=proof, report=False)
         read = reads.get(prop)
         if alternate and ((book, rid) not in rows or (read is not None) != (peer is not None)):
@@ -4391,7 +4410,16 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
                       or not read.lines or read.lines.at != (book, rec["offer"]["line"])):
             return decline("boxes")
         deadlines = [end] if alternate else [end, read.donor_until]
-        out = _card(sport, body, deadlines, prepared={"reads": reads, "rows": rows})
+        prepared = {"reads": reads, "rows": rows}
+        if period_alt:
+            # build() has rechecked the player's full game, quarter and half
+            # together. A withdrawn or missing period stays on the ordinary path.
+            if (not read.period or read.from_full or read.period != _period_input(peer)[2]
+                    or read.period_inputs != {(book, rid): _period_input(rec),
+                                             ("underdog", peer["offer"]["offer_id"]): _period_input(peer)}):
+                return decline("period")
+            prepared["period_source"] = period_source
+        out = _card(sport, body, deadlines, prepared=prepared)
         if boxes:
             result = json.loads(out)["record"]
             sc = result["scout"]
@@ -4513,6 +4541,12 @@ def _card(sport, body, deadlines=None, *, prepared=None):
             # No primary in this exact player group is a real result. Do not
             # fall back to a previous league publication via _read_of.
             read, period = base["reads"].get(prop_key(rec)), False
+            if "period_source" in base:
+                # Require this exact read before reusing the ordinary period
+                # validation. A missing source must never consult _read_of.
+                if not read or _member_read(sport, rec, base) != (read, True):
+                    return None
+                period = True
         else:
             read, period = _member_read(sport, rec, base)
         if read is not None and (time.time() >= read.donor_until or read.expired_pair(rec, time.time())):

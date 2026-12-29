@@ -358,11 +358,19 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
         "_member_player_card": {"_finish_line"},
         "_finish_line": {"_line_answer", "_line_once"},
         "_line_once": {"_line_answer"},
-        "_line_answer": {"_line_shared"},
+        "_line_answer": {"_line_shared", "_finish_line"},
         "_line_shared": {"get_line", "get_player_research", "post_genie"},
     }.items():
         assert {name for name, f in functions.items() if any(isinstance(n, ast.Name) and n.id == helper
                                                              for n in ast.walk(f))} == callers
+    # A primary renewal may discard the unpinned answer and retry the ordinary
+    # read. Only a fresh foreground request may request the player shortcut.
+    finish = functions["_finish_line"]
+    retry = [n for n in ast.walk(finish) if isinstance(n, ast.If)
+             and ast.unparse(n.test) == "ready is _CARD_RENEWED"]
+    assert len(retry) == 1 and len(retry[0].body) == 1
+    assert ast.unparse(retry[0].body[0]) == "return after_read() or _line_answer(srv, sport, book, rid)"
+    assert sum(isinstance(n, ast.Name) and n.id == "_line_answer" for n in ast.walk(finish)) == 1
     guard = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_recommendation_scout")
     hold = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_expansion_model_hold")
     page = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "get_market_more")
@@ -543,7 +551,8 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "const a=offeredAlt(r);if(!a)return '';" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
-    assert 'const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
+    assert 'const adviceBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
+    assert 'const autoBlocked = (r) => adviceBlocked(r) || (R.me?.features?.selection_price === true && r?.scout?.stake_basis === "board" && r.scout.units_model === 0);' in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
     assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG

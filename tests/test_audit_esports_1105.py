@@ -401,8 +401,10 @@ def test_extra_lines_never_change_the_board_or_go_on_a_slip(books):
     assert records(books) == before
     js = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "if(r.extra)return openCard(id,'overview')" in js                    # Info opens the research card (it only toasted)
-    assert "'detail-add'(){const r=rec(H.detail);if(!r||r.extra)return;" in js   # never on a slip
-    assert "const eligible=!r.extra&&" in js and "extraDetail(" not in js
+    assert "'detail-add'(){const r=rec(H.detail);if(!r||r.extra||r.cs2_research_only)return;" in js
+    assert "'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||" in js
+    assert "const eligible=!contractLife(r.offer.platform)&&!offered&&!formRead&&!r.extra&&!offFact(r)&&" in js
+    assert "extraDetail(" not in js
     assert "Grader\\u2019s chance at this line" in js and ">Chance at this line</span>" in js   # short on the row, full on the card
 
 

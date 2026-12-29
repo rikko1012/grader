@@ -2091,6 +2091,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
                                      **({"price_guard": True} if offer_sizing.enabled() else {}),
+                                     **({"selection_price": True} if offer_sizing.selection_enabled() else {}),
                                      **({"draft_terms": True} if draft_terms_on() else {}),
                                      **({"entry_check": True} if os.getenv("SCOUT_ENTRY_CHECK") == "1" else {}),
                                      **({"gen_all": True} if gen_sports.on() else {}),               # gen-1: rollback SCOUT_GEN_ALL_SPORTS=0
@@ -3205,6 +3206,16 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
                         # A completion could instead have removed the offer.
                         # Never hand the old bytes to the fallback after a wait.
                         got = _line_for(srv, sport, book, rid)
+            if not published:
+                return _finish_line(srv, sport, book, rid, got)
+        if (foreground and current and not published and book == "prizepicks" and rid.startswith("i-v-")
+                and os.getenv("SCOUT_FOREGROUND_LADDER_REPIN_1229", "1") != "0"):
+            # The ordinary merge can itself finish a renewal. Never grade these
+            # unpinned bytes as a player. Re-resolve the exact visible lead on
+            # the new publication, including its hold and normal post-read checks.
+            got = _line_for(srv, sport, book, rid)
+            if got and got[0] == 200 and grade_every.regrading(sport):
+                published = current(sport, book, rid)
             if not published:
                 return _finish_line(srv, sport, book, rid, got)
         if published:
@@ -6885,6 +6896,11 @@ def card_warm_pass(srv, now=None, sleep=time.sleep):
         snap = snapshot(srv)
         rows = list((snap or {}).get("index", {}).values())
         CARD_WARM["rows"] = len(rows)
+        if rows and os.environ.get("SCOUT_LINE_HISTORY") == "1" and os.environ.get("SCOUT_LINE_HISTORY_BACKGROUND", "1") != "0":
+            try:
+                __import__("workspace_linehist").refresh(background=True)
+            except Exception:
+                CARD_WARM["errors"] += 1
         live = {(_book(x), str(x.get("id"))) for x in rows}
         for k in [k for k in _WARM_FC if k not in live]:
             _WARM_FC.pop(k, None)

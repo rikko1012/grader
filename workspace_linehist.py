@@ -41,6 +41,9 @@ LABEL = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
 _LT_LABEL = {"goblin": "Goblin", "demon": "Demon"}
 
 _LOCK = threading.Lock()
+_PUBLISHED = ({}, {})
+CARD_WAIT_S = .120
+MOVE_PAGE = 2048
 _IDX = {"pp": {}, "ud": {}, "pp_pos": 0, "pp_path": None, "ud_rowid": 0, "ud_path": None, "at": 0.0}
 
 
@@ -50,7 +53,9 @@ def enabled():
 
 def reset():
     """Tests: forget the index."""
+    global _PUBLISHED
     with _LOCK:
+        _PUBLISHED = ({}, {})
         _IDX.update(pp={}, ud={}, pp_pos=0, pp_path=None, ud_rowid=0, ud_path=None, at=0.0)
 
 
@@ -107,6 +112,9 @@ def _add(store, key, ev, start_t):
         if len(store) >= KEYS_MAX:
             store.pop(next(iter(store)))
         lst = store[key] = {"start": start_t, "ev": []}
+    elif _PUBLISHED[0 if store is _IDX["pp"] else 1].get(key) is lst:
+        # Readers hold the previous complete index. Copy only offers changed this pass.
+        lst = store[key] = {"start": lst["start"], "ev": list(lst["ev"])}
     lst["ev"].append(ev)
     if len(lst["ev"]) > PER_KEY_MAX:
         del lst["ev"][0]
@@ -116,6 +124,20 @@ def _prune(store, now):
     cut = now - KEEP_PAST_S
     for k in [k for k, v in store.items() if v["start"] is not None and v["start"] < cut]:
         store.pop(k, None)
+
+
+def _complete_lines(path):
+    """Stream one bounded pass. Keep a truncated final record for the next read."""
+    remaining = READ_MAX_BYTES
+    with open(path, "rb") as f:
+        f.seek(_IDX["pp_pos"])
+        while remaining:
+            raw = f.readline(remaining)
+            if not raw.endswith(b"\n"):
+                return
+            remaining -= len(raw)
+            _IDX["pp_pos"] += len(raw)
+            yield raw
 
 
 def _tail_pp(now):
@@ -132,13 +154,7 @@ def _tail_pp(now):
     if size == _IDX["pp_pos"]:
         return
     cut = now - KEEP_PAST_S
-    with open(path, "rb") as f:
-        f.seek(_IDX["pp_pos"])
-        chunk = f.read(READ_MAX_BYTES)
-    end = chunk.rfind(b"\n")
-    if end < 0:
-        return                                      # a half-written last line: read it next time
-    for raw in chunk[:end].split(b"\n"):
+    for raw in _complete_lines(path):
         try:
             e = json.loads(raw)
         except ValueError:
@@ -153,7 +169,19 @@ def _tail_pp(now):
             continue
         _add(_IDX["pp"], e["market"], {"at": at, "line": _num(e.get("line")), "event": e.get("event"),
                                        "open_line": _num(e.get("open_line")), "from_line": _num(e.get("from_line"))}, st)
-    _IDX["pp_pos"] += end + 1
+
+
+def _move_pages(con):
+    """Close each SQLite read before decoding it. Limit memory on the first tap after restart."""
+    remaining = READ_MAX_ROWS
+    while remaining:
+        size = min(remaining, MOVE_PAGE)
+        rows = con.execute("SELECT rowid, at, player, prop, scope, start, line, higher, lower FROM moves WHERE rowid > ? "
+                           "ORDER BY rowid LIMIT ?", (_IDX["ud_rowid"], size)).fetchall()
+        yield from rows
+        if len(rows) < size:
+            return
+        remaining -= len(rows)
 
 
 def _tail_ud(now):
@@ -168,32 +196,45 @@ def _tail_ud(now):
     except sqlite3.Error:
         return
     try:
-        rows = con.execute("SELECT rowid, at, player, prop, scope, start, line, higher, lower FROM moves WHERE rowid > ? "
-                           "ORDER BY rowid LIMIT ?", (_IDX["ud_rowid"], READ_MAX_ROWS)).fetchall()
+        for rid, at, player, prop, scope, start, line, hi, lo in _move_pages(con):
+            _IDX["ud_rowid"] = rid
+            if scope is None:                       # logged before the scope column: never guessed into a scope
+                continue
+            st, t = _ts(start), _ts(at)
+            if t is None or (st is not None and st < cut):
+                continue
+            _add(_IDX["ud"], _ud_key(player, prop, scope, start), {"at": t, "line": _num(line), "higher": _num(hi), "lower": _num(lo)}, st)
     except sqlite3.Error:
-        rows = []
+        pass
     finally:
         con.close()
-    for rid, at, player, prop, scope, start, line, hi, lo in rows:
-        _IDX["ud_rowid"] = rid
-        if scope is None:                           # logged before the scope column: never guessed into a scope
-            continue
-        st, t = _ts(start), _ts(at)
-        if t is None or (st is not None and st < cut):
-            continue
-        _add(_IDX["ud"], _ud_key(player, prop, scope, start), {"at": t, "line": _num(line), "higher": _num(hi), "lower": _num(lo)}, st)
 
 
-def refresh(now=None, force=False):
+def refresh(now=None, force=False, *, background=False, wait=0):
     """Tail both stores (at most every REFRESH_S). A caller that finds another refresh running uses the index as it stands."""
     now = time.time() if now is None else now
     if not force and now - _IDX["at"] < REFRESH_S:
         return
     if not _LOCK.acquire(blocking=False):
         return
+    if not force and now - _IDX["at"] < REFRESH_S:
+        _LOCK.release()
+        return
+    if not background:
+        return _finish_refresh(now)
     try:
-        if not force and now - _IDX["at"] < REFRESH_S:
-            return
+        worker = threading.Thread(target=_finish_refresh, args=(now,), name="cs2-line-moves", daemon=True)
+        worker.start()
+    except Exception:
+        _LOCK.release()
+        return
+    if wait:
+        worker.join(timeout=wait)
+
+
+def _finish_refresh(now):
+    global _PUBLISHED
+    try:
         for fn in (_tail_pp, _tail_ud):
             try:
                 fn(now)
@@ -201,6 +242,7 @@ def refresh(now=None, force=False):
                 pass
         _prune(_IDX["pp"], now)
         _prune(_IDX["ud"], now)
+        _PUBLISHED = (_IDX["pp"].copy(), _IDX["ud"].copy())
         _IDX["at"] = now
     finally:
         _LOCK.release()
@@ -210,9 +252,9 @@ def _stored(x):
     book = _book(x)
     try:
         if book == "prizepicks":
-            v = _IDX["pp"].get(_pp_key(x))
+            v = _PUBLISHED[0].get(_pp_key(x))
         elif book == "underdog":
-            v = _IDX["ud"].get(_ud_key(x.get("player"), x.get("prop"), x.get("scope"), x.get("start")))
+            v = _PUBLISHED[1].get(_ud_key(x.get("player"), x.get("prop"), x.get("scope"), x.get("start")))
         else:
             v = None
     except Exception:
@@ -439,7 +481,7 @@ def sided(x, closing_rows, ineligible, stale=None):
 def block(srv, x, siblings, full, closing_args=None, now=None):
     """The card's line-history block, or None (nothing stored at all). siblings = every app's row for this prop and maps."""
     now = time.time() if now is None else now
-    refresh(now)
+    refresh(now, background=os.environ.get("SCOUT_LINE_HISTORY_BACKGROUND", "1") != "0", wait=CARD_WAIT_S)
     apps = []
     for o in [x] + [s for s in siblings or [] if s is not None and s is not x]:
         book, lt = _book(o), _line_type(o)

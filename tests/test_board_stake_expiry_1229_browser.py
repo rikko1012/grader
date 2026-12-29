@@ -22,21 +22,25 @@ def board_read(phone, monkeypatch, sport, pricing):
     return page, line, card
 
 
-@pytest.mark.parametrize("sport,pricing", [("nba", "0"), ("cfb", "1")])
+@pytest.mark.parametrize("sport,pricing", [("nba", "0"), ("cfb", "0"), ("cfb", "1"), ("nhl", "1")])
 def test_expired_board_stake_cannot_anchor_from_open_card(phone, monkeypatch, sport, pricing):
     page, line, card = board_read(phone, monkeypatch, sport, pricing)
     anchor = card.locator('[data-hub="build-around"]')
     due = (NOW+28)*1000
     page.evaluate("t=>afterDeadline(t)", due-1)
-    assert anchor.is_visible(), card.inner_text()
+    if pricing == "1":
+        assert not anchor.count(), card.inner_text()
+    else:
+        assert anchor.is_visible(), card.inner_text()
     assert "Board stake 1U" in card.inner_text()
     assert card.locator('[data-hub="detail-add"]').is_enabled()
-    # A tap can reach the old button before the browser processes its deadline timer.
-    anchor.evaluate("""(button, t) => {
-        const real = Date.now, at = real() + t - window.scoutNow();
-        Date.now = () => at;
-        try { button.click(); } finally { Date.now = real; }
-    }""", due)
+    if pricing == "0":
+        # A tap can reach the old button before the browser processes its deadline timer.
+        anchor.evaluate("""(button, t) => {
+            const real = Date.now, at = real() + t - window.scoutNow();
+            Date.now = () => at;
+            try { button.click(); } finally { Date.now = real; }
+        }""", due)
     assert card.is_visible()
     for at in (due, due+1):
         page.evaluate("t=>afterDeadline(t)", at)
@@ -50,8 +54,9 @@ def test_expired_board_stake_cannot_anchor_from_open_card(phone, monkeypatch, sp
     assert not page.errors
 
 
-def test_manual_draft_expires_board_size_without_removing_pick(phone, monkeypatch):
-    page, _, card = board_read(phone, monkeypatch, "nba", "1")
+@pytest.mark.parametrize("pricing", ["0", "1"])
+def test_manual_draft_expires_board_size_without_removing_pick(phone, monkeypatch, pricing):
+    page, _, card = board_read(phone, monkeypatch, "nba", pricing)
     add = card.locator('[data-hub="detail-add"]')
     add.tap()
     page.evaluate("t=>afterDeadline(t)", (NOW+1)*1000)  # outside the double-tap window
@@ -62,7 +67,7 @@ def test_manual_draft_expires_board_size_without_removing_pick(phone, monkeypatc
     due = (NOW+28)*1000
     page.evaluate("t=>afterDeadline(t)", due-1)
     assert amount.inner_text() == "Board stake 1U"
-    assert leg.locator('[data-hub="build-around"]').count()
+    assert bool(leg.locator('[data-hub="build-around"]').count()) == (pricing == "0")
     for at in (due, due+1):
         page.evaluate("t=>afterDeadline(t)", at)
         assert not amount.count() and "1U" not in leg.inner_text()

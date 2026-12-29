@@ -43,6 +43,16 @@ _SPORT_LOCKS = {s: threading.Lock() for s in ic.SPORTS}
 _SEEKING_MAJOR = set()                     # owns the sport lock, no served board yet
 _MEMO = {}                                 # sport -> (body id, picture version, built at, bytes)
 _COLD_CFB = None                           # generation and bounded local keys only, never the board
+_ROSTER_RETRY = ("cfb", "cbb", "nhl")
+_BUILDING_ROSTER = {}                      # sport -> generation that owns the current build
+
+
+class _Partial(bytes):
+    """Memory-only preview with at least one unseen file for a current candidate."""
+
+
+class Warming(bytes):
+    """A transient HTTP response, never a completed list or a reusable ETag."""
 
 
 # ---------------------------------------------------------------------------------------------------------------- per sport
@@ -624,6 +634,7 @@ def _picture_list(sport, recs, snap, *, memory=False, cold=None):
     if sport in img_newsports.SPORTS:
         extra, roster_refs = _roster_photos(sport, snap)
     p, tn, names, memo = {}, {}, {}, {}
+    missing = set() if memory and sport in _ROSTER_RETRY else None
     registered = {}
     refs = (snap or {}).get("period_portraits") if sport in ("nba", "nfl") else None
     if not isinstance(refs, dict) or len(refs) > 2048:
@@ -661,8 +672,11 @@ def _picture_list(sport, recs, snap, *, memory=False, cold=None):
             meta = ready(key) if key else None
             if meta:
                 p[pid] = [ic.url_path(key, meta[0]), "", pl.get("team") or ""]
-            elif key and cold is not None and len(cold) < 1024:
-                cold.append(key)
+            elif key:
+                if missing is not None:
+                    missing.add(pid)
+                if cold is not None and len(cold) < 1024:
+                    cold.append(key)
             if name:
                 names.setdefault(name, set()).add(pid or ("?" + name))
             continue
@@ -703,7 +717,8 @@ def _picture_list(sport, recs, snap, *, memory=False, cold=None):
         return EMPTY
     n = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1 and next(iter(ids)) in p}
     out = {"p": p, "n": n, "tn": {k: next(iter(v)) for k, v in tn.items() if len(v) == 1}}
-    return json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
+    body = json.dumps(out, separators=(",", ":"), sort_keys=True).encode()
+    return _Partial(body) if missing and not missing.issubset(p) else body
 
 
 def _body_id(srv, sport):
@@ -716,7 +731,7 @@ def _body_id(srv, sport):
 
 
 EMPTY = b'{"n":{},"p":{},"tn":{}}'
-WARMING = b'{"n":{},"p":{},"tn":{},"warming":true}'
+WARMING = Warming(b'{"n":{},"p":{},"tn":{},"warming":true}')
 
 
 def behind_on():
@@ -743,7 +758,7 @@ def _primary_token(sport, read=None):
 
 def member_index(srv, sport):
     """Only the HTTP list can ask a visible device to recheck a cold build."""
-    if sport == "cfb":
+    if sport in _ROSTER_RETRY:
         return index(srv, sport, warming=True)
     cold = (sport in ("nba", "nfl") and behind_on()
             and os.environ.get("SCOUT_IMG_MAJOR_COLD", "1").strip().lower() not in ("0", "false", "off", "no"))
@@ -795,7 +810,7 @@ def index(srv, sport, wait=False, *, warming=False):
         if links:
             extended = _renewed_cbb_list(body, links)
             if snap is img_newsports.published(sport) and links == img_newsports.cbb_renewals(snap):
-                return extended
+                return Warming(extended) if isinstance(body, Warming) and extended is not body else extended
     return body
 
 
@@ -816,6 +831,8 @@ def _index(srv, sport, wait=False, *, warming=False):
     roster = sport in img_newsports.SPORTS
     publication = img_newsports.published(sport) if roster else None
     cold_cfb = warming and sport == "cfb" and not wait and behind_on()
+    roster_progress = (warming and sport in _ROSTER_RETRY and not wait and behind_on()
+                       and os.getenv("SCOUT_IMG_ROSTER_PROGRESS", "1") == "1")
     cold_major = warming and major and not wait and behind_on()
     if roster and not publication and (publication is not None or _board_token(_MEMO.get(sport))):
         return EMPTY
@@ -864,16 +881,27 @@ def _index(srv, sport, wait=False, *, warming=False):
             if _board_token(memo) == live["portrait_gen"] and (memo is not hit or memo[3] is not EMPTY):
                 return memo[3]
             preview = live.get("portrait_preview", EMPTY)
+            # Only a real build for this generation may speed up a visible retry.
+            # A finished, older or unrelated build cannot vouch for this list.
+            if (roster_progress and busy and _BUILDING_ROSTER.get(sport) == live["portrait_gen"]
+                    and _board_token(memo) != live["portrait_gen"]):
+                if preview == EMPTY:
+                    return WARMING
+                if isinstance(preview, _Partial):
+                    return Warming(preview[:-1] + b',"warming":true}')
             if preview is not EMPTY:
                 return preview
         elif live is not None or publication or _board_token(memo):
             return EMPTY
-        return WARMING if busy else EMPTY
+        return WARMING if cold_cfb and busy else EMPTY
 
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
         if cold_major:
             return EMPTY  # member_index rechecks the served token, preview and active worker together
-        return progress() if cold_cfb else last()
+        return progress() if cold_cfb or (publication and roster_progress) else last()
+
+    if sport in _ROSTER_RETRY and publication:
+        _BUILDING_ROSTER[sport] = token
 
     def _finish():
         nonlocal public, publication, token
@@ -906,6 +934,7 @@ def _index(srv, sport, wait=False, *, warming=False):
                         _MEMO[sport] = (None, ic.version(), time.time(), EMPTY)
                     return EMPTY
                 token = publication["portrait_gen"]
+                _BUILDING_ROSTER[sport] = token
             h2 = current()
             now = time.time()
             if h2 and now - h2[2] < MIN_REBUILD_S:
@@ -965,6 +994,7 @@ def _index(srv, sport, wait=False, *, warming=False):
         finally:
             if cold_major:
                 _SEEKING_MAJOR.discard(sport)
+            _BUILDING_ROSTER.pop(sport, None)
             lock.release()
 
     # Warm stale-while-revalidate: when a valid non-empty list is already cached, never block a
@@ -983,10 +1013,11 @@ def _index(srv, sport, wait=False, *, warming=False):
         except BaseException:                              # no thread under load: the lock goes back and the next reader tries again
             if cold_major:
                 _SEEKING_MAJOR.discard(sport)
+            _BUILDING_ROSTER.pop(sport, None)
             lock.release()
         if cold_major:
             return EMPTY  # even a non-empty preview may have been displaced during thread startup
-        return progress() if cold_cfb else prev
+        return progress() if cold_cfb or (publication and roster_progress) else prev
     return _finish()
 
 
@@ -1176,6 +1207,7 @@ def _first_disk(sport, records, snap):
 def reset():
     global _COLD_CFB
     _COLD_CFB = None
+    _BUILDING_ROSTER.clear()
     _renewed_cbb_list.cache_clear()
     import img_dota
     img_dota.reset()

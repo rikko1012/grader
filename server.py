@@ -8982,7 +8982,7 @@ class Handler(BaseHTTPRequestHandler):
                 return True
             import img_index
             body = img_index.member_index(sys.modules[__name__], m.group(1))
-            if body is img_index.WARMING:
+            if isinstance(body, img_index.Warming):
                 self.send(200, body, headers={"Cache-Control": "private, no-store"})
                 return True
             # the empty list (sent while the first build runs) has its own key: it never replaces the real list's ETag / gzip copy
