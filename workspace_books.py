@@ -705,14 +705,14 @@ def build(srv, sport, pid, now=None):
         recs_memo = {}
         for k, b, x in quotes:
             cov["offers"] += 1
-            t = _ts(b.get("seen_at"))
-            if t is not None and t <= now:
+            t = quote_time(b.get("seen_at"))
+            if 0 < t <= now:
                 read_at = t if read_at is None or t > read_at else read_at
             pk = (x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"))
             got = recs_memo.get(pk)
             if got is None:
                 got = recs_memo[pk] = _recs_of(s, props, x)
-            if t is None or now - t > quote_stale_after(p["feed"], got, now):
+            if not 0 < t <= now or now - t > quote_stale_after(p["feed"], got, now):
                 cov["stale"] += 1
                 continue
             newest = t if newest is None or t > newest else newest
@@ -723,16 +723,18 @@ def build(srv, sport, pid, now=None):
             r = _quote_row(pid, label, kind, sport, got, k, b, t, now, read, own, cov)
             ages.append(now - t)
             out.append(r)
-        feed_at = newest
         import book_tabs
-        book_tabs.more(srv, sport, pid, now, recs, s, read, out, cov, ages)      # all-props-1222: TD scorers, halves, longest gains, ...
+        # The two groups are collected independently. Only matched, unexpired
+        # extra rows can clear the tab's stale status. Each keeps its own lock.
+        latest_extra = book_tabs.more(srv, sport, pid, now, recs, s, read, out, cov, ages)
+        feed_at = max(newest or 0, latest_extra or 0) or None
         # audit-nbacap-1210: this book's rows the board's row cap left out are paged on this tab (cut_page), counted here
         n_cut = len(_cut_eligible(s, pid, p, now, {k for k, _, _ in quotes}))
         if n_cut:
             cut_doc = {"loaded": len(out), "available": len(out) + n_cut, "next": 0, "page": CUT_PAGE}
-        if not quotes:
+        if not quotes and latest_extra is None:
             feed_state = "empty"
-        elif newest is None:
+        elif feed_at is None:
             # health-1 (qa-1210): every quote is past its freshness limit. at = the newest quote read (the stale feed's last good read,
             # as a direct book's 'stale' at is), so the tab says "Book · checked N min ago" instead of an empty tab with no time
             feed_state, feed_at = "stale", read_at
@@ -819,9 +821,9 @@ def _cut_eligible(s, pid, p, now, shown):
             k = (plat, m.get("e"), ws._norm(m.get("pid")), m.get("st"), scope, q.get("l"))
             if k in seen or (m.get("e"), k[2], m.get("st"), scope) not in props:
                 continue
-            t = _ts(q.get("t"))
+            t = quote_time(q.get("t"))
             ev = (d.get("events") or {}).get(m.get("e")) or {}
-            if t is None or now - t > quote_stale_after(p["feed"], [{"event": {"start_utc": ev.get("start_utc")}}], now):
+            if not 0 < t <= now or now - t > quote_stale_after(p["feed"], [{"event": {"start_utc": ev.get("start_utc")}}], now):
                 continue
             seen.add(k)
             out.append((k, d, m, q, view))

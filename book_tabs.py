@@ -147,18 +147,19 @@ def _history(games, line):
 
 
 def more(srv, sport, pid, now, recs, snap, read, out, cov, ages):
-    """NBA / NFL: the book's extra markets (sports/books/extra_markets) under the lines its tab already shows, in place."""
+    """Append NBA / NFL extra markets and return the newest observation actually added to the tab."""
     if not all_props.on() or pid not in BOOKS:
         return
     import workspace_books as wb
     try:
-        rows, extra, _, _, old = build(srv, sport, pid, now, recs, snap, read=read, have={(wb._prop_key(r), r["offer"]["line"]) for r in out})
+        rows, extra, _, newest, old = build(srv, sport, pid, now, recs, snap, read=read, have={(wb._prop_key(r), r["offer"]["line"]) for r in out})
     except Exception:                            # noqa: BLE001 - the tab's own lines never depend on these
         return
     out.extend(rows)
     ages.extend(old)
-    for k in ("offers", "matched", "same_line"):
+    for k in ("offers", "matched", "same_line", "stale"):
         cov[k] += extra[k]
+    return newest if rows else None
 
 
 def _open(q, now, wb):
