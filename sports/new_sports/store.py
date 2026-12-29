@@ -49,9 +49,26 @@ def open_store(path):
     return con
 
 
-def coverage(path, source_event, observed_at, player_rows, *, missing="completed_event_without_stats"):
-    """Explicit missing results, never fabricated zeros; future cycles can resolve gaps."""
+def coverage(path, source_event, observed_at, player_rows, *, missing="completed_event_without_stats",
+             same_cbb_box=False):
+    """Record gaps and positive transitions. A repeated CBB success has its own check receipt."""
     with closing(open_store(path)) as con,con:
+        if (same_cbb_box and player_rows > 0 and Path(path).parent.name == 'cbb'):
+            # Use one locked check and leave an identical success alone. Even a
+            # timestamp-only REPLACE changes the WAL read by every player's
+            # history window. Never suppress a missing result or its recovery.
+            con.execute('BEGIN IMMEDIATE')
+            prior = con.execute("SELECT checked_at FROM coverage WHERE source_event=? "
+                                "AND player_rows=? AND problem IS NULL",
+                                (str(source_event), player_rows)).fetchone()
+            if prior:
+                try:
+                    at, checked = (datetime.fromisoformat(x.replace("Z", "+00:00"))
+                                   for x in (observed_at, prior[0]))
+                    if at.tzinfo and checked.tzinfo and checked <= at:
+                        return True
+                except (ValueError, TypeError, AttributeError, OverflowError):
+                    pass
         con.execute('INSERT OR REPLACE INTO coverage VALUES(?,?,?,?)',
                     (str(source_event),observed_at,player_rows,None if player_rows else missing))
 

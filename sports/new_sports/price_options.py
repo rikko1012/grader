@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import json
 import os
 import time
+from time import perf_counter
 
 from history_point import ladders, ud_prices
 from offer_contracts import new_sports_prices as wire, nhl_period
@@ -230,10 +231,18 @@ def _nhl_size_room(available, pending, measured, current):
             return False
     else:
         try:
-            if not measured or pending.done or pending.peers or len(pending.position_forms) > 8:
+            if not measured or pending.peers or len(pending.position_forms) > 8:
                 return False
-            # Even the entire price wire must leave room for these forms.
+            # Pending.publish charges one list delimiter per complete row.
+            # Reserve every row, even if a lock or row cap will exclude it.
             need = sum(_size({"nhl_position_form": v}) for _, v in pending.position_forms)
+            if pending.done:
+                if len(pending.done) > 64 or os.getenv("SPORTS_NHL_PP_PENDING_ROOM_1229", "1") != "1":
+                    return False
+                for row in pending.done:
+                    if not isinstance(row, dict) or not row.get("research_log"):
+                        return False
+                    need += _size(row) + 1
             if available < wire.MAX_WIRE + 16_384 + need:
                 return False
         except ERRORS:
@@ -253,15 +262,20 @@ def _nhl_rebase(doc, previous, block, available, room):
     if left >= 0 and room >= wire.MAX_WIRE:
         waiting = [r["row_id"] for r in doc["rows"] if (r.get("quote") or {}).get("missing_reason") == "refresh_pending"]
         ids = set(waiting)
-        if len(ids) == len(waiting) <= 64:
+        # A quote refresh can have more pending IDs than the 64 worker
+        # slots. Keep the same per-row proof, with bounded extra sizing.
+        larger = 64 < len(waiting) <= 256 and os.getenv("SPORTS_NHL_PP_PENDING_ROOM_1229", "1") == "1"
+        if len(ids) == len(waiting) and (len(ids) <= 64 or larger):
+            stop = perf_counter() + .012 if larger else None
             left -= len(ids) * 1024
             for r in previous["rows"]:
                 if r["row_id"] in ids:
                     left -= _size(r)
-                    if left < 0:
+                    if left < 0 or (stop is not None and perf_counter() >= stop):
                         break
-            if left >= 0:
-                return previous
+            else:
+                if left >= 0 and (stop is None or perf_counter() < stop):
+                    return previous
     # Preserve prices, full games, locks, and the original publication.
     scope = wire.OFFER.index("scope")
     other = []

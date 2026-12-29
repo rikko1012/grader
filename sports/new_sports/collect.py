@@ -322,7 +322,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                     raise ValueError('CoD detail does not match scheduled source ID')
             if goalie_summary is not None:
                 rows=history.nhl_goalie_starts(rows,goalie_summary,goalie_observed)
-            report['new_rows']+=store.append(path,rows)
+            added = store.append(path,rows)
+            report['new_rows']+=added
             for row in rows:
                 start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
                 newest=max(newest or start,start)
@@ -338,7 +339,16 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             else:
                 if rows:
                     scores.pop(str(source_event),None)
-                store.coverage(path,source_event,at,len(rows))
+                if (sport == 'cbb' and not added and rows and path.is_file()
+                        and os.getenv("SPORTS_CBB_STABLE_COVERAGE_1229", "1") == "1"
+                        and os.getenv("SPORTS_CBB_WINDOW_REUSE", "1") == "1"):
+                    # The scheduled job persists the time of this exact box
+                    # check even when the complete coverage record is unchanged.
+                    if store.coverage(path,source_event,at,len(rows),same_cbb_box=True):
+                        report.setdefault("unchanged_boxes", []).append(
+                            dict(event=str(source_event), checked_at=at, player_rows=len(rows)))
+                else:
+                    store.coverage(path,source_event,at,len(rows))
             if recheck and rows:
                 receipts[mid]=cod_recovery.remember(event,at)
             if sport == "cbb" and any(r["stats"] for r in rows):
