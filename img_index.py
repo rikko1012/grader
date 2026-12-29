@@ -510,6 +510,9 @@ def _roster_photos(sport, snap):
     refs = {}
     extra = img_newsports.sources(sport, snap, ready_refs=refs)
     refs.update(img_newsports.college_siblings(sport, snap, extra))
+    if sport == "nhl":
+        for pid, player in img_newsports.nhl_siblings(snap, extra).items():
+            refs.setdefault(pid, player)
     for pid, source in img_newsports.period_siblings(sport, snap, extra).items():
         refs.setdefault(pid, source)
     return extra, refs

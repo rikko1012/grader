@@ -361,6 +361,91 @@ def period_siblings(sport, snap, sources):
         return {}
 
 
+def nhl_siblings(snap, sources):
+    """Use a ready NHL headshot for a second full-game market of the same PP skater.
+
+    One verified forecast must bind the provider player AND fixture to the NHL.
+    Every row for that provider ID can veto the match. No name lookup, no new
+    image source and no transfer of any forecast to a price-only market.
+    """
+    from offer_contracts import new_sports_prices as wire
+    if not sources or not snap:
+        return {}
+    try:
+        now = time.time()
+        feed = snap["feeds"][wire.PP]
+        seen = feed["at"]
+        if feed["state"] != "ok" or not 0 <= now - wire.ts(seen) < wire.LIFE:
+            return {}
+        groups = defaultdict(list)
+        for item in snap["index"].values():
+            pid = item["row"]["offer"]["player_id"]
+            if isinstance(pid, str) and pid.startswith("nhl:prizepicks:"):
+                groups[pid].append(item)
+        out = {}
+        for pid, group in groups.items():
+            if (len(group) < 2 or pid in sources or not _identity("nhl", pid)
+                    or not any(x["rec"]["player"]["id"] == pid for x in group)):
+                continue
+            try:
+                athlete = _nhl_bound(group, pid, seen, now, wire)
+                if not athlete:
+                    continue
+                url = _checked("nhl", athlete, snap["images"].get(athlete))
+                if url and url in sources.get(athlete, ()) and urlsplit(url).hostname == "assets.nhle.com":
+                    out[pid] = athlete
+            except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
+                continue
+        return out
+    except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
+        return {}
+
+
+def _nhl_bound(group, pid, seen, now, wire):
+    fixture, proof, players, games = None, None, set(), set()
+    for item in group:
+        row, rec = item["row"], item["rec"]
+        o, p, event, shown = row["offer"], rec["player"], rec["event"], rec["offer"]
+        expires = _period_receipt(row, seen)
+        identity = row.get("identity") or {}
+        link = identity or row.get("link") or {}
+        fields = (o["event_id"], o["start"], o["team"], o["opponent"], o["player"], o["role"])
+        if (not expires or o["sport"] != "nhl" or rec["sport"] != "nhl"
+                or o["platform"] != wire.PP or shown["platform"] != wire.PP
+                or o["scope"] != "full_game" or rec["market"]["period"] != "full_game"
+                or o["observed_at"] != seen or shown["seen_at"] != seen
+                or not o["revision"] or shown["revision"] != o["revision"]
+                or shown["offer_id"] != row["row_id"] or row["row_id"] != wire.rid(o)
+                or shown["line"] != o["line"] or rec["market"]["stat"] != o["stat"]
+                or row.get("inferred_roster") or (row.get("link") and identity)
+                or not all(isinstance(v, str) and v.strip() for v in fields)
+                or not re.fullmatch(r"nhl:prizepicks:[1-9][0-9]{0,11}", o["event_id"])
+                or o["team"] == o["opponent"] or "+" in o["player"]
+                or len(o["teams"]) != 2 or set(o["teams"]) != {o["team"], o["opponent"]}
+                or (p["team"], p["opponent"], p["name"], p["role"]) != fields[2:]
+                or p["id"] != link.get("player_id", pid) or event["start_utc"] != o["start"]
+                or event["id"] != link.get("event_id", o["event_id"])
+                or now >= min(wire.ts(o["start"]), wire.ts(expires), wire.ts(event["lock_utc"]))
+                or (fixture and fields != fixture)):
+            return None
+        fixture = fields
+        if identity:
+            if (identity["source"] != "nhl" or not row.get("forecast")
+                    or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,11}", identity["player_id"])
+                    or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,11}", identity["event_id"])):
+                return None
+            proof = identity["player_id"]
+        elif p["id"] == pid and not (row.get("price_ladder_only") is True
+                                      or row["quote"].get("missing_reason") == "refresh_pending"):
+            return None
+        for reference in (link, row.get("research_log") or {}):
+            if "player_id" in reference:
+                players.add(reference["player_id"])
+            if "event_id" in reference:
+                games.add(reference["event_id"])
+    return proof if proof and players == {proof} and len(games) == 1 else None
+
+
 def college_siblings(sport, snap, sources):
     """Fresh quote-only siblings of an already verified athlete in this exact provider fixture.
 
