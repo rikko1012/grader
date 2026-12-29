@@ -185,3 +185,100 @@ def test_completed_repair_rechecks_the_holds_and_quote_clock_before_delivery(boa
     board.after_read = after_read
     assert board.get() is None
     assert board.calls == [True, False, True]
+
+
+@pytest.fixture(params=web.SPORTS)
+def shared_board(monkeypatch, request):
+    """Exercise the real shared cache, including its background refresh."""
+    import server
+    sport = request.param
+    source = _doc(sport)
+    state = SimpleNamespace(now=web.time.time(), reads=0, entered=threading.Event(), release=threading.Event())
+    for name in ("_LINKED", "_TAG", "_SNAP", "_WATCH"):
+        monkeypatch.setattr(web, name, {})
+    for name in ("_RESULTS", "_INFLIGHT"):
+        monkeypatch.setattr(server, name, {})
+    monkeypatch.setattr(server, "_RES_BYTES", [0, 0])
+    monkeypatch.setattr(server, "_SWEPT", [0])
+    monkeypatch.setattr(web, "time", SimpleNamespace(time=lambda: state.now))
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
+    monkeypatch.setenv("SCOUT_BOARD_STALE_S", "60")
+    monkeypatch.setenv("EXPANSION_VIEW_ONLY", "1")
+
+    def read(srv, path, query, **kw):
+        assert path == "/api/sports/expansion/board" and query == {"sport": sport, "research": "1"}
+        state.reads += 1
+        if state.reads > 1:
+            state.entered.set()
+            assert state.release.wait(5)
+        return source, None
+
+    monkeypatch.setattr(web.remote, "call", read)
+    state.get = lambda: web.snapshot(server, sport)
+    state.first = state.get()
+    assert state.first and state.reads == 1
+    state.sport = sport
+    state.key = ("ws_expansion", sport, web.units_all.key())
+    state.server = server
+    yield state
+    state.release.set()
+
+
+@pytest.mark.parametrize("age,existing", [(1, False), (21, False), (21, True)])
+def test_expired_quote_uses_one_foreground_or_existing_refresh(shared_board, monkeypatch, age, existing):
+    s = shared_board
+    cache, key = s.server._RESULTS, s.key
+    cache[key] = (s.now-age,) + cache[key][1:]
+    s.first["price_due"] = s.now + int(existing)
+    joined = threading.Event()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            if existing:
+                # The old quote is still valid while an ordinary stale read starts.
+                assert s.get() is s.first
+                s.now = s.first["price_due"]
+            else:
+                owner = pool.submit(s.get)
+            assert s.entered.wait(2)
+            with s.server._RG:
+                assert set(s.server._INFLIGHT) == {key}
+                event = s.server._INFLIGHT[key]
+            wait = event.wait
+
+            def observe(timeout=None):
+                joined.set()
+                return wait(timeout)
+
+            monkeypatch.setattr(event, "wait", observe)
+            reader = pool.submit(s.get)
+            assert joined.wait(2) and not reader.done()
+        finally:
+            s.release.set()
+        fresh = reader.result(timeout=3)
+        assert fresh and fresh is not s.first and fresh["price_due"] > s.now
+        if not existing:
+            assert owner.result(timeout=3) is fresh
+    assert s.get() is fresh and s.reads == 2
+    assert set(cache) == {key} and not s.server._INFLIGHT
+
+
+@pytest.mark.parametrize("change", ["expired", "policy", "failure"])
+def test_expired_refresh_never_returns_an_invalid_replacement(shared_board, monkeypatch, change):
+    s = shared_board
+    s.first["price_due"] = s.now
+    s.release.set()
+    original = web._build
+
+    def during_read(srv, sport):
+        if change == "failure":
+            raise web.Down("unavailable")
+        result = original(srv, sport)
+        if change == "policy":
+            monkeypatch.setattr(web.units_all, "key", lambda: "different")
+        else:
+            s.now = web._SNAP[sport]["price_due"]
+        return result
+
+    monkeypatch.setattr(web, "_build", during_read)
+    assert s.get() is None
+    assert not s.server._INFLIGHT

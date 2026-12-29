@@ -1606,6 +1606,11 @@ def research_due(sport, previous, now):
             and now >= remote._hold('/api/sports/expansion/board', {'sport': sport, 'research': '1'})['until'])
 
 
+def _refresh_required(snap, policy, now):
+    return snap is not None and (snap.get("ua") != policy or
+                                 (snap.get("price_due") is not None and now >= snap["price_due"]))
+
+
 def snapshot(srv, sport):
     if sport not in SPORTS:
         return None
@@ -1613,23 +1618,26 @@ def snapshot(srv, sport):
         # Do not cache an initial price-only answer for a full board cycle.
         # One demand-driven retry uses the same shared key and service hold.
         # A second failure returns to ordinary pacing. No background poll.
-        previous = _SNAP.get(sport) or {}
-        retry = research_due(sport, previous, time.time())
-        srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport),
-                   **({'ttl': remote.BREAK_S, 'stale': 0} if retry else {'ttl': 20}))
-        s_ = _SNAP.get(sport)
-        if s_ is not None and (s_.get('ua') != units_all.key() or
-                               (s_.get("price_due") is not None and s_["price_due"] <= time.time())):
-            # A switch or expiry inside the shared TTL needs one new read, not
-            # another 20 seconds of the previous board for each arriving user.
-            srv.shared(('ws_expansion', sport, units_all.key(), 'again', s_.get('at')), lambda: _build(srv, sport), ttl=20)
-            current = _SNAP.get(sport) or {}
-            if current.get("price_due") is not None and current["price_due"] <= time.time():
-                return None
+        policy, now = units_all.key(), time.time()
+        key = ('ws_expansion', sport, policy)
+        current = _SNAP.get(sport)
+        if not _refresh_required(current, policy, now):
+            retry = research_due(sport, current or {}, now)
+            srv.shared(key, lambda: _build(srv, sport),
+                       **({'ttl': remote.BREAK_S, 'stale': 0} if retry else {'ttl': 20}))
+            current = _SNAP.get(sport)
+        if _refresh_required(current, policy, time.time()):
+            # An expired price cannot use the stale window. Join a refresh
+            # already running on this same key, or take one foreground turn.
+            # Zero bypasses the old entry only. Keep a new success for 20s.
+            srv.shared(key, lambda: (*_build(srv, sport), 20), ttl=0, stale=0)
+            current = _SNAP.get(sport)
+        if policy != units_all.key() or _refresh_required(current, policy, time.time()):
+            return None
+        return current
     except Exception:
         # A failed read must not keep a once-fresh quote tradable or silently current.
         return None
-    return _SNAP.get(sport)
 
 
 PRICE_FRESH_S = 15 * 60
