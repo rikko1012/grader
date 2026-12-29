@@ -16,7 +16,7 @@ import sqlite3
 import zlib
 import time
 
-from history_point import estimate, fantasy, nba_forms, nfl_period_form, offer_stats, period_forecast
+from history_point import estimate, fantasy, nba_forms, nfl_catch, nfl_period_form, offer_stats, period_forecast
 from history_point.offer_stats import binding
 from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from . import paired_games
@@ -301,7 +301,7 @@ def _nfl_raw(raw, full):
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
             photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None, sums=None,
-            period_review=None):
+            period_review=None, catch_review=None):
     # Exact raw boxes recur across games. Cache only their small, unreconciled
     # stat conversions within this read. Team checks get a fresh copy every time.
     small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
@@ -333,6 +333,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         ladder_log.bind(proof, prior_only)
     if period_review is not None:
         period_review.bind(proof, prior_only)
+    if catch_review is not None:
+        catch_review.bind(proof, prior_only)
     if nba_cache is not None:
         nba_cache.bind(proof)
     boxes_needed = {
@@ -502,6 +504,12 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 period_review.observe(g, roster, boxes, labels, extra, added, reader, start, ended, fetched)
             except nfl_period_form.INVALID:
                 period_review.bound.clear()
+        if catch_review is not None and catch_review.bound:
+            try:
+                catch_review.observe(g, roster, boxes, labels, extra, reader, start, ended, fetched, clubs)
+            except nfl_catch.INVALID:
+                catch_review.bound.clear()
+                catch_review.pending.clear()
         for pid, bx in boxes.items():
             coverage[pid] += 1
             if coverage[pid] == MAX_GAMES:
@@ -708,6 +716,8 @@ def _prepare(root, lg, at, stats, final, photo_rows=None, punters=None, key_of=b
         prefix += b"nfl-period-gaps-1220|"
         if nfl_period_form.enabled():
             prefix += b"nfl-period-form-1228|"
+        if nfl_catch.enabled():
+            prefix += b"nfl-catch-1229|"
     if lg == "nfl" and nfl_context.on():
         # These logs also depend on the app's game and athlete ids.
         prefix += b"nfl-role-box-1|" + json.dumps(sorted(
@@ -834,17 +844,25 @@ def run(root, at=None, seconds=11):
                     kicks = {} if lg == "nfl" else None
                     ladder_log = None
                     review = None
+                    catches = None
                     if not pending and lg == "nfl":
                         from . import nfl_ladder_periods
                         ladder_log = nfl_ladder_periods.candidates(lg, photo_rows.get("prizepicks", ()), stats)
                         if nfl_period_form.enabled() and _gap_guard():
                             from .nfl_period_form import Review
                             review = Review(photo_rows.get("prizepicks", ()))
+                        if nfl_catch.enabled() and _gap_guard():
+                            from .nfl_catch import Review as CatchReview
+                            try:
+                                catches = CatchReview(photo_rows)
+                            except nfl_catch.INVALID:
+                                stats["catch_invalid"] = True
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
                                   pair_kicks=kicks, key_of=key_of,
                                   **({"ladder_log": ladder_log} if ladder_log else {}),
                                   **({"period_review": review} if review and review.rows else {}),
+                                  **({"catch_review": catches} if catches and catches.rows else {}),
                                   **({"sums": sums} if sums is not None else {}))
                 # Retain an already-computed NFL breakdown before optional
                 # photos and paired games consume the last fraction of a tick.
@@ -939,6 +957,11 @@ def run(root, at=None, seconds=11):
                     data = review.append(data, out, at, deadline, WIRE_LIMIT, team)
                 except nfl_period_form.INVALID:
                     stats["period_form_invalid"] = True
+            if catches is not None and catches.pending and not stats.get("ladder_overflow"):
+                try:
+                    data = catches.append(data, out, at, deadline, WIRE_LIMIT, team)
+                except nfl_catch.INVALID:
+                    stats["catch_invalid"] = True
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

@@ -1119,8 +1119,15 @@ def build(lg, snap, src, now):
             )
     else:
         body = b'{"sport":' + _dump(lg) + b',"feeds":{},"platforms":{},"records":[' + b",".join(extra) + b"]}"
+    # Keep recovered catches off the board. A plain history average on a
+    # board row is a grade input, even in the absence of a projected point.
+    catch_logs = {}
+    if lg == "nfl" and proof.get("nfl_catch_games"):
+        from history_point import nfl_catch
+        catch_logs = nfl_catch.bind(src["books"], proof, events, now, _team, _ts, FRESH)
     return {
         "body": body,
+        **({"nfl_catch_games": catch_logs} if catch_logs else {}),
         "card_groups": _card_groups(lg, body, extra, players, index, omit, stamped) if snap else None,
         "images": portraits,
         "portrait_rows": frozenset(portrait_rows),
@@ -1316,6 +1323,13 @@ def _line(view, book, rid):
     if _ts(r["event"].get("lock_utc") or r["event"]["start_utc"]) <= time.time():
         return None
     games = [dict(date=g[0], opponent=g[1], value=g[2]) for g in json.loads(entry[1])]
+    recovered = False
+    if not games and view.get("nfl_catch_games") and time.time() < (view.get("proof_until") or 0):
+        from history_point import nfl_catch
+        proof = nfl_catch.detail(view["nfl_catch_games"], book, entry[2], r, time.time())
+        if proof:
+            games = [dict(date=g[0], opponent=g[1], value=g[2]) for g in proof]
+            recovered = True
     market = r["market"]
     period = market["period"]
     context = [{"label": "Period", "value": market["period_label"], "group": "Game log"}]
@@ -1330,6 +1344,9 @@ def _line(view, book, rid):
             }
         )
         context.append({"label": "Recorded games", "value": len(games), "group": "Game log"})
+        if recovered:
+            context.append({"label": "Latest game", "group": "Game log",
+                            "value": "Catch before a fumble verified against both passing and receiving totals."})
     pair=r.get("pair_form")
     if pair and time.time()>=pair["valid_until"]:
         r.pop("pair_form")
@@ -1375,6 +1392,13 @@ def _line(view, book, rid):
         "h2h": hh,
         "market": {"available": False, "reason": "No verified price for this exact market."},
     }
+    if recovered:
+        # The opened card uses the current cut. Leave r and its grading
+        # inputs, player ID, quote revision and hold entirely unchanged.
+        sample, line = [g["value"] for g in games[:10]], r["offer"]["line"]
+        doc["history"].update(avg=sum(sample) / len(sample), tally=dict(
+            n=len(sample), over=sum(x > line for x in sample),
+            under=sum(x < line for x in sample), push=sum(x == line for x in sample)))
     if other and not games:
         doc["related_boxes"] = json.loads(other)
         doc["history"]["unavailable"] = r["scout"]["validation"]["detail"]
