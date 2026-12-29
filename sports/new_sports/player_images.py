@@ -16,6 +16,7 @@ from offer_contracts import research_portraits
 from ..expansion_images import PLACEHOLDER_MARKS
 from ..pp_portraits import filename_letters
 from .offers import PP_LEAGUES
+from .period_portraits import FILE as PERIOD_FILE, period_photos
 
 SOURCES = {"cbb": "espn", "cfb": "espn", "wnba": "espn", "nhl": "nhl",
            "mlb": "mlb", "valorant": "vlr", "cod": "breakingpoint"}
@@ -112,7 +113,18 @@ def _read(path):
         return {}
 
 
-def remember(directory, sport, source, body):
+def _store(path, fresh, old):
+    if fresh == old:
+        return
+    raw = json.dumps(dict(list(fresh.items())[-KEEP:]), separators=(",", ":")).encode()
+    if len(raw) > MAX_FILE:
+        return
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temp.write_bytes(raw)
+    temp.replace(path)
+
+
+def remember(directory, sport, source, body, *, period=None):
     """Keep only unique, player-specific images. Corrupt or absent art must never interrupt collection."""
     try:
         if sport not in SOURCES or source not in FILES:
@@ -128,21 +140,17 @@ def remember(directory, sport, source, body):
         # Rosters arrive one team at a time. Provider responses are complete league snapshots.
         if source == "roster":
             fresh = {**{k: v for k, v in old.items() if k not in by_id}, **fresh}
-        if fresh == old:
-            return
-        raw = json.dumps(dict(list(fresh.items())[-KEEP:]), separators=(",", ":")).encode()
-        if len(raw) > MAX_FILE:
-            return
-        temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        temp.write_bytes(raw)
-        temp.replace(path)
+        _store(path, fresh, old)
+        if source == "prizepicks" and sport in ("nhl", "cfb"):
+            path = _path(directory, PERIOD_FILE)
+            _store(path, dict(period or ()), _read(path))
     except Exception:
         return
 
 
 def stamp(directory):
     result = []
-    for source in FILES:
+    for source in (*FILES, PERIOD_FILE):
         try:
             st = _path(directory, source).stat()
             result.append((st.st_ino, st.st_mtime_ns, st.st_size))
@@ -156,7 +164,7 @@ def price_photos_on(env):
             and os.environ.get("SPORTS_PRICE_PORTRAITS_1228", "1") == "1")
 
 
-def _price_photos(sport, board, at, available, aliases, out, size):
+def _price_photos(sport, board, at, available, aliases, out, size, rows, proofs, refs):
     """The web tier unpacks standalone prices after the main roster was built.
 
     Supply only the exact app player's own headshot. No lookup, name match,
@@ -177,6 +185,19 @@ def _price_photos(sport, board, at, available, aliases, out, size):
         # Do not let a large ladder enlarge the optional part by more than 128 KiB.
         limit = min(MAX_RESPONSE, size + 128 * 1024)
         by_pid, blocked = {}, set()
+        # An absent full-game fixture, a cropped price or a sidecar from a
+        # different observation must never supply a period photo.
+        full, periods = {}, {}
+
+        def fixture(o):
+            return tuple(o.get(k) for k in ("start", "player", "team", "opponent", "role"))
+
+        if proofs:
+            for row in rows:
+                o = row.get("offer") or {}
+                if (o.get("platform") == wire.PP and o.get("sport") == sport and o.get("scope") == "full_game"
+                        and o.get("observed_at") == block["seen"] and o.get("player_id") in out):
+                    full[o["player_id"], o.get("event_id")] = fixture(o)
         for item in wire.groups(sport, block["other"]):
             try:
                 # Ignore the common case of already-listed players before decoding.
@@ -184,8 +205,15 @@ def _price_photos(sport, board, at, available, aliases, out, size):
                 if not isinstance(compact, list) or len(compact) != len(wire.OFFER) + 1:
                     continue
                 pid = compact[wire.OFFER.index("player_id")]
-                if (not isinstance(pid, str) or pid in aliases or pid in out or pid not in available
+                partial = compact[wire.OFFER.index("scope")] == wire.PERIOD_SCOPE.get(sport)
+                if (not isinstance(pid, str) or (partial and (not proofs or pid in available or pid in aliases))
+                        or (not partial and pid not in available)
                         or not re.fullmatch(rf"{sport}:prizepicks:[1-9][0-9]{{0,11}}", pid)):
+                    continue
+                if pid in aliases and (not proofs or (pid, compact[wire.OFFER.index("event_id")]) in full):
+                    continue
+                if partial and item[1][0] not in proofs:
+                    blocked.add(pid)
                     continue
                 decoded = wire.extra(sport, block["seen"], item, at)
                 if not decoded:
@@ -194,6 +222,22 @@ def _price_photos(sport, board, at, available, aliases, out, size):
                 o = row["offer"]
                 if o["player_id"] != pid or "+" in o["player"] or o["stat"] == "combo_kills":
                     blocked.add(pid)
+                    continue
+                if partial:
+                    stamp = item[1][0]
+                    parent, digest = proofs.get(stamp, (None, None))
+                    if (not isinstance(parent, str) or parent not in available
+                            or digest != wire.digest([stamp, parent, available[parent]])):
+                        blocked.add(pid)
+                        continue
+                    source, games = periods.setdefault(pid, (parent, set()))
+                    if parent != source:
+                        blocked.add(pid)
+                    games.add((o["event_id"], fixture(o)))
+                    continue
+                if proofs and o["scope"] == "full_game":
+                    full[pid, o["event_id"]] = fixture(o)
+                if pid in aliases or pid in out:
                     continue
                 # A player can play again tomorrow. Never conflate two
                 # different athletes published under one app key.
@@ -210,11 +254,20 @@ def _price_photos(sport, board, at, available, aliases, out, size):
             if size > limit:
                 break
             out[pid] = url
+        for pid, (source, games) in periods.items():
+            if (pid in blocked or source in blocked or not games
+                    or any(full.get((source, eid)) != fields for eid, fields in games)
+                    or out.get(source) != available[source]):
+                continue
+            size += len(pid) + len(source) + 6
+            if size + 32 > limit:
+                break
+            refs[pid] = source
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
         return
 
 
-def for_board(directory, sport, rows, *, board=None, at=None):
+def for_board(directory, sport, rows, *, board=None, at=None, period_refs=None):
     """Resolve existing links only. A provider key that maps to two different people is withheld."""
     try:
         available, aliases = {}, defaultdict(set)
@@ -266,7 +319,9 @@ def for_board(directory, sport, rows, *, board=None, at=None):
                 break
             out[key] = available[key]
         if board and at is not None:
-            _price_photos(sport, board, at, available, aliases, out, size)
+            proofs = (_read(_path(directory, PERIOD_FILE)) if period_refs is not None and sport in ("nhl", "cfb")
+                      else {})
+            _price_photos(sport, board, at, available, aliases, out, size, rows, proofs, period_refs)
         return out
     except Exception:
         return {}

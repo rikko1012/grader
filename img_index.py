@@ -329,6 +329,8 @@ def _roster_photos(sport, snap):
     refs = {}
     extra = img_newsports.sources(sport, snap, ready_refs=refs)
     refs.update(img_newsports.college_siblings(sport, snap, extra))
+    for pid, source in img_newsports.period_siblings(sport, snap, extra).items():
+        refs.setdefault(pid, source)
     return extra, refs
 
 
@@ -480,7 +482,7 @@ def index(srv, sport, wait=False):
                     images = snapshot.get("images")
                     links = (frozenset((k, u) for k, u in images.items() if isinstance(u, str))
                              if isinstance(images, dict) else frozenset())
-                    v = (v, links)
+                    v = (v, links, img_newsports.period_stamp(sport, snapshot))
                 if h2 and h2[1] == v and h2[0] is not None:
                     current_id = id(snapshot.get("body")) if snapshot is not None else _body_id(srv, sport)
                     if h2[0] == current_id:
@@ -528,7 +530,7 @@ def first(srv, sport, records, snap):
     if not faces_first_on() or sport not in ic.SPORTS or not records:
         return {}
     try:
-        out = _first_listed(sport, records)
+        out = _first_listed(sport, records, snap)
         if out is None:
             out = _first_disk(sport, records, snap)
         return out if out["p"] or out["tn"] else {}
@@ -536,12 +538,16 @@ def first(srv, sport, records, snap):
         return {}
 
 
-def _first_listed(sport, records):
+def _first_listed(sport, records, snap=None):
     hit = _MEMO.get(sport)
     if not hit or hit[3] is EMPTY:
         return None
     if sport == "cs2" and hit[1][1][1] != img_restart.removals():      # as last(): a portrait was taken back since this list
         return None
+    if sport in ("cfb", "nhl") and isinstance(hit[1], tuple) and len(hit[1]) == 3:
+        refs = img_newsports.period_stamp(sport, snap)
+        if refs != hit[1][2] or (refs and hit[0] != id(snap.get("body"))):
+            return None  # Recheck the current fixture before reusing a cached sibling.
     d = json.loads(hit[3])
     out = {"p": {}, "n": {}, "tn": {}}
     for r in records:
@@ -618,7 +624,8 @@ def _first_disk(sport, records, snap):
         if not img and pid in roster_refs and sport in ("cbb", "cfb", "nhl"):
             athlete = roster_refs[pid]
             who = img_newsports._identity(sport, athlete)
-            if who and who[0] == img_newsports.SPORTS[sport] and extra.get(athlete):
+            if (who and extra.get(athlete) and (who[0] == img_newsports.SPORTS[sport]
+                    or (who[0] == "prizepicks" and (snap.get("period_photo_refs") or {}).get(pid) == athlete))):
                 img = url(("p", sport, who[0] + who[1]))
         logo = url(tkey) if tkey and turls else ""
         if logo and tname:

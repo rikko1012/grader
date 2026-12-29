@@ -4,6 +4,8 @@ No network reads here. League URLs need a canonical provider id. The optional sp
 map also supports provider-only lines and explicitly linked siblings on the same board.
 """
 import re
+import time
+from collections import defaultdict
 from urllib.parse import urlsplit
 
 import img_cache as ic
@@ -174,6 +176,101 @@ def sources(sport, snap, *, ready_refs=None):
     if sport in ("cbb", "cfb", "nhl"):
         out.update(_own_portraits(sport, snap, aliases, logs))
     return out
+
+
+def period_stamp(sport, snap):
+    """A private-art change or a withdrawn tab can leave public board bytes unchanged."""
+    from offer_contracts import new_sports_prices as wire
+    refs = (snap or {}).get("period_photo_refs")
+    if (not isinstance(refs, dict) or not 0 < len(refs) <= wire.MAX_PERIOD_GROUPS
+            or sport not in wire.PERIOD_SCOPE or not wire.periods_on()):
+        return frozenset()
+    ids = re.compile(rf"{sport}:prizepicks:[1-9][0-9]{{0,11}}")
+    if not all(isinstance(k, str) and ids.fullmatch(k) for pair in refs.items() for k in pair):
+        return frozenset()
+    return frozenset(refs.items())
+
+
+def period_siblings(sport, snap, sources):
+    """Reuse only a ready full-game portrait under a worker-proven period ID.
+
+    The public record may have a different, official player ID. Validate the
+    retained records after filtering, price caps and research-log retirement.
+    Never add a photo candidate or change an offer link.
+    """
+    from offer_contracts import new_sports_prices as wire
+    if not sources or not period_stamp(sport, snap):
+        return {}
+    refs = snap["period_photo_refs"]
+    try:
+        ids = re.compile(rf"{sport}:prizepicks:[1-9][0-9]{{0,11}}")
+        league_id = re.compile(rf"{sport}:{SPORTS[sport]}:[1-9][0-9]{{0,11}}")
+        wanted = set(refs.values())
+        if wanted.intersection(refs) or len(wanted) != len(refs):
+            return {}
+        now = time.time()
+        feed = snap["feeds"][wire.PP]
+        if feed["state"] != "ok" or not 0 <= now - wire.ts(feed["at"]) < wire.LIFE:
+            return {}
+        owners, fixtures, visible = defaultdict(set), defaultdict(set), defaultdict(set)
+        players, official, events, bad = {}, {}, {}, set()
+        for key, raw in snap["images"].items():
+            url = ic.safe_url(raw)
+            if url:
+                owners[url.partition("?")[0]].add(key)
+        for item in snap["index"].values():
+            row, rec = item["row"], item["rec"]
+            o = row["offer"]
+            pid = o.get("player_id")
+            if pid not in refs and pid not in wanted:
+                continue
+            src = refs.get(pid, pid)
+            p, event = rec["player"], rec["event"]
+            quote = row.get("quote") or {}
+            link = row.get("identity") or row.get("link") or {}
+            who = o["player"], o["team"], o["team_name"], o["role"]
+            eid = o["event_id"]
+            if (o["sport"] != sport or o["platform"] != wire.PP or rec["sport"] != sport
+                    or rec["offer"]["platform"] != wire.PP or quote.get("fresh") is not True
+                    or o["observed_at"] != feed["at"] or quote["observed_at"] != feed["at"]
+                    or now >= min(wire.ts(o["start"]), wire.ts(quote["expires_at"]), wire.ts(event["lock_utc"]))
+                    or not ids.fullmatch(eid) or "+" in who[0] or row.get("inferred_roster")
+                    or not all(isinstance(v, str) and v.strip() for v in who)
+                    or (p["name"], p["team"], p["opponent"], p["role"]) != (*who[:2], o["opponent"], who[3])
+                    or o["team"] == o["opponent"] or players.setdefault(src, who) != who
+                    or len(o["teams"]) != 2 or set(o["teams"]) != {o["team"], o["opponent"]}
+                    or event["start_utc"] != o["start"] or event["id"] != link.get("event_id", eid)
+                    or p["id"] != link.get("player_id", pid)
+                    or rec["market"]["period"] != o["scope"]
+                    or o["scope"] != (wire.PERIOD_SCOPE[sport] if pid in refs else "full_game")
+                    or (pid in refs and not row.get("price_ladder_only"))):
+                bad.add(src)
+                continue
+            for proof in (row.get("identity"), row.get("link"), row.get("research_log")):
+                if proof and (proof.get("player_id") or proof.get("event_id")):
+                    athlete, game = proof["player_id"], proof["event_id"]
+                    if (not league_id.fullmatch(athlete) or not league_id.fullmatch(game)
+                            or official.setdefault(src, athlete) != athlete
+                            or events.setdefault((src, eid), game) != game):
+                        bad.add(src)
+            fixtures[pid].add((eid, o["start"], o["opponent"], tuple(o["teams"])))
+            visible[pid].add(p["id"])
+        out = {}
+        for pid, src in refs.items():
+            if (src in bad or pid not in visible[pid] or pid in snap["images"] or pid in sources
+                    or not fixtures[pid] <= fixtures[src]):
+                continue
+            url = _checked(sport, src, snap["images"].get(src))
+            if (not url or urlsplit(url).hostname != "static.prizepicks.com"
+                    or not owners[url.partition("?")[0]] <= {src, official.get(src)}):
+                continue
+            for candidate in (src, official.get(src)):
+                if candidate in visible[src] and url in sources.get(candidate, ()):
+                    out[pid] = candidate
+                    break
+        return out
+    except (KeyError, AttributeError, ValueError, TypeError, OSError, OverflowError):
+        return {}
 
 
 def college_siblings(sport, snap, sources):

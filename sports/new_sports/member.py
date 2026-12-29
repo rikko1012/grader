@@ -1441,11 +1441,14 @@ def board(root, sport, env=None, now=None):
                 band = _model_band(sport, row)
                 if band:
                     public["rows"][i] = dict(row, model_grade=band)
+    period_refs = {}
     images = player_images.for_board(
         Path(root) / sport, sport, public["rows"], board=public if price_faces else None,
-        at=(now or datetime.now(timezone.utc)).timestamp())
+        at=(now or datetime.now(timezone.utc)).timestamp(), period_refs=period_refs)
     if images:
         public["images"] = images
+        if period_refs:
+            public["period_photo_refs"] = period_refs
     if not research_on:  # Also honor rollback while the file is still from the previous build.
         public.pop("research_prices", None)
         public.pop("research_maps", None)

@@ -301,16 +301,17 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
     parsed = parser(body,sport,snap.observed,**({'league':league} if platform=='prizepicks' and league!=PP_LEAGUES[sport] else {}))
     observed = snap.observed
     audit = parsed.pop("market_audit", {})
+    art = []
     if platform == "prizepicks":
         from . import pp_period_prices
         if parsed.get("price_capacity"):
             audit["price_capacity"] = parsed.pop("price_capacity")
-        observed_prices = pp_period_prices.merge(parsed, sport, snap, body, parser)
+        observed_prices = pp_period_prices.merge(parsed, sport, snap, body, parser, art=art)
         if observed_prices:
             audit["period_prices"] = observed_prices
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
-    player_images.remember(directory,sport,platform,body)
+    player_images.remember(directory,sport,platform,body,period=art)
     del body
     problem = None
     try:

@@ -1,4 +1,5 @@
 """Optional, separately budgeted period tabs in the existing combined PP read."""
+import os
 import re
 import zipfile
 import zlib
@@ -32,6 +33,7 @@ class Capture:
     def __init__(self, factory):
         self.parts = {tab[0]:factory() for tab in TABS.values()}
         self.refs = {k:set() for k in self.parts}
+        self.teams = set()
         self.bad = set()
 
     def offer(self, lid, row):
@@ -61,6 +63,17 @@ class Capture:
                         raise ValueError
                 except BAD:
                     self.bad.add(lid)
+                if ref[0] == "new_player" and len(self.teams) < 512:
+                    try:
+                        team = row["relationships"]["team_data"]["data"]
+                        if team["type"] == "team":
+                            self.teams.add(("team", str(team["id"])))
+                    except BAD:
+                        pass  # A missing team link only withholds the portrait.
+
+    def team_labels(self, teams):
+        return {key[1]: [teams[key].get(k) for k in ("abbreviation", "market", "name")]
+                for key in sorted(self.teams) if teams.get(key)}
 
     def complete(self):
         return {k:v for k,v in self.parts.items() if v.count and k not in self.bad}
@@ -106,7 +119,7 @@ def confirmed(sport, row, inc, conflicts):
         return
 
 
-def merge(parsed, sport, snap, standard, parser):
+def merge(parsed, sport, snap, standard, parser, *, art=None):
     """Keep main captures intact. No optional group can consume a primary slot."""
     if sport not in TABS or not enabled():
         return {}
@@ -161,6 +174,14 @@ def merge(parsed, sport, snap, standard, parser):
                       rejected=listed[1]-valid, unavailable=0)
         if tail:
             parsed["research_prices"] = dict(main,other=main["other"]+tail,period=dict(result))
+            if art is not None:
+                try:
+                    from . import player_images
+                    if player_images.price_photos_on(os.environ):
+                        art.extend(player_images.period_photos(sport, standard, body, snap.portrait_teams(),
+                                                              tail, block["seen"]).items())
+                except Exception:
+                    pass  # Display-only evidence never changes price eligibility.
     except BAD + (OSError, zlib.error, zipfile.BadZipFile):
         pass
     return result

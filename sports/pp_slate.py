@@ -20,6 +20,7 @@ FILE = "current-prizepicks.zip"
 MAX_WIRE = 96_000_000
 MAX_PART = 20_000_000
 MAX_CACHE = 16_000_000
+MAX_PORTRAIT_TEAMS = 64 * 1024
 MAX_AGE = 225
 REFRESH = 120
 
@@ -218,14 +219,15 @@ def save_stream(path, blocks, at, wanted=None):
         for lid in periods.parts:
             if lid in rows_of and lid not in seen_leagues:
                 seen_leagues[lid] = [name_of.get(lid,""),rows_of[lid]]
-    header = _publish(path,parts,at,sent,seen_leagues, periods.complete() if periods else None)
+    header = _publish(path,parts,at,sent,seen_leagues, periods.complete() if periods else None,
+                      periods.team_labels(team_names) if periods else None)
     listed.save(observer,Path(path).parent,at)
     if checks is not None:
         checks.finish(Path(path).parent)
     return header
 
 
-def _publish(path,parts,at,sent,seen_leagues=None,optional=None):
+def _publish(path,parts,at,sent,seen_leagues=None,optional=None,portrait_teams=None):
     allocated = 0
     path = Path(path)
     target = path.with_name("."+path.name+".tmp")
@@ -247,6 +249,12 @@ def _publish(path,parts,at,sent,seen_leagues=None,optional=None):
                         z.writestr(lid, data)
                         header["counts"][lid] = part.count
                         allocated += len(data)
+            # Last priority. These display-only labels must never alter parser
+            # inputs or take space away from a primary or period quote.
+            if portrait_teams:
+                labels = json.dumps(portrait_teams, separators=(",", ":")).encode()
+                if len(labels) <= MAX_PORTRAIT_TEAMS and allocated + len(labels) <= MAX_CACHE - 10000:
+                    z.writestr("portrait-teams", labels)
             z.writestr("capture",json.dumps(header))
         os.replace(target,path)
     finally:
@@ -300,6 +308,12 @@ class Current:
 
     def __exit__(self,*_):
         self.z.close()
+
+    def portrait_teams(self):
+        if ("portrait-teams" in self.z.namelist()
+                and self.z.getinfo("portrait-teams").file_size <= MAX_PORTRAIT_TEAMS):
+            return json.loads(self.z.read("portrait-teams"))
+        return {}
 
     def league(self, lid, *, max_bytes=MAX_PART):
         lid = str(lid)
