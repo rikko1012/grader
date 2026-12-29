@@ -16,6 +16,7 @@ No quote, projection, grade or period proof is stored. A game without a value fo
 SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
 SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
 """
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -102,12 +103,12 @@ class Source:
         return self.settled
 
 
-def _block(line):
+def _block(line, timestamp=wire.ts):
     """One skater: [binding, id, box mark, split mark, [[event, start, opponent]...], {line key: [split?, [value...]]}]."""
     binding, pid, box, split, games, offers = json.loads(line)
     prev = None
     for eid, start, _ in games:
-        at = wire.ts(start)
+        at = timestamp(start)
         if not eid.startswith("nhl:nhl:") or (prev is not None and at >= prev):
             raise ValueError("invalid saved game")
         prev = at
@@ -142,6 +143,7 @@ class Kept(Facts):
         self.again = {}                     # skaters read the ordinary way in this pass
         self.open, self.stale, self.carried = (None, None), 0, 0
         self.sound = False
+        self.fast = os.getenv("SPORTS_NHL_PP_FAST_1229", "1") == "1"
         self.snapshot = (getattr(history, "rate_snapshot", None)
                          if directory.name == "nhl" and os.getenv("SPORTS_NHL_WINDOW_REUSE", "1") == "1"
                          and os.getenv("SPORTS_NHL_LARGE_SLATE_1217", "1") == "1"
@@ -196,12 +198,15 @@ class Kept(Facts):
                 return
         elif stamps and len(stamps) != 2:
             return
+        # Thousands of skater games share a few hundred starts. The
+        # timezone-aware parser and ordering checks stay exactly the same.
+        timestamp = lru_cache(maxsize=256)(wire.ts) if self.fast else wire.ts
         for i, line in enumerate(self.lines):
             if i == 0 or i == pending:
                 files = stamps if i < pending or not pending else stamps[3:]
                 same_box = bool(files and files[0]) and files[0] == self.box.stamp
                 same_rink = bool(files and files[1]) and self.rink is not None and files[1] == self.rink.stamp
-            binding, pid, box, split, games, offers = _block(line)
+            binding, pid, box, split, games, offers = _block(line, timestamp)
             if not (same_box and same_rink) and time.monotonic() >= self.stop:
                 # An unchanged box is sufficient only on lines which need no split data.
                 self.marks[binding] = box, split
@@ -222,6 +227,7 @@ class Kept(Facts):
                     self.ready[key] = detail, i
                 else:
                     self.stale += 1
+        self.lines = tuple(self.lines)
         self.sound = True
 
     def finish(self, rows, end, metrics):
@@ -254,11 +260,15 @@ class Kept(Facts):
             self.again[row["_game_binding"]] = proof["player_id"]
         return card
 
-    def _games(self, entry, o, proof, binding, detail, key):
-        i = entry[1]
+    def _frame(self, i):
+        # _load validated every immutable byte string before exposing the
+        # index. Keep only one decoded skater, including when saving a tail.
         if self.open[0] != i:
-            self.open = i, _block(self.lines[i])
-        previous, pid, _, _, games, offers = self.open[1]
+            self.open = i, (json.loads(self.lines[i]) if self.fast and self.sound else _block(self.lines[i]))
+        return self.open[1]
+
+    def _games(self, entry, o, proof, binding, detail, key):
+        previous, pid, _, _, games, offers = self._frame(entry[1])
         if (previous != binding or pid != proof["player_id"] or offers[key][0] != detail
                 or not self.seen <= wire.ts(o["observed_at"]) < self.seen + LIFE
                 or wire.ts(games[0][1]) >= wire.ts(self.at) or any(g[0] == proof["event_id"] for g in games)):
@@ -308,7 +318,7 @@ class Kept(Facts):
             elif not record and (key in self.ready or key in self.spare):
                 # The clock ran out before this current line. Offer its games to the next pass, with the rows they came from.
                 detail, i = self.ready.get(key) or self.spare[key]
-                binding, pid, _, _, games, offers = _block(self.lines[i])
+                binding, pid, _, _, games, offers = self._frame(i)
                 if key in self.spare:
                     if binding in again:
                         continue            # his marks are newer than this line
@@ -323,6 +333,7 @@ class Kept(Facts):
             prefix = [None if pending else stamp for pending, stamp in zip(self.unchecked, stamps)]
             stamps = [*prefix, len(late), *stamps]
         data = bytearray(_raw([VERSION, self.at, seen, stamps]) + b"\n")
+        timestamp = lru_cache(maxsize=256)(wire.ts) if self.fast else wire.ts
         # Only carried, unchecked skaters belong in the prefix. A cold read can have a spare key too.
         for (binding, pid), offers in sorted(people.items(), key=lambda x: late.get(x[0], len(self.lines))):
             box, split = self.marks.get(binding, (None, None))
@@ -330,7 +341,7 @@ class Kept(Facts):
             for _, listed in offers.values():
                 for g in listed:
                     first.setdefault(g[0], g[:3])
-            games = sorted(first.values(), key=lambda g: wire.ts(g[1]), reverse=True)
+            games = sorted(first.values(), key=lambda g: timestamp(g[1]), reverse=True)
             lines = {}
             for key, (detail, listed) in offers.items():
                 values = {g[0]: g[3] for g in listed}
@@ -339,7 +350,7 @@ class Kept(Facts):
                     lines[key] = [detail, [values.get(g[0]) for g in games]]
             line = _raw([binding, pid, box, split, games, lines])
             try:
-                _block(line)
+                _block(line, timestamp)
             except BAD:
                 continue
             if not lines or len(line) > MAX_PLAYER:

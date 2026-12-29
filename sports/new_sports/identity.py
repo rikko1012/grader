@@ -284,6 +284,8 @@ class _Catalog:
         self.owners, self.by_tag, self.by_team, self.keys = {}, {}, {}, {}
         self.person_aliases = {}
         self.cfb_names, self.cfb_slots = {}, 0
+        self.nhl_names, self.nhl_slots = {}, 0
+        self.nhl_fast = os.getenv("SPORTS_NHL_PP_FAST_1229", "1") == "1"
         for pos, event in enumerate(events):
             teams = event.get("teams") or []
             for team in teams:
@@ -312,6 +314,37 @@ class _Catalog:
     def candidates(self, tags):
         indices = {i for tag in tags for i in self.by_tag.get(tag, ())}
         return (self.events[i] for i in sorted(indices))
+
+    def nhl_prices(self, team, name):
+        """Only ordinary NHL PrizePicks aliases. Keep every collision in source order."""
+        roster = self.by_team.get(("nhl", team), ())
+        if team not in self.nhl_names:
+            if len(roster) > 128:
+                return roster
+            names, count = {}, 0
+            for row in roster:
+                if (row.get("event_id") or row.get("roster_basis")
+                        or not str(row.get("id", "")).startswith("nhl:")):
+                    return roster
+                # The full walk checks clocks even on non-matches. A bad
+                # source row must still fail in its original position.
+                try:
+                    instant(row["observed_at"])
+                    aliases = self.roster_names(row, espn=False)
+                except (KeyError, ValueError, TypeError, OverflowError):
+                    return roster
+                for alias in aliases:
+                    names.setdefault(alias, []).append(row)
+                    count += 1
+                    if count > 1024:
+                        return roster
+            if self.nhl_slots + count > 1024:
+                self.nhl_names.clear()
+                self.nhl_slots = 0
+            if count:
+                self.nhl_names[team] = names
+                self.nhl_slots += count
+        return self.nhl_names.get(team, {}).get(name, ())
 
     def cfb_prices(self, team, name):
         """Shortlist exact roster names for PP, retaining collisions in source order."""
@@ -483,6 +516,9 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 # A registered private spelling or UD suffix rule needs the
                 # whole roster. Ordinary PP names can only match exact aliases.
                 roster = catalog.cfb_prices(team["id"], offered_name)
+            elif (catalog and sport == "nhl" and catalog.nhl_fast and not spelling and not delayed
+                  and offer.get("platform") == "prizepicks" and e.get("source") == "nhl"):
+                roster = catalog.nhl_prices(team["id"], offered_name)
             for p in roster:
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
                 if ud_nj and not str(p.get('id') or '').startswith('nhl:nhl:'):continue
