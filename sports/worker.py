@@ -1023,8 +1023,12 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
             try:
                 from sports import supplemental_exchanges
                 prices = out["games"].get(league, {}).get("kalshi", {})
-                out["supplemental"] = supplemental_exchanges.collect(
-                    league, prices, out["player_prices"], parse_utc(observed_at).timestamp() + JOB_TIMEOUT_S - 30)
+                if prices.get("recovered_winner_rows") and prices["recovered_winner_rows"] == prices["matched"]:
+                    # An extra game in unused space cannot create another request.
+                    out["supplemental"] = {"state": "no_slot"}
+                else:
+                    out["supplemental"] = supplemental_exchanges.collect(
+                        league, prices, out["player_prices"], parse_utc(observed_at).timestamp() + JOB_TIMEOUT_S - 30)
             except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
                 out["supplemental"] = {"state": "failed", "error": type(exc).__name__}
     _write_outcomes(league, out)

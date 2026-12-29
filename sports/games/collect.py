@@ -382,6 +382,27 @@ def _match_tickers(tickers, league, games):
     return {r["ticker"]: r["event_id"] for r in kalshi_lines.match(references, league, games) if r["event_id"]}
 
 
+def _winner_hints(db, league, scheduled, full, now):
+    """Identifiers from the last full attempt's completed winners page only."""
+    if not full or not now - timedelta(hours=24) <= full <= now:
+        return {}
+    try:
+        stamp, hints = json.loads(store.setting(db, f"kalshi-winners:{league}", "[null,{}]"))
+    except (TypeError, ValueError):
+        return {}
+    if stamp != iso(full) or not isinstance(hints, dict) or len(hints) > 32:
+        return {}
+    series = kalshi_lines.SERIES.get(league, {})
+    soon = {str(g["id"]) for g in scheduled[:8]}
+    wanted = {}
+    for ticker, eid in hints.items():
+        code = ticker.partition("-")[0]
+        if (series.get(code) == ("winner", "game") and re.fullmatch(code + r"-[A-Z0-9]{7,64}", ticker)
+                and isinstance(eid, str) and eid in soon):
+            wanted[ticker] = (code, eid)
+    return wanted
+
+
 def _share_games(db, league, games, now):
     """At most one shared slot between ordinary full game reads. No guessed event identifiers.
 
@@ -408,18 +429,8 @@ def _share_games(db, league, games, now):
             if (code in series and series[code][1] == "game" and isinstance(key, str)
                     and re.fullmatch(code + r"-[A-Z0-9]{7,64}", key)):
                 wanted[key] = (code, eid)
-    if not any(series[c][0] == "winner" for c, _ in wanted.values()) and now - timedelta(hours=24) <= full <= now:
-        try:
-            stamp, hints = json.loads(store.setting(db, f"kalshi-winners:{league}", "[null,{}]"))
-        except (TypeError, ValueError):
-            return {}
-        if stamp == iso(full) and isinstance(hints, dict):
-            soon = {str(g["id"]) for g in scheduled[:8]}
-            for ticker, eid in hints.items():
-                code = ticker.partition("-")[0]
-                if (series.get(code) == ("winner", "game") and re.fullmatch(code + r"-[A-Z0-9]{7,64}", ticker)
-                        and isinstance(eid, str) and eid in soon):
-                    wanted[ticker] = (code, eid)
+    if not any(series[c][0] == "winner" for c, _ in wanted.values()):
+        wanted.update(_winner_hints(db, league, scheduled, full, now))
     # Reject outdated or mismatched anchors before they can displace ordinary game discovery.
     matched = _match_tickers(wanted, league, scheduled)
     wanted = {k: v for k, v in wanted.items() if matched.get(k) == v[1]}
@@ -430,25 +441,83 @@ def _share_games(db, league, games, now):
     return dict(sorted(wanted.items(), key=lambda pair: order.get(series[pair[1][0]][0], 3))[:10])
 
 
+def _spare_winners(db, league, games, now, anchors, slots):
+    """Recheck the latest hints against the schedule without displacing any planned anchor or player."""
+    series = kalshi_lines.SERIES[league]
+    covered = {eid for code, eid in anchors.values() if series.get(code) == ("winner", "game")}
+    if slots <= 0 or not covered:
+        return {}, None
+    full = dt(store.setting(db, f"at:kalshi:{league}"))
+    scheduled = sorted((g for g in games if g.get("start") and dt(g["start"]) > now), key=lambda g: g["start"])
+    hints = _winner_hints(db, league, scheduled, full, now)
+    if not hints:
+        return {}, None
+    matched = _match_tickers(hints, league, scheduled)
+    extra = {}
+    for game in scheduled[:8]:
+        eid = str(game["id"])
+        if eid in covered or sum(str(g["id"]) == eid for g in scheduled) != 1:
+            continue
+        keys = [k for k, (_, ref) in hints.items() if k not in anchors and ref == eid == matched.get(k)]
+        if len(keys) == 1:
+            extra[keys[0]] = hints[keys[0]]
+            if len(extra) == slots:
+                break
+    return extra, full
+
+
+def _winner_pair(event, league, upcoming, code, eid):
+    """A newly discovered fixture needs two active, priced sides with the same exact identity."""
+    if len(event["markets"]) != 2 or event["event_ticker"] not in kalshi_lines._winner_ids([event], code):
+        return []
+    pair = kalshi_lines.match(kalshi_lines.parse([event], league), league, upcoming)
+    if (len(pair) != 2 or len({r["team_id"] for r in pair}) != 2
+            or not all(r["event_id"] == eid and r["team_id"] and r["bid"] is not None and r["ask"] is not None
+                       and 0 <= r["bid"] <= r["ask"] <= 1 and r["ask"] > 0 and r["bid"] < 1 for r in pair)):
+        return []
+    return pair
+
+
 def _shared_prices(db, lg, games, now, clock, window, anchors):
     from .. import kalshi_window
     key = lg["key"]
     wanted = {ticker: code for ticker, (code, _) in anchors.items()}
     wanted.update(list(window["wanted"].items())[:20 - len(wanted)])
+    # Only an already scheduled mixed read may use empty slots.
+    # Keep both the ten-game and twenty-total limits and every original ID.
+    slots = min(10 - len(anchors), 20 - len(wanted))
+    extra = {}
+    if slots > 0 and anchors:
+        dispatch = clock()
+        if dispatch >= now:
+            extra, full = _spare_winners(db, key, games, dispatch, anchors, slots)
+            wanted.update({ticker: code for ticker, (code, _) in extra.items()})
     fid = store.start_fetch(db, "kalshi-window", key, now=now)
     try:
-        read = kalshi_window.player_batch(wanted, game_tickers=anchors)
+        read = kalshi_window.player_batch(wanted, game_tickers={**anchors, **extra})
         at = dt(read["received"])
         upcoming = [g for g in games if g.get("start") and dt(g["start"]) > at]
         events = [ev for series, entries in read["events"].items() if series in kalshi_lines.SERIES[key]
                   for ev in entries]
-        rows = kalshi_lines.match(kalshi_lines.parse(events, key), key, upcoming)
+        rows = kalshi_lines.match(kalshi_lines.parse([e for e in events if e["event_ticker"] in anchors], key),
+                                  key, upcoming)
         rows = [r for r in rows if r["event_id"] and r["event_id"] == anchors[r["provider_event_id"]][1]]
+        primary = len(rows)
+        # Revalidate the new winners independently. A malformed or locked
+        # fixture must not change the original game's team-code matching.
+        if extra and dispatch.replace(microsecond=0) <= at <= full + timedelta(hours=24):
+            for event in events:
+                ticker = event["event_ticker"]
+                if ticker in extra:
+                    rows.extend(_winner_pair(event, key, upcoming, *extra[ticker]))
         # Partial game and player observations have separate stores, completed reads and provenance.
         new = store.save_market_lines(db, rows, now=at) if rows else 0
         window["read"] = read
         store.finish_fetch(db, fid, bool(rows), new, error=None if rows else "no matched game quotes", now=at)
-        return {"matched": len(rows), "new_rows": new, "requests": 1, "partial": True}
+        result = {"matched": len(rows), "new_rows": new, "requests": 1, "partial": True}
+        if extra:
+            result["recovered_winner_rows"] = len(rows) - primary
+        return result
     except (net.HttpError, ValueError) as err:
         store.finish_fetch(db, fid, False, http_status=getattr(err, "status", None),
                            error=net.error_label(err), now=clock())
