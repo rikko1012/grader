@@ -505,9 +505,17 @@ def test_client_automated_and_alert_paths_read_the_guard():
     bell = (ROOT / "web" / "v3" / "bell.js").read_text(encoding="utf-8")
     assert re.search(r"function checkAlerts\(\) \{[^}]*C\.gaBlocked\(r\)", hub)
     assert "ga:r=>!!(C.gaBlocked&&C.gaBlocked(r))" in hub
-    # the card keeps its Add button on a manual_track row (NBA / NFL ga, #499 manual tracking); NHL / CBB stay "View only"
-    # A separate one-sided probability or recent form must also hide Add, even on an otherwise trackable row.
-    assert "${offered||formRead||r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)?`<div class=\"h-dec-act h-dec-view\">" in hub
+    # Manual tracking stays open. A one-sided estimate or recent form stays
+    # read-only, including when the other app offers the same number.
+    decision = hub.split("function decisionHtml(r) {", 1)[1].split("\n  }", 1)[0]
+    assert "const viewOnly=r.research_only&&!r.slip_ok&&r.manual_track!==true&&!layerLeg(r)&&!(against&&notOffered(r));" in decision
+    assert '${offered||formRead||viewOnly?`<div class="h-dec-act h-dec-view">' in decision
+    assert "</small></div>`:against?againstHtml():offFact(r)?" in decision
+    # A missing side allows only the matched offer on another app. It must
+    # never make the unavailable side actionable on this card.
+    missing = decision.split("const againstHtml=()=>notOffered(r)", 1)[1].split("\n      :`", 1)[0]
+    assert "altBtn(r,'h-dec-add h-dec-alt-add')" in missing and 'data-hub="detail-add"' not in missing
+    assert "const a=offeredAlt(r);if(!a)return '';" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
     assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
     assert 'const autoBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
