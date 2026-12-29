@@ -837,7 +837,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -845,6 +845,7 @@ class Read:
         self._quotes = self._singles = self._form_key = self._payouts = None
         self.exchange_until, self._paired = math.inf, None
         self.donor_until, self.inputs = math.inf, 0
+        self.exact = None
         self.from_full = False
         self.previous_only = False
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
@@ -2253,6 +2254,10 @@ def _unchanged_poll(proof, current, now):
 
 
 def _proof_fresh(hit):
+    if "listing_panel" in hit:
+        import nfl_listing_prices as lp
+        if lp.token(time.time()) != hit["listing_panel"]:
+            return False
     switch = hit.get("period_switch")
     if switch and period_forecast.on(switch[0]) != switch[1]:
         return False
@@ -2621,6 +2626,18 @@ def view(rec, read=None, now=None):
     if ((raw.get("lineup_changed") and (raw.get("hold") or raw.get("side") not in SIDES))
             or ((raw.get("rotation_split") or raw.get("point_hold")) and raw.get("hold") and _measured_point(raw))):
         return _point_hold(rec)
+    if not lock and getattr(read, "exact", None) and isinstance(rec, dict):
+        import nfl_listing_prices as lp
+        selected = lp.select(read, rec, time.time() if now is None else now)
+        if selected is not read:
+            candidate = _member_view(rec, selected, now)
+            s = candidate.get("scout") or {}
+            if s.get("ap") == "books" and not s.get("units") and not s.get("units_model"):
+                return dict(candidate, scout=dict(s, listing_price="betrivers"), research_only=True, slip_ok=False)
+    if raw.get("listing_price"):
+        out = _without_donor(rec)
+        out["scout"].pop("listing_price", None)
+        return out
     out = _member_view(rec, read, now)
     if _measured_point(raw):
         sc = out.get("scout") or {}
@@ -3113,6 +3130,12 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     dec = json.JSONDecoder().raw_decode
     known = {k: v for k, v in (base or {}).items() if not v.bare() and now < v.donor_until}
     reads, i, spans, people, pairs = {}, start, [], {}, []
+    priced, matches, selected = [], None, None
+    if sport == "nfl" and base is None and drop:
+        import nfl_listing_prices as lp
+        selected = lp.panel(now)
+        if selected:
+            matches = lp.Matches(selected)
     horizon = math.inf if funding is not None and sport in ("nba", "nfl") else None
     exchange_until = alternate_until = own_until = math.inf
     pair_clocks = {}
@@ -3149,6 +3172,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                                 people[who] = read
                         reads[k] = read
                     eligible = reads[k].add(rec, now, shared=True)
+                    if matches is not None and eligible:
+                        matches.collect(rec, reads[k], now)
                     if eligible and " + " in str((rec.get("player") or {}).get("name")):
                         pairs.append((k, rec))
                 if eligible and found is not None:
@@ -3165,6 +3190,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             read.finish()
     _standard(found)
     _parts(sport, people)
+    if matches is not None:
+        matches.bind(now)
+        del matches
     for k, rec in pairs:
         if reads[k].bare():
             reads[k].form, reads[k].mid = _both_players(rec, people, reads, target=reads[k]), ()
@@ -3209,6 +3237,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         changed += 1
         parts += (b",", dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
+        if selected and s.get("listing_price"):
+            priced.append((len(parts)-1, a, read, s["donor_until"]))
         if funding is not None and _num(s.get("exchange_until")):
             exchange_until = min(exchange_until, s["exchange_until"])
             pair_clocks[str(o.get("platform")), str(o.get("offer_id"))] = s["exchange_until"]
@@ -3224,6 +3254,18 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
             funding.update(age=MAX_AGE_S, until=min(funding.get("until", s["stake_until"]), s["stake_until"]))
         rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
+    if priced:
+        # A withdrawal may arrive while serializing. Discard only these
+        # prices, reusing the original form reads, never a second board.
+        finish = time.time() if funding is not None else now
+        if lp.token(finish) != selected[2] or any(end <= finish for _, _, _, end in priced):
+            for offset, a, read, _ in priced:
+                read.exact = None
+                rec, _ = dec(text, a)
+                row = view(rec, read, finish)
+                parts[offset] = dump(row).encode()
+                o, s = rec["offer"], row["scout"]
+                rows[str(o["platform"]), str(o["offer_id"])] = s.get("grade"), s.get("p_side"), s.get("side")
     for at, rec, read in later:
         if read.given is not None:
             parts[at] = dump(view(rec, read, now)).encode()
@@ -3252,6 +3294,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         due = min(due, own_until)
         if math.isfinite(due):
             funding["donor_until"] = due
+    if funding is not None and sport == "nfl" and base is None and drop:
+        funding["listing_panel"] = selected[2] if selected else None
     if report:
         STATS["rows"], STATS["graded"] = len(spans), changed
     if not (changed or gone):
@@ -3459,6 +3503,9 @@ def _make(key, body, cut=0, hold_rev=0):
     period_switch = (sport, period_forecast.on(sport)) if sport in period_forecast.STATS else None
     period_source = _period_source(sport) if period_switch and period_switch[1] else None
     zero_unsupported = _zero_unsupported()
+    if key == ("nfl", None):
+        import nfl_listing_prices as lp
+        listing_panel = lp.token(time.time())
     funding = {}
     failures = 0
     t = time.perf_counter()
@@ -3487,6 +3534,8 @@ def _make(key, body, cut=0, hold_rev=0):
               "value_guard": offer_sizing.value_enabled(),
               "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
+    if key == ("nfl", None):
+        result["listing_panel"] = funding.pop("listing_panel", listing_panel)
     if failures:
         # A transient exception is not a finished grade. Coalesce requests
         # during a short retry delay even if the provider keeps returning 304.
@@ -3765,6 +3814,8 @@ def shown_side(sport, app, rid):
 def shown_row(sport, app, rid):
     """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side."""
     hit = _OUT.get((sport, None)) if enabled() else None
+    if hit and "listing_panel" in hit and not _proof_fresh(hit):
+        return None
     if hit and time.time() < (hit.get("funding") or {}).get("donor_until", math.inf):
         key = str(app), str(rid)
         end = ((hit.get("funding") or {}).get("pair_clocks") or {}).get(key)
