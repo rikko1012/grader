@@ -122,6 +122,57 @@ def opened(sport, published):
                 _CARD_READ[sport] = (snap["gen"], stamp)
 
 
+def promoted(sport, book, rid, wait_for_merge=None):
+    """An exact old listing has become a primary. Retire the older board, never substitute a card."""
+    if (sport != "nba" or book != "prizepicks" or not on()
+            or os.environ.get("SCOUT_PP_PROMOTION_1229", "1") == "0"):
+        return
+    old = _READY.get(sport)
+    proof = (old or {}).get("pp_sources", {}).get(rid)
+    if not proof:
+        return
+    import json
+    import self_audit
+    import workspace_listings as wl
+    import workspace_sports as ws
+    try:
+        basis, now = old["listing_basis"], time.time()
+        primary, seen, terms = proof
+        if not basis or _earlier(sport, basis, now) or not 0 <= now - seen < wl.FRESH:
+            return
+        snap, key = ws._SNAP.get(sport), (book, primary)
+        if (not snap or not basis.gen < snap["gen"] or not 0 < basis.analysis < _analysis(snap) <= now
+                or not 0 <= now - snap["at"] < ws.BOARD_TTL or key not in snap["index"]):
+            return
+        x = snap["index"][key]
+        record = json.loads(x["rec"])
+        if ws.row_id_of(book, x["r"]) != primary or wl.promotion_terms(record) != terms:
+            return
+        pending = wl.LIVE.get(sport)
+        if wait_for_merge and (not pending or pending.get("gen") != snap["gen"]):
+            wait_for_merge(snap["gen"])  # once, only an already active merge
+        now = time.time()
+        pin = ws.current_line(sport, book, primary)
+        if not pin or pin[0] is not snap:
+            return
+        view = pin[1]
+        if (not 0 <= now - seen < wl.FRESH or not basis.at <= view["at"] <= now or (book, rid) in view["cards"]
+                or self_audit.held_key(sport, book, primary) or self_audit.held_key(sport, book, rid)):
+            return
+        rec = wl.confirm(sport, book, primary, {"record": record}, view=view)["record"]
+        stamp = wl._ts(rec["offer"]["seen_at"])
+        if (not seen < stamp <= now or now - stamp >= wl.FRESH or wl.promotion_terms(rec) != terms
+                or len(old["body"]) > 2 * wl.MAX_BYTES or b'"offer_id":"' + rid.encode("ascii") + b'"' not in old["body"]):
+            return
+        # A miss is never proof. Only this independent, still current primary
+        # advances the ordinary board cutoff. No read is started here.
+        live = ws.current_line(sport, book, primary)
+        if _READY.get(sport) is old and live and live[0] is snap and live[1] is view:
+            opened(sport, pin)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError):
+        return
+
+
 def _earlier(sport, basis, now):
     seen = _CARD_READ.get(sport)
     if not (basis and seen and basis.gen < seen[0] and 0 < basis.analysis < seen[1] <= now):
@@ -419,7 +470,8 @@ def keep(srv, sport, body, snap, listing, src):
         if withdrawn(sport, basis, time.time()):
             return None                             # an older background pass cannot overwrite the corrected answer
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
-             "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage, "listing_basis": basis}
+             "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage, "listing_basis": basis,
+             "pp_sources": (listing or {}).get("pp_sources", {})}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             try:
                 import img_index

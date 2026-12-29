@@ -499,6 +499,24 @@ def _base_id(app, key):
     return core.row_id_of(app, ("pp:" if app == "prizepicks" else "ud:") + key)
 
 
+def promotion_terms(rec):
+    """A matching provider key alone is insufficient if a fixture or participant was replaced."""
+    try:
+        event, pl, market, o = rec["event"], rec["player"], rec["market"], rec["offer"]
+        if (not event["id"].startswith("nba:espn:") or not event["id"][9:].isdecimal()
+                or not pl["id"].startswith("nba:player:espn:") or not pl["id"].split(":")[-1].isdecimal()
+                or not pl["team"] or not pl["opponent"] or event.get("status") != "scheduled"
+                or market["period"] != "full_game" or market["line_type"] != "standard"
+                or o["platform"] != "prizepicks" or o["revision_kind"] != "exact" or not o["revision"]
+                or not all(o[k]["offered"] is True and o[k].get("payout") is None and o[k].get("price") is None
+                           for k in ("over", "under"))):
+            return None
+        return (event["id"], event["start_utc"], event["lock_utc"], pl["id"], pl["team"], pl["opponent"],
+                market["stat"], o["line"])
+    except (KeyError, TypeError, AttributeError, IndexError):
+        return None  # optional retirement proof cannot hide an ordinary offer
+
+
 def _provider_start(x, r, book):
     """Match the exact earlier PP/UD start only on the same primary single-player offer."""
     lock = x.get("lock_utc")
@@ -864,6 +882,8 @@ def build(lg, snap, src, now):
     again, stamped, stats, payouts, at_of = {}, {}, {}, {}, {}
     payout_revisions = {}
     cards = {}
+    pp_sources = {}
+    prove_pp = lg == "nba" and os.environ.get("SCOUT_PP_PROMOTION_1229", "1") != "0"
     supporting = {}
     pair_details = {}
     fantasy_details = {}
@@ -1018,6 +1038,11 @@ def build(lg, snap, src, now):
                     moved[orig] = rid
                     got["replaced"] += 1
                 cards[app, rid] = (blob, _dump(series), r[0])     # r[0]: the app's own id of this offer (a link only)
+                if prove_pp and app == "prizepicks" and not r[14] and len(pp_sources) < 2048:
+                    # Opaque source key already derived from the app's native id.
+                    # No raw card, player data payload or alternate label survives here.
+                    if terms := promotion_terms(rec):
+                        pp_sources[rid] = (orig[1], int(at), terms)
                 if series and r[8] in offer_stats.FANTASY and proof.get("fantasy_parts"):
                     from history_point import fantasy
                     evidence_row = fantasy.capture(lg, app, r, proof, rec, cards[app, rid], now, _team)
@@ -1136,6 +1161,7 @@ def build(lg, snap, src, now):
         "portrait_rows": frozenset(portrait_rows),
         "period_portraits": verified,
         "cards": cards,
+        "pp_sources": pp_sources,
         "ladders": ladders,
         "ladder_cards": ladder_cards,
         "supporting": supporting,

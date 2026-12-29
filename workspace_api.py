@@ -3046,7 +3046,12 @@ def _line_shared(h, srv, q):
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
     if sport in ("nba", "nfl") and book in BOOKS:
-        return _line_answer(srv, sport, book, rid, foreground=True)
+        got = _line_answer(srv, sport, book, rid, foreground=True)
+        if (got is None and sport == "nba" and book == "prizepicks" and rid.startswith("i-")
+                and not rid.startswith("i-v-") and getattr(_LINE_TL, "member_step", None) is not None):
+            import workspace_ready
+            workspace_ready.promoted(sport, book, rid, lambda gen: _join_card_refresh(srv, sport, generation=gen))
+        return got
     return _line_answer(srv, sport, book, rid)
 
 
@@ -3062,7 +3067,7 @@ def _line_stage(sport, stage, fallback=None):
                 __import__("card_ready").note(sport, "standard_" + fallback, (now - last) * 1000)
 
 
-def _join_card_refresh(srv, sport):
+def _join_card_refresh(srv, sport, *, generation=None):
     """Give work already in progress a single short turn before a full league grade.
 
     shared() serves the prior result while refreshing on another thread. Only
@@ -3085,13 +3090,17 @@ def _join_card_refresh(srv, sport):
             return None
         return flight.wait(left)
 
-    done = join(board_handoff.primary_key(sport))
+    # A retired inventory card already names a specific newer primary.
+    # It can join only that generation's listing, never a subsequent board.
+    done = join(board_handoff.primary_key(sport)) if generation is None else None
     if done is False:
         return True  # at the deadline, check once more without queuing
     # A primary can replace the generation or just confirm it in place.
     snap = _adapter(sport)._SNAP.get(sport)
     if not snap or snap.get("gen") is None:
         return done is not None
+    if generation is not None and snap["gen"] != generation:
+        return False
     key = ("ws_period_listings", sport, snap["gen"])
     prev = workspace_listings.LIVE.get(sport)
     if prev and prev["gen"] == snap["gen"] and prev["stop"] <= time.time():
