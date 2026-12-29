@@ -52,6 +52,16 @@ section a.btn{color:var(--text);display:flex}
 <a class="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</a>
 <h1>Delete account</h1>
 <!--[/]-->
+<!--[out]-->
+<p class="who">Prop Grader by 1Time Esports</p>
+<section>
+<h2>How to delete your Prop Grader account</h2>
+<p>You are signed out. If you use Whop, sign in below to return to this page.</p>
+<p>Subscribed through Apple? Open Prop Grader on your iPhone. Tap More, then All tools, then Delete account.</p>
+<p>Within {{RECENT}} minutes of signing in, type <b>{{WORD}}</b> and select <b>Delete my account data</b>. This signs you out on every device and cannot be undone.</p>
+<p><b>Deleting your account does not cancel your subscription.</b> Cancel with your billing provider to stop renewals.</p>
+<a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
+<!--[/]-->
 <!--[form-whop form-apple again-whop again-apple]-->
 <p class="who">{{NAME}}</p>
 <section>
@@ -66,7 +76,7 @@ section a.btn{color:var(--text);display:flex}
 <p>In your iPhone’s Settings, tap your name, then Subscriptions.</p>
 <p><a href="{{APPLE_PLANS}}" target="_blank" rel="noopener">Open my Apple subscriptions</a></p>
 <!--[/]-->
-<!--[form-whop form-apple again-whop again-apple]-->
+<!--[form-whop form-apple again-whop again-apple out]-->
 </section>
 <section>
 <h2>What is deleted</h2>
@@ -95,7 +105,10 @@ section a.btn{color:var(--text);display:flex}
 <!--[form-apple again-apple]-->
 <li>Your plan and payments. Apple keeps those.</li>
 <!--[/]-->
-<!--[form-whop form-apple again-whop again-apple]-->
+<!--[out]-->
+<li>Your Whop account stays open. Your billing provider keeps your plan and payment records.</li>
+<!--[/]-->
+<!--[form-whop form-apple again-whop again-apple out]-->
 <li>Older copies in backups and server logs, until they expire. We cannot take one person out of those.</li>
 </ul>
 </section>
@@ -160,8 +173,10 @@ If you land on another page, tap Delete account there again.</p>
 <!--[/]-->
 <!--[out]-->
 <section>
-<p>You are signed out. Sign in, and you come back here.</p>
-<a class="btn" href="{{AGAIN}}">Sign in with Whop</a>
+<h2>Need help?</h2>
+<p>If you can’t sign in, contact 1Time Esports for help deleting your Prop Grader account.</p>
+<p><a href="/contact">Contact support</a></p>
+<p><a href="/privacy">Privacy policy</a></p>
 </section>
 <!--[/]-->
 <!--[done finishing]-->
