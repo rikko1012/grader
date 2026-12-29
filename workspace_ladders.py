@@ -97,7 +97,7 @@ def _entry(info, selected, now):
     if not picked:
         return
     rid, source, kind, cut, mask = picked
-    raw = [source, *ident[:10], cut, True if mask & 1 else None, True if mask & 2 else None, ident[10]]
+    raw = [source, *ident[:10], cut, True if mask & 1 else None, True if mask & 2 else None, *ident[10:]]
     if rid != _id(lg, raw, kind):
         return
     event_key = (raw[1], tuple(sorted((w._team(lg, raw[5]), w._team(lg, raw[6])))))
@@ -243,7 +243,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
     primary = {}
     ids = Counter()
     for r in source["rows"]:
-        if isinstance(r, list) and len(r) == 15:
+        if isinstance(r, list) and ladders.current_clock(source, r, now):
             ids[r[0]] += 1
             k = ladders.identity(r)
             primary[k] = r if k not in primary else None

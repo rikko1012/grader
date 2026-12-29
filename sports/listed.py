@@ -215,6 +215,8 @@ class Observer:
         self.nba_player_ids = {}
         self.nba_openers = set()
         self.nba_period_tips = set()
+        self.fixture_caps = {}
+        self.closed_prices = {lg: {} for lg in LEAGUES}
         self.minute_repeats = None
         self.nba_single_ids = set()
         self.nba_flagged_clocks = {}
@@ -1131,6 +1133,10 @@ def save(observer, root, at):
     if observer is None or observer.failed:
         return
     try:
+        if observer.app == "prizepicks":
+            from . import pp_fixture_locks
+            observer.fixture_caps = pp_fixture_locks.observe(observer, root, at)
+            observer.closed_prices = {lg: {} for lg in LEAGUES}
         # Validate the independent standard quotes before their optional siblings.
         groups = list(observer.records(at))
         extras = observer.extra_groups(at) if getattr(observer, "ladder_buffer", None) else {}
@@ -1139,14 +1145,17 @@ def save(observer, root, at):
             if lg == "nfl" and getattr(observer, "punter_slots", None):
                 if people := observer.punters(at):
                     doc["nfl_punters"] = people
-            image_rows = rows
             if extras.get(lg):
                 try:
                     doc["ladders"] = ladders.pack(extras[lg], rows)
-                    image_rows = rows + list(ladders.additional(doc, at))
                 except (TypeError, ValueError, OverflowError):
                     doc.pop("ladders", None)
                     doc["skipped"]["ladder_capacity"] = len(extras[lg])
+            if observer.app == "prizepicks" and lg in observer.fixture_caps:
+                pp_fixture_locks.constrain(doc, observer.fixture_caps[lg], observer.closed_prices[lg])
+            image_rows = doc["rows"]
+            if doc.get("ladders"):
+                image_rows = image_rows + list(ladders.additional(doc, at))
             images = observer.pictures.images(lg, image_rows)
             if images:
                 doc["images"] = images
@@ -1217,6 +1226,15 @@ def response(root, lg, now=None):
                 and head["book"] == app
                 and 0 <= now - head["at"] < pp_slate.MAX_AGE
             ):
+                if app == "prizepicks" and b',"prior_locks":' in raw:
+                    # Responses can cross the earlier lock while the file
+                    # remains current. Older web builds lack the new proof check.
+                    doc = json.loads(raw)
+                    doc["rows"] = [r for r in doc["rows"] if ladders.current_clock(doc, r, now)]
+                    if doc.get("ladders"):
+                        doc["ladders"] = [pair for pair in doc["ladders"]
+                                          if ladders.current_clock(doc, pair[0], now, group=True)]
+                    raw = json.dumps(doc, separators=(",", ":")).encode()
                 parts.append(raw)
         except (OSError, api_board.NotReady, KeyError, ValueError, TypeError):
             continue

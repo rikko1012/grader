@@ -18,6 +18,7 @@ import time
 import workspace_sports as core
 import workspace_points
 from history_point import offer_stats, period_forecast, weighted
+from history_point import ladders as pp_ladders
 from history_point.offer_stats import binding as _binding
 
 
@@ -926,6 +927,8 @@ def build(lg, snap, src, now):
         for r in rows:
             try:
                 if not isinstance(r, list) or len(r) not in (15, 16):
+                    continue
+                if app == "prizepicks" and not pp_ladders.current_clock(entry, r, now):
                     continue
                 orig = app, _base_id(app, r[0])
                 if orig in seen:

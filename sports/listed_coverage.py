@@ -260,7 +260,9 @@ class Read:
             if (lg == "nba" and start and game[1] == "created" and not duo
                     and scope in ("full_game", "q1") and start - quoted == 600):
                 start = quoted
-            terms = variant,gid,pid,scope,stat,label,value,over,under,start,start
+            prior = self.obs.fixture_caps.get(lg, {}).get(gid)
+            lock = min(start, prior[0]) if prior else start
+            terms = variant,gid,pid,scope,stat,label,value,over,under,start,lock
         actual = (kind,row[2],row[3],row[10],row[8],row[9],row[11],row[12],row[13],
                   row[1],row[15] if len(row)==16 else row[1])
         # Numeric 1.0 and 'offered with no quoted payout' are not interchangeable.
@@ -328,6 +330,17 @@ class Read:
             raise ValueError("incomplete")
         if self.book == PP and lg == "nba" and self.early_locks:
             self._locked_nba()
+        if self.book == PP:
+            # Only an otherwise accepted price may be accounted for this way.
+            # Unresolved clocks, bad links and malformed rows still alert.
+            for rid, pair in self.obs.closed_prices[lg].items():
+                terms = self.pending[lg].get(rid)
+                prior = self.obs.fixture_caps.get(lg, {}).get(pair[1])
+                if terms and terms[:2] == pair and prior and prior[0] <= self.at < prior[1]:
+                    del self.pending[lg][rid]
+                    self.counts[lg]["expected"] -= 1
+                    self.counts[lg]["inactive"] += 1
+                    self.counts[lg]["locked_fixture"] += 1
         if self.book == PP and self.live_games:
             for rid, (external, league, combo) in self.period_ids[lg].items():
                 terms = self.pending[lg].get(rid)
@@ -385,7 +398,7 @@ class Read:
                     ident, options = item
                     for rid,kind,line,mask in options:
                         self._compare(lg,kind,[rid,*ident[:10],line,True if mask&1 else None,
-                                               True if mask&2 else None,ident[10]])
+                                               True if mask&2 else None,*ident[10:]])
         if header != dict(v=1,league=lg,book=self.book,at=self.at):
             raise ValueError("different read")
         self.counts[lg]["missing"] = len(self.pending[lg])
