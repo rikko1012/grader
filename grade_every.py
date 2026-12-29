@@ -1160,7 +1160,7 @@ class Read:
             self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
         market_end = _price_deadline(mc, now, sport=self.sport)[1] if isinstance(mc, dict) else 0.
-        p = None if protected(sc) else _own(sc, self.sport)
+        p = None if protected(sc) or (self.sport == "tennis" and _set_price_only(rec, sc)) else _own(sc, self.sport)
         vote = None
         if now < market_end:
             po, pu, n = mc.get("p_over"), mc.get("p_under"), mc.get("sources", 1)
@@ -1191,7 +1191,7 @@ class Read:
     def lead(self, rec, now=None, until=None):
         """one-1: the sports service leaves a book's own price out of the chance beside it, so one line had up to four chances. The row a line
         is read from: PrizePicks, then Underdog, then the other apps by name (an app's standard line before its goblin or demon)."""
-        if not one_on() or not graded(rec):
+        if not one_on() or not graded(rec) or (self.sport == "tennis" and _set_price_only(rec, rec["scout"])):
             return False
         now = time.time() if now is None else now
         if until is None:
@@ -1261,6 +1261,30 @@ def _population_only(sc):
             and hold.get("short") in ("Model used 0 past games", "Model used 0 past matches"))
 
 
+def _set_price_only(rec, sc):
+    """An app payout is not a score distribution. A generic inverse can leave
+    the set support in expansion_forecasts.fit / expansion_stats.set2_games.
+    Never clip that number into a prediction, or borrow its chance as a
+    native model on a later read. A cleared display stays price-only.
+    """
+    if sc.get("ga") != MARK or sc.get("ap") != "payout" or _measured_point(sc):
+        return False
+    m = rec.get("market") or {}
+    if m.get("period") not in ("set1", "set2"):
+        return False
+    stat = m.get("stat")
+    if stat == "games_won":
+        low, high = 0, 7
+    elif stat == "games_played":
+        low, high = 6, 13
+    elif stat == "tie_breakers_played":
+        low, high = 0, 1
+    else:
+        return False
+    point = sc.get("projection")
+    return not _num(point) or not low <= point <= high
+
+
 def _form(rec):
     """(centre, games, how sure: 2 the model's projection, 1 a form estimate, 0 an average) of the row, or None."""
     sc, h, pe = rec.get("scout") or {}, rec.get("history") or {}, rec.get("point_estimate") or {}
@@ -1270,7 +1294,8 @@ def _form(rec):
     for k in ("l20", "l10", "l5"):
         if isinstance(h.get(k), dict) and type(h[k].get("n")) is int:
             n = max(n, h[k]["n"])
-    for k, v in ((2, sc.get("projection")), (1, pe.get("projection")), (0, h.get("avg"))):
+    projection = None if rec.get("sport") == "tennis" and _set_price_only(rec, sc) else sc.get("projection")
+    for k, v in ((2, projection), (1, pe.get("projection")), (0, h.get("avg"))):
         if _num(v):
             return float(v), max(n, pe.get("n") if type(pe.get("n")) is int else 0), k
     t = h.get("trend")
@@ -2791,6 +2816,10 @@ def view(rec, read=None, now=None):
         out["scout"].pop("listing_price", None)
         return out
     out = _member_view(rec, read, now)
+    if isinstance(out, dict) and out.get("sport") == "tennis":
+        display = out.get("scout") or {}
+        if display.get("projection") is not None and _set_price_only(out, display):
+            out = dict(out, scout=dict(display, projection=None))
     if _measured_point(raw):
         sc = out.get("scout") or {}
         point, line = raw["projection"], (rec.get("offer") or {}).get("line")
