@@ -281,11 +281,74 @@ def _unexpired_list(hit):
     return json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
 
 
+def _tour_portrait(item, record, raw, now):
+    """A resolved singles row keeps its own app artwork, never a name or guessed tour URL."""
+    from workspace_expansion import _fixture_clock, shown_name
+    import workspace_expansion_ladder as ladder
+    from offer_contracts import tennis_player_log as tennis
+    try:
+        native, facts = item["offer"], item["research"]
+        identity, fixture = facts["identity"], facts["event"]
+        actor, event, shown = record["player"], record["event"], record["offer"]
+        match = re.fullmatch(r"(atp|wta):player:(espn|365scores):[1-9][0-9]{0,19}", actor["id"])
+        if not match or not isinstance(raw, str) or not raw.startswith("https://"):
+            return False
+        tour, source = match.groups()
+        competition = tour if source == "espn" else {"atp": "atp_challenger", "wta": "wta125"}[tour]
+        if source == "espn":
+            if not tennis.tour_event(event["id"], tour) or not tennis.on_tour(native, tour):
+                return False
+        elif not re.fullmatch(tour + ":365scores:" + competition + r":[1-9][0-9]{0,19}:[1-9][0-9]{0,19}", event["id"]):
+            return False
+        app = native["platform"]
+        if (any(mark in raw.lower() for mark in ("placeholder", "avatar", "silhouette", "default", "logo", "cmbo_", ".."))
+                or not tennis.provider_id(native["event_id"], app)
+                or not tennis.provider_id(native["player_id"], app, player=True)):
+            return False
+        if app == "underdog":
+            uid = native["player_id"].split(":")[-1]
+            level = "ATP Challenger" if tour == "atp" else "WTA 125K"
+            if source == "365scores" and not re.match(r"^(?:[0-9]{4} )?" + level + " ", native["competition"]):
+                return False
+            if (native.get("tour") != tour or native.get("team") or native.get("role")
+                    or not re.fullmatch(r"https://assets\.underdogfantasy\.com/player-images/tennis/[a-zA-Z0-9_-]*"
+                                        + uid + r"\.(?:png|jpe?g|webp)", raw)):
+                return False
+        else:
+            if native.get("role") != "Player" or native.get("team") != native["player"]:
+                return False
+            if not (raw.startswith(("https://static.flashscore.com/", "https://www.atptour.com/"))
+                    or re.fullmatch(r"https://static\.prizepicks\.com/images/(?:manual|players)/"
+                                    r"[\w .'-]+\.(?:png|jpe?g|webp)", raw)):
+                return False
+        return (native["sport"] == "tennis" and app == shown["platform"] and native.get("tour") in (None, tour)
+                and identity["player_id"] == actor["id"] == actor["key"]
+                and identity["event_id"] == fixture["event_id"] == event["id"]
+                and identity["competition"] == event["competition"] == competition
+                and fixture["status"] == event["status"] == "scheduled" and event["id_kind"] == "canonical"
+                and not any(row.get(k) for row in (native, facts, fixture) for k in
+                            ("error", "doubles", "is_double", "withdrawn", "draw_withdrawn", "canceled"))
+                and facts["fixture_binding"] and facts["fixture_binding"] == ladder.expansion_context.binding(native)
+                and tennis.full_name(native["player"]) and tennis.full_name(native["opponent"])
+                and native["player"] == (actor.get("feed_name") or actor["name"])
+                and actor["name"] == shown_name(native["player"]) and actor["role"] == (native.get("role") or "")
+                and actor["team"] == (native.get("team") or "") and native["line"] == shown["line"]
+                and native["stat"] == record["market"]["stat"] and native["scope"] == record["market"]["period"]
+                and native["opponent"] == actor["opponent"]
+                and native["player"].casefold() != native["opponent"].casefold()
+                and ladder._id(native["offer_id"]) == shown["offer_id"] and native["revision"] == shown["revision"]
+                and native["observed_at"] == shown["seen_at"] and 0 <= now - ladder._ts(shown["seen_at"]) < 300
+                and 0 <= now - ladder._ts(facts["checked_at"]) < 1200
+                and _fixture_clock(native, facts, now) == (event["start_utc"], event["lock_utc"]))
+    except (KeyError, AttributeError, ValueError, TypeError, IndexError, OverflowError, OSError):
+        return False
+
+
 def _expansion_extra(snap, recs):
     """Join strictly by offer platform, sport and displayed athlete. Reject shared or ambiguous artwork."""
     images = (snap or {}).get("images")
     images = images if isinstance(images, dict) else {}
-    links, owners, sources = {}, {}, {}
+    links, owners, sources, tour_names = {}, {}, {}, {}
     index = (snap or {}).get("index") or {}
     alternates = []
     now = time.time()
@@ -305,7 +368,13 @@ def _expansion_extra(snap, recs):
             if not it:
                 continue
         identity = (it.get("research") or {}).get("identity") or {}
-        pid = (r.get("player") or {}).get("id")
+        actor = r.get("player") or {}
+        pid = actor.get("id")
+        if r.get("sport") == "tennis" and isinstance(pid, str) and pid.startswith(("atp:", "wta:")):
+            # The public map is per athlete, including rows without their own image.
+            names = (actor.get("feed_name") or actor.get("name"), actor.get("name"))
+            if tour_names.setdefault(pid, names) != names:
+                tour_names[pid] = None
         if not pid or (identity.get("player_id") and identity["player_id"] != pid):
             continue
         source = (it.get("offer") or {}).get("player_id")
@@ -315,7 +384,10 @@ def _expansion_extra(snap, recs):
         if team:
             r["_team_id"] = team
         m = rule and isinstance(source, str) and rule.fullmatch(source)
-        if not m or m[1] != sport or not isinstance(pid, str) or not pid.startswith(sport + ":"):
+        if not m or m[1] != sport or not isinstance(pid, str):
+            continue
+        if not pid.startswith(sport + ":") and not (
+                sport == "tennis" and _tour_portrait(it, r, images.get(source), now)):
             continue
         if source != pid:
             if PP_ID.match(pid) or UD_ID.match(pid):
@@ -357,7 +429,7 @@ def _expansion_extra(snap, recs):
         links.setdefault((pid, platform), set()).add((source, url))
     out = {}
     for (pid, _), pairs in links.items():
-        if len(pairs) == 1:
+        if len(pairs) == 1 and tour_names.get(pid, True):
             source, url = next(iter(pairs))
             if len(owners[url.split("?")[0]]) == len(sources[source]) == 1:
                 out.setdefault(pid, []).append((source, url))
@@ -763,6 +835,8 @@ def _first_listed(sport, records, snap=None):
     for r in records:
         pl = r.get("player") or {}
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
+        if sport == "tennis" and pid.startswith(("atp:", "wta:")) and hit[0] != id((snap or {}).get("body")):
+            return None  # Recheck all current names and source owners before using a cached tour portrait.
         if sport in ("nba", "nfl") and source:
             if major_portraits.row(r) not in source["portrait_rows"]:
                 return None
