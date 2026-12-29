@@ -587,8 +587,7 @@ def published(sport):
                 snap.get("price_due", snap["good_until"]), snap.get("history_until", float("inf")))
     if sport not in board.enabled() or not snap["built_at"] <= now < limit or not snap["index"]:
         return {}
-    prices = board.prices
-    if snap["price_flags"] != (prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()):
+    if snap["price_flags"] != board._price_flags(sport):
         return {}
     return snap
 

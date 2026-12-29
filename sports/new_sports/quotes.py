@@ -153,6 +153,9 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             observed=datetime.fromtimestamp(now,timezone.utc).isoformat() if fixed_now else datetime.now(timezone.utc).isoformat()
             parsed=parser(body,sport,observed)
             audit=parsed.pop("market_audit",{})
+            if sport == "cfb" and platform == "prizepicks":
+                from . import cfb_price_panel
+                cfb_price_panel.capture(parsed, audit, body, observed)
             ensure_quote_history(directory,sport)
             board=_inventory(sport,platform,observed,parsed)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
@@ -309,6 +312,9 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
         observed_prices = pp_period_prices.merge(parsed, sport, snap, body, parser, art=art)
         if observed_prices:
             audit["period_prices"] = observed_prices
+        if sport == "cfb":
+            from . import cfb_price_panel
+            cfb_price_panel.capture(parsed, audit, body, observed)
     directory.mkdir(parents=True,exist_ok=True)
     save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
     player_images.remember(directory,sport,platform,body,period=art)

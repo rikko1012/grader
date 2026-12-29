@@ -2258,6 +2258,44 @@
     }, Math.min(2147483600, end-now+10));
     return node;
   }
+  /* A different market on this exact card. No offer IDs, actions or history. */
+  var cfbPriceExpiry = null;
+  function cfbPricePanel(box, header, doc, id, after) {
+    clearTimeout(cfbPriceExpiry);
+    function empty() { drop(box, 'v3p-cfb-prices'); return after; }
+    var p = doc && doc.cfb_fantasy_prices, r = doc && doc.record, active = header && header.row;
+    if (!p || !active || !r || header.doc !== doc || header.wait) return empty();
+    try {
+      var now = ladderTime(), seen = Date.parse(p.seen_at), end = Date.parse(p.expires_at);
+      if (r.sport !== 'cfb' || p.platform !== 'prizepicks' || r.offer.platform !== p.platform ||
+          r.market.line_type !== 'standard' || r.market.period !== 'full_game' || r.price_ladder_only ||
+          p.label !== 'Fantasy Score' || p.scope !== 'full_game' || r.market.stat_label === p.label ||
+          id !== keyOf(r) || !sameQuote(r, active) || p.row_id !== r.offer.offer_id || p.revision !== r.offer.revision ||
+          p.player_id !== r.player.id || p.event_id !== r.event.id || p.seen_at !== r.offer.seen_at ||
+          p.seen_at !== active.offer.seen_at || !(seen <= now && now < end && end <= seen + 300000) ||
+          !Array.isArray(p.prices) || !p.prices.length || p.prices.length > 3 || p.prices[0].line_type !== 'standard') return empty();
+      end = Math.min(end, lineEnd(r, now), lineEnd(active, now));
+      if (!(now < end)) return empty();
+      var labels = {standard:'Standard', goblin:'Goblin', demon:'Demon'}, used = new Set(), rows = '';
+      for (var q of p.prices) {
+        var k = q.line_type;
+        if (!['standard','goblin','demon'].includes(k) || used.has(k) || !num(q.line) || q.line <= 0 || q.line > 1000000 ||
+            !(q.direction === 'over' || k === 'standard' && q.direction === null) ||
+            k === 'goblin' && q.line >= p.prices[0].line || k === 'demon' && q.line <= p.prices[0].line) return empty();
+        used.add(k);
+        rows += '<div><dt>' + labels[k] + '</dt><dd>' + (q.direction === 'over' ? '<small>Over </small>' : '') + q.line + '</dd></div>';
+      }
+      var html = '<aside aria-label="PrizePicks Fantasy Score prices"><p>Other market · PrizePicks · Full game</p>' +
+        '<strong>Fantasy Score</strong><small>View only</small><dl>' + rows + '</dl></aside>';
+      var node = put(box, 'v3p-cfb-prices', html, after);
+      cfbPriceExpiry = setTimeout(function expire() {
+        if (!node.isConnected || box.dataset.id !== id) return;
+        if (ladderTime() < end) { cfbPriceExpiry = setTimeout(expire, end-ladderTime()+1); return; }
+        node.remove();
+      }, end-now+1);
+      return node;
+    } catch (ignore) { return empty(); }
+  }
   function ladderHtml(r, doc, id, side, cur) {
     if (!doc || !Array.isArray(doc.price_ladder) || doc.price_ladder.length > 96 || !doc.record ||
         !doc.record.offer || !r.offer || !r.event || !r.market || !r.player || !doc.record.player ||
@@ -3367,6 +3405,7 @@
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     aboveTabs = moreLines(box, head.__v3Card, r, doc, id, aboveTabs);
+    aboveTabs = cfbPricePanel(box, head.__v3Card, doc, id, aboveTabs);
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
     last.chart = function (selection) { return chart2Html(r, doc, st, id, study, selection); };
     if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
@@ -3552,6 +3591,7 @@
     held = null;
     if (V.splits) V.splits.release();
     box.setAttribute('data-v3wait', '');
+    drop(box, 'v3p-cfb-prices');
     drop(box, 'v3p-ladder');
     // While this card switches markets, leave a blank spacer in the rail's
     // original position. Strip every old quote and action before next paint.
@@ -3641,7 +3681,7 @@
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
     if (!head || !doc) {
       if (V.splits) V.splits.release();
-      drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder');
+      drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder'); drop(box, 'v3p-cfb-prices');
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
     if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */

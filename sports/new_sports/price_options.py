@@ -556,7 +556,12 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish)
             block_bytes = len(_encode(current))
             size = block_bytes + 32
-            if size <= room and (main or current["other"]):
+            panel_cost = 0
+            if app == wire.PP and doc["sport"] == "cfb" and block.get("cfb_fantasy_prices") and size < room:
+                from . import cfb_price_panel
+                panel_cost = cfb_price_panel.attach(block, current, doc, locks_from or previous, now.timestamp(), room-size)
+                size += panel_cost
+            if size <= room and (main or current["other"] or panel_cost):
                 result[app] = current
                 room -= size
                 if measure:

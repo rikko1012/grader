@@ -35,6 +35,7 @@ from functools import lru_cache
 
 from game_day import game_day
 from offer_contracts import new_sports_prices as prices
+from offer_contracts import cfb_fantasy_prices
 from offer_contracts import pp_final, cfb_pairs
 import offer_sides
 import units_all
@@ -983,6 +984,8 @@ def _price_rows(doc, sport, index, now):
                     item["price_data"] = opts
         if app != prices.PP or not isinstance(block.get("other"), list):
             continue
+        if sport == "cfb" and cfb_fantasy_prices.FIELD in block:
+            cfb_fantasy_prices.bind(block, index, now)
         covered = {key(v["offer"]) for (p, _), v in index.items() if p == app}
         room = workspace_ladders.MAX_BOARD
         prior = {}
@@ -1390,6 +1393,12 @@ def _retire_periods(srv):
         return fresh
 
 
+def _price_flags(sport):
+    """One publication signature for the board and the matching photo index."""
+    base = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
+    return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
+
+
 def _build(srv, sport):
     query = {"sport": sport}
     import supplemental_books
@@ -1398,7 +1407,7 @@ def _build(srv, sport):
     # boards-1223: the sports service says "the same document as last time" in a few hundred bytes. Then the board stands as it is -
     # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
     prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
-    price_flags = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
+    price_flags = _price_flags(sport)
     same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev.get("quote_until", prev["good_until"])
             and prev.get("price_flags", price_flags) == price_flags
             else None)
@@ -1596,6 +1605,9 @@ def price_state(snap, book, rid):
     if x.get("price_data"):
         current = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row))
         key = (("prices", x["price_data"][0], len(current)),)
+    if cfb_fantasy_prices.FIELD in x:
+        panel = cfb_fantasy_prices.display(snap, x, now, _tab_deadline(row))
+        key += ((cfb_fantasy_prices.FIELD, prices.digest(panel)),)
     if now < row.get("period_until", 0):
         if row.get("_nhl_reference"):
             key += (("position", row.get("_peer_stamp") or row["nhl_position_form"][0]),)
@@ -1626,6 +1638,10 @@ def line_doc(srv, sport, book, rid, snap=None):
         if "until" in x:
             r["offer"]["expires_at"] = x["rec"]["offer"]["expires_at"]
     options = {"price_ladder": ladder} if ladder else {}
+    if sport == "cfb" and book == prices.PP and cfb_fantasy_prices.FIELD in x:
+        panel = cfb_fantasy_prices.display(snap, x, now, _tab_deadline(row))
+        if panel:
+            options[cfb_fantasy_prices.FIELD] = panel
     import workspace_h2h
     opp = r["player"].get("opponent")
     meetings = [{"date": game_day(g[1], sport), "opponent": opp, "value": g[3], "event_id":g[0]}

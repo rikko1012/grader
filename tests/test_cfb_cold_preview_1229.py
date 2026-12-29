@@ -54,6 +54,20 @@ def visible():
         return json.loads(index.index(None, CFB))["p"]
 
 
+@pytest.mark.parametrize("enabled", ["0", "1"])
+def test_cfb_comparison_switch_keeps_current_portraits_and_rejects_old_roster(monkeypatch, slate, enabled):
+    monkeypatch.setenv("SPORTS_CFB_PP_FANTASY_1229", enabled)
+    row = offer(CFB, 1, linked=True)
+    pid = row["link"]["player_id"]
+    _, url = store(pid)
+    snap = publish(monkeypatch, CFB, [row])
+    assert photos.published(CFB) is snap and visible()[pid][0] == url
+    monkeypatch.setenv("SPORTS_CFB_PP_FANTASY_1229", "0" if enabled == "1" else "1")
+    assert photos.published(CFB) == {} and not visible()
+    updated = publish(monkeypatch, CFB, [row])
+    assert photos.published(CFB) is updated and visible()[pid][0] == url
+
+
 @pytest.mark.parametrize("other_ready", [False, True])
 def test_first_reader_can_recover_from_zero_known_cfb_files(slate, monkeypatch, other_ready):
     guard(monkeypatch)

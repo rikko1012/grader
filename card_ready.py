@@ -287,6 +287,17 @@ def signature(sport, book, rid, now=None):
     if kept is None or kept[0] != cut:
         kept = _SIGS[slot] = (cut, {})
     k = (book, rid) + _listed(sport, book, rid, s)
+    # A separate CFB market can change or disappear while the parent line
+    # keeps its revision. Only a copy that actually carries it shares its end.
+    comparison = None
+    if sport == "cfb" and book == "prizepicks":
+        x = (s.get("index") or {}).get((book, rid))
+        if x and "cfb_fantasy_prices" in x:
+            import workspace_newsports
+            from offer_contracts import cfb_fantasy_prices
+            comparison = cfb_fantasy_prices.display(s, x, now, workspace_newsports._tab_deadline(x["row"]))
+            if comparison:
+                k += (_hash(comparison),)
     # A quarter or half can borrow the other app's period input. The
     # primary publication may not move when that input is withdrawn.
     period = None
@@ -303,7 +314,11 @@ def signature(sport, book, rid, now=None):
         return None
     rec, others, more = got
     event = rec.get("event") or {}
-    out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3], k[2:4]), _hash(rec, others, k[4:]), _epoch(event.get("lock_utc") or event.get("start_utc")))
+    end = _epoch(event.get("lock_utc") or event.get("start_utc"))
+    if comparison:
+        more = (more, k[-1])
+        end = min(end, _epoch(comparison["expires_at"]))
+    out = (_hash(_bare(rec), _bare(others), more, cut[2], cut[3], k[2:4]), _hash(rec, others, k[4:]), end)
     kept[1][k] = period, out
     return out
 
