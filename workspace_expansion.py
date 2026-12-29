@@ -2206,8 +2206,44 @@ def _ranking_bands(doc, sport):
     return adjusted if removed == scope["excluded_nonstarters"] else published
 
 
+def _confirmed_empty_bands(doc, sport, selected):
+    """Only a complete record with no ranking decisions retires the outage fallback.
+
+    A missing store also returns HTTP 200, with no basis and an abbreviated empty list.
+    A validated soccer correction can remove every decision from a nonempty record.
+    """
+    from slip_quality import SPORT_BANDS
+    published = doc.get("bands")
+    if (doc.get("sport") != sport or doc.get("basis") != "unique_prop" or doc.get("error") is not None
+            or not isinstance(published, list) or len(published) != len(SPORT_BANDS)
+            or not isinstance(selected, list) or len(selected) != len(SPORT_BANDS)):
+        return False
+    total = 0
+    for (lo, hi, name), old, current in zip(SPORT_BANDS, published, selected):
+        if (not isinstance(old, dict) or old.get("name") != name
+                or any(type(old.get(k)) is not int or old[k] < 0 for k in ("wins", "losses", "pushes"))
+                or current.get("wins") or current.get("losses") or current.get("printed", False) is not None):
+            return False
+        value = old.get("printed", False)
+        decisions = old["wins"] + old["losses"]
+        if decisions:
+            if type(value) not in (int, float) or not lo <= value <= min(hi, 1.):
+                return False
+        elif value is not None:
+            return False
+        total += decisions + old["pushes"]
+    # _ranking_bands checks all four pairs and reconciles the exclusion count.
+    if "forecasts" not in doc:
+        return selected is not published and selected is doc.get("ranking_bands")
+    return type(doc["forecasts"]) is int and doc["forecasts"] == total
+
+
 def record(srv, sport):
     """The sports service's settled chance bands for one sport, in the Results-file shape slip_quality.sport_bands_from_results reads."""
     doc, _ = remote.call(srv, '/api/sports/expansion/record', {'sport': sport})
-    return {'groups': {'chance': [{'name': b.get('name'), 'wins': b.get('wins'), 'losses': b.get('losses'), 'printed': b.get('printed')}
-                                  for b in _ranking_bands(doc, sport)]}}
+    selected = _ranking_bands(doc, sport)
+    result = {'groups': {'chance': [{'name': b.get('name'), 'wins': b.get('wins'), 'losses': b.get('losses'), 'printed': b.get('printed')}
+                                   for b in selected]}}
+    if _confirmed_empty_bands(doc, sport, selected):
+        result["_confirmed_empty_bands"] = sport
+    return result

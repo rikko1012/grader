@@ -76,6 +76,7 @@ _SLOCK = threading.Lock()
 _RECENT_5XX = []
 _FAILURE_CODES = frozenset(("workload_store_busy_or_unavailable", "board_unavailable",
                             "board_not_ready", "sports_busy", "sports_store_not_ready",
+                            "record_not_ready", "record_wrong_store",
                             "coverage_summary_unavailable", "model_snapshot_not_ready",
                             "sports_auth_not_configured", "sports_unavailable",
                             "gradecore_export_not_built", "export_exceeds_download_budget"))

@@ -4229,9 +4229,12 @@ def _slip_table_compute(srv):
         t = time.perf_counter()
         try:
             mod = _adapter(lg)
-            got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
+            record = mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg)
+            got = sq.sport_bands_from_results(record)
             if got and bands_keep_on():
                 _LAST_BANDS[lg] = got
+            elif not got and lg in sq.EXPANSION_SPORTS and (record or {}).get("_confirmed_empty_bands") == lg:
+                _LAST_BANDS.pop(lg, None)
         except Exception:                   # the sports Results file is down: that league ranks at the research weight
             mod = None
             # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is

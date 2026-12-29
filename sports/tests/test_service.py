@@ -286,9 +286,12 @@ def test_admin_error_evidence_only_fixed_route_no_identifiers(svc, monkeypatch):
         assert err["reason"] == err["path"] == "other"
 
 
-@pytest.mark.parametrize("reason", ("board_not_ready", "sports_busy", "sports_store_not_ready"))
-def test_expansion_503_records_only_fixed_reason(reason):
-    route = "/api/sports/expansion/board"
+@pytest.mark.parametrize("endpoint,reason", [
+    ("board", "board_not_ready"), ("board", "sports_busy"), ("board", "sports_store_not_ready"),
+    ("record", "record_not_ready"), ("record", "record_wrong_store"),
+])
+def test_expansion_503_records_only_fixed_reason(endpoint, reason):
+    route = "/api/sports/expansion/" + endpoint
     path = route + "?sport=private&research=1"
     body = {"error": reason, "detail": "private exception", "sport": "private"}
     for value in (body, json.dumps(body).encode()):
