@@ -1153,6 +1153,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 research_scope["nhl_publish"] = publish_hockey
         if measure is not _size:
             research_scope["base_size"] = measure
+        if sport == "cbb" and directory is not None:
+            research_scope["cbb_pending"] = pending_cbb.done if pending_cbb else ()
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
     if (pending_cbb and pending_cbb.done and not counts.get("research_unavailable")

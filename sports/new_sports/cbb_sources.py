@@ -128,3 +128,41 @@ class Pages:
                     _publish(self.path, blob)
         except ERRORS:
             pass
+
+
+def fits(available, pending):
+    """Require room for the entire price cap and every staged standard log."""
+    from offer_contracts import new_sports_prices as wire
+    from . import member
+    try:
+        spare = available - wire.MAX_WIRE - 1024
+        return spare >= 0 and sum(member._size(row) + 1 for row in pending) <= spare
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+class _PricePages(Pages):
+    """A new price transaction may read, never fill or publish, the primary cache."""
+
+    def _open(self):
+        self.opened = True
+        if self.path.is_file():
+            super()._open()
+
+    def _page(self, pid):
+        if pid in self.slots:
+            return super()._page(pid)
+        return None  # Pages.read falls back to this transaction's ordinary history reader.
+
+
+def attach_prices(directory, rows, at, room, seconds):
+    """Run the ordinary CBB price pass with a read-only source window.
+
+    A different process can have published the file. Pages first pins this
+    reader's own database and WAL, then checks the original stamp, checksum
+    and age. Each offer still resolves its own current roster and event.
+    """
+    from . import member_research
+    with store.history_batch() as history:
+        pages = _PricePages(directory, history, at)
+        return member_research._attach(directory, "cbb", rows, at, room, seconds, history, cbb=pages)

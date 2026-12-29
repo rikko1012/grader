@@ -275,7 +275,7 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None, nhl_pages=None, nhl_size_room=None):
+            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -461,7 +461,22 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             options = {"cfb_prices": True, "metrics": metrics}
             if cfb_pages:
                 options["cfb_pages"] = cfb_pages
-        member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
+        reserve = 0
+        if (sport == "cbb" and cbb_pending is not None and len(bare) >= 48
+                and os.getenv("SPORTS_CBB_WINDOW_REUSE", "1") == "1"
+                and os.getenv("SPORTS_CBB_PP_WINDOW_1229", "1") == "1"):
+            from . import cbb_sources
+            # Comparison prices are emitted last. Protect them as well as
+            # the pending standard rows published after this entire pass.
+            reserve = sum(size for _, size in comparisons)
+            accelerate = room >= reserve + 8192 * len(bare) and cbb_sources.fits(*cbb_pending)
+        else:
+            accelerate = False
+        if accelerate:
+            cbb_sources.attach_prices(directory, bare, member._iso(now), room, deadline-time.monotonic())
+        else:
+            reserve = 0
+            member_research.attach(directory, sport, bare, member._iso(now), room, deadline-time.monotonic(), **options)
         if college is not None:
             for name in ("history_time_deferred", "history_size_deferred", "cfb_elapsed_ms", "cfb_box_reads",
                          "cfb_detail_reads", "history_read_errors", "split_read_errors", "cfb_fact_hits",
@@ -540,7 +555,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             sealed_at = time.monotonic()
             if sealed_at >= seal_until:
                 break
-        if size <= room:
+        if size + reserve <= room:
             entry[2] = extra
             room -= size
             if spare and sealed_at >= deadline and counts is not None:
@@ -569,7 +584,7 @@ def _nhl_base(doc):
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None, nhl_pending=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None, nhl_pending=None, cbb_pending=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -643,7 +658,10 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
                                                **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
-                                                  if doc["sport"] == "nhl" else {}))
+                                                  if doc["sport"] == "nhl" else {}),
+                                               **({"cbb_pending": (available, cbb_pending)}
+                                                  if doc["sport"] == "cbb" and cbb_pending is not None
+                                                  and seconds >= 6 and previous is None else {}))
                     if current.get("size_tail_1p") and not doc["counts"].get("nhl_pp_1p_logs"):
                         current.pop("size_tail_1p")
             block_bytes = len(_encode(current))
