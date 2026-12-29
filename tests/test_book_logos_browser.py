@@ -178,7 +178,7 @@ def test_large_sportsbook_count_does_not_cover_its_icon_or_label(phone, monkeypa
     monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "1")
 
     def setup(p):
-        p.route("**/api/upgrade/book-lines", lambda route: route.fulfill(json={
+        p.route("**/api/upgrade/book-lines*", lambda route: route.fulfill(json={
             "books": {"fanduel": {"nba": 12345}}}))
 
     p = phone(PATH, width=375, setup=setup)

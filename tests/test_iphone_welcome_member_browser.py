@@ -239,7 +239,7 @@ def test_approved_extra_only_if_tab_has_lines(phone, monkeypatch):
     book_providers.reset()
     try:
         def setup(page):
-            page.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json={
+            page.route("**/api/upgrade/book-lines*", lambda r: r.fulfill(json={
                 "books": {"draftkings": {"nba": 1, "cs2": 0}, "unsupported": {"nba": 6}}}))
 
         p = phone(LINK.replace("underdog,prizepicks", "unsupported,draftkings,underdog") + "board", setup=setup)

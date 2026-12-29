@@ -215,7 +215,7 @@ def test_one_sided_contracts_filter_alongside_sportsbooks(phone, env, monkeypatc
     monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "1")
 
     def setup(p):
-        p.route("**/api/upgrade/book-lines", lambda route: route.fulfill(json={
+        p.route("**/api/upgrade/book-lines*", lambda route: route.fulfill(json={
             "books": {"fanduel": {"nba": 1, "nfl": 2}}}))
 
     p = phone("/#/board", setup=setup, width=1280)
@@ -243,7 +243,7 @@ def test_two_kalshi_feeds_are_one_button_and_one_row(phone, env, monkeypatch, pr
     monkeypatch.setenv("SCOUT_DFS_KALSHI_PROPS", "1")
 
     def setup(p):
-        p.route("**/api/upgrade/book-lines", lambda route: route.fulfill(json={
+        p.route("**/api/upgrade/book-lines*", lambda route: route.fulfill(json={
             "books": {"kalshi_props": {"nba": props, "nfl": 0}}}))
 
     p = phone("/#/board", setup=setup, width=1280)
@@ -468,7 +468,7 @@ def test_research_only_sport_does_not_get_graded_or_ev_labels_in_coverage(phone,
                      price(*args, line=14.5, kind="decimal", book="fanduel", source_id="two", over=1.8, under=2.1)])
     def setup(p):
         p.emulate_media(color_scheme="dark")
-        p.route("**/api/upgrade/book-lines", lambda x: x.fulfill(json={
+        p.route("**/api/upgrade/book-lines*", lambda x: x.fulfill(json={
             "books": {"dabble":{"nba":0}, "fanduel":{"nba":0, "wnba":1}},
             "about":{"fanduel":{"group":"sportsbook","priced":["nba","nfl"]}}}))
     p = phone("/#/board?sport=wnba", setup=setup)

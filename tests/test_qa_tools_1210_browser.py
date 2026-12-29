@@ -121,7 +121,7 @@ def test_sportsbooks_page_is_one_coverage_table_and_opens_a_book(browser, env, m
         monkeypatch.setenv(k, "1")
     c = ctx(browser, env, size, scheme)
     try:
-        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=BOOK_LINES))
+        c.route("**/api/upgrade/book-lines*", lambda r: r.fulfill(json=BOOK_LINES))
         c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": AT}}))
         p = opened(c, env, "/#/books")
         strip = p.locator("#hub-books-strip:not([hidden])")
@@ -175,7 +175,7 @@ def test_sportsbooks_page_kept_count_shows_the_reason_not_the_old_number(browser
     c = ctx(browser, env, DESK)
     try:
         doc = {**BOOK_LINES, "kept": {"betrivers": ["nba", "nfl"]}}
-        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=doc))
+        c.route("**/api/upgrade/book-lines*", lambda r: r.fulfill(json=doc))
         c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": AT}}))
         p = opened(c, env, "/#/books")
         p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"fanduel\"] .h-cov-open')", timeout=30000)
@@ -199,7 +199,7 @@ def test_hard_rock_on_is_a_sportsbook_row_off_is_absent(browser, env, monkeypatc
     try:
         doc = {**BOOK_LINES, "books": {**BOOK_LINES["books"], "hardrockbet": {"nfl": 12}},
                "about": {**BOOK_LINES["about"], "hardrockbet": {"group": "sportsbook", "priced": ["nfl"]}}}
-        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=doc))
+        c.route("**/api/upgrade/book-lines*", lambda r: r.fulfill(json=doc))
         p = opened(c, env, "/#/books")
         p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"hardrockbet\"]')", timeout=30000)
         assert "hardrockbet" in dict(cov_rows(p))["sportsbook"]

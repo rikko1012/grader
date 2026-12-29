@@ -1425,18 +1425,32 @@ export function mount(C) {
   document.addEventListener('scout:account-changed',endBooks);
   document.addEventListener('scout:session-ended',endBooks);
   const ownBooks=()=>bookSession&&bookOwner===R.me?.member&&R.me?.features?.extra_books?.length;
+  let resumeCounts=false;
+  function resumeBookCounts(){
+    if(!resumeCounts||!ownBooks()||document.hidden||navigator.onLine===false)return;
+    resumeCounts=false;
+    if(['board','books'].includes(H.section))loadBookLines();
+  }
+  document.addEventListener('visibilitychange',resumeBookCounts);
+  window.addEventListener('online',resumeBookCounts);
   // api() leaves these GETs to one retry budget, including a busy 503.
   // Retain the server's deadline across a refresh or a second visit to this tab.
   async function readBook(path,current,onWait){
     const counts=path==='book-lines'||path.startsWith('book-lines?');
     const budget=counts?'book-lines':path;
-    for(let n=0;current();n++){
+    let pending=0;
+    const pollAfter=[5,7,9,11,12,14,16];
+    for(let n=0;current();){
       const delay=(bookWait.get(budget)||0)-Date.now();
       if(delay>0){
         if(delay>2147483600)return null;
         onWait?.();
         await new Promise(done=>setTimeout(done,delay));
         if(!current())return null;
+      }
+      if(counts&&(pending||n||delay>0)&&(document.hidden||navigator.onLine===false)){
+        resumeCounts=true;
+        return null;
       }
       bookWait.delete(budget);
       let after=0;
@@ -1445,6 +1459,15 @@ export function mount(C) {
         if(!current())return null;
         if(d?.warming!==true)return d;
         if(Number.isFinite(d.retry_s))after=Date.now()+d.retry_s*1000;
+        // A cold build is shared across members. Check its progress without
+        // spending the separate two-error budget or holding a long request.
+        if(counts){
+          if(after>Date.now())bookWait.set(budget,after);
+          if(pending>=pollAfter.length)return null;
+          const next=Date.now()+pollAfter[pending++]*1000;
+          bookWait.set(budget,Math.max(after,next)+Math.random()*650);
+          continue;
+        }
       }catch(e){
         if(!current())return null;
         if(Number.isFinite(e?.retryAt))after=e.retryAt;
@@ -1458,7 +1481,7 @@ export function mount(C) {
       }
       if(after>Date.now())bookWait.set(budget,after);
       if(n>=2)return null;
-      bookWait.set(budget,Math.max(after,Date.now()+[4000,10000][n]+Math.random()*500));
+      bookWait.set(budget,Math.max(after,Date.now()+[4000,10000][n++]+Math.random()*500));
     }
     return null;
   }
@@ -1476,8 +1499,9 @@ export function mount(C) {
       if(H.section==='board')paintBoardSoon();else syncBooks();
       if(H.section==='books')paintBookStrip();
     };
-    H.bookLinesAt=Date.now();H.bookScope=scope;
-    const d=await readBook(scope?'book-lines?sport='+encodeURIComponent(scope):'book-lines',current,()=>{
+    H.bookLinesAt=Date.now();H.bookScope=scope;resumeCounts=false;
+    const path=scope?'book-lines?sport='+encodeURIComponent(scope)+'&ready=1':'book-lines?ready=1';
+    const d=await readBook(path,current,()=>{
       if(H.bookFresh?.size){H.bookFresh.clear();redraw();}
     });
     if(!current())return;

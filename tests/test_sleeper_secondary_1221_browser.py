@@ -161,7 +161,7 @@ def test_tools_apply_only_to_the_eligible_part_of_a_mixed_sportsbook(phone, env,
                                line=22.5, book="fanduel", kind="decimal", over=1.80, under=2.10)])
 
     def setup(p):
-        p.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json={
+        p.route("**/api/upgrade/book-lines*", lambda r: r.fulfill(json={
             "books": {"fanduel": {"nba": 1}},
             "about": {"fanduel": {"group": "sportsbook", "priced": ["nba"]}},
         }))

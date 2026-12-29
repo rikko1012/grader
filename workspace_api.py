@@ -2218,7 +2218,102 @@ def _book_about(pid, p, sports):
     return {"group": group, "priced": priced}
 
 
-def _book_lines(srv, sports):
+# A cold count may take longer than the page's request deadline. Modern
+# readers share the ordinary producer. No second answer cache or extra TTL.
+_BOOK_READ_WAIT = .25
+_BOOK_READ_LIMIT = 2
+_BOOK_READ_LOCK = threading.Lock()
+_BOOK_READS = {}
+
+
+class _BooksPending(Exception):
+    pass
+
+
+class _BookRead:
+    """Only the shared count lookup is bounded. Dabble still chooses and
+    rechecks the publication key, including every deadline and withdrawal.
+    """
+    def __init__(self, srv):
+        self.srv = srv
+        self.owner = threading.current_thread()
+        self.end = time.monotonic() + _BOOK_READ_WAIT
+
+    def _remaining(self):
+        return max(0., self.end - time.monotonic())
+
+    def _lookup(self, key, ttl):
+        """Join an old client's producer too. A retained body beyond its
+        normal TTL needs shared() to initiate its usual background refresh.
+        """
+        srv = self.srv
+        lock = getattr(srv, "_RG", None)
+        if lock is None:
+            return None, None
+        if not lock.acquire(timeout=self._remaining()):
+            return (503, None), None
+        try:
+            hit = srv._RESULTS.get(key)
+            active = srv._INFLIGHT.get(key)
+            failed = srv._RESULTS.get(("!fail", key))
+        finally:
+            lock.release()
+        now = time.time()
+        failed = failed and now < failed[3]
+        if hit and hit[1] == 200 and hit[0] <= now < hit[3]:
+            # An existing refresh or its backoff already owns the stale window.
+            if now - hit[0] < ttl or active or failed:
+                return (200, hit[2]), None
+        elif failed:
+            return (503, None), None
+        return None, active
+
+    def shared(self, key, compute, **options):
+        # A poll-only Dabble change already runs on its one background thread.
+        if threading.current_thread() is not self.owner:
+            return self.srv.shared(key, compute, **options)
+        import contextvars
+        cache_key = smoke_ns.shared_key(key)
+        if not _BOOK_READ_LOCK.acquire(timeout=self._remaining()):
+            return 503, None
+        try:
+            answer, existing = self._lookup(cache_key, options["ttl"])
+            if answer is not None:
+                return answer
+            job = _BOOK_READS.get(cache_key)
+            if existing is None and job is None:
+                if len(_BOOK_READS) >= _BOOK_READ_LIMIT:
+                    return 503, None
+                job = _BOOK_READS[cache_key] = threading.Event()
+                job.answer = (503, None)
+
+                def build():
+                    try:
+                        job.answer = self.srv.shared(key, compute, **options)
+                    except Exception:
+                        pass  # shared keeps its usual failure backoff
+                    finally:
+                        with _BOOK_READ_LOCK:
+                            _BOOK_READS.pop(cache_key, None)
+                        job.set()
+                try:
+                    threading.Thread(target=contextvars.copy_context().run, args=(build,),
+                                     daemon=True, name="book-count").start()
+                except Exception:
+                    _BOOK_READS.pop(cache_key, None)
+                    return 503, None
+        finally:
+            _BOOK_READ_LOCK.release()
+        event = job or existing
+        if not event.wait(self._remaining()):
+            raise _BooksPending
+        if job is not None:
+            return job.answer
+        answer, _ = self._lookup(cache_key, options["ttl"])
+        return answer or (503, None)
+
+
+def _book_lines(srv, sports, *, ready=False):
     """{as_of, books: {pid: {sport: open lines}}} for every enabled extra book on each of these sports it lists, counted from the same
     shared book-board build members read (workspace_books.board, single flight, TTL 30 s; the count is noted beside the build, so
     nothing is parsed twice), so this adds no provider request. Only lines whose match has not started count (the board's own rule).
@@ -2280,7 +2375,7 @@ def _book_lines(srv, sports):
         if kept:
             doc["kept"] = kept
         return 200, json.dumps(doc, separators=(",", ":")).encode()
-    return book_providers.shared_with_dabble(srv, ("ws_book_lines", tuple(sports)), compute, sports,
+    return book_providers.shared_with_dabble(_BookRead(srv) if ready else srv, ("ws_book_lines", tuple(sports)), compute, sports,
                                               ttl=BOOK_LINES_TTL, stale=BOOK_LINES_STALE_S)
 
 
@@ -2304,8 +2399,15 @@ def get_book_lines(h, srv, q, member, scratch, name):
             return h.send(404, {"error": "not found"})
         sports = (scope,)
     try:
-        st, body = _book_lines(srv, sports)
+        if q.get("ready") == "1":
+            st, body = _book_lines(srv, sports, ready=True)
+            if st != 200:
+                return h.send(503, {"error": "Book lines unavailable"}, headers={"Retry-After": "5"})
+        else:
+            st, body = _book_lines(srv, sports)
         doc = json.loads(body)
+    except _BooksPending:
+        return h.send(202, {"warming": True, "retry_s": 5}, headers={"Retry-After": "5"})
     except Exception:
         return h.send(503, {"error": "Book lines unavailable"})
     books = {pid: {s: n for s, n in v.items() if s in sports and isinstance(n, int) and n >= 0} for pid, v in (doc.get("books") or {}).items()}
