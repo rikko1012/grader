@@ -378,10 +378,17 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     try:
         metrics = {}
         spare_periods = {}
+        seal_until = deadline
         if remember and period_count and previous is None:
             metrics["_nhl_pp_compact"] = spare_periods
         if (reuse and nhl_finish is not None and len(bare) >= 400
                 and os.getenv("SPORTS_NHL_PP_FINISH_1229", "1") == "1"):
+            # A busy pass can finish verifying periods on time, then spend
+            # the last milliseconds sealing the priority quotes. Use only
+            # the existing worker finish window for the bounded, in-memory
+            # suffix. No new lookups, no extension to the reader's deadline.
+            if period_count and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1":
+                seal_until = min(nhl_finish, deadline + .55)
             # Private to this one worker call. Only allowlisted counts leave it.
             if room >= len(bare) * 2048:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
@@ -456,7 +463,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             # Never replace a lock, an existing log or its evidence clock.
             if entry[2] is not None or id(row) not in spare_periods:
                 continue
-            if room < 200 or time.monotonic() >= deadline:
+            if room < 200 or time.monotonic() >= seal_until:
                 break  # all remaining entries are optional compact periods
             log = spare_periods[id(row)]
             spare = True
@@ -476,11 +483,17 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 size = _size(extra) - _size(entry[2])
         else:
             size = len(_encode(extra)) + 5
-        if spare and time.monotonic() >= deadline:
-            break
+        if spare:
+            sealed_at = time.monotonic()
+            if sealed_at >= seal_until:
+                break
         if size <= room:
             entry[2] = extra
             room -= size
+            if spare and sealed_at >= deadline and counts is not None:
+                # Count worker joins only. A later quote can expire or change.
+                key = "nhl_pp_1p_finish_logs"
+                counts[key] = counts.get(key, 0) + 1
         elif lock:
             entry[0] = None  # never drop an earlier lock to fit an optional market
     # A fresh join is authoritative, including missing, revised and void data.

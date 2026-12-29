@@ -16,6 +16,7 @@ No quote, projection, grade or period proof is stored. A game without a value fo
 SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
 SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
 SPORTS_NHL_PP_MIXED_1229 ("1" by default). "0" disables only the bounded large-slate finish.
+SPORTS_NHL_PP_SEAL_1229 ("1" by default). "0" ends optional period sealing at the ordinary deadline.
 """
 from functools import lru_cache
 import hashlib
