@@ -757,6 +757,12 @@ def _recent(root, at):
         prev = json.loads(path.read_bytes())
         if not 0 <= at - prev["at"] < CACHE_AGE:
             return {}
+        # Carry an unspent turn only if neither league reached its database
+        # pass. Keep the original deferral time through repeated short runs.
+        idle = all(isinstance(r := prev["leagues"].get(lg), dict)
+                   and r.get("state") == "TimeoutError" and type(r.get("budget")) in (int, float)
+                   and r["budget"] == 0 and "catchup" not in r and "events_reused" not in r
+                   for lg in listed.LEAGUES)
         out = {}
         for lg in listed.LEAGUES:
             doc = prev["leagues"].get(lg)
@@ -764,7 +770,10 @@ def _recent(root, at):
                 continue
             count = doc.get("misses", 1)
             if type(count) is int and 0 < count <= 1000:
-                out[lg] = count, doc.get("catchup") is True
+                deferred = doc.get("deferred_catchup_at") if idle else None
+                if not (type(deferred) is int and 0 < deferred <= prev["at"] and at - deferred < CACHE_AGE):
+                    deferred = None
+                out[lg] = count, doc.get("catchup") is True, deferred
         return out
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return {}
@@ -780,6 +789,9 @@ def _first(pending, recent):
     waiting = [lg for lg in pending if lg in recent]
     if not waiting or (len(waiting) == 1 and recent[waiting[0]][0] < 2):
         return None
+    deferred = [lg for lg in waiting if recent[lg][2] is not None]
+    if len(deferred) == 1:
+        return deferred[0]
     return max(waiting, key=lambda lg: (not recent[lg][1], recent[lg][0]))
 
 
@@ -828,7 +840,13 @@ def run(root, at=None, seconds=11):
         begin = time.monotonic()
         deadline = end
         if priority == lg:
-            stats["catchup"] = True
+            # The selected league runs first. If preparation alone consumed
+            # the window, no work was attempted. Never infer this from a
+            # rounded budget: a sub-millisecond attempt still rotates.
+            if begin >= deadline:
+                stats["deferred_catchup_at"] = recent[lg][2] or at
+            else:
+                stats["catchup"] = True
         elif pending or not _share():
             deadline = min(end, begin + seconds * (0.39 if lg == "nba" else 0.79))
         stats["budget"] = round(max(0.0, deadline - begin), 3)
@@ -977,7 +995,7 @@ def run(root, at=None, seconds=11):
             exhausted = sql_code == "SQLITE_INTERRUPT" and time.monotonic() >= deadline
             report[lg] = "TimeoutError" if exhausted else type(exc).__name__
             if report[lg] in ("TimeoutError", "OperationalError"):
-                stats["misses"] = min(1000, recent.get(lg, (0, False))[0] + 1)
+                stats["misses"] = min(1000, recent.get(lg, (0, False, None))[0] + 1)
         finally:
             stats.update(state=report.get(lg), seconds=round(stats["seconds"] + time.monotonic() - begin, 3))
             if periods is not None:
