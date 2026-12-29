@@ -532,6 +532,26 @@ def _dabble_team(sport, name):
     return (DABBLE_TEAM_CODES.get(sport) or {}).get(name, name)
 
 
+def _board_id(value):
+    return type(value) is int or (isinstance(value, str) and bool(value.strip()))
+
+
+def _dabble_records(event, key):
+    """Only rows with usable join keys can participate in the price lookup."""
+    rows = event.get(key)
+    if not isinstance(rows, list):
+        return
+    field = "id" if key == "markets" else "marketId"
+    for row in rows:
+        if not isinstance(row, dict) or not _board_id(row.get(field)):
+            continue
+        if key == "prices" and not _board_id(row.get("selectionId")):
+            continue
+        if key == "playerProps" and type(row.get("value")) not in (int, float, str):
+            continue
+        yield row
+
+
 def parse_dabble(doc, now, sport, stats):
     """One /sportfixtures/details/{id} answer -> (offers, skipped counts). Pure: no network, no clock. Counts are per market."""
     offers, skipped = [], {}
@@ -542,13 +562,13 @@ def parse_dabble(doc, now, sport, stats):
     if not isinstance(d, dict):
         skip("unreadable fixture")
         return offers, skipped
-    props = [r for r in d.get("playerProps") or [] if isinstance(r, dict)]
+    props = _dabble_records(d, "playerProps")
     start = _iso_ts(d.get("advertisedStart"))
     if d.get("status") != "Open" or start is None or start <= now:
         skip("not open before the game", max(1, len({r.get("marketId") for r in props})))
         return offers, skipped
-    markets = {m.get("id"): m for m in d.get("markets") or [] if isinstance(m, dict)}
-    prices = {(x.get("marketId"), x.get("selectionId")): x.get("price") for x in d.get("prices") or [] if isinstance(x, dict)}
+    markets = {m["id"]: m for m in _dabble_records(d, "markets")}
+    prices = {(x["marketId"], x["selectionId"]): x.get("price") for x in _dabble_records(d, "prices")}
     groups = {}
     for r in props:
         groups.setdefault((r.get("marketId"), r.get("value")), []).append(r)
@@ -622,6 +642,26 @@ def _json(raw):
     return json.loads(raw)
 
 
+class BoardError(FetchError):
+    """An explicit error for the whole response, even if the HTTP request succeeded."""
+
+
+def _board_json(raw):
+    """Dabble and EPICK can only recover from a successful board response.
+
+    Check the envelope before reading data, retaining an ETag or declaring
+    an empty slate. Do not log provider text or invent an HTTP status.
+    """
+    doc = _json(raw)
+    if not isinstance(doc, dict):
+        return doc
+    status = doc.get("status")
+    if (doc.get("error") or doc.get("errors") or doc.get("success") is False or doc.get("ok") is False
+            or (isinstance(status, str) and status.strip().lower() in ("error", "failed", "failure"))):
+        raise BoardError("board reported an error")
+    return doc
+
+
 def poll_budget_s(feed):
     """Wall-clock seconds one poll may spend. All direct feeds share the one poller thread, so a slow or timing-out app must
     hand the thread back long before another app's lines go stale (Sleeper stale_after_s 900): at most a third of the
@@ -649,7 +689,7 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
     st["read_phase"] = "competitions"
     st["requests"] += 1
     _, raw, _ = fetch(base + feed["competitions_path"], **kw)
-    doc = _json(raw)
+    doc = _board_json(raw)
     comps = parse_dabble_competitions(doc, feed["competitions"])
     if pickem_extra.enabled():
         discovered = pickem_extra.discover(doc)
@@ -669,10 +709,10 @@ def _dabble_read_lists(st, p, feed, now, fetch, kw, over_budget):
             st["requests"] += 1
             st["read_phase"] = "fixture list " + sport
             _, raw, _ = fetch(base + feed["fixtures_path"].format(id=comps[sport]), **kw)
-            rows = parse_dabble_fixtures(_json(raw), now, feed["horizon_h"] * 3600)
+            rows = parse_dabble_fixtures(_board_json(raw), now, feed["horizon_h"] * 3600)
             del raw
         except FetchError as e:
-            if e.status in DABBLE_STOP or e.retry_after:
+            if isinstance(e, BoardError) or e.status in DABBLE_STOP or e.retry_after:
                 raise
             sk[f"fixture list failed: {sport}"] = 1
             found.update({f: v for f, v in old.items() if v[0] == sport})
@@ -732,11 +772,11 @@ def _dabble_comps(st, p, feed, now, fetch, kw):
     st["requests"] += 1
     held = st.get("comps") and (not pickem_extra.enabled() or "extra_competitions" in st)
     status, raw, etag = fetch(feed["base_url"] + feed["competitions_path"], etag=st.get("comps_etag") if held else None, **kw)
-    if status == 304 and held:
+    if status == 304 and held and st.get("comps_etag"):
         st["not_modified"] += 1
         comps = st["comps"]
     else:
-        doc = _json(raw)
+        doc = _board_json(raw)
         comps = parse_dabble_competitions(doc, feed["competitions"])
         if pickem_extra.enabled():
             discovered = pickem_extra.discover(doc)
@@ -759,6 +799,19 @@ def _dabble_known_list(doc):
         isinstance(row, dict) and isinstance(row.get("status"), str) and row["status"].strip()
         and (row["status"] != "Open" or (row.get("id") and _iso_ts(row.get("advertisedStart")) is not None))
         for row in rows)
+
+
+def _dabble_known_detail(doc, fid, competition):
+    """A nonempty table of broken rows is not a verified empty table."""
+    event = doc.get("data") if isinstance(doc, dict) else None
+    if (not isinstance(event, dict) or str(event.get("id") or "") != fid
+            or event.get("competitionId") != competition
+            or not isinstance(event.get("status"), str) or not event["status"].strip()
+            or _iso_ts(event.get("advertisedStart")) is None):
+        return False
+    return event["status"] != "Open" or all(
+        event.get(key) == [] or any(_dabble_records(event, key))
+        for key in ("markets", "playerProps", "prices"))
 
 
 def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
@@ -798,22 +851,24 @@ def _dabble_read_lists_polite(st, p, feed, now, fetch, kw, over_budget, budget):
             st["read_phase"] = "fixture list " + sport
             status, raw, etag = fetch(feed["base_url"] + feed["fixtures_path"].format(id=comps[sport]),
                                       etag=prev[0] if prev and prev[0] else None, **kw)
-            if status == 304 and prev:
+            if status == 304 and prev and prev[0]:
                 st["not_modified"] += 1
                 rows, moved_ok = prev[1], True
             else:
-                doc = _json(raw)
-                if recovery is not None and not _dabble_known_list(doc):
+                doc = _board_json(raw)
+                known = _dabble_known_list(doc)
+                if recovery is not None and not known:
                     raise ValueError("unverified fixture list")
                 rows, moved_ok = parse_dabble_fixtures(doc, now, 10 ** 9), False
-                held[sport] = (etag, rows, comps[sport])
+                # An earlier partial answer must not prove an empty slate on a later 304.
+                held[sport] = (etag if known else None, rows, comps[sport])
                 del doc
             del raw
             st["lists_read_at"] = now
             if recovery is not None:
                 recovery[sport] = comps[sport]
         except FetchError as e:
-            if e.status in DABBLE_STOP or e.retry_after:
+            if isinstance(e, BoardError) or e.status in DABBLE_STOP or e.retry_after:
                 raise
             sk[f"fixture list failed: {sport}"] = 1
             keep_old(sport)
@@ -1100,17 +1155,12 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                         # A later fixture may fail. Do not mutate the published generation.
                         c = cache[fid] = dict(c, at=now, offers=[dict(o, observed_at=now) for o in c["offers"]])
                     else:
-                        doc = _json(raw)
+                        doc = _board_json(raw)
                         del raw
-                        if recovery is not None:
-                            event = doc.get("data") if isinstance(doc, dict) else None
-                            if (not isinstance(event, dict) or str(event.get("id") or "") != fid
-                                    or event.get("competitionId") != st["comps"][sport]
-                                    or not isinstance(event.get("status"), str) or not event["status"].strip()
-                                    or _iso_ts(event.get("advertisedStart")) is None
-                                    or (event["status"] == "Open" and any(not isinstance(event.get(k), list)
-                                        for k in ("markets", "playerProps", "prices")))):
+                        if polite and not _dabble_known_detail(doc, fid, st["comps"].get(sport)):
+                            if recovery is not None:
                                 raise ValueError("unverified fixture detail")
+                            etag = None
                         o, sk = parse_dabble(doc, now, sport, p["stats"])
                         moved = _iso_ts((doc.get("data") or {}).get("advertisedStart")) if isinstance(doc, dict) else None
                         if moved is not None and moved != start:   # the fixture's own start wins over the cached list
@@ -1120,7 +1170,7 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                     in_a_row = 0
                     tried.pop(fid, None)
                 except FetchError as e:
-                    if e.status in DABBLE_STOP or e.retry_after:
+                    if isinstance(e, BoardError) or e.status in DABBLE_STOP or e.retry_after:
                         raise
                     failed += 1
                     in_a_row += 1
@@ -1512,6 +1562,33 @@ def parse_epick(doc, now, stats, tournaments):
     return offers, skipped
 
 
+def _epick_returned(doc):
+    """Only a readable board may clear a withdrawal. A clean empty slate
+    or a real event in an unsupported sport also demonstrates recovery.
+    Broken neighbors alone never suppress a readable group.
+    """
+    if not isinstance(doc, dict):
+        return False
+    events, groups = doc.get("sportEvents"), doc.get("markets")
+    if not isinstance(events, list) or not isinstance(groups, list):
+        return False
+    ids = {e["eventId"] for e in events if isinstance(e, dict)
+           and _board_id(e.get("eventId"))
+           and isinstance(e.get("tournamentName"), str) and e["tournamentName"].strip()
+           and isinstance(e.get("status"), str) and e["status"].strip() and _iso_ts(e.get("scheduled")) is not None}
+    if not groups:
+        return bool(ids) or not events
+    for group in groups:
+        if (not isinstance(group, dict) or not _board_id(group.get("eventId"))
+                or group["eventId"] not in ids or not isinstance(group.get("markets"), list)):
+            continue
+        if not group["markets"] or any(
+                isinstance(m, dict) and isinstance(m.get("status"), str) and m["status"].strip()
+                and isinstance(m.get("subType"), str) and m["subType"].strip() for m in group["markets"]):
+            return True
+    return False
+
+
 def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
     """One scheduled EPICK poll (one GET, conditional on its ETag). Returns the provider state. Never raises: a refusal, an
     unreadable board or any other bad answer is on_failure (backoff; the ETag is kept only from a board that parsed)."""
@@ -1528,7 +1605,7 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         st["requests"] += 1
         status, raw, etag = fetch(feed["board_url"], etag=st["etag"], timeout=feed["timeout_s"], tries=feed["tries"])
         st["last_status"] = status
-        if status == 304 and not st.get("parsed_at"):
+        if status == 304 and not (st.get("parsed_at") and st.get("etag")):
             raise FetchError("no copy", 304)
         if status not in (200, 304):
             raise FetchError(f"HTTP {status}", status)
@@ -1538,10 +1615,12 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
                 o["observed_at"] = now
             offers, skipped = st["offers"], st["skipped"]
         else:
-            doc = _json(raw)
+            doc = _board_json(raw)
             del raw
+            if st.get("withdrawn") and not _epick_returned(doc):
+                raise FetchError("unreadable answer")
             offers, skipped = parse_epick(doc, now, p["stats"], feed["tournaments"])
-            if skipped.get("unreadable board") or (st.get("withdrawn") and not isinstance(doc.get("sportEvents"), list)):
+            if skipped.get("unreadable board"):
                 raise FetchError("unreadable answer")   # never a success with no lines (nor its ETag): last good lines stay until stale
             pickem_pages.epick_publish(st, p, doc, len(offers), now)
             del doc

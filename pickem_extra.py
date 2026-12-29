@@ -303,7 +303,7 @@ def refresh(st, p, now, fetch, sleep, clock, deadline, free):
         if spare() and (cid not in attempts or now - attempts[cid] >= feed["fixtures_refresh_s"]):
             attempts[cid] = now
             _, raw, _ = get(feed["fixtures_path"].format(id=cid), "extra fixture list " + ids[cid][0])
-            lists[cid] = now, ids[cid], _list(bp._json(raw), cid, now, feed)
+            lists[cid] = now, ids[cid], _list(bp._board_json(raw), cid, now, feed)
             del raw
             live = _active(st, ids, lists, now, feed)
         for event in sorted(live, key=lambda e: (attempts.get(e, 0), e[2]))[:2]:
@@ -319,7 +319,7 @@ def refresh(st, p, now, fetch, sleep, clock, deadline, free):
                 new_tag = etag
             elif status == 200:
                 cache.pop(event, None)
-                rows = parse(bp._json(raw), event, ids[cid], now, p)
+                rows = parse(bp._board_json(raw), event, ids[cid], now, p)
             else:
                 raise ValueError("unexpected status")
             del raw
@@ -328,7 +328,7 @@ def refresh(st, p, now, fetch, sleep, clock, deadline, free):
         st["read_phase"] = None
     except bp.FetchError as e:
         st["extra_status"] = "read failed"
-        if e.status in bp.DABBLE_STOP or e.retry_after:
+        if isinstance(e, bp.BoardError) or e.status in bp.DABBLE_STOP or e.retry_after:
             raise
     except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
         st["extra_status"] = "invalid answer"
