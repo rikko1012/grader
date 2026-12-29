@@ -10,7 +10,7 @@ A kept answer is served only while all of these hold, else the reader takes the 
     board at 120 s);
   - no deadline inside it has passed: a listing's stop, an exchange quote's expiry, the price-age hold, a comparison row's expiry;
   - the self-audit holds are the same generation, no switch changed and no price source was withdrawn since it was made.
-Nothing is computed differently and nothing is added per request: two small comparisons and one dict read.
+The withdrawal check reads only published listing metadata. No board body is opened to decide whether to serve it.
 
 warm_forever: a sport a member asked for within ASKED_S keeps its answer (and its picture list) made in the background, so the first
 open after a quiet minute does not pay for the whole build. Both sports count as asked for at a start, so the first member after a
@@ -19,6 +19,7 @@ import contextvars
 import os
 import threading
 import time
+from typing import NamedTuple
 
 import background_turn
 import membudget
@@ -47,6 +48,7 @@ ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (le
 _BEHIND = threading.local()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
+_REPLACE = {s: threading.Lock() for s in SPORTS}  # only readers of a withdrawn answer wait for its replacement
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None}
 
 
@@ -87,6 +89,41 @@ def _end(srv, e):
     return min(e["until"], e["snap_at"] + ws.BOARD_TTL + (srv._board_stale(("ws_sports",)) or 0))
 
 
+class _ListingBasis(NamedTuple):
+    gen: int
+    at: float
+    omitted: frozenset
+    pending: frozenset
+
+
+def _basis(snap, listing):
+    """Remember which exact (app, id) removals the board already incorporates. Never retain the listing or its body."""
+    if not snap or snap.get("gen") is None:
+        return None
+    v = listing or {}
+    omitted = frozenset(v.get("omit") or ())
+    return _ListingBasis(snap["gen"], v.get("at", 0), omitted, frozenset(v.get("missing") or ()) - omitted)
+
+
+def withdrawn(sport, basis, now):
+    """A newly removed primary can also supply the projection on a different row. Rebuild the whole answer on proof only."""
+    if basis is None:
+        return False
+    import workspace_listings as wl
+    v = wl.LIVE.get(sport)
+    if not v or not v.get("omit") or basis.omitted.issuperset(v["omit"]):
+        return False
+    gen = v.get("gen")
+    if (gen is None or gen < basis.gen or not basis.at <= v.get("at", -1) <= now < v.get("stop", 0)
+            or now - v["at"] >= wl.NOW_S or not wl.enabled()):
+        return False
+    if gen == basis.gen:
+        return True    # 'omit' only contains primary keys from this same index. A first absence or payout edit never enters it.
+    # A newer primary may carry unrelated offers. Only a pending exact key on the retained board proves an overlap.
+    import workspace_sports as ws
+    return (ws._SNAP.get(sport) or {}).get("gen") == gen and not basis.pending.isdisjoint(v["omit"])
+
+
 def _why_not(srv, sport, e, now):
     """None while the kept answer may be served, else the reason a reader waits for a new one."""
     import workspace_sports as ws
@@ -95,6 +132,8 @@ def _why_not(srv, sport, e, now):
     snap = ws._SNAP.get(sport) or {}
     if snap.get("body") is None or snap["gen"] < e["gen"] or now < e["at"]:
         return "board replaced"
+    if withdrawn(sport, e.get("listing_basis"), now):
+        return "offer withdrawn"                      # a hard stop even if a price deadline also just passed
     if now >= _end(srv, e):
         return "price or list ended" if now >= e["until"] else "board too old"
     same, have, prices = _sources(sport, now)
@@ -141,18 +180,33 @@ def answer(srv, sport, make):
             return None
         if first is not None:
             return first
+    if why == "offer withdrawn":
+        with _REPLACE[sport]:
+            latest = _READY.get(sport)
+            if latest is not e and not _why_not(srv, sport, latest, time.time()):
+                return latest
+            return _inline(srv, sport, make, why)
     if why:
-        STATS["inline"] += 1
-        WAITED[why] = WAITED.get(why, 0) + 1
-        src = _sources(sport, now)
-        body, snap, listing = make(srv, sport)
-        if body is None:
-            return None
-        return keep(srv, sport, body, snap, listing, src) or {"body": body, "etag": None, "br": None}
+        return _inline(srv, sport, make, why)
     if _due(srv, sport, e, now, FRESH_S):
         _start(srv, sport, make)
     STATS["served"] += 1
     return e
+
+
+def _inline(srv, sport, make, why):
+    STATS["inline"] += 1
+    WAITED[why] = WAITED.get(why, 0) + 1
+    for _ in range(2):                              # a withdrawal can arrive during grading or compression
+        src = _sources(sport, time.time())
+        body, snap, listing = make(srv, sport)
+        if body is None:
+            return None
+        got = keep(srv, sport, body, snap, listing, src)
+        if not withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
+            return got or {"body": body, "etag": None, "br": None}
+    import board_handoff
+    raise board_handoff.NotYet()                    # never send superseded bytes or spin on a changing board
 
 
 def _first(srv, sport, make, now):
@@ -227,6 +281,7 @@ def keep(srv, sport, body, snap, listing, src):
     retry, proof_until = grade_every.cache_limits(sport, body, base, (listing or {}).get("proof_until"))
     coverage = member_coverage.bind(sport, snap, listing, base or body, now, grade_every)
     until = min(min(ends, default=float("inf")), retry)
+    basis = _basis(snap, listing)
     same, have, prices = src
     with _KEEP[sport]:
         old = _READY.get(sport)
@@ -235,8 +290,10 @@ def keep(srv, sport, body, snap, listing, src):
             STATS["same"] += 1
         else:
             etag, br = srv.compress_br(body, "application/json")
+        if withdrawn(sport, basis, time.time()):
+            return None                             # an older background pass cannot overwrite the corrected answer
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
-             "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage}
+             "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage, "listing_basis": basis}
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             try:
                 import img_index
@@ -252,7 +309,7 @@ def keep(srv, sport, body, snap, listing, src):
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
-        board_first.note(srv, sport, body, snap, src, until)
+        board_first.note(srv, sport, body, dict(snap, listing_basis=basis), src, until)
     except Exception:                                   # noqa: BLE001 - never the board's problem
         STATS["errors"] += 1
     import board_handoff

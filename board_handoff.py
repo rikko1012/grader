@@ -123,7 +123,7 @@ def _answers(srv, now):
     import workspace_ready as wr
     out = []
     for sport, e in list(wr._READY.items()):
-        if e.get("br"):
+        if e.get("br") and not wr.withdrawn(sport, e.get("listing_basis"), now):
             until = e["until"]
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
                                 "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
