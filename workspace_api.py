@@ -1169,6 +1169,11 @@ def _adapter(sport):
 def _open_link(srv, platform, entry_legs, results):
     if not srv.PP_OPEN_LINK:
         return None
+    # A personal draft can be tracked without qualifying as an automated pick.
+    # A live audit hold must still suppress its external link.
+    import self_audit
+    if any(self_audit.held_key(l["sport"], platform, l.get("row_id")) for l in entry_legs):
+        return None
     if platform == "prizepicks":
         # All IDs come from freshly checked server rows. No projection ID from
         # the browser is trusted, and every sport uses Classic's exact builder.

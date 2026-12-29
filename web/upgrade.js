@@ -1022,8 +1022,8 @@
      Never borrow a new side, a new price or another read for a saved pick.
      The board's offer revision includes its side availability and multipliers.
      Draft fields can veto a match but never supply the displayed terms. */
-  function draftInfo(l, now = serverNow()) {
-    const legacy = R.me?.features?.draft_terms !== true;
+  function draftInfo(l, now = serverNow(), verify = false) {
+    const legacy = !verify && R.me?.features?.draft_terms !== true;
     if (legacy && !l.gen) return null;
     const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id));
     // A generated board allocation always needs its own active, matching offer,
@@ -1291,8 +1291,17 @@
     removeLeg(id);
     if (leg && qol()) say(`Removed ${leg.player} ${cap(leg.side)} ${leg.line}`, () => putBack(leg, at));
   }
+  // Only an explicit board or card choice in this page establishes manual origin.
+  // The marker cannot travel through a saved draft, a cloned leg or a generated batch.
+  const handPicked = new WeakMap();
+  const choiceIdentity = l => JSON.stringify([wireLeg(l), l.key, l.player_key, l.stat, l.period, l.start_utc, l.pick_multiplier, l.shown_side]);
+  function chosenLeg(rec, side, manual) {
+    const l = makeLeg(rec, side);
+    if (manual === true && R.me?.member) handPicked.set(l, { member: R.me.member, identity: choiceIdentity(l), end: bookLineEnd(l, rec) });
+    return l;
+  }
   /* one leg per player: when the pick already there is the only thing in the way, the refusal carries a Swap */
-  function swapOffer(rec, side) {
+  function swapOffer(rec, side, manual) {
     if (!qol()) return undefined;
     const find = () => T.legs.findIndex((l) => l.book === rec.offer.platform && l.sport === rec.sport && l.player_key === rec.player.key), at = find(), all = T.legs;
     if (at < 0) return undefined;
@@ -1302,9 +1311,9 @@
     if (why) return undefined;
     return () => {
       const i = find(), old = T.legs[i];
-      if (i < 0) { addLeg(rec, side); return; }
+      if (i < 0) { addLeg(rec, side, manual); return; }
       if (old.id !== all[at].id || started(rec)) { say("Your slip changed. Review it and try again."); return; }
-      const next = makeLeg(rec, side), same = old.stat === next.stat && old.period === next.period;
+      const next = chosenLeg(rec, side, manual), same = old.stat === next.stat && old.period === next.period;
       T.legs = T.legs.map((l, j) => (j === i ? next : l));
       slipChanged();
       const words = (l) => same ? `${cap(l.side)} ${l.line}` : l.stat === next.stat && l.stat === old.stat ? `${l.stat_label}, ${l.period_label}` : l.stat_label;
@@ -1315,12 +1324,12 @@
       });
     };
   }
-  function addLeg(rec, side) {
+  function addLeg(rec, side, manual = false) {
     const why = addRefusal(rec, side);
-    if (why) { const swap = swapOffer(rec, side); say(why, swap, "Swap"); return false; }
+    if (why) { const swap = swapOffer(rec, side, manual); say(why, swap, "Swap"); return false; }
     const id = legId(rec, side);
     if (T.legs.some((l) => l.id === id)) return true;
-    const leg = makeLeg(rec, side);
+    const leg = chosenLeg(rec, side, manual);
     T.legs.push(leg);
     T.justAdded = { key: rec.key, book: rec.offer.platform, at: Date.now() };   /* hub revealSlip: a double tap is one add */
     slipChanged();
@@ -1521,11 +1530,11 @@
     out.text = out.changed.length ? out.changed[0].text : out.entry && !out.entry.ok ? String(((out.entry.problems || [])[0] || {}).text || "") : "";
     return out;
   }
-  async function recheckSlip(slip, legs, types) {
+  async function recheckSlip(slip, legs, types, draft) {
     let doc;
     // Loading a generated slip retains the member's other platform draft.
     // Only the generated legs require an automated eligibility check.
-    const automated = legs.length === slip.legs.length ? true : slip.legs.map(l => l.id);
+    const automated = draft?.automated ?? (legs.length === slip.legs.length ? true : slip.legs.map(l => l.id));
     try { doc = await api("recheck", { idem: idem(), automated, legs: legs.map(wireLeg), entry_types: types }); }
     catch (e) { e.check = checkResult(slip, null, true); throw e; }
     return checkResult(slip, doc, false);
@@ -1595,7 +1604,8 @@
   }
   async function useGenerated(slip, stillValid) {      /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
     if(!slip||!Array.isArray(slip.legs)||slip.legs.some(l=>!cleanLeg(l)))throw new Error('This saved lineup is invalid. Generate again.');
-    const before=sig(), proposed=[...T.legs.filter(l=>l.book!==slip.platform),...slip.legs];
+    // Loading a generated entry creates new picks even if a caller reused objects from this draft.
+    const before=sig(), proposed=[...T.legs.filter(l=>l.book!==slip.platform),...slip.legs.map(l=>({...l}))];
     if(proposed.length>MAX_LEGS)throw new Error('Your other platform entry leaves too little room. Remove picks there first.');
     const types={...T.types,[slip.platform]:slip.entry_type};
     let res;
@@ -1733,7 +1743,7 @@
     }
     return Math.min(...times.filter(t=>t!=null).map(t=>Date.parse(t)));
   }
-  function watchBookLine(box,remaining){
+  function watchBookLine(box,remaining,reason='This line has closed.'){
     const events=new AbortController(), signal=events.signal;
     let timer;
     function stop(){
@@ -1748,7 +1758,7 @@
         return;
       }
       if(e?.type==='click'){e.preventDefault();e.stopImmediatePropagation();}
-      box.close();stop();say('This line has closed.');
+      box.close();stop();say(reason);
     }
     box.addEventListener('close',stop,{signal});
     box.addEventListener('click',check,{capture:true,signal});
@@ -1778,8 +1788,43 @@
     if(!res.ok)throw refusal(res,'A line changed or is no longer available. Generate again.');
     return res;
   }
+  // Recheck each member choice on Open. Generated, restored or unrecognised
+  // legs always retain the automated check.
+  function draftOpenPlan(entry) {
+    const legs = entry.legs, member = R.me?.member;
+    const manual = (l) => {
+      const proof = handPicked.get(l);
+      return !!proof && !l.gen && member === proof.member && proof.identity === choiceIdentity(l);
+    };
+    const chosen = [], other = [];
+    for (const l of legs) manual(l) ? chosen.push(l) : other.push(l.id);
+    const automated = !chosen.length ? true : other.length ? other : false;
+    const end = Math.min(...legs.map(l => bookLineEnd(l)), ...chosen.map(l => handPicked.get(l).end));
+    function remaining(doc) {
+      if (!member || R.me?.member !== member || SESSION.ended || SESSION.changed || legs.some(l => !T.legs.includes(l))) return 0;
+      const now = serverNow();
+      let until = Math.min(end, ...legs.map(l => bookLineEnd(l)));
+      if (doc) {
+        const checked = Date.parse(doc.checked_at);
+        if (!isNum(doc.ttl_s) || doc.ttl_s <= 0 || checked > now + 60000) return 0;
+        until = Math.min(until, checked + doc.ttl_s * 1000);
+      }
+      for (const l of chosen) {
+        const info = draftInfo(l, now, true), r = info?.row;
+        if (!manual(l) || !r || info.withheld || r.scout.letter_held || r.scout.personal_side || r.scout.no_stake === "model_hold" ||
+            r.research_only || addRefusal(r, l.side)) return 0;
+        const cur = doc?.legs?.[l.id]?.current;
+        if (doc && (!cur || cur.row_id !== l.row_id || cur.rev !== l.rev || cur.line !== l.line ||
+            (l.read_rev != null && cur.read_rev !== l.read_rev))) return 0;
+        until = Math.min(until, info.until);
+      }
+      return Number.isFinite(until) ? until - now : 0;
+    }
+    return { automated, remaining };
+  }
   let openRun = null;
-  async function openGenerated(slip, stillValid){      /* -> the recheck answer once the book dialog is open; throws with .check (after saying why) otherwise */
+  function openGenerated(slip, stillValid) { return openChecked(slip, stillValid); }
+  async function openChecked(slip, stillValid, draft){      /* -> the recheck answer once the book dialog is open; throws with .check (after saying why) otherwise */
     if(!slip)return null;
     if(T.openBusy&&(!openRun?.stillValid||openRun.stillValid()))return null;
     const run={stillValid};
@@ -1787,16 +1832,20 @@
     T.openBusy=true;
     try{
       let res;
-      try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type});}
+      const expired='The entry needs a fresh check. Review the current lines.';
+      if(draft&&!(draft.remaining()>0)){say(expired);return null;}
+      try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type},draft);}
       catch(err){if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;say('The line check failed. No book was opened. Try again.');throw err;}
       if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;
       const e=res.entry;
       if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const msg=res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.';say(msg);throw refusal(res,msg);}
+      if(draft&&!(draft.remaining(res.doc)>0)){say(expired);return null;}
       let dialog=$('u-book-open');
       if(!dialog){dialog=document.createElement('dialog');dialog.id='u-book-open';dialog.className='u-book-dialog';dialog.setAttribute('aria-label','Open checked slip');document.body.appendChild(dialog);}
       dialog.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book links">×</button></form><h2>${esc(e.open.label)}</h2><p>${slip.platform==='prizepicks'?'Your checked selections open in PrizePicks. Confirm its current lines before submitting.':'Underdog opens each market separately. Select Higher or Lower in the app; this does not prefill or place an entry.'}</p><a class="u-btn u-gold" href="${esc(e.open.url)}" target="_blank" rel="noopener noreferrer">${esc(e.open.label)}</a>${(e.open.legs||[]).map((url,i)=>safeBookLink(url,slip.platform)?`<p><a class="u-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(slip.legs[i]?.player||'Pick '+(i+1))} · ${esc(cap(slip.legs[i]?.side||''))} ${esc(slip.legs[i]?.line)}</a></p>`:'').join('')}`;
       copyableBookLinks(dialog,slip.platform);
       dialog.showModal();
+      if(draft)watchBookLine(dialog,()=>draft.remaining(res.doc),expired);
       return res;
     }
     finally{if(openRun===run){openRun=null;T.openBusy=false;}}
@@ -3110,7 +3159,7 @@
       if (!rec) { say("This line is not ready for the slip tray yet."); return; }
       if (onSlip(rec)) { T.legs = T.legs.filter((l) => !(l.key === rec.key && l.book === rec.offer.platform)); slipChanged(); say(`Removed ${rec.player.name} ${rec.offer.line} from your slip tray`); return; }
       if (!rec.scout.side) { research(rec); return; }
-      addLeg(rec, rec.scout.side);
+      addLeg(rec, rec.scout.side, true);
     },
     alts(id, el) {
       const on = !ALTS.has(id);
@@ -3142,7 +3191,7 @@
     "genie-ai": () => { if (R.me?.features?.genie_ai === "yes") return genieSwitch(false); if (G.busy) return; const at = $("u-ask-ai")?.getBoundingClientRect(); G.perm = { q: null }; paintDrawer(); permShow(at); },
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
     'open-entry':key=>{const e=entries().find(x=>x.key===key);if(!e)return;const before=sig(),same=()=>sig()===before;
-      const going=openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined),run=T.openLast;   /* a newer Open speaks for itself */
+      const going=openChecked({platform:e.platform,entry_type:typeOf(e),legs:e.legs},launched('slip')?same:undefined,draftOpenPlan(e)),run=T.openLast;   /* a newer Open speaks for itself */
       going.then(()=>{if(launched('slip')&&!same()&&T.openLast===run)say('Your slip changed. Press Open again.');}).catch(()=>{});},   /* the reason is already said */
     pick(id) { T.openPick = T.openPick === id ? null : id; paintTray(); },
     ptab(id) { if (P.only && !P.only.includes(id)) { $("u-drawer").close(); return; } P.tab = id; paintDrawer(); $("u-drawer-body").scrollTop = 0; },
@@ -3151,7 +3200,7 @@
     hist(n) { P.histN = +n; paintDrawer(); },
     padd() {
       const rec = P.rec, on = T.legs.find((l) => l.id === legId(rec, P.side));
-      if (on) { removeLeg(on.id); say(`Removed ${on.player} ${cap(on.side)} ${on.line}`); } else addLeg(rec, P.side);
+      if (on) { removeLeg(on.id); say(`Removed ${on.player} ${cap(on.side)} ${on.line}`); } else addLeg(rec, P.side, true);
       paintDrawer();
     },
     "lol-results"() { LOL.results = true; lolAfterRender(); },
