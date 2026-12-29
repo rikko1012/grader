@@ -26,7 +26,7 @@ const real=[
     assert(start>=0,n);
     return hub.slice(start).match(/^[\s\S]*?;\n(?=  [^\s}])/)[0];
   }),
-  ...['displayStake','quoteSide','bookPriceSummary','cardBooks','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
+  ...['displayStake','quoteSide','bookPriceSummary','cardBooks','tennisBase','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
 ].join('\n');
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
 function check(){
@@ -37,7 +37,7 @@ function check(){
   const SPORTS={cs2:'CS2'}, FACE_LG={}, HUB={noteDeadline:t=>assert(t>now)}, X_ICON='', BOOK_SHORT={},PICKEM=['underdog'];
   const ageCut=null,compareCell=()=>'<button class="h-compare"><b>1 app</b></button>',bestOf=()=>null,
         nfSide=r=>r.scout.side,age=()=>'',emOf=x=>x.length*.5;
-  const document={documentElement:{dataset:{uiV3:'1'}}},box={dataset:{},innerHTML:'',addEventListener(){}},$=()=>box;
+  const window={},document={documentElement:{dataset:{uiV3:'1'}}},box={dataset:{},innerHTML:'',addEventListener(){}},$=()=>box;
   const num=isNum,sideWord=cap,pct=String,verdictText=(r,sd)=>cap(sd),when=()=>'',layerLeg=()=>true,boardGen=()=>true;
   const legNotes=()=>[],launched=()=>false,legFace=()=>'',safeBookLink=()=>false,U9A=()=>true,offFact=()=>false,bumpHtml=()=>'',qol=()=>false;
   const myBooks=x=>x,unavailableReason=()=>'',pairedForm=()=>null,historyProjection=()=>'',gradeChip=()=>'',notOffered=()=>false,

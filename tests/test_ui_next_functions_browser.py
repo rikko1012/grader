@@ -317,11 +317,16 @@ def gap_texts(h):
 
 
 @SIZES
-def test_a_line_discrepancy_is_on_the_row_and_on_the_card_lines_tab(browser, live, size):
+@pytest.mark.parametrize("other_standard", [38.5, 39.0])
+def test_a_line_discrepancy_is_on_the_row_and_on_the_card_lines_tab(browser, live, size, other_standard):
+    # A half-point difference in ordinary lines passes the filter but stays below
+    # the full-point chip. The Goblin and Demon alone never create a difference.
+    live.by("vargo", "prizepicks").update(line=other_standard, graded_line=other_standard)
+    expected = ["orlo", "vargo"] if other_standard == 39.0 else ["orlo"]
     with Hub(browser, live, "old", size) as o:
         old_row, old_card, old_shop, old_kept = gap_texts(o)
     assert old_row[0] == "≠ PrizePicks 34.5" and old_row[1].startswith("Line discrepancy: PrizePicks lists 34.5 for the same player, stat and maps, 1 higher than this line.")
-    assert old_card == old_row and old_kept == ["orlo", "vargo"]          # vargo: PrizePicks' goblin and demon sit off Underdog's line
+    assert old_card == old_row and old_kept == expected
     with Hub(browser, live, "next", size) as n:
         p = n.p
         if not n.phone:                     # the phone row drops the chip (owner 2026-11-12); the card's Lines tab carries it
@@ -518,6 +523,8 @@ def test_nfl_tab_survives_reload_back_forward_and_deep_links_with_matching_title
         on("nfl")
         p.reload()
         on("nfl")
+        p.wait_for_selector('#hub-sports button[data-id="nba"]:enabled', timeout=20000)
+        assert p.locator('#hub-sports [data-reserving="nba"]').count() == 0
         p.locator("#hub-sports [data-id=nba]").click()
         on("nba")
         p.go_back()
@@ -534,6 +541,51 @@ def test_nfl_tab_survives_reload_back_forward_and_deep_links_with_matching_title
         assert p.title() == "Prop Grader · CS2"
         assert not p.errors
     finally:
+        c.close()
+
+
+def test_late_classic_board_replaces_the_disabled_nba_tab_without_changing_nfl(browser, live):
+    """The classic /sports table can start an NBA read while its hint waits behind two others."""
+    live.mp.setenv("UI_NEXT", "1")
+    live.mp.setenv("SCOUT_WORKSPACE_V2", "1")
+    c = context(browser, live, PHONE)
+    held = {}
+    paths = ("sport-lines?sport=cs2", "sport-lines?sport=lol", "board?sport=nba")
+    def hold(route):
+        held[route.request.url.rsplit("/", 1)[-1]] = route
+
+    for path in paths:
+        c.route("**/api/upgrade/" + path, hold)
+    c.add_init_script("""
+      document.addEventListener('scout-board-committed', e=>{
+        if(e.detail.sport==='nba')window.nbaReady=e.detail.records?.size;
+      });
+    """)
+    try:
+        p = open_page(c, live, "/sports#/board?sport=nfl", PHONE)
+        p.wait_for_selector('#hub-rows tr[data-record^="nfl|"]')
+        for _ in range(200):
+            if len(held) == len(paths):
+                break
+            p.wait_for_timeout(25)
+        assert set(held) == set(paths)
+        for path in paths[:2]:
+            held.pop(path).continue_()
+        p.wait_for_selector('#hub-sports button[data-id="cs2"]')
+        p.wait_for_selector('#hub-sports button[data-id="lol"]')
+        assert p.locator('#hub-sports [data-reserving="nba"]').is_disabled()
+        held.pop(paths[-1]).continue_()
+        p.wait_for_function("window.nbaReady>0")
+        p.wait_for_selector('#hub-sports[aria-busy="false"] button[data-id="nba"]:enabled', timeout=3000)
+        assert p.locator('#hub-sports [data-reserving="nba"]').count() == 0
+        assert p.locator('#hub-sports [data-id="nfl"]').get_attribute("aria-pressed") == "true"
+        assert p.title() == "Prop Grader · NFL" and "sport=nfl" in p.url
+        p.locator('#hub-sports [data-id="nba"]').click()
+        p.wait_for_selector('#hub-rows tr[data-record^="nba|"]')
+        assert p.title() == "Prop Grader · NBA" and "sport=nba" in p.url and not p.errors
+    finally:
+        for route in held.values():
+            route.abort()
         c.close()
 
 
@@ -735,11 +787,9 @@ def test_auto_build_never_takes_a_side_the_app_does_not_offer():
     rec = {"sport": "nba", "state": {"kind": "ok"}, "event": {"start_utc": start, "status": "scheduled"},
            "offer": {"platform": "prizepicks", "line": 8.5, "over": {"offered": True}, "under": {"offered": False}},
            "scout": {"side": "under", "p_over": 0.308, "p_under": 0.692, "projection": 6.9, "grade": "A"}}
-    import inspect
-    fn = next(f for n, f in inspect.getmembers(slip_quality, inspect.isfunction) if "return \"side\"" in inspect.getsource(f))
-    args = inspect.signature(fn).parameters
-    kw = {k: v for k, v in (("rec", rec), ("side", "under"), ("now", datetime.now(timezone.utc)), ("feeds", None)) if k in args}
-    assert fn(**kw) == "side"
+    now = datetime.now(timezone.utc)
+    for relaxed in (False, True):
+        assert slip_quality.exclusion(rec, now, relaxed=relaxed) == "side"
 
 
 

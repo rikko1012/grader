@@ -24,7 +24,7 @@ def _slice(text, start, end):
 def _node(js, tmp_path, name="test.js"):
     p = tmp_path / name
     p.write_text(js, encoding="utf-8")
-    out = subprocess.run([NODE, str(p)], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([NODE, str(p)], capture_output=True, encoding="utf-8", timeout=30)
     assert out.returncode == 0, out.stderr or out.stdout
     return json.loads(out.stdout)
 
@@ -579,16 +579,15 @@ const offerKey = (p, i) => p + '|' + i, sportKey = (...a) => a.join('|'), propKe
 const R = { boards: { nba: { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map(), feeds: {}, error: false } } };
 
 let publishCalls = 0, stormTrigger = false;
-globalThis.CustomEvent = class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
-globalThis.document = {
-  dispatchEvent(ev) {
-    publishCalls++;
-    if (stormTrigger) {
-      // Simulate a subscriber synchronously trying to force-refresh on commit.
-      loadBoard(ev.detail.sport, true);
-    }
-  },
+globalThis.CustomEvent ??= class CustomEvent extends Event {
+  constructor(type, init) { super(type); this.detail = init?.detail; }
 };
+globalThis.document = new EventTarget();
+document.addEventListener('scout-board-committed', ev => {
+  publishCalls++;
+  // Simulate a subscriber synchronously trying to force-refresh on commit.
+  if (stormTrigger) loadBoard(ev.detail.sport, true);
+});
 
 const calls = [];
 function boardRead(path, etag) {
@@ -697,10 +696,12 @@ def test_ev_autoslip_expired_or_replaced_during_recheck(tmp_path):
     """Even if identical legs are priced again, old checks cannot copy or open them."""
     src = _src("upgrade-ev.js")
     helpers = "\n".join([_slice(src, "const nowMs =", "\n"), _slice(src, "const sigOf =", "\n"),
-                         _slice(src, "const side =", "\n"), _slice(src, "const past =", "function autoSlips(")])
+                         _slice(src, "const onScreen =", "\n"), _slice(src, "const side =", "\n"),
+                         _slice(src, "const ENTRY =", "\n"), _slice(src, "function offerDeadline(", "function autoSlips(")])
     js = """
 const assert = require('node:assert/strict');
-const A = {msg:{}}, render = () => {};
+const A = {msg:{}}, S = {p:{app:'prizepicks'}}, render = () => {};
+const document = {hidden:false}, box = {isConnected:true, closest:() => null};
 let clock = Date.parse('2026-12-21T20:00:00Z'), used = 0, fetched = 0, copied = 0, priced = 0, prepared = 0;
 const fetchAuto = () => fetched++;
 const navigator = { clipboard:{writeText:async () => copied++} };
@@ -719,8 +720,10 @@ const C = { serverNow: () => clock, useGenerated: async () => used++ };
       C.api = async url => {
         assert.equal(url, 'pickem-ev?app=prizepicks&entry=power&n=2&min_books=2');
         priced++;
-        const prices = {as_of:iso(0),options:{freshness_s:{sportsbook:300}},rows:legs.map(l => ({...l,
-          key:legKey(l),basis:'market',ev:.03,independent_books:2,sources:[{kind:'sportsbook',age_s:15}]}))};
+        const prices = {app:original.platform,entry:original.entry_type,n:legs.length,
+          as_of:iso(0),options:{freshness_s:{sportsbook:300}},rows:legs.map(l => ({...l,
+          key:legKey(l),basis:'market',ev:.03,independent_books:2,
+          sources:['a','b'].map(book=>({book,kind:'sportsbook',age_s:15}))}))};
         if(stage==='prices') replace();
         return prices;
       };
