@@ -514,6 +514,20 @@ html[data-ui-v3] #u-hub #hub-generation-sports .h-gen-n[data-zero="true"]{color:
 
 /* The entire batch stays legible on phones. A highlighted slot has an
    extra height marker so selection does not depend on colour alone. */
+/* Keep repeated team exposure visible even when About this batch is closed. */
+html[data-ui-v3] #u-hub .h-team-exposure{
+  display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px;align-items:start;
+  margin:10px 0 14px;padding:12px 14px;border-radius:14px;border:1px solid var(--sc-edge);
+  background:linear-gradient(105deg,color-mix(in srgb,var(--sc-accent) 8%,transparent),transparent 86%),var(--sc-s2);
+  font:500 14px/1.4 var(--sc-font);overflow-wrap:anywhere
+}
+html[data-ui-v3] #u-hub .h-team-exposure strong{
+  color:var(--sc-accent);font-weight:700;font-size:20px;letter-spacing:-.035em;line-height:1.14;
+  font-variant-numeric:tabular-nums
+}
+html[data-ui-v3] #u-hub .h-team-exposure :is(b,span,small){display:block}
+html[data-ui-v3] #u-hub .h-team-exposure b{font-weight:650}
+html[data-ui-v3] #u-hub .h-team-exposure small{font-size:13px;color:var(--sc-muted);margin-top:3px}
 html[data-ui-v3] #u-hub .h-batch-coverage{
   margin:0 0 16px;padding:0 14px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);
   color:var(--sc-text);font:500 14px/1.4 var(--sc-font);font-variant-numeric:tabular-nums

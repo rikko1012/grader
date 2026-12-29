@@ -5918,6 +5918,32 @@ export function mount(C) {
      The batch says both as counts, and offers the member's own No repeat props in one click. Facts and the member's choice only. */
   /* Member-visible exposure comes only from the final rechecked batch.
      Count slips, not legs: two teammates in the same entry are one game. */
+  // Group the frozen legs only. An identical matchup is not enough. Two
+  // players must also share the team, stat, scope and direction across slips.
+  function teamExposure(b) {
+    const slips=b.slips||[], clusters=new Map();
+    if(slips.length<2) return [];
+    slips.forEach((s,i)=>(s.legs||[]).forEach(l=>{
+      const game=l.gen?.group_event||l.event_id, team=typeof l.team==='string'?l.team.trim().replace(/\s+/g,' '):'';
+      if(!team||!l.sport||!game||!l.stat||!l.period||!['under','over'].includes(l.side)) return;
+      const key=JSON.stringify([l.sport,game,team.toLowerCase(),l.stat,l.period,l.side]);
+      const stat=l.stat_label||l.stat, period=l.period_label||l.period;
+      const label=[team,(l.side==='under'?'Under':'Over')+' '+stat,String(stat).includes(period)?'':period].filter(Boolean).join(' · ');
+      const group=clusters.get(key)||{at:new Set(),label};
+      group.at.add(i);clusters.set(key,group);
+    }));
+    return [...clusters.values()].filter(x=>x.at.size>1).sort((a,b)=>b.at.size-a.at.size||a.label.localeCompare(b.label));
+  }
+  function teamNotice(b) {
+    const rows=teamExposure(b);
+    if(!rows.length) return '';
+    const first=rows[0], total=b.slips.length, extra=rows.length-1;
+    return `<aside class="h-team-exposure" role="note">
+      <strong aria-label="${first.at.size} of ${total} slips">${first.at.size}/${total}</strong>
+      <div><b>Shared team risk</b><span>${esc(first.label)}</span>
+      <small>Slips ${[...first.at].map(i=>i+1).join(', ')} depend on this matchup.${extra?' See '+extra+' more in Batch overlap.':''}</small></div></aside>`;
+  }
+
   function batchCoverage(b) {
     const slips=b.slips||[];
     if(slips.length<2)return '';
@@ -5944,7 +5970,7 @@ export function mount(C) {
       const ids=[...r.at].map(i=>i+1);
       return `<div class="h-batch-share"><span>${esc(r.label)}<small>Slips ${ids.join(', ')}</small></span><span class="h-batch-slots" aria-hidden="true">${slips.map((_,i)=>r.at.has(i)?'<i class="on"></i>':'<i></i>').join('')}</span><b>${r.at.size}/${slips.length}</b></div>`;
     }).join('')}</section>`;
-    const repeats=repeated(picks), games=repeated(events), people=repeated(players);
+    const repeats=repeated(picks), games=repeated(events), people=repeated(players), teams=teamExposure(b);
     const words=(n,s,p=s+'s')=>n+' '+(n===1?s:p);
     const title=[words(players.size,'player'),words(events.size,'match','matches'),words(repeats.length,'repeated pick')].join(' · ');
     const key=b.created_at||b.built_at||'';
@@ -5961,7 +5987,7 @@ export function mount(C) {
     return `<details class="h-batch-coverage" data-batch="${esc(key)}" ${expanded?'open':''}><summary><span>Batch overlap</span><strong>${title}</strong></summary>
       ${repeats.length||people.length||games.length?
         '<p>Read left to right, one bar per slip. Taller bars show where a pick, player or match repeats.</p><div class="h-batch-breakdown">'+
-        group('Same pick',repeats)+group('Same player',people)+group('Same match',games)+'</div>':
+        group('Same team and market',teams)+group('Same pick',repeats)+group('Same player',people)+group('Same match',games)+'</div>':
         '<p>Every slip uses different players and matches.</p>'}
       </details>`;
   }
@@ -6065,6 +6091,7 @@ export function mount(C) {
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
     box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate ${slips.length===1?'slip':'slips'}</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +(fold||quietStatus?'':statusHtml)
+      +teamNotice(b)
       +(calm?`<details class="h-batch-about"${H.batchAbout?' open':''}><summary>About this batch</summary>${quietStatus?statusHtml:''}`:'')
       /* one sentence that agrees with the picks under it: they print the board's stakes, or none of them has one. After a reload the boards
          may not be read yet: then the picks print no stake and the sentence claims none */

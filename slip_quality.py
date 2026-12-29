@@ -1331,6 +1331,111 @@ def why_line(legs, pool_size, first, reused, spread=False, exact=True, matched=F
     return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size}{tail}."
 
 
+# A concentration preference for completed drafts, never an added forecast.
+# Keep the first slip and all other slips' assignments. At most one substitution
+# per later slip, at most half a percentage point on each probability measure.
+BATCH_MARGIN = .005
+BATCH_PROBES = 48
+
+
+def _team_market(l):
+    """Same game, team, market, scope and direction, independent of player."""
+    parts = (l.get("sport"), l.get("event"), l.get("team"), l.get("stat"), l.get("period"), l.get("side"))
+    if not all(isinstance(s, str) and s.strip() and s != 'None' for s in parts) or l['side'] not in ('under', 'over'):
+        return None
+    return (l["sport"], l["event"], " ".join(l["team"].casefold().split()), *parts[3:])
+
+
+def _ordinary_peer(l):
+    mult = l.get("multiplier")
+    priced = (mult is None and l.get("book") == "prizepicks") or (_num(mult) and mult == 1.)
+    return (priced and l.get("line_type") == "standard"
+            and not l.get("market_decided") and not l.get("fill") and not l.get("unpriced")
+            and not l.get("reserve") and "worth" not in l and _num(l.get("p_push"))
+            and 0 <= l["p_push"] < 1 and l.get("row_id") and l.get("pkey") and l.get("grade")
+            and l["grade"] != "Lean" and all(_num(x) and 0 < x <= 1 for x in (l.get("p"), l.get("rank_p"), order_value(l))))
+
+
+def _same_tier(a, b):
+    """Keep the application, model, grade, source restrictions and price terms."""
+    if any(a.get(k) != b.get(k) for k in ("sport", "book", "grade", "model_version", "price_basis",
+                                          "research", "board", "model_staked", "multiplier")):
+        return False
+    if (last_of(a) != last_of(b) or b["p_push"] > a["p_push"]
+            or bool(a.get("selection_evidence")) != bool(b.get("selection_evidence"))
+            or bool(a.get("band")) != bool(b.get("band"))):
+        return False
+    return (b["p"] >= a["p"] - BATCH_MARGIN and b["rank_p"] >= a["rank_p"] - BATCH_MARGIN
+            and order_value(b) >= order_value(a) - BATCH_MARGIN)
+
+
+def _spread_batch(chosen, eligible, platform, et, mix, screen):
+    """Try unused events without another search. Return the indices that changed.
+
+    Never delete a leg, move an assignment between slips or use a saved probability
+    to fund a replacement. The new combination has to pass the whole entry check.
+    """
+    import os
+    if len(chosen) < 2 or os.environ.get("SCOUT_BATCH_EXPOSURE", "1").strip().lower() in ("0", "off", "false", "no"):
+        return set()
+    seen, repeated = set(), []
+    assigned = []
+    for i, (legs, _) in enumerate(chosen):
+        assigned.extend(legs)
+        for j, leg in enumerate(legs):
+            market = _team_market(leg)
+            if market is not None:
+                if market in seen and _ordinary_peer(leg):
+                    repeated.append((i, j, leg))
+                seen.add(market)
+    if not repeated:
+        return set()
+    events = {(l["sport"], l["event"]) for l in assigned}
+    players = {(l["sport"], l["pkey"]) for l in assigned}
+    props = {l["prop"] for l in assigned}
+    keys = {l["key"] for l in assigned}
+    receipts = {(l["sport"], l.get("row_id")) for l in assigned}
+
+    def fresh(l):
+        return ((l["sport"], l["event"]) not in events and (l["sport"], l["pkey"]) not in players
+                and l["key"] not in keys and l["prop"] not in props and (l["sport"], l["row_id"]) not in receipts)
+
+    # The original pool's map preference still applies. Reserve even the
+    # players freed here so another draft cannot reuse the same exposure.
+    # eligible is in pool rank order. Limit the reserve and full rechecks
+    # independently of the number of price listings on a heavy slate.
+    peers = []
+    for leg in scope_choice(eligible)[0]:
+        if _ordinary_peer(leg) and fresh(leg) and _team_market(leg):
+            peers.append(leg)
+            if len(peers) == POOL_CAP:
+                break
+    changed = set()
+    probes = 0
+    for i, j, old in repeated:
+        if not i or i in changed:
+            continue
+        legs, _ = chosen[i]
+        for peer in peers:
+            if not fresh(peer) or not _same_tier(old, peer):
+                continue
+            probes += 1
+            if probes > BATCH_PROBES:
+                return changed
+            trial = legs[:j] + [peer] + legs[j + 1:]
+            if not _slip_ok(trial, platform, et, False, mix) or (screen and not screen.accepts(trial)):
+                continue
+            chosen[i] = (trial, chosen[i][1])
+            events.add((peer["sport"], peer["event"]))
+            players.add((peer["sport"], peer["pkey"]))
+            props.add(peer["prop"])
+            keys.add(peer["key"])
+            receipts.add((peer["sport"], peer["row_id"]))
+            changed.add(i)
+            break
+    return changed
+
+
 def build(legs, opts):
     """One batch from a ranked pool. opts: {platform, entry_type, count, size, mix: any|mixed|single, same_match: bool,
     no_repeat: bool, no_repeat_players: bool, lines: no_goblins|one_goblin|standard|all (missing = all, so the frozen research scripts reproduce;
@@ -1417,6 +1522,9 @@ def build(legs, opts):
         packed = complete and pack_done
         if len(best_pack) > len(chosen):
             chosen, spread = [(legs_, False) for _s, legs_ in best_pack], True
+    changed = set()
+    if not same_match and len(chosen) == count:
+        changed = _spread_batch(chosen, eligible, platform, et, mix, screen)
     slips = []
     for k, (got, reused) in enumerate(chosen):
         got = sorted(got, key=lambda l: l["rank"])
@@ -1424,6 +1532,12 @@ def build(legs, opts):
                       "same_match": len({(l["sport"], l["event"]) for l in got}) < len(got),
                       "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False, matched=matched)
                              + (screen.note(got) if screen else "")})
+        if k in changed:
+            # Keep the pricing and qualification explanations without
+            # claiming the unconstrained highest-probability combination.
+            slips[-1]["why"] = ("Selected another game with a similar grade to spread team risk."
+                                + (" Ranked using settled results by stat and side where available." if matched else "")
+                                + (screen.note(got) if screen else ""))
     shortage = None
     if len(slips) < count:
         shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed, screen)
