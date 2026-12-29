@@ -26,9 +26,11 @@ def local_marks(p, env, requests):
     no_h_scroll(p)
 
 
-@pytest.mark.parametrize("width,theme", [(320, "light"), (360, "dark"), (390, "light"),
-                                         (430, "dark"), (1440, "dark")])
-def test_marks_stay_with_the_exact_book_and_line(phone, env, width, theme):
+@pytest.mark.parametrize("width,theme,current", [(320, "light", True), (360, "dark", True),
+    (390, "light", True), (430, "dark", True), (1440, "dark", False), (320, "dark", False)])
+def test_marks_stay_with_the_exact_book_and_line(phone, env, monkeypatch, width, theme, current):
+    if width < 1440:
+        monkeypatch.setenv("SCOUT_CARDS_1223", "1" if current else "0")
     requests = []
 
     def setup(page):
@@ -38,17 +40,19 @@ def test_marks_stay_with_the_exact_book_and_line(phone, env, width, theme):
 
     p = phone(PATH, width=width, setup=setup)
     settled(p, "nba")
-    p.wait_for_selector(ROW + " .sc-seen " + MARK)
+    p.wait_for_selector(ROW + (" .pc-books .is-own " if current else " .sc-seen ") + MARK)
     for key, label in (("prizepicks", "PrizePicks"), ("underdog", "Underdog")):
         tab = p.locator(APPS + f'[data-id="{key}"]')
         assert tab.locator(MARK).get_attribute("data-book") == key
         assert tab.evaluate("b=>b.scrollWidth<=b.clientWidth+1"), (width, tab.inner_text())
-    assert p.locator(ROW).evaluate_all("""rows=>rows.length && rows.every(row=>{
-      const b=row.querySelector('.sc-seen b'), mark=b.querySelector('i.pg-book-logo');
+    assert p.locator(ROW).evaluate_all("""(rows,current)=>rows.length && rows.every(row=>{
+      const b=row.querySelector(current?'.pc-books .is-own':'.sc-seen b'), mark=b.querySelector('i.pg-book-logo');
       const id=row.dataset.record.split('|')[1];
-      return mark.dataset.book===id && b.textContent.toLowerCase()===id &&
+      const label=current?b.querySelector('.pc-nologo').textContent===({prizepicks:'PP',underdog:'UD'})[id] &&
+        b.closest('button').dataset.id===row.dataset.record:b.textContent.toLowerCase()===id;
+      return mark.dataset.book===id && label &&
              mark.getBoundingClientRect().width>=12 && b.scrollWidth<=b.clientWidth+1
-    })""")
+    })""", current)
     if width == 1440:
         rail = p.locator(ROW).first.locator(".rx-inline button")
         assert rail.count() == 2
@@ -111,7 +115,9 @@ def test_original_card_price_labels_still_open_the_exact_offer(phone, width):
     no_h_scroll(p)
 
 
-def test_exchange_logos_show_prices_and_keep_initials_if_images_fail(phone, env):
+@pytest.mark.parametrize("current", [False, True])
+def test_exchange_logos_show_prices_and_keep_initials_if_images_fail(phone, env, monkeypatch, current):
+    monkeypatch.setenv("SCOUT_CARDS_1223", "1" if current else "0")
     attach(env)
     blocked = []
 
@@ -131,19 +137,22 @@ def test_exchange_logos_show_prices_and_keep_initials_if_images_fail(phone, env)
     pm.click()
     p.wait_for_selector(ROW + " .sc-seen-px:visible")
     row = p.locator(ROW).first
-    assert row.locator(".sc-seen " + MARK).get_attribute("data-book") == "polymarket"
+    assert row.locator((".pc-books " if current else ".sc-seen ") + MARK).get_attribute("data-book") == "polymarket"
     assert all(v in row.inner_text() for v in ("Polymarket", "53¢", "56¢"))
     assert LOGOS+"polymarket" in blocked and LOGOS+"kalshi" in blocked
     assert not p.errors and not p.writes
     no_h_scroll(p)
 
 
-def test_research_rollback_requests_no_marks(phone):
+@pytest.mark.parametrize("current", [False, True])
+def test_research_rollback_requests_no_marks(phone, monkeypatch, current):
+    monkeypatch.setenv("SCOUT_CARDS_1223", "1" if current else "0")
     requests = []
     p = phone(PATH, enabled=False, setup=lambda page: page.on(
         "request", lambda req: requests.append(req.url) if LOGOS in req.url else None))
-    p.wait_for_selector(ROW + " .sc-seen")
-    assert p.locator(ROW + " .sc-seen b").first.text_content()
+    name = ROW + (" .pc-books .is-own .pc-nologo" if current else " .sc-seen b")
+    p.wait_for_selector(name)
+    assert p.locator(name).first.inner_text()
     assert not p.locator(".pg-book-logo").count()
     assert not requests and not p.errors
 
@@ -157,6 +166,9 @@ def test_at_320_the_selected_line_is_clear_of_the_price_and_book_picker(phone, m
     p.wait_for_selector("#hub-detail #hub-card-line")
     p.wait_for_selector(".v3p-sel3 h4" if layout == "3" else ".v3p-pick .sc-pick__chance b")
     p.evaluate("document.fonts.ready")
+    p.wait_for_function("""()=>document.getAnimations().every(a=>
+      !a.effect?.target?.closest('#hub-detail') || a.effect.getTiming().iterations===Infinity ||
+      a.playState!=='running')""")
     shot(p, "book-line-320-layout-" + layout)
     assert p.locator("#hub-detail").evaluate("""(box,layout)=>{
       const q=s=>box.querySelector(s), rect=s=>{
@@ -184,15 +196,21 @@ def test_large_sportsbook_count_does_not_cover_its_icon_or_label(phone, monkeypa
     p = phone(PATH, width=375, setup=setup)
     settled(p, "nba")
     tab = p.locator(APPS + "[data-id=fanduel]")
-    tab.wait_for()
-    tab.scroll_into_view_if_needed()
+    # Mobile uses the Apps menu. The backing row retains each book and count.
+    tab.wait_for(state="attached")
     assert tab.locator(MARK).get_attribute("data-book") == "fanduel"
-    assert "FD" in tab.inner_text()
-    assert tab.evaluate("b=>b.scrollWidth<=b.clientWidth+1"), tab.inner_text()
+    assert "FD" in tab.text_content()
     p.locator(".rx-book-list").click()
     item = p.locator(PICKER + " [data-rid=fanduel]")
     item.locator(".rx-ready").wait_for()
     assert item.locator("strong").inner_text() == "FanDuel"
     assert item.locator("small").inner_text() == "12,345"
+    assert item.locator(MARK).get_attribute("data-book") == "fanduel"
+    assert item.locator(".rx-book-mark").text_content() == "FD"
+    assert item.evaluate("""b=>{
+      const [icon,label,count]=['.rx-book-mark','strong','small'].map(s=>b.querySelector(s).getBoundingClientRect());
+      return b.scrollWidth<=b.clientWidth+1 && icon.width>=30 && icon.right<=label.left &&
+        label.width>0 && label.right<=count.left && count.right<=innerWidth;
+    }"""), item.inner_text()
     assert not p.errors
     no_h_scroll(p)

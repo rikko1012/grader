@@ -97,7 +97,11 @@ def test_privacy_claims_match_the_served_code():
     hosts = set()
     for f in (ROOT / "web").rglob("*"):
         if f.suffix in (".html", ".js", ".css") and f.is_file():
-            hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
+            page = f.read_text(encoding="utf-8", errors="ignore")
+            if f == ROOT / "web/reviews.html":
+                # This Open Graph preview is first-party metadata. Keep checking every actual page load.
+                page = page.replace('<meta property="og:image" content="https://propsgrader.com/icon-512.png">', '', 1)
+            hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", page))
     loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me", "discord.gg", "whop.com"}   # links (discord.gg: the free Discord invite, owner 2026-12-19; whop.com: the buyer's own card and account there)
     assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com", "cdn.whop.com", "apps.apple.com"}, loaded      # Apple: a link an Apple subscriber taps, nothing is loaded from there
     policy = _text(legal.page("/privacy"))
