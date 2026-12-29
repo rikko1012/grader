@@ -9396,14 +9396,15 @@ if __name__ == "__main__":
     # a sport whose board was not there yet), one at a time. No outside read, no picture download; "0" = the step ends at once.
     later.add("first-pages", threading.Thread(target=__import__("board_first").warm_boot, args=(sys.modules[__name__], workspace_api._first_board),
                                               daemon=True, name="board-first-warm"), most=20)
-    # matchid tables, then the moneyline refreshers: their own thread, failures isolated
-    later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
-    later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background
     # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
-    # Start before the 120 s CS2 wait. Until it finishes, warm_once only renews leagues members opened, due from 45 s.
+    # A proof can expire even before the normal 45 s refresh. Start after previews, before CS2 research and player search.
+    # Until CS2 startup finishes, warm_once only renews leagues members opened.
     later.add("leagues-ready", threading.Thread(target=__import__("league_ready").warm_forever,
                                                 args=(sys.modules[__name__], workspace_api._ready_board, workspace_api._league_snapshot),
                                                 kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready"), most=1)
+    # matchid tables, then the moneyline refreshers: their own thread, failures isolated
+    later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
+    later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background
     later.add("warm-start", threading.Thread(target=warm_start, daemon=True, name="warm-start"), done=lambda: WARM_START["finished"], most=120)
     # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
     # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
