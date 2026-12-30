@@ -198,6 +198,45 @@ def answer(srv, sport, make):
     return e
 
 
+def _repair_deliverable(sport, current, prior):
+    """The waiting reader may use the new copy under the next reader's age rule.
+
+    Only the soft board refresh threshold can have passed. Neither the old
+    copy nor any retired quote, history, source or hold can use this path.
+    """
+    if current is None:
+        return False
+    now = time.time()
+    why = _why_not(sport, current, now)
+    if not why:
+        return _READY.get(sport) is current
+    if (sport != "nhl" or current is prior or why != "board too old" or not warm_on()
+            or current.get("unknown_prices") or not wr._late_ok(current, why, now)):
+        return False
+    snap = _slot(sport)
+    if not snap or _sources(sport, now) != (current["same"], current["have"], current["prices"]):
+        return False
+    if "price_flags" in snap:
+        import workspace_newsports
+        if snap["price_flags"] != workspace_newsports._price_flags(sport):
+            return False
+    # The full source read may block. Check the exact clocks and identities
+    # after it without issuing another read of a partial source generation.
+    now = time.time()
+    if (not snap.get("built_at") or snap["built_at"] > now or snap.get("body") is None
+            or hash(snap["body"]) != current["src"] or snap.get("hold_rev", 0) != current.get("hold_rev", 0)
+            or not current["snap_at"] <= current["at"] <= now
+            or now >= min(current["hard"], current["until"], _hard(sport, snap))
+            or not warm_on() or not wr._late_ok(current, why, now)
+            or _READY.get(sport) is not current or _slot(sport) is not snap
+            or snap["at"] != current["snap_at"]):
+        return False
+    STATS["late"] += 1
+    _DUE.add(sport)
+    _WAKE.set()
+    return True
+
+
 def _first(srv, sport, make, now, *, repair=False):
     """Nothing is kept of this league (a start, or thirty quiet minutes): one pass makes it behind the readers. They get the finished
     answer of the process before this one, by board_handoff's own rules, else they wait for that pass FIRST_WAIT_S at most
@@ -206,6 +245,7 @@ def _first(srv, sport, make, now, *, repair=False):
     import board_handoff
     if not repair and (sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S):
         return None
+    prior = _READY.get(sport) if repair else None
     with _GUARD:
         run, mine = _RUNS.get(sport), sport not in _RUNS
         if mine:
@@ -252,7 +292,8 @@ def _first(srv, sport, make, now, *, repair=False):
             # A new verified answer can publish before the worker has
             # finished preparing the small first page and signaled the event.
             current = _READY.get(sport)
-            if current is not None and not _why_not(sport, current, time.time()) and _READY.get(sport) is current:
+            if (repair and _repair_deliverable(sport, current, prior)) or (
+                    not repair and current is not None and not _why_not(sport, current, time.time()) and _READY.get(sport) is current):
                 return current
             raise
         if not repair:
@@ -260,7 +301,7 @@ def _first(srv, sport, make, now, *, repair=False):
         current = _READY.get(sport)
         if current is None:
             return None
-        if _why_not(sport, current, time.time()):
+        if not _repair_deliverable(sport, current, prior):
             if _FAILED.get(sport, 0) >= now:
                 return None
             # A second hold, withdrawal or deadline raced grading or compression.
@@ -295,15 +336,19 @@ def _keep(srv, sport, body, snap, src):
     import supplemental_quotes as sq
     now, until = time.time(), float("inf")
     rows, cur = grade_every.origin(sport, body), sq.CACHE.get(sport)
+    comparisons_end, unknown_prices = float("inf"), False
     if cur and cur[5] is rows:
         until = cur[6]                                              # the end of the first price row on the board or on its cards
+        if sport == "nhl" and cur[0] is not cur[5]:
+            comparisons_end = until                                 # no one-second floor on an actual attached quote
     elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
         until = now + UNKNOWN_S
+        unknown_prices = True
     import member_coverage
     base = cur[0] if cur and cur[5] is rows else None
     retry, proof_until = grade_every.cache_limits(sport, body, base, snap.get("history_until"))
     coverage = member_coverage.bind(sport, snap, None, base or body, now, grade_every)
-    hard = min(_hard(sport, snap), retry)
+    hard = min(_hard(sport, snap), retry, comparisons_end)
     until = min(until, hard, retry)
     del rows, cur
     grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
@@ -313,6 +358,8 @@ def _keep(srv, sport, body, snap, src):
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
          "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0),
          "proof_until": proof_until}
+    if sport == "nhl":
+        e.update(comparisons_end=comparisons_end, unknown_prices=unknown_prices)
     if sport in ("soccer", "tennis") and snap.get("quote_only"):
         e.update(quote_only=True, retry_research=bool(snap.get("retry_research")))
     if old and old["etag"] == etag:
@@ -416,7 +463,7 @@ def _nhl_replacement(e, now):
             or snap["at"] != e["snap_at"] or snap.get("hold_rev", 0) != e.get("hold_rev", 0)
             or snap.get("body") is None or hash(snap["body"]) != e["src"]):
         return None
-    hard = _hard("nhl", snap)
+    hard = min(_hard("nhl", snap), e.get("comparisons_end", float("inf")))
     if e.get("proof_until") is not None:
         hard = min(hard, e["proof_until"])
     if (hard != e["hard"] or min(hard, e["until"]) <= now + wr.LEAD_S
@@ -519,7 +566,7 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
             elif (not older and e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
                   and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
                 # An unchanged upstream body does not renew the price behind its grade.
-                hard = _hard(sport, snap)
+                hard = min(_hard(sport, snap), e.get("comparisons_end", float("inf")))
                 if e.get("proof_until") is not None:
                     hard = min(hard, e["proof_until"])
                 e.update(at=now, snap_at=snap["at"], hard=hard)
