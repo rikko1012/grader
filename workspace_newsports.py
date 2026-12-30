@@ -1282,6 +1282,12 @@ def _bind_research(previous, publication):
     publication["hold_rev"] = (abs(revision) + 1 if dirty else revision)
 
 
+def _history_end(index):
+    """The original proof limit of the records on this publication."""
+    return min((x["row"].get("period_until", x["rec"]["history_until"])
+                for x in index.values() if "history_until" in x["rec"]), default=math.inf)
+
+
 def _period_limit(snap, due):
     # The grade and first-page caches already compare hold revisions. Do
     # not let the previous read survive a change in the proof window.
@@ -1369,6 +1375,14 @@ def _retire_quotes(srv, sport):
         fresh = dict(s, body=body, index=index, feeds=feeds, props=props, coverage=coverage,
                      rows=len(index), left=left, price_due=due, etag=None,
                      open_until=max((i["until"] for i in index.values()), default=0))
+        if sport == "nhl" and "history_until" in s:
+            # A removed quote must not trigger an identical second publication
+            # when its games expire. Keep the old good_until and quote_until.
+            stop = _history_end(index)
+            if stop == math.inf:
+                fresh.pop("history_until", None)
+            else:
+                fresh["history_until"] = stop
         _bind_research(s, fresh)
         _bind_portraits(sport, fresh)
         _swap_shared(srv, sport, s["body"], body)
@@ -1559,8 +1573,7 @@ def _build(srv, sport):
     if sport == "nhl":
         # The proof's own end. A record's also stops at its quote, which moves with every price feed: read here, each feed would look
         # like new research and send the readers of the finished board away to wait for the next (league_ready._why_not).
-        due = min((x["row"].get("period_until", x["rec"]["history_until"]) for x in index.values() if "history_until" in x["rec"]),
-                  default=float("inf"))
+        due = _history_end(index)
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)
