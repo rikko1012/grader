@@ -256,6 +256,15 @@ def _current_sheet(entry, now, room):
             and 0 <= now - entry[0] < wm.TTL)
 
 
+def _current_team_display(key, entry, now, room):
+    """An eviction hint only, bounded by one small result per supported sport. Never favor the stale window."""
+    team = sys.modules.get("team_odds")
+    return (len(key) == 2 and key[1] in getattr(team, "SPORTS", ()) and len(entry) >= 4
+            and entry[1] == 200 and isinstance(entry[2], bytes) and now < entry[3]
+            and 0 <= now - entry[0] < team.TTL and _result_size(entry) <= min(64_000, RESULTS_MAX_BYTES // 1024, room)
+            and entry[2].startswith(b'{"sport":"' + key[1].encode() + b'","events":{"'))
+
+
 def _store_result(key, status, body, ttl, keep, cost=None):
     """(caller holds _RG) Keep one answer; expired answers leave on insert (2026-10-13 audit: they were evicted by count only,
     so up to 20,000 old grade bodies stayed in memory) - a sweep at most every 5 s, never more than RESULTS_MAX kept."""
@@ -275,8 +284,8 @@ def _store_result(key, status, body, ttl, keep, cost=None):
     value += (incoming,)
     while _RESULTS and (len(_RESULTS) >= RESULTS_MAX or _RES_BYTES[0] + incoming > RESULTS_MAX_BYTES):
         room = RESULTS_MAX_BYTES - incoming
-        sheet = None
-        for victim in _RESULTS:  # at most the small calibration and one ready sheet can yield to a third
+        sheet = display = None
+        for victim in _RESULTS:
             if victim == ("ws_slip_cal",):
                 # Losing this small calibration rereads several histories and invalidates every sport's picks.
                 cal = _RESULTS[victim]
@@ -288,9 +297,14 @@ def _store_result(key, status, body, ttl, keep, cost=None):
                   and _current_sheet(_RESULTS[victim], now, room)):
                 sheet = victim
                 continue
+            elif (isinstance(victim, tuple) and victim[:1] == ("ws_team_odds",)
+                  and _current_team_display(victim, _RESULTS[victim], now, room)):
+                # Otherwise one large board can force every open card back into the full build queue.
+                display = display or victim
+                continue
             break
         else:
-            victim = sheet or victim  # calibration wins if both cannot fit
+            victim = display or sheet or victim  # calibration first, then the ready sheet, then newer displays
         _RES_BYTES[0] -= size(_RESULTS.pop(victim))
     # Retain a single oversized response for single-flight waiters, as before; it
     # cannot coexist with other answers and is now visible in the byte accounting.
