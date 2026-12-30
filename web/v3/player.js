@@ -1571,6 +1571,60 @@
   }
 
   /* ---------------------------------------------------------------- paint (idempotent; survives the hub's repaints) */
+  // Only used for locally rendered, delegated controls. Do not detach the
+  // thing a member just pressed. Use fresh nodes for a different choice,
+  // a different game or a new player. Charts with their own handlers and
+  // measurements are rebuilt by splits.restore outside this helper.
+  function updatePanel(node, next) {
+    if (node.isEqualNode(next)) return;
+    if (node.nodeType === 3 && next.nodeType === 3) { node.data = next.data; return; }
+    if (node.nodeType !== 1 || node.nodeName !== next.nodeName || node.classList[0] !== next.classList[0] ||
+        node.matches('svg,li') || ['studyAction','studyChange','choice','splitAction','field','v3pMap','v3pN','v3pPn',
+          'duo','value','face','kind','fold','lr','ladderSide','ladderId','id'].some(function (key) { return node.dataset[key] !== next.dataset[key]; })) {
+      node.replaceWith(next);
+      return;
+    }
+    // Photos load independently. Keep them only for the same person or map.
+    if (node.hasAttribute('data-face') && node.querySelector('img')) return;
+    if (node.dataset.v3pArt && node.dataset.v3pArt === next.dataset.v3pArt && node.dataset.v3pIn) {
+      var tick = node.querySelector('.v3p-t3__ck');
+      if (tick) tick.textContent = next.querySelector('.v3p-t3__ck').textContent;
+      return;
+    }
+    var value = next.value;
+    Array.from(node.attributes).forEach(function (a) {
+      if (!next.hasAttribute(a.name) && a.name !== 'open') node.removeAttribute(a.name);
+    });
+    Array.from(next.attributes).forEach(function (a) {
+      if (node.getAttribute(a.name) !== a.value) node.setAttribute(a.name, a.value);
+    });
+    var old = Array.from(node.childNodes), fresh = Array.from(next.childNodes);
+    fresh.forEach(function (child, i) { if (old[i]) updatePanel(old[i], child); else node.appendChild(child); });
+    old.slice(fresh.length).forEach(function (child) { child.remove(); });
+    if (node.matches('select,input') && node.value !== value) node.value = value;
+  }
+  // Match the stable parts of the Results and Maps views by role. The plot,
+  // range navigation and sortable log may have been decorated since render.
+  // Never reuse those wrappers as another result's controls.
+  function patchResults(node, next) {
+    var at = node.firstChild;
+    Array.from(next.childNodes).forEach(function (part) {
+      var kind = part.nodeType === 1 && part.classList[0];
+      var keep = part.nodeType === 1 && part.matches('.pgs-quick,.v3p-c2,.v3s-tools,.v3s-row,header,.v3p-parlay-strip,.v3p-m3,.v3p-tiles3');
+      var same = keep ? at : null;
+      while (same && (same.nodeName !== part.nodeName || same.classList[0] !== kind)) same = same.nextSibling;
+      if (same) {
+        while (at && at !== same) { var skip = at; at = at.nextSibling; skip.remove(); }
+        at = same.nextSibling;
+        if (same.matches('.v3p-c2,.v3s-tools,.v3p-m3')) {
+          if (same.className === part.className && same.getAttribute('aria-label') === part.getAttribute('aria-label')) patchResults(same, part);
+          else same.replaceWith(part);
+        } else updatePanel(same, part);
+      } else if (at && at.isEqualNode(part)) at = at.nextSibling;
+      else node.insertBefore(part, at);
+    });
+    while (at) { var remove = at; at = at.nextSibling; remove.remove(); }
+  }
   function el(cls, html, tag) { var n = document.createElement(tag || 'div'); n.className = cls; n.setAttribute('data-v3p-block', ''); n.innerHTML = html; return n; }
   function put(box, cls, html, after) {
     var n = box.querySelector(':scope > .' + cls.split(' ')[0]);
@@ -1579,8 +1633,16 @@
     if (n.__html !== html) {
       /* iPhone's fixed Line Lab action is a sibling of the scrolling tablist.
          Replacing a research tab must leave that action and its listener intact. */
-      if (cls === 'v3p-tabs3' && n.childElementCount > 1 && n.firstElementChild.classList.contains('v3p-tabs3__in')) {
-        n.firstElementChild.replaceWith(el('', html).firstElementChild);
+      if (cls === 'v3p-tabs3' && n.firstElementChild && n.firstElementChild.classList.contains('v3p-tabs3__in')) {
+        var rail = n.firstElementChild, next = el('', html).firstElementChild;
+        // A new selection needs two attribute changes, not another scroller
+        // or a new native picker. Rebuild only when the available tabs change.
+        if (rail.childElementCount === next.childElementCount && [].every.call(rail.children, function (b, i) {
+          return b.dataset.v3pTab === next.children[i].dataset.v3pTab && b.textContent === next.children[i].textContent;
+        })) {
+          var selected = next.querySelector('[aria-selected="true"]');
+          if (selected) pickTab3(n.parentNode, selected.dataset.v3pTab);
+        } else rail.replaceWith(next);
       } else if (SWITCH) swap(n, html);
       else n.innerHTML = html;
       n.__html = html;
@@ -1594,7 +1656,12 @@
     var at = function (d, i) { return d.className + '|' + i; }, rows = '.rx-markets,.v3p-pool__strip';
     var open = [].map.call(n.querySelectorAll('details'), function (d, i) { return [at(d, i), d.open]; }), f = document.activeElement, side = [].map.call(n.querySelectorAll(rows), function (e) { return e.scrollLeft; });
     var id = f && n.contains(f) && f.dataset.id && f.dataset.hub ? [f.dataset.hub, f.dataset.id] : null;
-    n.innerHTML = html;
+    var parent = n.parentElement, head = parent && parent.querySelector(':scope > .h-card-head');
+    if (L3 && n.matches('.v3p-top2,.v3p-maps,.v3p-ladder') && head && head.__v3Card && head.__v3Card.doc &&
+        head.__v3Card.doc === last.doc && parent.dataset.id === last.id) {
+      if (n.matches('.v3p-ladder') && n.firstElementChild) updatePanel(n.firstElementChild, el('', html).firstElementChild);
+      else patchResults(n, el('', html));
+    } else n.innerHTML = html;
     if (open.length) { var had = {}; open.forEach(function (o) { had[o[0]] = o[1]; }); [].forEach.call(n.querySelectorAll('details'), function (d, i) { var w = had[at(d, i)]; if (w != null && d.open !== w) d.open = w; }); }
     if (side.length) [].forEach.call(n.querySelectorAll(rows), function (e, i) { if (side[i]) e.scrollLeft = side[i]; });
     if (id) [].some.call(n.querySelectorAll('[data-hub][data-id]'), function (b) { if (b.dataset.hub !== id[0] || b.dataset.id !== id[1]) return false; b.focus({preventScroll: true}); return true; });
@@ -2430,10 +2497,11 @@
       return;
     }
     if (!target.hasAttribute('data-ladder-side')) return;
+    if (target.getAttribute('aria-pressed') === 'true') return;
     var requested = target.dataset.ladderSide;
     ladderChoice = {id:box.dataset.id, side:requested, open:true};
     var y = target.getBoundingClientRect().top;
-    paint();
+    paintNow();
     var active = box.querySelector('.v3p-ladder [data-ladder-side="' + requested + '"]');
     if (active) { active.focus({preventScroll:true}); box.scrollTop += active.getBoundingClientRect().top-y; }
   }, true);
@@ -3405,6 +3473,7 @@
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
+    var priorTab = strip0 && strip0.querySelector('[aria-selected="true"]');
     var aboveTabs = dec || lead;
     /* bl-1222 (book-lines.js): every book's line, right under the selected line */
     var books = !r.cs2_research_only && V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
@@ -3427,7 +3496,8 @@
         var now = tabs.firstElementChild;            /* its picker is fitted with the name (refit) */
         if (left0 || now.firstElementChild.getAttribute('aria-selected') !== 'true') tabSeen3(tabs, strip0, left0);   /* the first tab is in view as it is */
       });
-    } else tabSeen3(tabs, strip0, left0);
+    } else if (priorTab && priorTab.dataset.v3pTab !== cur) tabSeen3(tabs, null, left0);
+    else tabSeen3(tabs, strip0, left0);
     if (focusedTab && strip0 !== tabs.firstElementChild) {
       var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
       if (found) found.focus({preventScroll: true});
@@ -3569,6 +3639,14 @@
     var cover = head && getComputedStyle(head).position === 'sticky' ? head.getBoundingClientRect().bottom : b.top, rows = ['.h-player-markets', '.v3p-market-links'];
     /* at the very top nothing above is out of sight: what grows there pushes the rest down and the card stays, unless he just tapped a row */
     var tap = tapped && Date.now() - tapped.t < 20000 && tapped.q;
+    // The explanation above the side buttons can grow or shrink by a row.
+    // Pin the actual control instead of a tab or market further down.
+    if (tap === '#hub-decision > .h-side-toggle' && tapped.id === box.dataset.id) {
+      var side = box.querySelector(':scope > ' + tap), pos = side && side.getBoundingClientRect();
+      if (pos && pos.bottom > cover && pos.top < b.bottom) {
+        h.at = tap; h.y = spot(box,tap); return h;
+      }
+    }
     if (last.doc && last.doc.record && last.doc.record.sport === 'nhl') {
       var pin = holdPeriod(box, b, cover);
       if (pin) { pin.view = h.view; pin.at = performance.now(); box.__periodPin = pin; }
@@ -3633,7 +3711,10 @@
   function pickTab3(box, tab) {
     var tabs = box.querySelector(':scope > .v3p-tabs3'), b = tabs && [].slice.call(tabs.querySelectorAll('[data-v3p-tab]'));
     if (!b || !b.some(function (x) { return x.dataset.v3pTab === tab && x.getAttribute('aria-selected') !== 'true'; })) return;
-    b.forEach(function (x) { x.setAttribute('aria-selected', String(x.dataset.v3pTab === tab)); });
+    b.forEach(function (x) {
+      var selected = String(x.dataset.v3pTab === tab);
+      if (x.getAttribute('aria-selected') !== selected) x.setAttribute('aria-selected', selected);
+    });
     tabs.__html = null;                  /* the row on screen is no longer the one that was written: write it again with the results */
     var all = tabs.querySelector(':scope > .v3p-picker3 select'); if (all) all.value = tab;
   }
@@ -3813,10 +3894,17 @@
     if (!dockQ) dockQ = requestAnimationFrame(dockCheck);
   }
   var queued = false;
+  // A synchronous control may also activate a hidden hub control. Consume
+  // the scheduled pass and mutations it generated in the same render.
+  function paintNow() {
+    queued = false;
+    paint();
+    if (observer) observer.takeRecords();
+  }
   function schedule() {
     if (queued) return;
     queued = true;
-    Promise.resolve().then(function () { queued = false; try { paint(); if (cardsOn() && observer) observer.takeRecords(); /* cards-1222: its own blocks going in are not a reason to paint again */ } catch (e) { /* the hub's card stays as it is */ } });
+    Promise.resolve().then(function () { if (!queued) return; queued = false; try { paint(); if (cardsOn() && observer) observer.takeRecords(); } catch (e) { /* the hub's card stays as it is */ } });
   }
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
@@ -3829,11 +3917,14 @@
     var box = document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
     if (t.hasAttribute('data-v3p-n') || t.hasAttribute('data-v3p-pn')) {
+      if (t.getAttribute('aria-pressed') === 'true') return;
       var rawN = t.hasAttribute('data-v3p-n') ? t.getAttribute('data-v3p-n') : t.getAttribute('data-v3p-pn');
       CHN[id] = rawN === 'all' ? 'all' : +rawN; CHSEL[id] = 0;
-      var hw = box.querySelector('#hub-card-body [data-hub="history-window"][data-id="' + CHN[id] + '"]');
+      // The current chart owns its sample. Clicking a second, hidden History
+      // button here would rebuild the legacy body and draw its charts too.
+      var hw = !L3 && box.querySelector('#hub-card-body [data-hub="history-window"][data-id="' + CHN[id] + '"]');
       if (hw && hw.getAttribute('aria-pressed') !== 'true') hw.click();
-      paint();
+      paintNow();
       var nn = box.querySelector((t.hasAttribute('data-v3p-pn') ? '[data-v3p-pn="' : '[data-v3p-n="') + CHN[id] + '"]'); if (nn) nn.focus({preventScroll: true});
       return;
     }
@@ -3844,12 +3935,13 @@
       return;
     }
     if (t.hasAttribute('data-v3p-tab')) {
+      if (t.getAttribute('aria-selected') === 'true' && t.dataset.v3pTab === box.dataset.v3tab && !box.hasAttribute('data-v3wait')) return;
       var tb = t.getAttribute('data-v3p-tab'), wait = box.hasAttribute('data-v3wait') && last.doc, tdoc = wait || cur3doc(), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence' || isExtraTab(tb), cg = tb === 'game' && tdoc ? gameOf(tdoc.record, tdoc) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
       var wasTop = box.scrollTop;
       T3[wait ? last.id : id] = tb;
       var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
       if (hb && box.dataset.tab !== hubTab) hb.click();
-      paint();
+      paintNow();
       var nt = box.querySelector('[data-v3p-tab="' + tb + '"]'); if (nt) nt.focus({preventScroll: true});
       /* a new view starts at the tab row: never above it (the row was off the screen), never mid-way down the new view */
       var keep = Math.min(wasTop, tabsTop(box));
@@ -3886,7 +3978,7 @@
       if (i >= 0) { SAID[id] = mnm(k) + ' removed.'; sel.splice(i, 1); }
       else { sel.push(k); var gone = sel.length > 2 ? sel.shift() : null; SAID[id] = mnm(k) + ' added as Pick ' + sel.length + '.' + (gone ? ' ' + mnm(gone) + ' was removed; ' + mnm(sel[0]) + ' is now Pick 1.' : ''); }
       SEL[id] = sel; CHOSEN[id] = true;
-      paint();
+      paintNow();
       var again = box.querySelector('[data-v3p-map="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
       if (again) again.focus({preventScroll: true});
     } else if (t.getAttribute('data-v3p') === 'hm-retry') {
@@ -3897,7 +3989,7 @@
       var cu = current(), rt = cu && cu.doc && cu.doc.record, tu = rt && tmUrl(rt);
       if (tu) { var te = TM[tmKey(rt)]; if (te) te.at = 0; tmStart(tu, tmKey(rt)); paint(); }
     } else if (t.getAttribute('data-v3p') === 'clear') {
-      SEL[id] = []; CHOSEN[id] = true; paint();
+      SEL[id] = []; CHOSEN[id] = true; paintNow();
     } else if (t.getAttribute('data-v3p') === 'add') {
       var hb2 = box.querySelector('#hub-decision [data-hub="detail-add"]');
       if (hb2 && !hb2.disabled) hb2.click();
@@ -3913,7 +4005,7 @@
     });
     /* A draft range or an in-place game log sort does not change the chart.
        Replacing a sorted table here can reset the reader's scroll position. */
-    if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log'); })) schedule();
+    if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log,.v3p-extra > .pgs,.v3p-duo,[data-line-replay]'); })) schedule();
   }) : null;
   V.onHub(function () {
     var box = document.getElementById('hub-detail');
@@ -3924,6 +4016,10 @@
       if (e.target.id === 'hub-card-line') tapped = {q: 'line', id: e.target.value, t: Date.now()};
     }, true);
     if (SWITCH) box.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('#hub-decision > .h-side-toggle button')) {
+        tapped = {q: '#hub-decision > .h-side-toggle', id:box.dataset.id, t:Date.now()};
+        return;
+      }
       var row = e.target.closest && e.target.closest('.h-player-markets,.v3p-market-links,[data-v3p-tab]');
       if (row) tapped = {q: row.hasAttribute('data-v3p-tab') ? 'tabs' : row.classList.contains('v3p-market-links') ? '.v3p-market-links' : '.h-player-markets', t: Date.now()};
     }, true);
@@ -3995,6 +4091,7 @@
   }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
   /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
   V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
+  V.player.updatePanel = updatePanel;
   V.player.lines = {end:lineEnd, samePlayer:samePlayer, pairedCard:pairedCard, sameQuote:sameQuote};
   if (window.scoutCardUI) window.scoutCardUI.lines = V.player.lines;
 

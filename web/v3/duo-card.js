@@ -316,13 +316,19 @@
     var rows = players.map(function (p) { return core.selection(p.maps,state); });
     var stats = rows.map(core.summary);
     ctx.players = players; ctx.rows = rows;
-    ctx.node.innerHTML = '<div class="d-wrap">' +
+    var html = '<div class="d-wrap">' +
       '<span class="d-sr" role="status">' + esc(a.name + ' versus ' + b.name + '. ' + nMaps(rival.h2h.length) + ' against each other. Individual samples ' + stats[0].n + ' and ' + stats[1].n + ' maps.') + '</span>' +
       stage(a,rival,m) + meetings(a,b,rival.h2h,state,ctx.offer) +
       controls(players,state) + form(players,rows,stats,state) + byMap(players,state) +
       '<p class="d-source">HLTV · Completed maps through '+esc(date(ctx.asOf,true))+'. ' +
       (a.limited || b.limited ? 'Limited to the most recent '+ctx.maxMaps+' maps per player. ' : '') +
       'Individual form includes all opponents in the selected sample. This comparison does not change the projection, side or stake.</p></div>';
+    var mounted = ctx.node.querySelector(':scope > .d-wrap');
+    if (mounted && V.player && V.player.updatePanel) {
+      var template = document.createElement('template');
+      template.innerHTML = html;
+      V.player.updatePanel(mounted,template.content.firstElementChild);
+    } else ctx.node.innerHTML = html;
     ctx.node.setAttribute('aria-busy','false');
     photos(ctx);
   }
@@ -351,6 +357,8 @@
   }
   function change(ctx,t,isButton) {
     var key = t.dataset.duo, val = isButton?t.dataset.value:t.value, s = ctx.state;
+    if (isButton && t.getAttribute('aria-pressed') === 'true' && key !== 'map') return;
+    var card = ctx.node.closest('#hub-detail'), before = t.getBoundingClientRect().top;
     ctx.node.querySelectorAll('details[data-fold]').forEach(function (n) { s[n.dataset.fold] = n.open; });
     if (key === 'reset') { s.map = ''; s.scope = ''; s.days = 365; }
     else if (key === 'days') s.days = Number(val);
@@ -364,8 +372,11 @@
     });
     if (key === 'rival' && t.classList.contains('d-link')) target = ctx.node.querySelector('.d-roster [aria-pressed=true]');
     if (!target) target = ctx.node.querySelector('select');
-    if (target) target.focus({preventScroll:true});
-    if (key === 'map' && isButton) ctx.node.querySelector('.d-controls').scrollIntoView({block:'start',behavior:'auto'});
+    if (target && target !== document.activeElement) target.focus({preventScroll:true});
+    if (card && target && target.dataset.duo === key && !t.classList.contains('d-link')) {
+      var shift = target.getBoundingClientRect().top - before;
+      if (Math.abs(shift) > .5) card.scrollTop += shift;
+    }
   }
   function remember(map,key,value,max) {
     map.delete(key); map.set(key,value);

@@ -85,6 +85,8 @@ def test_compare_and_isolate(browser, env, monkeypatch, size, theme):
             reads,JSON.stringify(localStorage)]""")
         calls=[]
         p.on('request',lambda req:calls.append(req.method+' '+req.url.split('?')[0]))
+        picker = panel.locator('select').element_handle()
+        swap_button = panel.locator('[data-lr=swap]').element_handle()
         panel.locator('[data-lr=isolate]').click()
         assert panel.locator('tbody tr').count() == panel.locator('tr[data-changed]').count() == 4
         assert panel.locator('time').evaluate_all('els=>els.map(e=>e.dateTime)') == [
@@ -107,6 +109,8 @@ def test_compare_and_isolate(browser, env, monkeypatch, size, theme):
         for index in ['1','0','1']:
             choice.select_option(index)
             assert choice.input_value() == index
+            assert picker.evaluate("n => n.isConnected")
+            assert swap_button.evaluate("n => n.isConnected")
             assert ('2 of 10' if index=='1' else '4 of 10') in panel.inner_text()
         assert panel.locator('tbody tr:first-child td').all_text_contents() == ['39','Over','Tied']
         assert not [req for req in calls if req.startswith('POST') or '/api/upgrade/' in req]

@@ -5648,6 +5648,41 @@ export function mount(C) {
     el.innerHTML=html;el.__h=html;
     if(open.size)el.querySelectorAll('details').forEach((d,i)=>{const was=open.get(d.dataset.fx||d.className+i);if(!was)return;if(was.open!==d.open)d.open=was.open;d.__v3pFx=was.__v3pFx;});
   }
+  // The same player's card keeps its native controls. Only the server's
+  // current options, labels, payouts and allowed sides survive a change.
+  function writeDecision(el,html){
+    if(el.__h===html)return;
+    const picker=el.querySelector(':scope>.h-dec-line>#hub-card-line');
+    if(el.__h&&html&&picker){
+      const previous=document.createElement('template'),next=document.createElement('template');
+      previous.innerHTML=el.__h;next.innerHTML=html;
+      const old=[...previous.content.children],fresh=[...next.content.children];
+      const options=fresh[0]?.querySelector('#hub-card-line'),picks=el.querySelector(':scope>.h-side-toggle');
+      if(options&&old[0]?.querySelector('#hub-card-line')&&picks&&
+          old[1]?.matches('.h-side-toggle')&&fresh[1]?.matches('.h-side-toggle')&&
+          old[1].childElementCount===picks.childElementCount&&fresh[1].childElementCount===picks.childElementCount&&
+          [...picks.children].every((b,i)=>b.dataset.id===fresh[1].children[i].dataset.id)){
+        if(!old[0].isEqualNode(fresh[0])){
+          const selected=options.value;
+          picker.replaceChildren(...options.children);
+          picker.value=selected;
+        }
+        [...picks.children].forEach((b,i)=>{
+          const button=fresh[1].children[i];
+          attrsOf(b,button);
+          if(old[1].children[i].innerHTML!==button.innerHTML){
+            b.replaceChildren(...button.childNodes);
+            delete b.__v3p; // the line and grade labels are added by the card
+          }
+        });
+        for(const n of [...el.children])if(n!==picks&&!n.matches('.h-dec-line,[data-v3p-block]'))n.remove();
+        picks.after(...fresh.slice(2));
+        el.__h=html;
+        return;
+      }
+    }
+    write(el,html);
+  }
   function patchCard(box,r,list,watched){
     const own=q=>box.querySelector(':scope>'+q), head=own('.h-card-head'), dec=own('#hub-decision'), body=own('#hub-card-body'), t=document.createElement('template');
     let nav=own('.h-player-markets');
@@ -5666,7 +5701,7 @@ export function mount(C) {
       b.forEach((x,i)=>{const y=a[i];if(!y)nav.append(x);else{attrsOf(y,x);if(y.innerHTML!==x.innerHTML)y.innerHTML=x.innerHTML;}});
       a.slice(b.length).forEach(x=>x.remove());
     }
-    write(dec,decisionHtml(r));
+    writeDecision(dec,decisionHtml(r));
     const pick=$('hub-card-line');if(pick&&pick.value!==key(r))pick.value=key(r);
     for(const b of box.querySelectorAll(':scope>.h-card-tabs [role=tab]')){const on=b.dataset.id===H.cardTab;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;}
     body.setAttribute('aria-labelledby','hub-tab-'+H.cardTab);
@@ -5695,13 +5730,14 @@ export function mount(C) {
     if(SWITCH())box.__hold?.();   /* where the member is in the card, before anything moves */
     const who=cardWho(r), inPlace=SWITCH()&&box.__card===who&&patchCard(box,r,playerMarkets,watched);
     if(!inPlace){
+    const decision=decisionHtml(r);
     box.innerHTML=`${cardHeadHtml(r,watched)}
       ${marketsHtml(playerMarkets,r)}
-      <div class="h-decision" id="hub-decision" role="group" aria-label="Your pick">${decisionHtml(r)}</div>
+      <div class="h-decision" id="hub-decision" role="group" aria-label="Your pick">${decision}</div>
       <div class="h-card-tabs" role="tablist" aria-label="Player research">${CARD_TABS.map(([t,l])=>`<button role="tab" id="hub-tab-${t}" data-hub="card-tab" data-id="${t}" aria-selected="${H.cardTab===t}" aria-controls="hub-card-body" tabindex="${H.cardTab===t?0:-1}">${l}</button>`).join('')}</div>
       <div class="h-card-body" id="hub-card-body" role="tabpanel" aria-labelledby="hub-tab-${H.cardTab}" tabindex="0">${tabHtml(r)}</div>`;
     box.__card=who;H.cardWait=false;
-    $('hub-decision').__h=null;$('hub-card-body').__h=null;
+    $('hub-decision').__h=decision;$('hub-card-body').__h=null;
     }
     box.dataset.tab=H.cardTab;box.dataset.id=H.detail;
     // Use only the document accepted by researchRead for this open card. A hover
@@ -5762,8 +5798,12 @@ export function mount(C) {
     const el=$('hub-decision'), r=rec(H.detail);
     if(!el||!r||!cardOpen())return;
     if($('hub-detail')?.__appClosing)return;
+    const html=decisionHtml(r);
+    if(SWITCH()&&el.__h===html)return;
     const restore=focusAfter(el);if(SWITCH())$('hub-detail').__hold?.();
-    el.innerHTML=el.__h=decisionHtml(r);syncPendingLine();restore();
+    if(SWITCH())writeDecision(el,html);
+    else el.innerHTML=el.__h=html;
+    syncPendingLine();restore();
   }
   // Keep the chosen disclosure open when a permission change repaints this question.
   document.addEventListener('toggle',e=>{
@@ -7801,7 +7841,13 @@ export function mount(C) {
     'genie-ok'(yes){if(performance.now()-G.perm?.at<700){G.perm.at=performance.now();return;}genieAllow(yes==='1');},   /* the finger that pressed Ask, not an answer; Escape does not come this way */
     'genie-again'(){if(G.unsaved&&!G.busy)genieSwitch(G.unsaved.yes);},
     'genie-ai'(){G.guide=true;if(R.me.features?.genie_ai==='yes')return void genieSwitch(false);if(G.busy)return;const at=$('hub-ask-ai')?.getBoundingClientRect();G.perm={q:null};paintBody();permShow(at);},
-    'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
+    'detail-line':chooseCardLine,'detail-retry'(){selectDetail(H.detail);},
+    'history-side'(id){
+      const side=id==='under'?'under':'over';
+      if(SWITCH()&&H.histSide===side)return;
+      H.histSide=side;paintDetail();
+    },
+    'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o,true);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r),true);refreshSlip();paintBoard();if(cardOpen())paintDetail();},

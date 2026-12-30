@@ -522,6 +522,7 @@
     if (t.dataset.studyGo) return go(t.dataset.studyGo);
     if (!['study','conditions'].includes(tab) || !t.closest('.pgs')) return;
     const key = t.dataset.studyAction || t.dataset.studyChange, value = t.dataset.choice ?? t.value;
+    if (t.getAttribute('aria-pressed') === 'true' && ['span','group','outcome','team','set'].includes(key)) return;
     const store = prefsFor(c), prefs = store[tab], model = research(c);
     const metric = model.options.find(m=>m.key === prefs.measure) || model.options[0];
     if (key === 'measure' || key === 'metric') {
@@ -549,12 +550,20 @@
     if (!parent || parent.dataset.panel !== tab) return;
     // Update only this tab. Keep the menu, main chart position, and sticky
     // actions intact, including on iPhone when the native picker dismisses.
-    const spreadOpen = parent.querySelector('.pgs-spread')?.open;
+    const top = box.scrollTop, before = t.getBoundingClientRect().top;
     const html = render(c,model,tab);
-    parent.innerHTML = html;
-    parent.__html = html;
-    const drawer = parent.querySelector('.pgs-spread');
-    if (drawer && spreadOpen) drawer.open = true;
+    if (parent.__html !== html) {
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      if (parent.firstElementChild && V.player?.updatePanel) {
+        V.player.updatePanel(parent.firstElementChild,template.content.firstElementChild);
+      } else {
+        const expanded = parent.querySelector('.pgs-spread')?.open;
+        parent.replaceChildren(template.content);
+        if (expanded) parent.querySelector('.pgs-spread')?.setAttribute('open','');
+      }
+      parent.__html = html;
+    }
     if (key === 'games' || key === 'back') {
       // Explicit links move inside this card, never the enclosing page.
       const toLog = key === 'games';
@@ -572,7 +581,11 @@
     const focus = Array.from(parent.querySelectorAll('[data-study-action],[data-study-change]')).find(b=>
       b.dataset.studyAction === t.dataset.studyAction && b.dataset.studyChange === t.dataset.studyChange && b.dataset.choice === t.dataset.choice);
     const target = focus?.disabled ? parent.querySelector('[data-study-change="cut"]') : focus;
-    if (target) target.focus({preventScroll:true});
+    if (target && target !== document.activeElement) target.focus({preventScroll:true});
+    // Opening more rows should show the new games below the current view.
+    // Other controls stay at the height the member touched.
+    const desired = focus && key !== 'more' ? box.scrollTop + focus.getBoundingClientRect().top - before : top;
+    if (Math.abs(box.scrollTop - desired) > .5) box.scrollTop = desired;
   }
   const mounted = new WeakMap();
   V.playerStudy = (c, cur) => {

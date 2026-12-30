@@ -76,10 +76,13 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         assert box.locator(".d-hrow").count() == 14
         assert "7 under" in box.locator(".d-replay").inner_text()
         box.locator('[data-fold="games"] summary').click()
+        roster = box.locator(".d-roster").element_handle()
         box.locator(".d-roster button").last.press("Enter")
         assert "No opposing maps" in box.inner_text()
+        assert roster.evaluate("n => n.isConnected")
         assert p.evaluate("document.activeElement.dataset.value") == "105"
         box.locator('.d-roster button').first.click()
+        map_picker = box.locator('select[data-duo="map"]').element_handle()
         box.locator('[data-duo="days"][data-value="365"]').click()
         box.locator('[data-duo="view"][data-value="style"]').click()
         assert box.locator(".d-radar polygon.d-polygon").count() == 2
@@ -88,7 +91,14 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         box.locator('select[data-duo="scope"]').select_option("top")
         assert "No maps match" in box.inner_text()
         box.locator('[data-duo="reset"]').click()
-        box.locator('.d-pool button[data-value="Mirage"]').click()
+        tile = box.locator('.d-pool button[data-value="Mirage"]')
+        tile.evaluate("n => n.scrollIntoView({block:'center'})")
+        anchor = tile.element_handle()
+        y = tile.bounding_box()["y"]
+        tile.click()
+        assert anchor.evaluate("n => n.isConnected")
+        assert abs(y - tile.bounding_box()["y"]) < 3
+        assert map_picker.evaluate("n => n.isConnected")
         assert box.locator('select[data-duo="map"]').input_value() == "Mirage"
         assert "7 maps" in box.locator(".d-research .d-legend").inner_text()
         assert "14 maps" in box.locator(".d-meets").inner_text()

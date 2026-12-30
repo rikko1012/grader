@@ -175,8 +175,13 @@
     expiry = setTimeout(recheck,Math.max(100,set.until - now + 5));
     if (panel.__lrHTML === html) return;
     const focus = panel.contains(document.activeElement) && document.activeElement.dataset.lr;
-    panel.innerHTML = panel.__lrHTML = html;
-    if (focus) panel.querySelector('[data-lr="' + focus + '"]')?.focus({preventScroll:true});
+    if (panel.__lrHTML && V.player?.updatePanel) {
+      const next = panel.cloneNode(false);
+      next.innerHTML = html;
+      V.player.updatePanel(panel,next);
+    } else panel.innerHTML = html;
+    panel.__lrHTML = html;
+    if (focus && !panel.contains(document.activeElement)) panel.querySelector('[data-lr="' + focus + '"]')?.focus({preventScroll:true});
   }
   function recheck() {
     const panel = document.querySelector('#hub-detail [data-line-replay]');
