@@ -329,6 +329,8 @@ def test_a_price_feed_alone_sends_no_reader_of_the_ready_board_away(site, monkey
                         ("_sources", lambda *_: ((), set(), ())), ("time", web.time)):
         monkeypatch.setattr(league_ready, name, value)
     monkeypatch.setattr(board_handoff, "drop", lambda *_: None)
+    import supplemental_quotes
+    monkeypatch.setattr(supplemental_quotes, "CACHE", {})          # price rows another test left here give the board UNKNOWN_S only
     srv = SimpleNamespace(compress_br=lambda *_: ("tag", b"br"), GZIP_MIN=1)
 
     def publish(t):
