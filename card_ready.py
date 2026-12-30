@@ -303,9 +303,10 @@ def signature(sport, book, rid, now=None):
     period = None
     if grade and sport in ("nba", "nfl"):
         import grade_every
-        scope = ((s.get("index") or {}).get((book, rid)) or {}).get("scope")
-        if rid.startswith("i-") or scope in grade_every.period_forecast.PERIODS:
-            period = grade_every._period_source(sport, grade) if grade_every.period_forecast.on(sport) else False
+        x = (s.get("index") or {}).get((book, rid)) or {}
+        if (rid.startswith("i-") or x.get("scope") in grade_every.period_forecast.PERIODS
+                or grade_every.derived_forecast.covers(sport, x.get("st"), x.get("scope"))):
+            period = grade_every._period_source(sport, grade) if grade_every.derived_forecast.on(sport) else False
     cached = kept[1].get(k)
     if cached is not None and cached[0] == period:
         return cached[1]

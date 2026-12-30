@@ -12,7 +12,7 @@ For 700 members: one snapshot per league every BOARD_TTL s, single flight, reval
 small request per part and no parse. A live pick check is shared per exact leg for CHECK_TTL s behind CHECK_SLOTS. The index keeps
 each record as bytes: at most MAX_RECORDS records per league are held, every PrizePicks / Underdog line among them (_select: over
 the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
-from history_point import period_forecast
+from history_point import derived_forecast, period_forecast
 from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
 import research_trends
@@ -1079,10 +1079,10 @@ def record_of(lg, doc, m, q, view):
         x["lock_utc"] = rec["event"]["lock_utc"]
     if p == "underdog" and q.get("d") is not None:
         x["d"] = q["d"]  # Bind a newer multiplier to the original native decimal fields.
-    if period_forecast.on(lg) and scope == "full_game" and x["line_type"] == "standard" and m.get("st") in period_forecast.STATS.get(lg, ()):
+    if scope == "full_game" and x["line_type"] == "standard" and derived_forecast.needs(lg, m.get("st")):
         raw = 0 if withdrawn else period_forecast.full_game((doc.get("fc") or {}).get(q.get("f") or (q.get("lr") or {}).get("f")), signal.get("b"))
         if raw is not None:
-            x["pj"] = raw                          # server-side only: the full-game mean the quarter and half lines are read from
+            x["pj"] = raw                          # server-side only: the full-game mean derived_forecast.py reads
     if wh and signal.get("wh"):
         x["gen_wh"] = signal["wh"]            # wh=1 below loses the distinction between cw-1204 and cw-1204b
     if signal.get("b"):

@@ -7,7 +7,7 @@ decision. A board reference is never used to advertise EV for an entire slip.
 import os
 
 from gradecore import parity
-from history_point import period_forecast
+from history_point import derived_forecast
 
 VERSION = "value-1"
 SOURCE_ONLY = ("usual", "payout", "share")
@@ -288,7 +288,7 @@ def _apply(rec, original, *, strict=False, board=False):
     elif inventory:
         why, detail = "unmatched_forecast", "Research only. No sport model forecast matches this offer."
         if raw.get("period_forecast") or s.get("period_forecast"):                     # the sentence of grade_every._supported_stake, without its stake
-            detail = period_forecast.RESEARCH
+            detail = derived_forecast.research(raw.get("period_forecast") or s.get("period_forecast"))
     elif ap in SOURCE_ONLY or q is None:
         why, detail = "source_only", "This estimate lacks a priced forecast."
     elif ref is None:

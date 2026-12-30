@@ -19,6 +19,7 @@ FIT = Path(__file__).with_name("period_forecast_fit.json")
 STATS = {"nfl": ("rec", "rec_yds"), "nba": ("points", "rebounds", "assists")}
 PERIODS = {"q1": 1, "first_half": 0}                      # -> the place of that period's share
 RESEARCH = "Period projection for research."
+TEXT = "from the player\u2019s full-game forecast and usual share of this period."
 PROVEN = False                                            # True once it won against real lines: lifts the letter ceiling (grade_every._no_better)
 
 

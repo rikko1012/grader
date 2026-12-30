@@ -56,7 +56,7 @@ import dota_funding
 import standard_line
 import workspace_points
 import offer_sizing
-from history_point import offer_stats, period_forecast
+from history_point import derived_forecast, offer_stats, period_forecast
 
 VERSION = "ap-3"
 MARK = "ga-1"                       # the existing "display grade" mark: never a slip leg, alert or build by itself
@@ -315,7 +315,7 @@ def _supported_stake(rec, original):
               "The model assigned no stake to this line." if zero else
               "This player pair has no joint model allocation." if pair else
               "Player history only. Match details are unverified." if prior else
-              period_forecast.RESEARCH if period else
+              derived_forecast.research(raw.get("period_forecast") or s.get("period_forecast")) if period else
               "Research only. No sport model forecast matches this offer." if unmatched else
               "No verified recent sample or player projection for this market." if usual else
               "No verified recent sample for this market.")
@@ -926,7 +926,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -937,7 +937,8 @@ class Read:
         self.exact = None
         self.from_full = False
         self.previous_only = self.unproven = False
-        self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
+        self.sure = False                                    # a new number printed a chance no unproven projection may (UNPROVEN_LIMIT)
+        self.period = None                                   # sm-1p, sm-1l: (family, part, mean) of a number read from the full-game forecast; False = withdrawn
         self.period_inputs = None
         self.modifiers = None
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
@@ -981,7 +982,7 @@ class Read:
         if self.mid != ():
             return self.mid
         if self.period:
-            self.mid = period_forecast.typical(*self.period)
+            self.mid = self.period[0].typical(*self.period[1:])
             return self.mid
         ours = self.form[0] if self.form else None
         table, at = {} if self.named() is not None else self._prices(), None
@@ -994,6 +995,15 @@ class Read:
             line = at if at in self.both else min(self.both, key=lambda x: (abs(x - got), x))
             got = typical(got, line, self.sport, self.stat, self.label)
         self.mid = got = got if got is None or _signed(self.sport, self.stat) else max(0., got)
+        return got
+
+    def usual_centre(self):
+        """The centre without a number read from another forecast: what a period without results of its own is scaled from."""
+        if not self.period:
+            return self.centre()
+        kept, self.period, self.mid = self.period, None, ()
+        got = self.centre()
+        self.period, self.mid = kept, ()
         return got
 
     def _market(self, line, latest):
@@ -1149,8 +1159,8 @@ class Read:
         sc, line = rec.get("scout") or {}, (rec.get("offer") or {}).get("line")
         if not _num(line):
             return
-        if self.period is None and sc.get("period_forecast") and period_forecast.on(self.sport):
-            self.period = period_forecast.read(sc["period_forecast"])
+        if self.period is None and sc.get("period_forecast"):
+            self.period = derived_forecast.read(sc["period_forecast"])
         if workspace_points.PROVEN.get(sc.get("model_version")) is False:
             self.unproven = True
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
@@ -1389,7 +1399,7 @@ def chance(rec, read, now=None):
     z = lambda c: max(-CLAMP, min(CLAMP, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
     if read.period:                                          # sm-1p: every line of the prop is read from the one fitted spread
-        model = _logit(period_forecast.over(*read.period, line)), False, line
+        model = _logit(read.period[0].over(*read.period[1:], line)), False, line
     wb, wm, alone = WEIGHTS.get(sport, WEIGHT)
     alone = width(sport) or alone                            # ap-3: a held chance is the same model, so the same width
     both = line in read.both or len(one) == 2                # another app offers both sides of this very line: read it as that one
@@ -1556,9 +1566,8 @@ def _basis(how, x, rec, side, p, one):
         if not _on("SCOUT_PRICES_SAID"):
             text = f"Our model and {x['books']} book price{'s' if x['books'] != 1 else ''} at this line, averaged."
     elif how == "model" and x.get("period"):
-        text = "From the player\u2019s full-game forecast and usual share of this period."
-        if _num(x.get("shown")):
-            text = f"Projection {x['shown']:.1f} from" + text[4:]
+        text = x["period"].TEXT
+        text = f"Projection {x['shown']:.1f} {text}" if _num(x.get("shown")) else text[0].upper() + text[1:]
     elif how == "model":
         text = _together(x.get("weighed"))
     elif how == "books":
@@ -2448,7 +2457,7 @@ def _proof_fresh(hit):
         if lp.token(time.time(), hit.get("listing_sport", "nfl")) != hit["listing_panel"]:
             return False
     switch = hit.get("period_switch")
-    if switch and period_forecast.on(switch[0]) != switch[1]:
+    if switch and derived_forecast.state(switch[0]) != switch[1]:
         return False
     proof = hit.get("funding")
     if proof and time.time() >= min(proof.get("exchange_until", math.inf), proof.get("alternate_until", math.inf),
@@ -2928,6 +2937,11 @@ def _ordered_aside(out, raw, read, now):
                                validation=dict(detail, adjacent_line=other, detail=detail.get("detail", "") + text)))
 
 
+def _without_new(rec):
+    """The row without a number read from a full-game forecast."""
+    return dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})
+
+
 def _member_view(rec, read=None, now=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
@@ -2937,7 +2951,7 @@ def _member_view(rec, read=None, now=None):
     if read is not None and (now >= read.donor_until or (not read.inputs and now >= _donor_until(rec, now))):
         read = None
     if read is not None and read.period is False and (rec.get("scout") or {}).get("period_forecast"):
-        rec = dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})     # withdrawn: this row as before
+        rec = _without_new(rec)                              # withdrawn: this row as before
     raw = rec
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
         return _listed_quote(rec)
@@ -2951,7 +2965,10 @@ def _member_view(rec, read=None, now=None):
     else:
         if read is not None and isinstance(rec, dict):
             rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None, now)
-        out = offer_sizing.apply(_supported_stake(_view(rec, read, now), raw), raw)
+        out = _view(rec, read, now)
+        if (raw.get("scout") or {}).get("period_forecast") and "period_forecast" not in (out.get("scout") or {}):
+            raw = _without_new(raw)                          # sent back to today's reading: its stake and sentence too
+        out = offer_sizing.apply(_supported_stake(out, raw), raw)
         # A second read of an existing held estimate must not acquire an
         # unrelated app's deadline simply because it joined this group.
         if (read is not None and math.isfinite(read.donor_until)
@@ -3147,6 +3164,10 @@ def _view(rec, read=None, now=None):
     if (read.unproven and how == "model" and round(p, 3) >= workspace_points.UNPROVEN_LIMIT and workspace_points.PROVEN.get(sc.get("model_version")) is not False
             and not (read.lines and read.lines.side(standard_line.entry(rec)))):
         return _view(real, None, now)                        # another app's unproven projection moved to this standard line: too sure, its own reading
+    if read.period and how == "model" and not read.period[0].PROVEN and round(p, 3) >= workspace_points.UNPROVEN_LIMIT and not (
+            read.lines and read.lines.side(standard_line.entry(rec))):
+        read.sure = True                                     # too sure for a number not proven on real lines: today's reading; build() does so for the whole prop
+        return _view(_without_new(real), None, now)
     r = ratio(rec, side)
     name = letter(sport, p, r)
     exchange_form = how == "form" and len(one) == 1 and _price_source(rec) in EXCHANGES
@@ -3161,7 +3182,7 @@ def _view(rec, read=None, now=None):
             name = top
         elif how in ("share", "payout") and len(one) == 2 and name != "D":
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
-    if read.period and how == "model" and not period_forecast.PROVEN:
+    if read.period and how == "model" and not read.period[0].PROVEN:
         name = _no_better(name, rec, side, len(one) == 2)
     if read.unproven and how == "model":                     # a projection not proven on settled lines stands in for that recent-games reading
         name = _no_better(name, rec, side, len(one) == 2 or line in read.both)
@@ -3176,7 +3197,7 @@ def _view(rec, read=None, now=None):
         mid = x["exchange_form"]
     else:
         mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
-    text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period is not None), rec, side, p, one[0] if len(one) == 1 else None)
+    text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period and read.period[0]), rec, side, p, one[0] if len(one) == 1 else None)
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
     new = {k: v for k, v in sc.items() if k not in _DROP}
@@ -3211,7 +3232,7 @@ def _view(rec, read=None, now=None):
         if sc.get("forecast_at") and _num(sc.get("projection")):
             new["exchange_projection"] = sc["projection"]
     if read.period:                                          # also on a line whose app names the player differently: the same 0U and sentence
-        new["period_forecast"] = period_forecast.block(*read.period)
+        new["period_forecast"] = read.period[0].block(*read.period[1:])
     if _short(rec, side):
         new["pays_less"] = True
     if not new.get("model_version"):
@@ -3370,9 +3391,10 @@ def _parts(sport, people):
         got = None
         share = _PART.get((table, period))
         full = people.get(same + (stat, "full_game")) if share else None
-        if full is not None and full is not read and full.centre() is not None:
+        centre = full.usual_centre() if full is not None and full is not read else None
+        if centre is not None:
             a, b = share.get(stat) or share[""]
-            got = max(0., a * full.centre() - b), full.form[1] if full.form else 0
+            got = max(0., a * centre - b), full.form[1] if full.form else 0
         if got:
             read.form, read.mid = (got[0], got[1], 1), ()
             read.from_full = True
@@ -3380,9 +3402,10 @@ def _parts(sport, people):
 
 
 def _above(seen):
-    """The new quarter and half reads whose printed number stands above a longer part of the game, or a half under its first quarter.
+    """The new reads that go back to today's: too sure on one of their lines, or a printed number above a longer part of the game or under a
+    shorter one.
     seen: {player's stat: [(period, printed number, read, ...)]}. The number on the page counts, whichever app and reading it is from."""
-    bad = []
+    bad = [x[2] for rows in seen.values() for x in rows if x[2].period and x[2].sure]
     for rows in seen.values():
         at = {}
         for period, x, read, *_ in rows:
@@ -3390,14 +3413,9 @@ def _above(seen):
                 continue
             low, high, reads = at.get(period, (x, x, ()))
             at[period] = min(low, x), max(high, x), (*reads, read)
-        for period, longer in (("q1", ("first_half", "full_game")), ("first_half", ("full_game",))):
-            if period not in at:
-                continue
-            new = [r for r in at[period][2] if r.period]
-            over = any(at[period][1] > at[k][0] + 1e-9 for k in longer if k in at)
-            under = period == "first_half" and "q1" in at and at[period][0] < at["q1"][1] - 1e-9
-            if over or under:
-                bad += new
+        for short, long in (("q1", "first_half"), ("q1", "full_game"), ("first_half", "full_game")):
+            if short in at and long in at and at[short][1] > at[long][0] + 1e-9:
+                bad += [r for r in (*at[short][2], *at[long][2]) if r.period]
     return list({id(r): r for r in bad}.values())
 
 
@@ -3498,7 +3516,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     # mem-1223: the answer is written once, from pieces of the body and the changed rows (four copies of 20 MB lay side by side here)
     raw = memoryview(body) if len(body) == n else None         # one byte per character: a place in the text is a place in the body
     parts, rows, changed, gone, later = [], {}, 0, 0, []
-    shares = sport in period_forecast.STATS and any(r.period for r in reads.values())
+    shares = sport in derived_forecast.ORDERED and any(r.period for r in reads.values())
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
     for index, (a, b) in enumerate(spans):
@@ -3511,7 +3529,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 gone += 1
                 continue
             read = reads.get(prop_key(rec))
-            if not base and read is not None and read.period is not None and rec["market"].get("period") in period_forecast.PERIODS:
+            if not base and read is not None and read.period is not None and (rec["market"].get("period") in period_forecast.PERIODS
+                    or derived_forecast.covers(sport, rec["market"].get("stat"), rec["market"].get("period"))):
                 # Save the source, including an app that borrows the number. _withdraw
                 # changes the answer, never which inputs that decision belongs to.
                 if read.period_inputs is None:
@@ -3528,10 +3547,11 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         m = rec.get("market") or {}
-        if shares and read is not None and m.get("stat") in period_forecast.STATS[sport] and _num((new.get("scout") or {}).get("projection")):
-            who = person(rec, bindings)
-            seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
-                (m.get("period"), new["scout"]["projection"], read, len(parts) + 1, a))
+        if shares and read is not None and (read.period or m.get("stat") in derived_forecast.ORDERED[sport]):
+            who, x = person(rec, bindings), (new.get("scout") or {}).get("projection")
+            if _num(x) or read.period:
+                seen.setdefault(who[:4] if who else prop_key(rec)[:3], []).append(
+                    (m.get("period"), x if _num(x) else None, read, len(parts) + 1, a))
         if new is rec:
             parts += (b",", text[a:b].encode("utf-8") if raw is None else raw[a:b])
             continue
@@ -3803,8 +3823,8 @@ def _joined_views(sport, recs, bindings, targets):
 def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
-    period_switch = (sport, period_forecast.on(sport)) if sport in period_forecast.STATS else None
-    period_source = _period_source(sport) if period_switch and period_switch[1] else None
+    period_switch = (sport, derived_forecast.state(sport)) if sport in period_forecast.STATS else None
+    period_source = _period_source(sport) if period_switch and any(period_switch[1]) else None
     zero_unsupported = _zero_unsupported()
     if key in (("nfl", None), ("nba", None)):
         import nfl_listing_prices as lp
@@ -4160,7 +4180,7 @@ def _period_source(sport, base=None):
 
 def _period_input(rec):
     o, sc = rec["offer"], rec.get("scout") or {}
-    return o.get("revision"), o.get("line"), period_forecast.read(sc.get("period_forecast"))
+    return o.get("revision"), o.get("line"), derived_forecast.read(sc.get("period_forecast"))
 
 
 def _member_read(sport, rec, base):
@@ -4168,15 +4188,17 @@ def _member_read(sport, rec, base):
     the quote revision changes when the full-game estimate changes or vanishes."""
     key = prop_key(rec)
     read = (base.get("reads") or {}).get(key) or _read_of(sport, key)
-    if sport not in period_forecast.STATS or key[3] not in period_forecast.PERIODS:
+    covered = derived_forecast.covers(sport, key[2], key[3])
+    if sport not in period_forecast.STATS or not (covered or key[3] in period_forecast.PERIODS or read and read.period_inputs
+                                                  or (rec.get("scout") or {}).get("period_forecast")):
         return read, False
     inputs = read.period_inputs if read else None
     if not inputs and not (rec.get("scout") or {}).get("period_forecast"):
-        if not read and rec.get("inventory_only") and key[2] in period_forecast.STATS[sport]:
+        if not read and rec.get("inventory_only") and covered:
             return None, True  # the history binding itself expired; the row ID may be unchanged
         return read, False
     o = rec["offer"]
-    if (not inputs or not period_forecast.on(sport)
+    if (not inputs or not derived_forecast.on(sport)
             or (read.period and base.get("period_source") != _period_source(sport, base))
             or inputs.get((o.get("platform"), o.get("offer_id"))) != _period_input(rec)):
         return None, True
@@ -4253,8 +4275,8 @@ def _alternate_peer_end(sport, rec, peer, board, now):
     listing = wl.LIVE.get(sport)
     period = rec["market"]["period"]
     if period == "full_game":
-        if sport != "nfl":
-            return 0.
+        if sport != "nfl" or rec["scout"].get("period_forecast") or peer["scout"].get("period_forecast"):
+            return 0.                                        # a number read from his forecast: the full board decides
     else:
         # The fitted period is an input to the standard letter, never a
         # forecast for the alternate. Require both independently bound rows.
@@ -4353,7 +4375,7 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
     if not groups or groups[0] is not board or sport not in ("nba", "nfl"):
         return decline("group")
     def controls():
-        return (_proof_stamp(sport), _zero_unsupported(), period_forecast.on(sport),
+        return (_proof_stamp(sport), _zero_unsupported(), derived_forecast.state(sport),
                 enabled(), standard_line.on())
 
     try:
@@ -4433,6 +4455,8 @@ def current_player_card(sport, book, rid, body, board, groups, rejected=None):
             end = min(end, read.donor_until, read.exchange_until)
         if not alternate and read is None:
             return decline("read")
+        if read is not None and read.period and not period_alt:
+            return decline("period")                         # sm-1t: the full board checks the player's half and full game together
         # Component samples are not scored fantasy history. Keep the ordinary
         # full pass in charge of every possible shared or directional result.
         if boxes and (read.inputs != 1 or not read.bare() or read.exact or _other_tab_reads(sport, prop)
@@ -4488,7 +4512,7 @@ def card_body(sport, book, rid, body):
     if not enabled() or not isinstance(body, (bytes, bytearray)):
         return body
     key, made = (sport, str(book), str(rid)), (mark(sport), _zero_unsupported(), offer_sizing.value_enabled())
-    if sport in period_forecast.STATS and period_forecast.on(sport):
+    if sport in period_forecast.STATS and derived_forecast.on(sport):
         made += (_period_source(sport),)
     kept = _CARDS.get(key)
     if kept and kept[0] is body and kept[1] == made and time.time() < kept[3]:

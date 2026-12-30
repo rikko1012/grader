@@ -17,7 +17,7 @@ import time
 
 import workspace_sports as core
 import workspace_points
-from history_point import offer_stats, period_forecast, weighted
+from history_point import derived_forecast, offer_stats, period_forecast, weighted
 from history_point import ladders as pp_ladders
 from history_point.offer_stats import binding as _binding
 
@@ -481,6 +481,15 @@ def _twin_point(lg, r, proof):
     return item[2] if isinstance(item, list) and len(item) == 3 else None
 
 
+def _touchdowns(lg, app, r, proof, now):
+    """The player's touchdowns in each of his last full games, checked as the row's own history is, or None."""
+    if lg != "nfl" or r[8] != "rush_rec_td":
+        return None
+    twin = list(r)
+    twin[10] = "full_game"
+    return [g[2] for g in _history(lg, twin, proof, now, app)[1]] or None
+
+
 def _apply_ruled_out(rec, ruled):
     hit = ruled.get((rec["event"]["id"], rec["player"]["id"])) if ruled else None
     if not hit:
@@ -863,7 +872,7 @@ def build(lg, snap, src, now):
     names = _names(snap)
     index = (snap or {}).get("index", {})
     ruled = _ruled_out(index, snap)
-    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and period_forecast.on(lg) else None
+    full_games = period_forecast.full_games(index) if lg in ("nba", "nfl") and derived_forecast.on(lg) else None
     sums = proof.get("period_sums") or {}
     counts = {}
     keep = keep_s()
@@ -1022,8 +1031,10 @@ def build(lg, snap, src, now):
                         supporting[app,rid] = _dump(boxes)
                 if not r[14]:
                     _apply_ruled_out(rec, ruled)
-                    if full_games and r[10] in period_forecast.PERIODS and rec.get("point_estimate"):
-                        period_forecast.attach(rec, full_games, sums.get(_binding(lg, r)), _twin_point(lg, r, proof))
+                    if full_games and rec.get("point_estimate"):
+                        derived_forecast.attach(rec, full_games, sums.get(_binding(lg, r)),
+                                                _twin_point(lg, r, proof) if r[10] in period_forecast.PERIODS else None,
+                                                _touchdowns(lg, app, r, proof, now))
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
                     if display_games:
