@@ -167,3 +167,44 @@ def test_a_side_line_or_a_period_line_at_the_limit(monkeypatch):
         far = prop("first_half", 11., 9., line=3.5, app="prizepicks", oid="alt")
         far["market"]["line_type"] = "goblin"
         assert scouts([*near, far])[0]["ap"] == "model"
+
+
+@pytest.mark.parametrize("period", ["full_game", "first_half"])
+def test_a_card_never_reads_a_number_the_board_did_not(monkeypatch, period):
+    """The offer keeps its revision when the forecast behind it moves or is withdrawn: the card then waits for the board."""
+    monkeypatch.setenv(FLAG, "1")
+    r = line(period)
+    assert attach(r)
+    _, reads, rows = g.build("nfl", json.dumps({"sport": "nfl", "records": [r]}).encode())
+    base = dict(reads=reads, rows=rows, period_source=g._period_source("nfl"))
+    read = reads[g.prop_key(r)]
+    assert read.period and g._member_read("nfl", r, base) == (read, True)
+    moved, gone = json.loads(json.dumps(r)), json.loads(json.dumps(r))
+    moved["scout"]["period_forecast"]["mean"] += .1
+    del gone["scout"]["period_forecast"]
+    for other in (moved, gone):
+        assert g._member_read("nfl", other, base) == (None, True)
+    assert g._member_read("nfl", r, dict(base, period_source=("another poll", 0, 0))) == (None, True)
+    monkeypatch.setenv(FLAG, "0")
+    assert g._member_read("nfl", r, base) == (None, True)
+    plain = line(period)
+    _, reads, rows = g.build("nfl", json.dumps({"sport": "nfl", "records": [plain]}).encode())
+    assert g._member_read("nfl", plain, dict(reads=reads, rows=rows)) == (reads[g.prop_key(plain)], False)
+
+
+def test_a_switch_that_moves_makes_the_board_old(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    hit = {"period_switch": ("nfl", df.state("nfl"))}
+    assert g._proof_fresh(hit)
+    monkeypatch.setenv(FLAG, "0")
+    assert not g._proof_fresh(hit)
+
+
+def test_a_projection_is_gone_with_its_quote(monkeypatch):
+    """Main's expiry comes first: an expired quote gives its projection to no other app, and brings no side or letter back."""
+    monkeypatch.setenv(FLAG, "1")
+    rec = line()
+    assert attach(rec)
+    read = g.Read("nfl", "rush_rec_td", "Anytime TDs")
+    monkeypatch.setattr(g, "_donor_until", lambda r, now=None: 0.)
+    assert read.add(rec, 1., shared=True) is False and read.period is None and not read.unproven

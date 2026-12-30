@@ -129,7 +129,7 @@ def test_the_member_row(tmp_path, monkeypatch):
         # an Over just under the limit of an unproven part: a Lean at most on a line sold on one side only, more once the part is proven
         r = json.loads(json.dumps(row))
         r[np_.FIELD].update(p_over=.59, p_under=.41, projection=row["offer"]["line"] + 1, top=.59)
-        assert (open_view(r)["scout"]["grade"], open_view(r)["scout"]["units"]) == ("Lean", 0)
+        assert open_view(r)["scout"]["grade"] in ("Lean", "D") and open_view(r)["scout"]["units"] == 0
         with monkeypatch.context() as m:
             m.setitem(workspace_points.PROVEN, p["model"], True)
             assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B")

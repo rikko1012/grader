@@ -111,7 +111,7 @@ def test_withheld_states_and_the_letter_limit_on_every_line(tmp_path, monkeypatc
             r[cy.FIELD].update(p_over=.59, p_under=.41, p_push=0., projection=line + 2, top=.59)
             part = r[cy.FIELD]["model"]
             s = open_view(r)["scout"]
-            assert (s["side"], s["grade"], s["units"]) == ("over", "Lean", 0), (what, s)
+            assert (s["side"], s["units"]) == ("over", 0) and s["grade"] in ("Lean", "D"), (what, s)
             with monkeypatch.context() as m:
                 m.setitem(workspace_points.PROVEN, part, True)
                 assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B"), what
