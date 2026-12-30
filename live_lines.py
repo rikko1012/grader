@@ -37,7 +37,9 @@ FOLLOW_S = 10.0                  # our own reader looks at a board pages follow 
 ASKED_S = 75.0                   # a board is followed for this long after the last ask
 STEPS = 40                       # steps kept per board
 YIELD_EVERY, YIELD_S = 250, 0.0005
-FULL_SHARE = 0.45                # changes larger than this share of the board: the whole board is the better answer
+FULL_SHARE = 0.45                # steps longer than this share of the board: the whole board is the better answer
+MOST_ROWS, ROWS_SHARE = 150, 0.06      # a version that changes more rows than this and than this share of them (a regrade) is no step: every open
+                                 # card would be read again within seconds. Pages take it at their own timed reads, spread over one or two minutes
 BOARD_KB, TOTAL_KB, ANSWERS_KB = 1500, 6000, 3000    # compressed steps per board, of all boards, and finished answers
 _L = threading.Lock()            # the state below; held for moments only
 _B = {}                          # sport -> _Board
@@ -279,8 +281,8 @@ def _times(pairs, name):
     return {k: v for k, v in out.items() if v}
 
 
-def _list_step(old, was, new, now, body, spans):
-    """The parts of one list's change, as JSON pieces, or None when nothing changed. old / new: _Rows; was / now: number -> time."""
+def _list_step(old, was, new, now, body, spans, count):
+    """The parts of one list's change, as JSON pieces, or None when nothing changed. old / new: _Rows; was / now: number -> time; count: [rows changed]."""
     at = {who: i for i, who in enumerate(old.ids)}
     old_of = [at.get(who, -1) for who in new.ids]
     del at
@@ -319,6 +321,7 @@ def _list_step(old, was, new, now, body, spans):
     if gone:
         small["gone"] = gone
     small.update(moved)
+    count[0] += len(put) + sum(n for _, n in gone) + sum(old_of[j] < 0 for j in fresh)
     out = [json.dumps(small, separators=(",", ":")).encode()[:-1]]
     if put:
         out.append(b',"put":[' + b",".join(b"[%d," % i + row(j) + b"]" for i, j in put) + b"]")
@@ -332,10 +335,11 @@ def _list_step(old, was, new, now, body, spans):
 
 
 class _Board:
-    __slots__ = ("v", "size", "head", "rows", "table", "steps", "bytes", "made")
+    __slots__ = ("v", "size", "head", "rows", "table", "steps", "bytes", "made", "changed")
 
     def __init__(self):
         self.v, self.size, self.head, self.rows, self.table, self.made = None, 0, b"", {}, (), 0.0
+        self.changed = 0                                     # rows this version changed, put in or took out
         self.steps, self.bytes = collections.deque(), 0      # (from, to, compressed, length)
 
     def held(self):
@@ -356,14 +360,15 @@ def compare(old, body, v):
     new.v, new.size, new.head, new.rows, new.table = v, len(body), head, rows, tuple(names)
     if old is None or old.v is None:
         return new, None
-    parts, empty = [], _Rows()
+    parts, empty, count = [], _Rows(), [0]
     for name in LISTS:
         a, b = old.rows.get(name), rows.get(name)
         if not a and not b:
             continue
-        got = _list_step(a or empty, old.table, b or empty, new.table, body, lists.get(name) or ())
+        got = _list_step(a or empty, old.table, b or empty, new.table, body, lists.get(name) or (), count)
         if got:
             parts.append(b'"%s":' % name.encode() + got)
+    new.changed = count[0]
     step = b'{"from":"%s","to":"%s"' % (old.v.encode(), v.encode())
     if head != old.head:
         step += b',"head":' + head
@@ -427,7 +432,7 @@ def _one(sport, body, v):
     new, step = compare(old, body, v)
     if step is not None:
         STATS["steps"] += 1
-        if len(step) > max(262_144, FULL_SHARE * len(body)):
+        if len(step) > max(262_144, FULL_SHARE * len(body)) or new.changed > max(MOST_ROWS, ROWS_SHARE * sum(len(r.ids) for r in new.rows.values())):
             STATS["big"] += 1
             step = None
     z = zlib.compress(step, 1) if step else None

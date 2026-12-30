@@ -33,7 +33,7 @@ def own(body, oid):
 
 def member(n, plan, rows, seen):
     rng, t0, end, on, sport = random.Random(n), plan["t0"], plan["end"], plan["on"], plan["sport"]
-    card, poll = plan["cards"][n % len(plan["cards"])], plan["poll"]
+    card, poll = plan["cards"][n // 2 % (plan["popular"] if n % 2 else len(plan["cards"]))], plan["poll"]
     tag, conn, now = plan["etag"], None, lambda: time.time() - t0
     v, rev, todo, k = re.search("[0-9a-f]{24}", tag).group(0), card["rev"], [], 0
     polled = whole = -rng.random() * poll

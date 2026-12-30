@@ -101,18 +101,20 @@
     var R = h.R, H = h.H, held = {}, ready = {}, parked = {}, every = 15000, timer = 0, busy = false, off = false, fails = 0;
     var WHOLE = 60000;            /* a followed board is still read whole this long after the page's own time for it */
     var whole = R.readBoard;
-    /* the board the page shows is the version kept here, and nothing is wrong with it */
-    function stands(s) { var b = R.boards[s], a = held[s]; return !!(a && b && b.at && !b.error && !b.early && !b.refreshFailed && version(b.etag) === a.v); }
+    /* the version the page shows, null when something is wrong with its board; base: the same one as it is kept here (a board that was read
+       before the hub was there is not kept) */
+    function shows(s) { var b = R.boards[s]; return b && b.at && !b.error && !b.early && !b.refreshFailed ? version(b.etag) : null; }
+    function base(s) { var a = held[s]; return a && a.v === shows(s) ? a : null; }
     function read(sport, fetchBoard) {
       var n = ready[sport];
       delete ready[sport];
-      if (n && !off && n.from === held[sport] && stands(sport)) {
+      if (n && !off && n.from === base(sport)) {
         held[sport] = { v: n.v, doc: n.doc, at: n.from.at };
         return Promise.resolve({ doc: mine(n.doc), etag: '"' + n.v + '"' });
       }
       return whole(sport, fetchBoard).then(function (got) {
         if (off || !got) return got;
-        if (got.same) { if (stands(sport)) held[sport].at = Date.now(); return got; }
+        if (got.same) { if (base(sport)) held[sport].at = Date.now(); return got; }
         var v = version(got.etag);
         if (v && got.doc && Array.isArray(got.doc.records)) held[sport] = { v: v, doc: mine(got.doc), at: Date.now() }; else delete held[sport];
         return got;
@@ -133,16 +135,17 @@
       }).finally(function () { clearTimeout(t); });
     }
     function due() {
-      return h.sports().filter(function (s) { var b = R.boards[s]; return stands(s) && !b.busy && !(b.retryAt > Date.now()) && parked[s] !== held[s].v; });
+      return h.sports().filter(function (s) { var b = R.boards[s], v = shows(s); return v && !b.busy && !(b.retryAt > Date.now()) && parked[s] !== v; });
     }
     async function step(s) {
-      var from = held[s], d = await ask('board=' + encodeURIComponent(s) + '&since=' + from.v);
-      if (d.same || d.wait) return;
+      var v = shows(s), d = await ask('board=' + encodeURIComponent(s) + '&since=' + v), from = base(s);
+      if (d.same || d.wait || shows(s) !== v) return;
+      if (!from && !d.full) { ready[s] = {}; return; }         /* it changed and is not kept here: read whole now, followed from then on */
       try {
         var n = d.full ? null : apply(from, d.steps);
         if (n && n.v === d.to) { ready[s] = { from: from, v: n.v, doc: n.doc }; return; }
       } catch (e) { /* a step that does not fit */ }
-      parked[s] = from.v;                                     /* not asked about again before the page has read another version whole */
+      parked[s] = v;                                          /* not asked about again before the page has read another version whole */
     }
     async function tick() {
       if (busy || off || document.hidden) return;
@@ -152,7 +155,7 @@
         if (list.length > 1) {
           var d = await ask('on=' + list.map(encodeURIComponent).join(','));
           if (d.every >= 5 && d.every <= 120) every = d.every * 1000;
-          list = list.filter(function (s) { return d.b[s] && held[s] && d.b[s] !== held[s].v; });
+          list = list.filter(function (s) { return d.b[s] && d.b[s] !== shows(s); });
         }
         await Promise.all(list.map(step));
         fails = 0;
@@ -163,7 +166,7 @@
       var now = due().filter(function (s) { return ready[s]; });
       if (now.length && !document.hidden) {
         var at = {};
-        now.forEach(function (s) { at[s] = held[s].at; });
+        now.forEach(function (s) { at[s] = ready[s].from ? held[s].at : Date.now(); });
         try { await h.load(true, now, false, true); } catch (e) { /* the hub's own business */ }
         now.forEach(function (s) { if (H.polledAt[s]) H.polledAt[s] = Math.min(H.polledAt[s], at[s] + WHOLE); });
       }

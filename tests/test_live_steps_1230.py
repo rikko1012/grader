@@ -200,6 +200,19 @@ def test_nothing_is_kept_of_a_board_nobody_follows(lines):
     assert set(ll._B) == {"nba"}
 
 
+def test_a_regrade_of_much_of_the_board_is_no_step(lines, monkeypatch):
+    """Every open card would be read again within seconds: pages take it at their own timed reads."""
+    rng = random.Random(4)
+    doc = dict(HEAD, records=[row(rng, i) for i in range(1000)])
+    for n, told in ((150, True), (151, False), (3, True)):
+        a = dump(doc)
+        put("nba", a)
+        for r in doc["records"][:n]:
+            r["scout"]["p_over"] = round(rng.random(), 6)
+        put("nba", dump(doc))
+        assert ll._B["nba"].changed == n and ("steps" in json.loads(ll.delta(None, "nba", ver(a), "")[0])) == told, n
+
+
 def test_700_pages_get_one_made_answer(lines, monkeypatch):
     rng = random.Random(2)
     doc = dict(HEAD, records=[row(rng, i) for i in range(60)])
@@ -415,6 +428,9 @@ const step=(from,to,line)=>({v:1,to:V(to),steps:[{from:V(from),to:V(to),lists:{r
   const p=page(late);
   assert.strictEqual(p.R.readBoard.drain(),7);
   await p.run();eq(p.calls,[],'nothing is asked before there is a board');
+  /* a board that was read before the hub was there: its first change is read whole, once */
+  Object.assign(p.R.boards.nba,{at:1,etag:'"'+V(0)+'"'});p.w.answers={'live?board':{v:1,same:true}};await p.run();eq(p.drawn,[]);
+  p.w.answers={'live?board':step(0,1,4)};await p.run();eq(p.drawn,[[true,['nba'],false,true]]);assert.strictEqual(p.R.whole,1);p.drawn.length=0;p.R.whole=0;
   await p.read('nba',()=>({doc:p.doc(1),etag:'"'+V(1)+'-br"'}));
   assert.strictEqual(p.R.whole,1);
   p.R.boards.nba.doc.records[1].scout.grade='changed by the page';p.R.boards.nba.doc.records[1].key='x';   // the page's own rows, not the ones kept

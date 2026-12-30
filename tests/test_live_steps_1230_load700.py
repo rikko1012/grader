@@ -16,11 +16,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 MEMBERS, PROCS, MARKETS = int(os.environ.get("LIVE_MEMBERS", 700)), 3, int(os.environ.get("LIVE_MARKETS", 2500))
-CARDS = 350                                              # different cards open; two members on each
+CARDS, POPULAR = 350, 5                                  # different cards open; half of the members have one of the first five open
 COST_S = .02                                             # processor time of one card's document, on top of the stand-in's own
-QUIET = NUMBERS = LINES = int(os.environ.get("LIVE_PART_S", 90))                       # seconds: ordinary play; every open card gets another chance; every open card's line moves
+PART_S = int(os.environ.get("LIVE_PART_S", 80))
+PARTS = ("quiet", "popular", "numbers", "lines")          # ordinary play; the lines of the popular cards move; a regrade: every open card says other numbers; every open card's line moves
 SPORTS = r'''
-import json, random, sys, threading, time
+import json, random, re, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 from datetime import datetime, timezone
 from tests.workspace_other_fixture import Sports, big_nba_board, games, player, iso
@@ -44,7 +45,7 @@ def move(n, by):
     doc = s.boards["nba"][0]
     for i in range(n):
         for q in doc["markets"][i]["q"]:
-            q["l"] += 1; q["r"] = q["r"].replace(":r1:", ":r2:"); doc["fc"][q["f"]]["ln"] = q["l"]
+            q["l"] += 1; q["r"] = re.sub(r":r(\d+):", lambda m: ":r%d:" % (int(m[1]) + 1), q["r"]); doc["fc"][q["f"]]["ln"] = q["l"]
     grade(range(n), by)
 def tick():
     while True:
@@ -59,7 +60,7 @@ threading.Thread(target=tick, daemon=True).start()
 print(s.base, flush=True)
 for line in sys.stdin:
     how, by = line.split()
-    with lock: move(CARDS, float(by)) if how == "lines" else grade(range(int(N * SHARE)), float(by))
+    with lock: move(CARDS if how == "lines" else 5, float(by)) if how in ("lines", "popular") else grade(range(int(N * SHARE)), float(by))
     print("done", flush=True)
 '''
 NBA = r'''
@@ -195,7 +196,7 @@ class Site:
 
     def change(self, how):
         if not self.sports:
-            return self.get("/__move" + (f"={CARDS}" if how == "lines" else ""))
+            return self.get("/__move" + (f"={CARDS if how == 'lines' else POPULAR}" if how != "numbers" else ""))
         self.sports.stdin.write(f"{how} {.6123 if how == 'numbers' else .002}\n")
         self.sports.stdin.flush()
         assert self.sports.stdout.readline().strip() == "done"
@@ -241,14 +242,14 @@ def run(sport, on, tmp):
         for w in want:                                                       # the cards are open: read once before
             assert site.get(f"/api/upgrade/line?sport={sport}&book={w['book']}&id={w['id']}")[0].status == 200
         etag = site.get(url, **{"Accept-Encoding": "br"})[0].headers["ETag"]
-        t0, cuts = time.time() + 8, (QUIET, QUIET + NUMBERS, QUIET + NUMBERS + LINES)
+        t0, cuts = time.time() + 8, [PART_S * (i + 1) for i in range(len(PARTS))]
         plan = Path(tmp) / f"plan-{sport}-{on}.json"
-        plan.write_text(json.dumps({"port": site.port, "cards": want, "etag": etag, "t0": t0, "end": cuts[2], "on": on, "sport": sport, "poll": 60 if sport == "cs2" else 120,
-                                    "members": MEMBERS, "procs": PROCS}))
+        plan.write_text(json.dumps({"port": site.port, "cards": want, "etag": etag, "t0": t0, "end": cuts[-1], "on": on, "sport": sport, "poll": 60 if sport == "cs2" else 120,
+                                    "members": MEMBERS, "procs": PROCS, "popular": POPULAR}))
         crowd = [subprocess.Popen([sys.executable, "-c", f"import sys;sys.path.insert(0,{str(ROOT)!r});from tests.live_steps_members import main;main({str(plan)!r},{k})"],
                                   stdout=subprocess.PIPE, text=True, cwd=ROOT) for k in range(PROCS)]
         marks = []
-        for at, how in ((0, None), (cuts[0], "numbers"), (cuts[1], "lines"), (cuts[2], None)):
+        for at, how in [(0, None), *zip(cuts, PARTS[1:]), (cuts[-1], None)]:
             time.sleep(max(0, t0 + at - time.time()))
             marks.append(site.state())
             if how:
@@ -258,19 +259,22 @@ def run(sport, on, tmp):
             got = json.loads(p.communicate(timeout=180)[0].splitlines()[-1])
             rows += got["rows"]
             seen += got["seen"]
-        late = sorted(x - cuts[1] for x in seen if x >= cuts[1])
-        out = {"on": on, "sport": sport, "rows": len(recs), "KB": round(size / 1000), "moved line on the page": [len(late)] + ([round(late[int(len(late) * q)], 1) for q in (0, .5, .95)] + [round(late[-1], 1)] if late else []),
+        def after(i):
+            late = sorted(x - cuts[i - 1] for x in seen if cuts[i - 1] <= x < cuts[i])
+            return [len(late)] + ([round(late[int(len(late) * q)], 1) for q in (0, .5, .95)] + [round(late[-1], 1)] if late else [])
+        out = {"on": on, "sport": sport, "rows": len(recs), "KB": round(size / 1000), "moved line on the page": {"popular": after(1), "lines": after(3)},
                "rss": [round(m["rss"]) for m in marks], "journal": {k: marks[-1]["live"][k] for k in ("versions", "steps", "big", "same", "delta", "full", "errors", "odd")},
                "journal ms": marks[-1]["live"]["ms"], "journal KB": {k: b["kb"] for k, b in marks[-1]["live"]["boards"].items()}}
-        for name, a, b, i in (("quiet", 0, cuts[0], 0), ("numbers", cuts[0], cuts[1], 1), ("lines", cuts[1], cuts[2], 2)):
-            out[name] = {**table([r for r in rows if a <= r[1] < b]), "cpu": round(marks[i + 1]["cpu"] - marks[i]["cpu"], 1)}
+        for i, name in enumerate(PARTS):
+            out[name] = {**table([r for r in rows if PART_S * i <= r[1] < PART_S * (i + 1)]), "cpu": round(marks[i + 1]["cpu"] - marks[i]["cpu"], 1)}
         return out
     finally:
         site.close()
 
 
 def busy(part):
-    return sum(sum(v[5].values()) for v in part.values() if isinstance(v, list))
+    """Busy, late or lost answers (409: the line moved once more while its past games were asked for; the page asks with the new one)."""
+    return sum(n for v in part.values() if isinstance(v, list) for k, n in v[5].items() if k != "409")
 
 
 def report(*runs):
@@ -285,7 +289,7 @@ def test_live_steps_cost_no_more_than_the_whole_boards(tmp_path, sport):
         warnings.warn(x, stacklevel=1)
     assert steps["journal"]["errors"] == steps["journal"]["odd"] == 0 and steps["journal"]["delta"] > 0, steps["journal"]
     assert main["journal"]["versions"] == 0
-    for part in ("quiet", "numbers", "lines"):
+    for part in PARTS:
         a, b = main[part], steps[part]
         assert busy(b) <= busy(a) + 7, (part, a, b)                       # one answer in a hundred members
         for kind in ("line", "board", "books", "hits", "edge", "research"):

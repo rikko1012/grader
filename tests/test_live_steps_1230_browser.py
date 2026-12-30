@@ -89,7 +89,7 @@ def test_a_moved_line_is_on_the_open_page_with_the_next_step(play, live, tmp_pat
     t0 = time.time()
     while sport not in ll._B and time.time() - t0 < 40:                   # the page's first question: its board is followed from here on
         p.wait_for_timeout(200)
-    assert sport in ll._B, ll.state()
+    assert sport in ll._B, (ll.state(), p.evaluate("()=>{const h=window.scoutLiveHooks;return h&&[h.on,h.H.sport,h.H.section,h.sports(),Object.entries(h.R.boards).filter(([,b])=>b.at).map(([s,b])=>[s,b.etag,b.error,b.early,b.refreshFailed])]}"))
     held = ll._B[sport].v
     moved(live, sport, tmp_path)
     t0 = time.time()
@@ -97,11 +97,10 @@ def test_a_moved_line_is_on_the_open_page_with_the_next_step(play, live, tmp_pat
         p.wait_for_timeout(100)
         now = board()
     t1, now = time.time(), board()
-    oid = next(i for i in now if i in was and now[i]["offer"]["line"] != was[i]["offer"]["line"])
-    book, new = now[oid]["offer"]["platform"], f"{now[oid]['offer']['line']:g}"
-    key = f"{sport}|{book}|{oid}"
+    other = {f"{sport}|{r['offer']['platform']}|{i}": f"{r['offer']['line']:g}" for i, r in now.items() if i in was and r["offer"]["line"] != was[i]["offer"]["line"]}
+    key, new = next(((k, x) for k, x in other.items() if p.evaluate(ROW, k)), (None, None))
+    assert key, (sorted(other), p.evaluate("()=>[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>t.dataset.record)"))
     shows = lambda: re.search(rf"(?<![\d.]){re.escape(new)}(?![\d.%])", p.evaluate(ROW, key) or "")      # noqa: E731
-    assert p.evaluate(ROW, key), "the moved row is on the page"
     while not shows() and time.time() - t1 < 60:
         p.wait_for_timeout(100)
     took, asked = time.time() - t1, [s for t, s in asks if t > t1 + .05]
