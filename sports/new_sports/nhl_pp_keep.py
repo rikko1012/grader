@@ -19,6 +19,7 @@ SPORTS_NHL_PP_MIXED_1229 ("1" by default). "0" disables only the bounded large-s
 SPORTS_NHL_PP_SEAL_1229 ("1" by default). "0" ends optional period sealing at the ordinary deadline.
 SPORTS_NHL_PP_MIDDLE_1230 ("1" by default). "0" disables the finish for mixed boards that fit only without price bytes.
 SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer a separate turn on those boards.
+SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit when all estimates fit with their prices.
 """
 from functools import lru_cache
 import hashlib
@@ -278,7 +279,15 @@ class Kept(Facts):
             self.late_left = 400
             self.late_stop = stop
         else:
-            if end - now >= 1 or sum(r.get("_ladder_key") in self.ready for r in rows) * 4 < len(rows) * 3:
+            early = end - now >= 1
+            standby = metrics.pop("_nhl_pp_roomy_periods", None)
+            if (early and not standby) or sum(r.get("_ladder_key") in self.ready for r in rows) * 4 < len(rows) * 3:
+                return end
+            if early:
+                # The regular finish declines solely because time looks
+                # ample. Arm a check at a real 1P cutoff. Never add it to
+                # an active finish or drop the original 75% requirement.
+                metrics["_nhl_pp_finish_periods"], metrics["_nhl_pp_seal_periods"] = standby
                 return end
             stop = min(limit, now + 1.25, end + 1.25)
         self.read_until = end

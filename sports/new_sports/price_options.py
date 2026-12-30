@@ -503,7 +503,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             if period_count and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1":
                 seal_until = min(nhl_finish, deadline + .55)
             # Private to this one worker call. Only allowlisted counts leave it.
-            if room >= len(bare) * 2048:
+            roomy = room >= len(bare) * 2048
+            if roomy:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
             elif (period_count and len(bare) * 2048 > wire.MAX_WIRE and room >= 400 * 2048
                   and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"):
@@ -514,14 +515,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 metrics["_nhl_pp_finish_mixed"] = True
                 if nhl_size_room is not None:
                     metrics["_nhl_pp_size_room"] = nhl_size_room
-            elif (nhl_period_room and period_count >= 400 and len(bare) * 2048 <= wire.MAX_WIRE
-                  and room >= 400 * 2048 and life == wire.PROOF_LIFE
-                  and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
-                  and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"):
-                # The bare estimates fit the wire alone, but not alongside
-                # their quotes. Only current, pinned 1P facts may finish.
-                # Leave the final 100 ms for the existing wire encoder.
-                metrics["_nhl_pp_finish_periods"] = seal_until - .1
+            if (nhl_period_room and period_count >= 400 and len(bare) * 2048 <= wire.MAX_WIRE
+                    and room >= 400 * 2048 and life == wire.PROOF_LIFE
+                    and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
+                    and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"
+                    and (not roomy or os.getenv("SPORTS_NHL_PP_ROOMY_1230", "1") == "1")):
 
                 def seal_periods():
                     # The reader has applied every lock. Freeze only the
@@ -543,7 +541,13 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                             break
                         sealed_periods[id(row)] = extra, size
 
-                metrics["_nhl_pp_seal_periods"] = seal_periods
+                # Leave the final 100 ms for sealing. When even the prices
+                # fit, only the original reader can decline its own turn.
+                if roomy:
+                    metrics["_nhl_pp_roomy_periods"] = seal_until - .1, seal_periods
+                else:
+                    metrics["_nhl_pp_finish_periods"] = seal_until - .1
+                    metrics["_nhl_pp_seal_periods"] = seal_periods
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff

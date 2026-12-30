@@ -12,6 +12,7 @@ from sports.tests.test_pp_nhl_period_research_1226 import NOW, offer, attach
 
 SWITCH = "SPORTS_NHL_PP_MIDDLE_1230"
 GROUPS = "SPORTS_NHL_PP_PERIOD_FRAMES_1230"
+ROOMY = "SPORTS_NHL_PP_ROOMY_1230"
 AT = NOW + timedelta(seconds=82)
 
 
@@ -45,18 +46,19 @@ def board(db, clock, monkeypatch):
     original, lookup = mr._attach, keep.Kept.lookup
 
     def replay(on=True, *, cut=1405.5, seconds=9, stale=None, pressure=True, limit=12*1024*1024,
-               changed=False, cost=.001, grouped=True):
+               changed=False, cost=.001, grouped=True, roomy=False, lead=1.55):
         # Simulate an ordinary time stop inside the final 149 periods.
         # Both source stores and all offer / identity checks are real.
         clock[0] = 0.
         for path, data in saved.items():
             path.write_bytes(data)
         issued = []
+        current = offers[:747] + offers[948:] if roomy else offers
 
         def delay(directory, sport, pending, at, room, left, history, *args):
-            assert room < len(pending)*2048 <= wire.MAX_WIRE
-            clock[0] += 1.55
-            approved = original(directory, sport, pending, at, room, left-1.55, history, *args)
+            assert len(pending)*2048 <= wire.MAX_WIRE and (room >= len(pending)*2048) == roomy
+            clock[0] += lead
+            approved = original(directory, sport, pending, at, room, left-lead, history, *args)
             if stale == "seal":
                 clock[0] = 3.55
             if stale == "lock":
@@ -69,7 +71,7 @@ def board(db, clock, monkeypatch):
 
         def checked(reader, row, proof, detail, warm):
             if pressure:
-                clock[0] += 1.45/cut if clock[0] < 3 else cost
+                clock[0] += (3-lead)/cut if clock[0] < 3 else cost
             result = lookup(reader, row, proof, detail, warm)
             if row.get("_nhl_period_finish"):
                 issued.append(row["offer"]["offer_id"])
@@ -84,9 +86,9 @@ def board(db, clock, monkeypatch):
             mp.setattr(keep.Kept, "lookup", checked)
             mp.setenv(SWITCH, str(int(on)))
             mp.setenv(GROUPS, str(int(grouped)))
-            result = attach(db, offers, now=AT, seconds=seconds, limit=limit)
+            result = attach(db, current, now=AT, seconds=seconds, limit=limit)
         counts, block = result["counts"], result["research_prices"][wire.PP]
-        assert len(block["other"]) == 1555 and len(price_options._encode(result)) <= limit
+        assert len(block["other"]) == len(current) and len(price_options._encode(result)) <= limit
         assert len(price_options._encode(result["research_prices"])) <= wire.MAX_WIRE
         if not changed:
             assert counts["nhl_pp_box_reads"] == counts["nhl_pp_detail_reads"] == 0
@@ -168,6 +170,59 @@ def test_the_last_turn_is_one_frame_one_provider_and_one_offer_per_stat():
         assert not reader.late_ready(dict(row, offer=dict(o, **{name: value})), 3.1)
     reader.open = 12, object()
     assert not reader.late_ready(row, 3.1)
+
+
+def test_roomy_board_only_arms_when_the_original_finish_declines_for_time(board, monkeypatch, clock):
+    replay, offers, _ = board
+    args = dict(roomy=True, cut=759.5, cost=.00055)
+    normal, _, _ = replay(pressure=False, **args)
+    slow = dict(args, lead=2.15, cost=.002)
+    with monkeypatch.context() as mp:
+        mp.setenv(ROOMY, "0")
+        ordinary, baseline, _ = replay(**args)
+        active = replay(**slow)
+    assert baseline["nhl_pp_1p_sent_logs"] == 13
+    assert "nhl_pp_finish_ms" not in baseline
+    for lead in (1.55, 2.0):
+        current, counts, issued = replay(lead=lead, **args)
+        assert current == normal and current["other"][:747] == ordinary["other"][:747]
+        assert counts["nhl_pp_1p_sent_logs"] == 607 and len(issued) == 594
+        assert 3 < clock[0] < 3.55 and 0 < counts["nhl_pp_finish_ms"] <= 450
+    current, counts, issued = replay(**slow)
+    assert current == active[0] and not issued and not active[2]
+    assert 13 < counts["nhl_pp_1p_sent_logs"] < 607
+    assert counts["nhl_pp_finish_ms"] == active[1]["nhl_pp_finish_ms"] > 0  # no second finish
+    assert replay(roomy=True, cut=700.5)[2] == []  # not yet in the period queue
+    assert replay(False, **args)[0] == ordinary
+    for case in ("pin", "deadline", "seal"):
+        assert replay(stale=case, **args)[0] == ordinary
+    # A prior full ledger contains 201 more full-game offers and one
+    # removed period. The final active period has new terms.
+    removed = offers.pop()
+    offers[-1] = dict(offers[-1], revision="b"*64)
+    changed, _, _ = replay(changed=True, **args)
+    ids = {entry[0][wire.OFFER.index("offer_id")] for entry in changed["other"]}
+    assert removed["offer_id"] not in ids and not changed["other"][-1][2]
+    assert ids == {o["offer_id"] for o in offers[:747] + offers[948:]}
+
+
+def test_roomy_board_keeps_the_original_total_readiness_gate(monkeypatch, clock):
+    monkeypatch.setattr(keep, "time", mr.time)
+    clock[0] = 1.55
+    reader = object.__new__(keep.Kept)
+    reader.at, reader.seen = AT.isoformat(), NOW.timestamp()
+    reader.sound = reader.box = reader.rink = True
+    reader.stale, reader.spare = 0, {}
+    reader.pinned = lambda: True, lambda: True
+    rows = [{"offer": {"scope": "full_game" if i < 800 else "first_period"}, "_ladder_key": i}
+            for i in range(1400)]
+    # 75% of full games and 449 periods, one short of 75% of all rows.
+    reader.ready = set(range(600)) | set(range(800, 1249))
+    metrics = {"_nhl_pp_finish_at": 4, "_nhl_pp_roomy_periods": (3.45, lambda: None)}
+    assert reader.finish(rows, 3, metrics) == 3 and "_nhl_pp_finish_periods" not in metrics
+    reader.ready.add(1249)
+    metrics = {"_nhl_pp_finish_at": 4, "_nhl_pp_roomy_periods": (3.45, lambda: None)}
+    assert reader.finish(rows, 3, metrics) == 3 and metrics["_nhl_pp_finish_periods"] == 3.45
 
 
 def test_incomplete_pins_locks_terms_and_unproven_identities_never_gain_a_period(board, monkeypatch):
