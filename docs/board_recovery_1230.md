@@ -42,7 +42,13 @@ retain priority. The ordinary cutoff may leave up to 450 ms for checks and anoth
 early. A missing or inconsistent source stays empty. A retained proof expires at
 its original deadline, at most 300 seconds from issue.
 
-For a targeted rollback, `SPORTS_NHL_PP_PERIOD_FRAMES_1230=0` restores individual
+When all estimates fit alongside their prices and the initial pass still has
+at least one second left, the normal finish can decline. A first-period check can
+then take the same spare window at the actual cutoff if at least three quarters
+of all keys were ready. The two windows never stack.
+
+For a targeted rollback, `SPORTS_NHL_PP_ROOMY_1230=0` removes that last check.
+`SPORTS_NHL_PP_PERIOD_FRAMES_1230=0` restores individual
 turns. `SPORTS_NHL_PP_MIDDLE_1230=0` disables the additional middle-size finish.
 The web service must understand the worker's evidence before the new worker
 publishes. For an incompatible rollback restore the worker first. Check a changed
