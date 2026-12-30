@@ -140,6 +140,12 @@ def _nhl_read_group(row):
     return None, o.get("platform"), o.get("player_id"), o.get("event_id"), o.get("start")
 
 
+def _period_batch(ordered):
+    return sum("forecast" not in r and r["offer"].get("scope") == "first_period"
+               and r["offer"].get("platform") == "underdog" and r["offer"].get("stat") == "shots_on_goal"
+               and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
+
+
 def _nhl_primed_first(rows, as_of, boxes, details):
     """Schedule full-game groups with every required page already on hand.
 
@@ -802,16 +808,22 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     check_primed = (hockey_rows >= 24 and split_ready and room >= len(ordered) * 2048
                     and hasattr(history, "primed_nhl") and os.getenv("SPORTS_NHL_PRIMED_FIRST_1228", "1") == "1")
     progress_scale = 2
+    middle_pages = False
     if large_nhl and form_deadline is not None and not nhl_prices:
         # A mixed slate can still require hundreds of independent cold
         # reads. Only let it finish while making measurable progress. Keep
         # the half-complete rule for large slates and no extension for H2H.
         # Forecasts count toward slate size but never need these reads.
         # A 394-row history queue can finish on either side of 1,000 offers.
-        middle = (200 <= hockey_rows < 400
-                  and os.getenv("SPORTS_NHL_MIDDLE_1227", "1") == "1")
+        middle_enabled = os.getenv("SPORTS_NHL_MIDDLE_1227", "1") == "1"
+        middle = 200 <= hockey_rows < 400 and middle_enabled
         if middle and len(ordered) < 1000:
             progress_scale = 3
+        # A day-ahead UD tab can add a full batch of period-only skaters
+        # below 1,000 standard offers, on either side of 400 history rows.
+        # Reuse the larger slate's pinned pages without changing either clock.
+        middle_pages = (middle_enabled and hockey_rows >= 200 and len(ordered) < 1000 and split_ready
+                        and os.getenv("SPORTS_NHL_MIDDLE_PAGES_1230", "1") == "1" and _period_batch(ordered))
         if middle or (len(ordered) >= 1000 and hockey_rows >= 400):
             # Finish only a productive pass waiting on I/O. Keep the same
             # hard job, per-sport, CPU, memory and optional H2H budgets.
@@ -824,7 +836,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if shared and split_ready:
             prior_games = cfb_window.shared_reader(read_prior, shared)
         finish_end = cfb_window.wait_limit(started, seconds, form_deadline, len(ordered))
-    if (hockey_rows >= 400 and len(ordered) >= 1000 and form_deadline is not None and board_pages is not None
+    if ((middle_pages or hockey_rows >= 400 and len(ordered) >= 1000) and form_deadline is not None and board_pages is not None
             and hasattr(history, "nhl_fact_source") and os.getenv("SPORTS_NHL_BOARD_PAGES_1229", "1") == "1"
             and time.monotonic() + .25 < end):
         # A verified resident page can save a duplicate prime. The history
@@ -852,10 +864,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # reader still batches 24+ verified skaters in the same snapshot.
         small_period = (not large_nhl and len(ordered) < 400 and not nhl_prices and split_ready
                         and os.getenv("SPORTS_NHL_SMALL_PERIOD_1228", "1") == "1"
-                        and sum("forecast" not in r and r["offer"].get("scope") == "first_period"
-                                and r["offer"].get("platform") == "underdog"
-                                and r["offer"].get("stat") == "shots_on_goal"
-                                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24)
+                        and _period_batch(ordered))
         if ((large_nhl or small_period) and not nhl_prices and split_ready and usual_end - time.monotonic() >= 1
                 and os.getenv("SPORTS_NHL_PERIOD_HINTS_1227", "1") == "1"):
             hinted = set()
