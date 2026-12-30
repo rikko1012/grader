@@ -505,7 +505,7 @@ export function mount(C) {
   // Keep player questions separate from board filters. Name and line matching runs
   // only over boards this member can read. The full question goes to the chosen card.
   const asksPlayer=t=>!/\b(?:best|top|highest|strongest|board|slips?|picks|parlays?|props|who leads|what starts|by chance|or better)\b/i.test(t)&&
-    /\b(?:project(?:ion|ed|ing|s)?|forecast|expect(?:ed)?|risk|worth it|how (?:many|often|likely)|chance(?:s)? (?:for|of|to)|why (?:is|does|do|did|would|the)|head.to.head|h2h|hit rate|hit(?:s|ting)?|clears?|average[sd]?|did .+ go|last (?:\d+|five|ten)|think (?:about|of)|should i (?:take|play)|over \d+|under \d+|do you like)\b/i.test(t);
+    /\b(?:project(?:ion|ed|ing|s)?|forecast|expect(?:ed)?|risk|worth it|how (?:many|often|likely)|chance(?:s)? (?:for|of|to)|why (?:is|does|do|did|would|the)|head.to.head|h2h|hit(?:s|ting)?|clears?|average[sd]?|did .+ go|last (?:\d+|five|ten)|think (?:about|of)|should i (?:take|play)|over \d+|under \d+|do you like)\b/i.test(t);
   function askOptions(line,options){
     A.busy=false;A.said=line;A.options=options;A.selection=[H.sport,H.book];
     paintAsk();
