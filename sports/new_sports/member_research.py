@@ -1106,11 +1106,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 proof = cod_extra.partners(o,all_offers,swaps,events,players,as_of,memo)
                 if proof is None:
                     continue
+            defender_history = False
             if nhl_prices and sport == "nhl" and o.get("player_id") == "nhl:prizepicks:294902":
                 from . import nhl_pp_defender
                 proof = nhl_pp_defender.defender(row, events, players, as_of)
                 if not proof:
                     continue
+                defender_history = o["stat"] != "goals"
             if id(row) in nhl_tail:
                 proof = nhl_price_rosters.resolve(nhl_tail[id(row)], o, as_of)
                 if not proof:
@@ -1302,7 +1304,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
             import history_point
-            point = None if period or cbb_late else history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
+            point = None if period or cbb_late or defender_history else history_point.estimate(
+                ((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
             if detail:
