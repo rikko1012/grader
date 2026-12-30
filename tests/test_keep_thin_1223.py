@@ -183,7 +183,8 @@ def listed(monkeypatch):
     monkeypatch.setattr(wl, "enabled", lambda: True)
     monkeypatch.setattr(wl.time, "time", lambda: t["now"])
     monkeypatch.setattr(wl, "_record", lambda lg, app, at, r, events, proof, now, names=None: None if now >= r[1] else (
-        r[0], {"event": {"id": "e", "start_utc": wl._iso(int(r[1]))}, "player": {"id": r[3]}, "offer": {"platform": app, "offer_id": r[0]},
+        r[0], {"event": {"id": "e", "start_utc": wl._iso(int(r[1]))}, "player": {"id": r[3], "name": r[2], "key": r[3]},
+               "offer": {"platform": app, "offer_id": r[0]},
                "scout": {"hold": {}, "validation": {}}}, []))
     t["src"] = src
     return t
