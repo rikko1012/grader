@@ -1666,6 +1666,13 @@ def graded(rec):
             and not (isinstance(f, dict) and f.get("actionable") is False) and (rec.get("state") or {}).get("kind") != "held")
 
 
+def _same_pick(sc, fields, values):
+    for k, v in zip(fields, values):
+        if sc.get(k) != (None if v is _NONE else v):
+            return False
+    return True
+
+
 def as_one(rec, one, now=None):
     """one-1: this row with the pick its line is read from (one: Read.one's entry), or the row itself where it says the same already."""
     sc = rec.get("scout") or {}
@@ -1673,7 +1680,7 @@ def as_one(rec, one, now=None):
             or _soccer_decision(rec) or _binding_offer(rec)):
         return rec
     fields = _CS2_ONE if rec.get("sport") == "cs2" and len(one[1]) == len(_CS2_ONE) else ONE
-    if all(sc.get(k) == (None if v is _NONE else v) for k, v in zip(fields, one[1])):
+    if _same_pick(sc, fields, one[1]):
         return rec
     new = {**{k: v for k, v in sc.items() if k not in fields}, **{k: v for k, v in zip(fields, one[1]) if v is not _NONE}}
     if math.isfinite(one[3]):
@@ -2812,7 +2819,9 @@ def _point_hold(rec, *, split=None, member=None):
     return out
 
 
-def view(rec, read=None, now=None):
+def view(rec, read=None, now=None, *, _seen=None):
+    # _seen is (standard-line entry, donor deadline) from this exact JSON
+    # offset and clock. New rows, alternate reads and later calls start clean.
     if isinstance(rec, dict) and _expired_exchange(rec.get("scout"), now):
         # A comparison tail can be returned already graded, without the
         # original inputs. Keep only the separately saved projection.
@@ -2832,6 +2841,7 @@ def view(rec, read=None, now=None):
             # A card can see a withdrawal before the replacement board.
             # Preserve alternate-line restrictions without reusing the vote.
             old = read
+            _seen = None
             read = Read(old.sport, old.stat, old.label)
             read.lines = old.lines
             read.add(rec, now)
@@ -2886,7 +2896,7 @@ def view(rec, read=None, now=None):
         out = _without_donor(rec)
         out["scout"].pop("listing_price", None)
         return out
-    out = _member_view(rec, read, now)
+    out = _member_view(rec, read, now, _seen)
     if isinstance(out, dict) and out.get("sport") == "tennis":
         display = out.get("scout") or {}
         if display.get("projection") is not None and _set_price_only(out, display):
@@ -2953,7 +2963,7 @@ def _native_price_neighbor(read, line, po, now):
     return None
 
 
-def _ordered_aside(out, raw, read, now):
+def _ordered_aside(out, raw, read, now, checked=False):
     """Member display only, after removing all grade and stake fields.
     Leave the native model, shared calculation, and draft proof untouched."""
     if raw.get("sport") != "nba" or not read:
@@ -2967,7 +2977,7 @@ def _ordered_aside(out, raw, read, now):
             or out.get("slip_ok") or not out.get("research_only") or sc.get("side") not in SIDES
             or sc.get("grade") or sc.get("units") or sc.get("p_push") != 0 or read.period
             or not _num(line) or line % 1 != .5 or line in read.one or line not in read.both
-            or line not in read.books or line in read.lines.numbers() or now >= _donor_until(raw, now)
+            or line not in read.books or line in read.lines.numbers() or (not checked and now >= _donor_until(raw, now))
             or not all(_num(sc.get(k)) for k in ("p_over", "p_under"))):
         return out
     said = read.said.get(line)
@@ -2994,7 +3004,7 @@ def _without_new(rec):
     return dict(rec, scout={k: v for k, v in rec["scout"].items() if k != "period_forecast"})
 
 
-def _member_view(rec, read=None, now=None):
+def _member_view(rec, read=None, now=None, seen=None):
     """The member's copy of one row (a new dict), or the row itself when nothing changes: its own grade on a standard line, its chance and
     the standard line's grade on any other one (std-1)."""
     now = time.time() if now is None else now
@@ -3002,8 +3012,10 @@ def _member_view(rec, read=None, now=None):
         return _without_donor(rec)
     if read is not None and (now >= read.donor_until or (not read.inputs and now >= _donor_until(rec, now))):
         read = None
+        seen = None
     if read is not None and read.period is False and (rec.get("scout") or {}).get("period_forecast"):
         rec = _without_new(rec)                              # withdrawn: this row as before
+        seen = None
     raw = rec
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
         return _listed_quote(rec)
@@ -3016,9 +3028,16 @@ def _member_view(rec, read=None, now=None):
         if decision != "payout":
             return out
     else:
-        if read is not None and isinstance(rec, dict):
-            rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one else None, now)
-        out = _view(rec, read, now)
+        if one and isinstance(rec, dict):
+            pick = read.one.get((rec.get("offer") or {}).get("line"))
+            # An identical pick cannot replace any field. Every difference
+            # still takes the full as_one path, including the app's veto.
+            if pick and (seen is None or len(pick[1]) != len(ONE)
+                         or not _same_pick(rec.get("scout") or {}, ONE, pick[1])):
+                rec = as_one(rec, pick, now)
+        if rec is not raw:
+            seen = None
+        out = _view(rec, read, now, seen[1] if seen is not None else None)
         if (raw.get("scout") or {}).get("period_forecast") and "period_forecast" not in (out.get("scout") or {}):
             raw = _without_new(raw)                          # sent back to today's reading: its stake and sentence too
         out = offer_sizing.apply(_supported_stake(out, raw), raw)
@@ -3040,7 +3059,7 @@ def _member_view(rec, read=None, now=None):
         return out
     if lines is None:
         return _aside(out) if _by_name(rec) else out
-    x = standard_line.entry(as_offered(rec), known=lines.main)
+    x = seen[0] if seen is not None else standard_line.entry(as_offered(rec), known=lines.main)
     side = lines.side(x)
     if one and standard_line.on():
         if _orphan(raw, lines):
@@ -3049,7 +3068,7 @@ def _member_view(rec, read=None, now=None):
         if kind in ("alternate", "alt") and lines.at is not None and x is not None and not side:
             out = dict(out, market=dict(out["market"], line_type="standard"))       # its number is the prop's standard one: it reads as that
     if side and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
-        return _ordered_aside(_aside(out, lines, read.given), raw, read, now)
+        return _ordered_aside(_aside(out, lines, read.given), raw, read, now, seen is not None)
     if x is not None and lines.at == x[:2] and read.given is None:
         sc = out.get("scout") or {}
         read.given = None if sc.get("hold") else sc.get("grade")
@@ -3154,13 +3173,13 @@ def _no_pick(rec, read, *, even=False, evidence=""):
     return out
 
 
-def _view(rec, read=None, now=None):
+def _view(rec, read=None, now=None, checked_until=None):
     """One row by itself."""
     now = time.time() if now is None else now
     if not isinstance(rec, dict):
         return rec
     real, rec = rec, as_offered(rec)
-    if closed(rec, now):
+    if checked_until is None and closed(rec, now):
         return real
     sc, sport = rec.get("scout") or {}, rec.get("sport")
     # A comparison tail may be read again after its raw bytes were freed.
@@ -3205,6 +3224,7 @@ def _view(rec, read=None, now=None):
     # research view locally. Never use the sibling's side as an observation.
     if read is None or (protected(sc) and read.one and read.bare() and read.period is None
                         and not read._singles and _form(rec) is not None):
+        checked_until = None
         m = rec.get("market") or {}
         read = Read(sport, m.get("stat"), m.get("stat_label") or "")
         read.add(rec, now)
@@ -3291,7 +3311,7 @@ def _view(rec, read=None, now=None):
     # Even an unfunded price-only grade on a single app can expire before
     # the member offer. Store its actual deadline on every derived copy.
     if how in ("books", "model+books", "share", "payout") or (how == "model" and len(one) == 1):
-        due = min(read.donor_until, _donor_until(rec, now))
+        due = min(read.donor_until, checked_until if checked_until is not None else _donor_until(rec, now))
         if now < due < math.inf:
             new["donor_until"] = due
     if how in ("books", "model+books") and math.isfinite(read.exchange_until):
@@ -3537,6 +3557,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     exchange_until = alternate_until = own_until = math.inf
     pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
+    primary = sport in ("nba", "nfl") and base is None
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
@@ -3544,7 +3565,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         # means a namesake retry, so distinguish a cancelled board explicitly.
         if checkpoint and spans and len(spans) % 512 == 0 and not checkpoint():
             return None, {}, {}
-        matched = None
+        matched = entry = None
         rec = as_offered(rec) if isinstance(rec, dict) else rec
         if horizon is not None and isinstance(rec, dict):
             try:
@@ -3580,12 +3601,18 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                         pairs.append((k, rec))
                 matched = reads[k]
                 if eligible and found is not None:
-                    found.setdefault(id(reads[k]), (reads[k], []))[1].append(standard_line.entry(rec))
+                    group = found.setdefault(id(matched), (matched, []))[1]
+                    item = standard_line.entry(rec)
+                    group.append(item)
+                    if primary and drop:
+                        entry = item
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
         # The second pass consumes this same read after all its donors have
         # joined it. A row skipped above can still match a later donor.
-        spans.append((i, j, matched))
+        # The same JSON span is decoded again with the same clock. An entry
+        # exists only after this exact row passed closed() and shared add().
+        spans.append((i, j, matched, entry))
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
@@ -3597,6 +3624,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         if key not in known:
             read.finish()
     _standard(found)
+    del found
     _parts(sport, people)
     if matches is not None:
         matches.bind(now)
@@ -3611,15 +3639,16 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     # JSON input and the fields copied into the response form acyclic trees.
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
-    primary = sport in ("nba", "nfl") and base is None
-    for index, (a, b, matched) in enumerate(spans):
+    for index, (a, b, matched, entry) in enumerate(spans):
         if checkpoint and index % 512 == 0 and not checkpoint():
             return None, {}, {}
         rec, _ = dec(text, a)
         new = rec
         pending = False
         try:
-            if drop and empty(rec):
+            # An admitted row had an offered side. Keep reference-only and
+            # malformed extras on the original path, as well as rejected rows.
+            if drop and (entry is None or rec.get("extra")) and empty(rec):
                 gone += 1
                 continue
             read = matched if matched is not None else reads.get(prop_key(rec))
@@ -3635,7 +3664,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             # before the private proof so that a racing replacement cannot pin it.
             if funding is not None and not funding and (rec.get("scout") or {}).get("ga") == MARK and _offer_zero(rec) == "grade_only":
                 funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
-            new = view(rec, read, now)
+            # Shared add already included this row in the minimum deadline.
+            new = view(rec, read, now, _seen=(entry, read.donor_until)) if entry is not None else view(rec, read, now)
             sc = new.get("scout") or {}
             if sc.get("std") and read is not None and read.given is None:
                 # On the primary board the donors and prices are already final. Only finish the
