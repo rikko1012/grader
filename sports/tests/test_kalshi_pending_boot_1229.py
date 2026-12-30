@@ -25,7 +25,7 @@ WATCH = 1798557531.4226186  # 15:18:51 UTC, open between two shared holds
 
 
 @pytest.fixture
-def restart(clock, tmp_path, monkeypatch):
+def restart(clock, tmp_path, monkeypatch, request):
     for flag in ("SPORTS_API", "SPORTS_SCHED_TABLE", "SPORTS_SCHED_CATCHUP_1222",
                  "SPORTS_KALSHI_PLAYERS_1221", "SPORTS_KALSHI_WINDOW_1215", "SPORTS_KALSHI_RESUME_1222"):
         monkeypatch.setenv(flag, "1")
@@ -45,15 +45,16 @@ def restart(clock, tmp_path, monkeypatch):
 
     prior = boot(CHECKED - 30)
     done = CHECKED + .25
-    s.JOBS[K].update(last_ok_at=OK, last_start=done - 5.9, recent_ran_s=[31.8, 33.8])
+    runs = getattr(request, "param", [31.8, 33.8, 5.9])
+    s.JOBS[K].update(last_ok_at=OK, last_start=done - runs[-1], recent_ran_s=runs[:-1])
     clock.t = LIMIT
     with pytest.raises(net.HttpError):
         clock.call(429, "120")
     clock.t = CHECKED
-    cycle.finish(done - 5.9, 20)
+    cycle.finish(done - runs[-1], 20)
     assert cycle.last_cycle() == dict(checked_at=CHECKED, state="deferred", next_retry=DUE)
     clock.t = done
-    prior._finish(K, 0, 5.9)
+    prior._finish(K, 0, runs[-1])
     assert s.JOBS[K]["rate_deferred"] and s.JOBS[K]["next_start"] == DUE
     prior._save_table(clock.t, force=True)
     return boot
@@ -271,3 +272,71 @@ def test_first_restart_accepts_only_the_original_tenths_and_exact_earned_credit(
     clock.t = WATCH
     assert not s.JOBS[K].get("deferred_carry_at") and first._starve_after(K) > 300
     assert len(clock.sent) == 1
+
+
+# A 78.4 s sweep between two short, deferred workers on Dec 30.
+MIXED = [13.5, 78.4, 15.5]
+
+
+@pytest.mark.parametrize("restart", [MIXED], indirect=True)
+@pytest.mark.parametrize("first_at", [FIRST, DUE + 27, WATCH])
+def test_mixed_priority_survives_only_for_the_same_retry(clock, restart, first_at):
+    sch = restart(first_at)
+    job = s.JOBS[K]
+    assert job["last_ok_at"] == OK and not job.get("last_exit") and not job.get("rate_deferred")
+    if first_at < DUE:
+        clock.t = DUE - .001
+        assert K not in sch.due()
+    clock.t = max(first_at, DUE + 28)
+    sch._save_table(clock.t, force=True)
+    later = restart(clock.t + 1)
+    clock.t += 14
+    assert later._starve_ns(K) == DUE and later._starve_after(K) == 600
+    if clock.t < DUE + 600:
+        clock.t = DUE + 599.99
+        assert later._urgency(K, clock.t) is None
+    clock.t = max(clock.t, DUE + 600)
+    assert later._urgency(K, clock.t) == "starved" and K in later.due()
+    assert not later._kalshi_before(MODEL, set(later.due()), clock.t)
+    with pytest.raises(net.HttpError):
+        clock.call(429, "120")
+    assert K not in later.due()
+    assert not s.JOBS[K]["starts"] and s.JOBS[K]["last_ok_at"] == OK
+    clock.t = CHECKED + 3600
+    assert later._starve_after(K) > 600 and not later._deferred_kalshi(s.JOBS[K], clock.t)
+    assert len(clock.sent) == 2
+
+
+@pytest.mark.parametrize("restart", [MIXED], indirect=True)
+@pytest.mark.parametrize("fault", ["missing", "changed", "shorter", "partial", "spent", "expired", "started", "moved",
+                                   "unearned", "late", "disabled", "newer_ok"])
+def test_mixed_read_cannot_claim_a_different_or_invalid_retry(clock, restart, monkeypatch, fault):
+    path = clock.directory / s.TABLE_FILE
+    doc = json.loads(path.read_bytes())
+    row = doc["jobs"][K]
+    boot = DUE + 61
+    if fault == "missing":
+        row.pop("deferred_runs", None)
+    elif fault in ("changed", "shorter"):
+        altered = [13.5, 76.4 if fault == "changed" else 16.4, 15.5]
+        path.with_name("runs.json").write_text(json.dumps({K: altered}))
+    elif fault == "started":
+        row["started"] = DUE
+    elif fault == "newer_ok":
+        row["ok"] = CHECKED + .1
+    elif fault == "expired":
+        boot = CHECKED + 3600
+    elif fault == "moved":
+        row["due"] += .1
+    elif fault == "disabled":
+        monkeypatch.setenv("SPORTS_SCHED_PENDING_RETRY_1229", "0")
+    else:
+        sql = {"partial":"state='partial'", "spent":"retry=0", "unearned":"last_retry=finished-1",
+               "late":"retry=retry+90"}[fault]
+        with closing(sqlite3.connect(pace._path())) as db, db:
+            db.execute("UPDATE prop_series_cycle SET " + sql)
+    path.write_text(json.dumps(doc))
+    sch = restart(boot)
+    clock.t = max(boot + 14, WATCH)
+    assert not s.JOBS[K].get("deferred_carry_at") and sch._starve_after(K) > 600
+    assert not s.JOBS[K]["starts"] and len(clock.sent) == 1

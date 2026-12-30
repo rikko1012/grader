@@ -1593,18 +1593,24 @@ class Scheduler:
             if rec.get("started") is not None:
                 cuts += 1
                 st["restart_cuts"] = cuts               # ops (additive)
-            if (name == "ingest-kalshi" and self.catchup_1222
-                    and (due > t or "deferred_due" in rec) and type(doc.get("v")) is int and doc["v"] == 1
+            # A completed short retry can have one prior slow sweep. Match
+            # both saved histories so a changed runs file cannot grant it a
+            # turn. The worker receipt and unspent credit are checked below.
+            recent = st.get("recent_ran_s") or ()
+            mixed = (name == "ingest-kalshi" and self._mixed_kalshi(recent)
+                     and rec.get("deferred_runs") == recent
+                     and all(type(v) in (int, float) for v in rec["deferred_runs"]))
+            if (name == "ingest-kalshi" and self.catchup_1222 and ("deferred_runs" not in rec or mixed)
+                    and (due > t or "deferred_due" in rec or mixed) and type(doc.get("v")) is int and doc["v"] == 1
                     and "started" not in rec and "cuts" not in rec
                     and ("deferred_due" not in rec or num(rec["deferred_due"]) == due)):
                 # TABLE_AGAIN keeps its normal boot start. A second restart
                 # must revalidate the same short worker deferral against the
                 # original due, including whether its retry was still pending.
                 done = num(rec.get("deferred_at"))
-                recent = st.get("recent_ran_s") or ()
                 if (done and 0 < done <= at and 0 < due - done <= 4020 and t - done < 7200
                         and ("ok" not in rec or (ok and 0 < ok < done))
-                        and len(recent) == RECENT_RUNS and max(recent) <= 60):
+                        and len(recent) == RECENT_RUNS and (max(recent) <= 60 or mixed)):
                     from . import kalshi_cycle
                     cycle = kalshi_cycle.last_cycle()
                     checked = num(cycle.get("checked_at")) if isinstance(cycle, dict) else None
@@ -1612,7 +1618,7 @@ class Scheduler:
                             and 0 < checked <= min(t, done + .1)
                             and done - recent[-1] - .2 <= checked and (ok is None or ok < checked)):
                         retry = num(cycle.get("next_retry"))
-                        if retry == 0 and "deferred_retry" not in rec:
+                        if retry == 0 and not mixed and "deferred_retry" not in rec:
                             st.update(deferred_carry_at=done, deferred_due=due)
                         elif (retry and _flag_on("SPORTS_SCHED_PENDING_RETRY_1229", True)
                               and (("deferred_due" not in rec and "deferred_retry" not in rec and due == round(retry, 1))
@@ -1637,7 +1643,7 @@ class Scheduler:
             self._table.setdefault(name, {})["cuts"] = cuts
             if (name == "ingest-kalshi" and self.catchup_1222 and not cuts and doc.get("v") == 1
                     and rec.get("started") is None and not rec.get("cuts") and "deferred_due" not in rec
-                    and "deferred_retry" not in rec):
+                    and "deferred_retry" not in rec and "deferred_runs" not in rec):
                 # A restart used to forget why a short, fully deferred pass
                 # left the last good price unchanged. Match the completed
                 # child to the same worker cycle before recovering priority.
@@ -1706,6 +1712,9 @@ class Scheduler:
                             rec["deferred_at"] = round(done, 1)
                     if name == "ingest-kalshi" and not st.get("deferred_scan_at"):
                         rec.setdefault("deferred_at", 0)  # newer non-deferred or failed passes cannot bootstrap
+                        recent = st.get("recent_ran_s") or ()
+                        if rec["deferred_at"] and self._mixed_kalshi(recent):
+                            rec["deferred_runs"] = list(recent)
                 if old.get("cuts"):
                     rec["cuts"] = old["cuts"]
             if rec:
@@ -1947,6 +1956,11 @@ class Scheduler:
         return bool(recent and max(recent) <= 300)
 
     @staticmethod
+    def _mixed_kalshi(recent):
+        return (len(recent) == RECENT_RUNS and 0 < min(recent) and recent[-1] <= 60
+                and max(recent) <= KALSHI_TURN_RUN_MAX_S and sum(seconds > 60 for seconds in recent) == 1)
+
+    @staticmethod
     def _deferred_kalshi(job, now):
         """Admission evidence only. Never synthesize a successful worker exit, price or request."""
         if job.get("last_exit"):
@@ -2021,9 +2035,8 @@ class Scheduler:
                 # canonical lock and all transport cooldowns. No new requests.
                 delay = 300. if deferred else 1200.
                 own = min(delay, float(own or delay))
-            elif (deferred and job.get("rate_deferred") and len(recent) >= 3
-                  and recent[-1] <= 60 and max(recent) <= KALSHI_TURN_RUN_MAX_S
-                  and sum(seconds > 60 for seconds in recent) == 1):
+            elif (deferred and (job.get("rate_deferred") or job.get("deferred_retry_until"))
+                  and self._mixed_kalshi(recent)):
                 # A single slow sweep in the rolling window otherwise gives a
                 # fast, deferred retry the full one-hour queue delay. Give
                 # this mixed history twice the normal recovery wait. due()
