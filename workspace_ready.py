@@ -81,7 +81,12 @@ def _sources(sport, now):
         import nfl_listing_prices as lp
         env += (lp.token(now, sport),)
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
-    return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
+    auditing = self_audit.enabled()
+    if auditing and not self_audit._STATE["loaded"]:
+        # The first board also reads the persisted holds. Load them before
+        # stamping its generation, or even an empty file retires that board.
+        self_audit.holds_of(sport)
+    return (switches, member, env, units_all.key(), auditing, self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
 
 def _end(srv, e):
@@ -360,7 +365,7 @@ def _replacement(srv, sport, make, why, old):
         if hasattr(token, "repaired") or time.monotonic() >= end:
             break
     STATS["deferred"] += 1
-    raise board_handoff.NotYet()
+    raise board_handoff.NotYet(why)
 
 
 def _inline(srv, sport, make, why):
@@ -379,7 +384,7 @@ def _inline(srv, sport, make, why):
         if not withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
             return got or {"body": body, "etag": None, "br": None}
     import board_handoff
-    raise board_handoff.NotYet()                    # never send superseded bytes or spin on a changing board
+    raise board_handoff.NotYet("changed during build")  # never send superseded bytes or spin on a changing board
 
 
 def _first(srv, sport, make, now):

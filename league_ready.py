@@ -158,10 +158,13 @@ def answer(srv, sport, make):
     if why and sport == "nhl" and e is not None:
         # A changed NHL research publication can retire even a two-second-old
         # board. Bound that repair before the browser's own 15-second abort.
+        import board_handoff
         if empty:                         # a first pass already used this request's wait budget
-            import board_handoff
-            raise board_handoff.NotYet()
-        return _first(srv, sport, make, now, repair=True)
+            raise board_handoff.NotYet("changed during build")
+        try:
+            return _first(srv, sport, make, now, repair=True)
+        except board_handoff.NotYet:
+            raise board_handoff.NotYet(why) from None
     if why:
         with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
             e = _READY.get(sport)

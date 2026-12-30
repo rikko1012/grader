@@ -2772,8 +2772,8 @@ def get_board(h, srv, q, member, scratch, name):
         import board_handoff
         try:
             got = league_ready.answer(srv, sport, _ready_board)
-        except board_handoff.NotYet:
-            return _again(h)
+        except board_handoff.NotYet as pending:
+            return _again(h, sport, pending)
         return h.send(503, {"error": "board_unavailable"}) if got is None else league_ready.send(h, srv, got)
     league_ready.used()
     if sport == "cs2":
@@ -2790,8 +2790,8 @@ def get_board(h, srv, q, member, scratch, name):
     if sport in workspace_ready.SPORTS and workspace_ready.on() and _v3_request(h):   # speed-1222: the finished answer, kept ready
         try:
             got = workspace_ready.answer(srv, sport, _league_board)
-        except board_handoff.NotYet:
-            return _again(h)
+        except board_handoff.NotYet as pending:
+            return _again(h, sport, pending)
         if got is None:
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, **({"made": (got["etag"], got["br"])} if got["br"] else {}))
@@ -2799,8 +2799,8 @@ def get_board(h, srv, q, member, scratch, name):
     if sport not in ("nba", "nfl", "lol", "dota"):      # start-1223: the first board of a sport after a start
         try:
             got = board_handoff.early(srv, sport, lambda: _adapter(sport).snapshot(srv, sport), carried=v3)
-        except board_handoff.NotYet:
-            return _again(h)
+        except board_handoff.NotYet as pending:
+            return _again(h, sport, pending)
         if got is not None:
             return h.send_shared(("ws_board", sport), 200, got["body"], keep=60, made=(got["etag"], got["br"]))
     before = _first_before(h, sport)
@@ -2900,9 +2900,10 @@ def get_board_first(h, srv, q, member, scratch, name):
     return h.send(200, e["raw"], headers=head)
 
 
-def _again(h):
-    """The board is being made for the first time since the start: the page asks again by itself after Retry-After."""
+def _again(h, sport, pending):
+    """The page asks again after Retry-After. Keep the cause in the admin diagnostics only."""
     import board_handoff
+    board_handoff.note_retry(sport, pending)
     return h.send(503, {"error": "board_starting"}, headers={"Retry-After": str(board_handoff.RETRY_S)})
 
 
