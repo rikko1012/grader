@@ -650,6 +650,13 @@ def _warm_attempt(srv, sport, make, optional, token, missing, retry):
         if got is None or _READY.get(sport) is not got:
             STATS["unkept"] += 1
             return None
+        if (not retry and getattr(token, "demanded", False)
+                and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
+            # A price panel or audit hold moved while a reader was waiting.
+            # Spend the same final guarded turn as a withdrawal, including
+            # when the reader just timed out. The caller must not start a
+            # fresh two-pass repair for this same publication.
+            raise Superseded()
         return True
 
 
