@@ -2011,16 +2011,9 @@ def _kalshi_split_teams(sport, pair_str):
     return None, None
 
 
-def _kalshi_float(v):
-    try:
-        x = float(v)
-        return x if math.isfinite(x) else None
-    except (TypeError, ValueError):
-        return None
-
-
 def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
     """Parse one Kalshi public /trade-api/v2/markets response for a player prop series."""
+    from price_contracts import kalshi_contract
     offers, skipped = [], {}
     skip = lambda why: skipped.__setitem__(why, skipped.get(why, 0) + 1)
     markets = (doc or {}).get("markets") if isinstance(doc, dict) else None
@@ -2029,23 +2022,13 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
     aliases = _KALSHI_TEAM_ALIAS.get(sport, {})
     for m in markets:
         try:
-            if not isinstance(m, dict) or m.get("status") not in ("active", "open"):
-                skip("not open"); continue
-            title = str(m.get("title") or "")
-            if ":" not in title:
-                skip("no player title"); continue
-            player = title.split(":", 1)[0].strip()
+            got, why = kalshi_contract.read(m, series_ticker, now)
+            if got is None:
+                skip(why); continue
+            player, line, over_p, under_p = got
+            over_ok, under_ok = over_p is not None, under_p is not None
             if not norm(player):
                 skip("no player name"); continue
-            line = _kalshi_float(m.get("floor_strike"))
-            if line is None or line < 0:
-                skip("no strike"); continue
-            over_p = _kalshi_float(m.get("yes_ask_dollars"))
-            under_p = _kalshi_float(m.get("no_ask_dollars"))
-            over_ok = over_p is not None and 0.0 < over_p < 1.0
-            under_ok = under_p is not None and 0.0 < under_p < 1.0
-            if not (over_ok or under_ok):
-                skip("no two-sided price"); continue
             ev = str(m.get("event_ticker") or "")
             tk = str(m.get("ticker") or "")
             parts = tk.split("-")
