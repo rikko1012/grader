@@ -72,6 +72,7 @@ SWITCHES = (
     Switch("SCOUT_BOOK_HOTSTREAK", _W, "Reads HotStreak lines."),
     Switch("SCOUT_BOOK_KALSHI_PROPS", _W, "Reads Kalshi public player prop markets."),
     Switch("SCOUT_DFS_KALSHI_PROPS", _W, "Graded Kalshi player prop board tab."),
+    Switch("SCOUT_KALSHI_NEWEST_1230", _W, "Kalshi rows on the NBA and NFL boards show the newest reading of the same contract."),
     Switch("SCOUT_DFS_HOTSTREAK", _W, "Graded HotStreak board tab."),
     Switch("SCOUT_BOOK_THUNDERPICK", _W, "Thunderpick's Map 1 kill lines on the CS2 board."),
     # ---- display (never a grade input)
