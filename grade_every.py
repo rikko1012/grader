@@ -389,6 +389,8 @@ def _is_yards(stat, label=""):
 
 def _longest(stat):
     """A longest play's typical game as a share of the average, None for any other stat. Off: SCOUT_LONGEST=0."""
+    if isinstance(stat, str) and stat not in LONGEST:
+        return None
     return LONGEST.get(stat) if _on("SCOUT_LONGEST") else None
 
 
@@ -531,6 +533,12 @@ def _centre(p, line, sport, stat, label):
     return line / (1 - z * knots[-1][1] / knots[-1][0]) / factor
 
 
+# Several lines can use exactly the same probability and source number.
+# Only the inverse calculation is shared, never the choice of source or
+# the move to a target number. Switch-dependent stats bypass this cache.
+_fixed_centre = lru_cache(maxsize=1024, typed=True)(_centre)
+
+
 _EVEN = {}
 
 
@@ -548,8 +556,16 @@ def typical(mean, line, sport, stat, label):
 
 
 # ------------------------------------------------------------------------------------------------------------ one row's facts
+@lru_cache(maxsize=512)
+def _utc_epoch(s):
+    """A board repeats a few explicit UTC times across thousands of offers."""
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
 def _epoch(s):
     try:
+        if type(s) is str and len(s) <= 48 and s.endswith("Z"):
+            return _utc_epoch(s)
         return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
     except (TypeError, ValueError):
         return None
@@ -1243,7 +1259,10 @@ class Read:
         """The nearest known line's chance moved to this line."""
         best = min(table, key=lambda x: (abs(x - line), x))
         p = _sig(table[best])
-        mean = _centre(p, best, self.sport, self.stat, self.label)
+        fixed = (self.sport in ("nfl", "nba") and type(self.stat) is str and len(self.stat) <= 64
+                 and self.stat != "rec" and self.stat not in LONGEST and type(self.label) is str and len(self.label) <= 96)
+        centre = _fixed_centre if fixed else _centre
+        mean = centre(p, best, self.sport, self.stat, self.label)
         got = _over_at(mean, best, line, self.sport, self.stat, self.label)
         return _logit(got), best
 
@@ -2997,14 +3016,15 @@ def _member_view(rec, read=None, now=None):
         return out
     if lines is None:
         return _aside(out) if _by_name(rec) else out
-    x = standard_line.entry(as_offered(rec))
+    x = standard_line.entry(as_offered(rec), known=lines.main)
+    side = lines.side(x)
     if one_on() and standard_line.on():
         if _orphan(raw, lines):
             return _aside(out, lines)
         kind = (raw.get("market") or {}).get("line_type")
-        if kind in ("alternate", "alt") and lines.at is not None and x is not None and not lines.side(x):
+        if kind in ("alternate", "alt") and lines.at is not None and x is not None and not side:
             out = dict(out, market=dict(out["market"], line_type="standard"))       # its number is the prop's standard one: it reads as that
-    if lines.side(x) and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
+    if side and not standard_line.its_own(rec):       # its own number moved since these reads were made: still a standard line
         return _ordered_aside(_aside(out, lines, read.given), raw, read, now)
     if x is not None and lines.at == x[:2] and read.given is None:
         sc = out.get("scout") or {}
@@ -3473,7 +3493,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         # means a namesake retry, so distinguish a cancelled board explicitly.
         if checkpoint and spans and len(spans) % 512 == 0 and not checkpoint():
             return None, {}, {}
-        spans.append((i, j))
+        matched = None
         rec = as_offered(rec) if isinstance(rec, dict) else rec
         if horizon is not None and isinstance(rec, dict):
             try:
@@ -3507,10 +3527,14 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                         matches.collect(rec, reads[k], now, _from_shared_add=True)
                     if eligible and " + " in str((rec.get("player") or {}).get("name")):
                         pairs.append((k, rec))
+                matched = reads[k]
                 if eligible and found is not None:
                     found.setdefault(id(reads[k]), (reads[k], []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
+        # The second pass consumes this same read after all its donors have
+        # joined it. A row skipped above can still match a later donor.
+        spans.append((i, j, matched))
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
@@ -3534,8 +3558,9 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     parts, rows, changed, gone, later = [], {}, 0, 0, []
     shares = sport in derived_forecast.ORDERED and any(r.period for r in reads.values())
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
-    dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
-    for index, (a, b) in enumerate(spans):
+    # JSON input and the fields copied into the response form acyclic trees.
+    dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
+    for index, (a, b, matched) in enumerate(spans):
         if checkpoint and index % 512 == 0 and not checkpoint():
             return None, {}, {}
         rec, _ = dec(text, a)
@@ -3544,7 +3569,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             if drop and empty(rec):
                 gone += 1
                 continue
-            read = reads.get(prop_key(rec))
+            read = matched if matched is not None else reads.get(prop_key(rec))
             if not base and read is not None and read.period is not None and (rec["market"].get("period") in period_forecast.PERIODS
                     or derived_forecast.covers(sport, rec["market"].get("stat"), rec["market"].get("period"))):
                 # Save the source, including an app that borrows the number. _withdraw
@@ -3999,10 +4024,10 @@ def _joined(rows, base, sport, now):
                 read = own.get(k) or own.setdefault(k, Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or ""))
                 if not read.add(rec, now, shared=True):
                     continue
-            elif closed(rec, now) or now >= _donor_until(rec, now):
+            elif closed(rec, now) or now >= (end := _donor_until(rec, now)):
                 continue
             elif rec["offer"]["line"] not in read.one:
-                read.lead(rec, now)
+                read.lead(rec, now, end)
             found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
@@ -4013,7 +4038,7 @@ def _joined(rows, base, sport, now):
 
 
 def _tail(text, sport, base, now, funding=None):
-    dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True).encode
+    dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
     out, last, n = [], 0, 0
     base = _joined(_listed(text, dec), base, sport, now) if standard_line.on() else base
     for name in ("novig_rows", "comparison_rows"):

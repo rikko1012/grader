@@ -80,10 +80,17 @@ def gap(rec):
     return None
 
 
-def entry(rec):
-    """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None."""
+def entry(rec, *, known=None):
+    """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None.
+    For an existing app, Lines.side only consults the first three fields.
+    Always read the full entry when collecting or updating the standards."""
     line = (rec.get("offer") or {}).get("line")
-    return (app_of(rec), float(line), called(rec), both(rec), gap(rec)) if _num(line) else None
+    if not _num(line):
+        return None
+    app = app_of(rec)
+    if known is not None and app in known:
+        return app, float(line), called(rec), None, None
+    return app, float(line), called(rec), both(rec), gap(rec)
 
 
 def _even(x):
