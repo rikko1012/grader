@@ -553,6 +553,14 @@ def _bare_record(row, sport):
                 # the point is dated by the UTC day (history_point.estimate), the card by the arena's day (game_day): like with like
                 and point.get("through") == str(row["research_log"]["games"][0][1])[:10] and
                 _ts(row["quote"]["evaluated_at"]) < (_ts(rec["event"]["lock_utc"]) or 0)):
+            # proj-1227: only where the average itself may stand (offer, player, line-up and clock verified). SPORTS_PROJ_*_1227=0 = the average
+            if row.get("sport_forecast") and not rec.get("view_only") and workspace_points.forecast(rec, row["sport_forecast"]):
+                offer_sides.apply(rec)
+                fact = rec["scout"].get("offer_fact")
+                if fact and fact.get("actionable"):                    # one side offered and it is the model's: 0U for the model's own reason
+                    fact.pop("stake", None)
+                    rec["scout"].update(units=0.0, stake_reason=workspace_points.NO_STAKE)
+                return rec
             workspace_points.attach(rec, point)
             if sport == "cfb" and rec.get("point_estimate") and row["research_log"].get("cfb_usage"):
                 try:

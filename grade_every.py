@@ -54,6 +54,7 @@ from functools import lru_cache
 
 import dota_funding
 import standard_line
+import workspace_points
 import offer_sizing
 from history_point import offer_stats, period_forecast
 
@@ -925,7 +926,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "plain", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -935,7 +936,8 @@ class Read:
         self.donor_until, self.inputs = math.inf, 0
         self.exact = None
         self.from_full = False
-        self.previous_only = False
+        self.previous_only = self.unproven = False
+        self.plain = None                                    # proj-1227: the same rows as they read without an unproven projection
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
         self.period_inputs = None
         self.modifiers = None
@@ -1150,6 +1152,8 @@ class Read:
             return
         if self.period is None and sc.get("period_forecast") and period_forecast.on(self.sport):
             self.period = period_forecast.read(sc["period_forecast"])
+        if workspace_points.PROVEN.get(sc.get("model_version")) is False:
+            self.unproven = True
         f = _form(rec)                                       # one centre per prop: a projection beats an average, more games beat fewer
         if f:
             # A listing-only recovery can have a different sample for the
@@ -3141,6 +3145,9 @@ def _view(rec, read=None, now=None):
         return _no_pick(real, read, even=True, evidence=evidence)
     side = one[0] if len(one) == 1 else ("over" if po >= .5 else "under")
     p = po if side == "over" else 1 - po
+    if (read.unproven and how == "model" and round(p, 3) >= workspace_points.UNPROVEN_LIMIT and workspace_points.PROVEN.get(sc.get("model_version")) is not False
+            and not (read.lines and read.lines.side(standard_line.entry(rec)))):
+        return _view(real, None, now)                        # another app's unproven projection moved to this standard line: too sure, its own reading
     r = ratio(rec, side)
     name = letter(sport, p, r)
     exchange_form = how == "form" and len(one) == 1 and _price_source(rec) in EXCHANGES
@@ -3157,6 +3164,8 @@ def _view(rec, read=None, now=None):
             name = "Lean"                                    # read from another app's one-sided line: a chance, never a letter
     if read.period and how == "model" and not period_forecast.PROVEN:
         name = _no_better(name, rec, side, len(one) == 2)
+    if read.unproven and how == "model":                     # a projection not proven on settled lines stands in for that recent-games reading
+        name = _no_better(name, rec, side, len(one) == 2 or line in read.both)
     held_back = bool(x.get("against")) and name not in ("Lean", "D") and agree(sport)
     if held_back:
         name = "Lean"

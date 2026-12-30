@@ -581,6 +581,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # Keep only references to already-loaded boxes. Never read another store
     # or spend a byte of an existing log's allowance on optional QB form.
     qb, qb_history, qb_room = [], {}, 512
+    skaters = None                                      # proj-1227, first goal and first-period shots: off = SPORTS_PROJ_NHLFIRST_1227 / _NHL1P_1227 = 0
+    if sport == "nhl" and not nhl_prices:
+        from . import nhl_projection
+        skaters = nhl_projection.Board(as_of) if any(map(nhl_projection.enabled, nhl_projection.PARTS)) else None
 
     # Do not memoize a transient miss as an empty history for every other
     # market on this skater. Only retry the same auxiliary WAL snapshot.
@@ -1337,6 +1341,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                             board.capture(row, proof, card["games"], players, events, proofs, slate, (path, split_db))
                 room -= needed
                 attached += 1
+                if skaters is not None and point:
+                    skaters.add(row, proof, prior_games, card["games"])
                 if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
                         and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
                     if pid not in qb_history and qb_room > 0:
@@ -1433,6 +1439,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (siblings and siblings.separate and time.monotonic() < pending_end - .1
             and process_time() - cpu_start < 10.9 and room > 512):
         siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
+    if skaters is not None:
+        room = skaters.put(room, metrics, rows)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage
