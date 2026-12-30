@@ -16,7 +16,7 @@ warm_forever: a sport a member asked for within ASKED_S keeps its answer (and it
 open after a quiet minute does not pay for the whole build. Both sports count as asked for at a start, so the first member after a
 release does not wait either. No read for a sport nobody opened."""
 import contextvars
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import os
 import threading
 import time
@@ -48,10 +48,47 @@ WAITED = {}              # why a reader had to wait for a board -> how often (ad
 _GUARD = threading.Lock()
 ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (league_ready's thread takes it too); no reader waits for it
 _BEHIND = threading.local()
+_PANELS = {}       # sport -> (last observation, token hash, changed at, count, last interval)
+_PANEL_LOCK = threading.Lock()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
-         "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0, "early_pulls": 0}
+         "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0, "early_pulls": 0,
+         "panel_stops": 0, "hold_stops": 0}
+
+
+@contextmanager
+def reporting(run, stage):
+    """Only the owner of this particular event can advance its stage."""
+    previous = getattr(_BEHIND, "flight", None)
+    _BEHIND.flight = run
+    try:
+        phase(stage)
+        yield
+    finally:
+        _BEHIND.flight = previous
+
+
+def phase(name):
+    run = getattr(_BEHIND, "flight", None)
+    if run is not None:
+        run.stage = name
+
+
+def _observe_panel(sport, token, now):
+    # Admin-only measurements. Do not retain the prices or use these
+    # observations to decide whether a board is safe to send.
+    try:
+        sig = hash(token)
+    except TypeError:
+        return
+    with _PANEL_LOCK:
+        last, prev, at, changes, gap = _PANELS.get(sport, (now, sig, None, 0, None))
+        if now >= last:
+            if sig != prev:
+                gap = round(now - at, 2) if at is not None else None
+                at, changes = now, changes + 1
+            _PANELS[sport] = now, sig, at, changes, gap
 
 
 def on():
@@ -64,6 +101,8 @@ def warm_on():
 
 
 def reset():
+    with _PANEL_LOCK:
+        _PANELS.clear()
     with _GUARD:
         for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, WAITED):
             d.clear()
@@ -80,7 +119,9 @@ def _sources(sport, now):
                                             "SCOUT_GRADE_EVERY", "SCOUT_ZERO_UNSUPPORTED_HISTORY"))
     if sport in ("nfl", "nba"):
         import nfl_listing_prices as lp
-        env += (lp.token(now, sport),)
+        token = lp.token(now, sport)
+        _observe_panel(sport, token, now)
+        env += (token,)
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
     auditing = self_audit.enabled()
     if auditing and not self_audit._STATE["loaded"]:
@@ -239,8 +280,15 @@ def listing_guard(sport, listing, snap):
 
     def current():
         now = time.time()
-        return (not withdrawn(sport, basis, now) and self_audit.gen() == holds
-                and lp.token(now, sport) == panel)
+        if withdrawn(sport, basis, now):
+            return False
+        if self_audit.gen() != holds:
+            STATS["hold_stops"] += 1
+            return False
+        if lp.token(now, sport) != panel:
+            STATS["panel_stops"] += 1
+            return False
+        return True
 
     return current
 
@@ -301,9 +349,10 @@ def answer(srv, sport, make):
     why = _why_not(srv, sport, e, now)
     # Do not price the previous card set before the replacement that
     # invalidated it. A real card request retains its own independent path.
-    if e is not None and (not why or _late_ok(e, why, now)):
+    late = e is not None and why and _late_ok(e, why, now)
+    if e is not None and (not why or late):
         _cards(srv, sport)
-    if why and _late_ok(e, why, now):
+    if late:
         STATS["late"] += 1
         if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
             _start(srv, sport, make)
@@ -339,7 +388,8 @@ def _repair(srv, sport, make, why, token):
         # Recheck after registering. A previous repair can finish between a reader's lookup and acquiring _GUARD.
         latest = _READY.get(sport)
         if _why_not(srv, sport, latest, time.time()):
-            token.repaired = _inline(srv, sport, make, why)
+            with reporting(token, "repair"):
+                token.repaired = _inline(srv, sport, make, why)
     except board_handoff.NotYet:
         pass                                       # two superseded attempts, a later read can try again
     except Exception:                              # noqa: BLE001 - signal all waiters, keep the rejected board off the wire
@@ -402,6 +452,7 @@ def _inline(srv, sport, make, why):
             continue
         if body is None:
             return None
+        phase("publication")
         got = keep(srv, sport, body, snap, listing, src)
         # A snapshot read can publish a new price panel before grading,
         # or a hold can arrive during compression. Use the same two tries
@@ -430,7 +481,15 @@ def _first(srv, sport, make, now):
     STATS["inline"] += 1
     WAITED["none yet"] = WAITED.get("none yet", 0) + 1              # counted also when the pass was over before this reader looked
     if run:
-        board_handoff.wait_first(run)
+        try:
+            board_handoff.wait_first(run)
+        except board_handoff.NotYet:
+            # Publication precedes housekeeping. A timed-out wait can
+            # already have a current, independently valid answer.
+            current = _READY.get(sport)
+            if current is not None and not _why_not(srv, sport, current, time.time()) and _READY.get(sport) is current:
+                return current
+            raise
     e = _READY.get(sport)
     if e is not None:
         return e if _why_not(srv, sport, e, time.time()) is None else None
@@ -559,6 +618,7 @@ def _run(srv, sport, make, token, first=False):
         patience = _patience(srv, sport)
         # Only a long wait behind unrelated work needs to be interruptible.
         waking = {"demand": token} if patience > 1 and not first else {}
+        token.stage = "warm queue"
         with background_turn.turn(patience, **waking):
             if not first and not membudget.optional_room():
                 return False
@@ -614,14 +674,16 @@ def refresh(srv, sport, make, optional=False, token=None):
     """One pass: the current board (a build that is due is waited for here, not by a member), then the answer. A failure keeps the
     last answer until its own limits end (transient-failure rule)."""
     if token is not None:
-        return _refresh(srv, sport, make, optional, token)
+        with reporting(token, "snapshot"):
+            return _refresh(srv, sport, make, optional, token)
     # The preview builder calls directly, not via _run. Register the pass so a full-board request can join.
     with _GUARD:
         if sport in _RUNNING:
             return None
         _RUNNING[sport] = token = threading.Event()
     try:
-        return _refresh(srv, sport, make, optional, token)
+        with reporting(token, "snapshot"):
+            return _refresh(srv, sport, make, optional, token)
     finally:
         _finish(sport, token)
 
@@ -667,6 +729,7 @@ def _pull_ready(srv, sport, snap, now):
 
 
 def _warm_attempt(srv, sport, make, optional, token, missing, retry):
+    phase("assembly queue")
     with ONE, _claim(token) as allowed:
         if not allowed or (optional or retry) and not membudget.optional_room():
             return None
@@ -689,6 +752,7 @@ def _warm_attempt(srv, sport, make, optional, token, missing, retry):
             token.cold = (listing, body, src, grade_every.failed_until(sport, body) if body is not None else 0)
         if body is None:
             raise ValueError("no board")
+        phase("publication")
         got = keep(srv, sport, body, snap, listing, src)
         if snap is not None and withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
             raise Superseded()
@@ -720,6 +784,7 @@ def _refresh(srv, sport, make, optional, token):
             return None                         # no optional pack, no member failure or backoff
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
         if snap and time.time() - seen >= ws.BOARD_TTL:             # served stale: its replacement is being built
+            phase("renewal")
             stop = time.monotonic() + WAIT_NEW_S
             while time.monotonic() < stop and ws._SNAP[sport]["at"] <= seen:
                 # A 15s warmer poll outlives the entire member wait. If no
@@ -809,7 +874,9 @@ def state(srv):
     """For the admin page: how often a reader had to wait for a board, why, and the kept answers of this moment."""
     import supplemental_quotes as sq
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE),
+    with _PANEL_LOCK:
+        panels = {s: {"changes": x[3], "last_gap_s": x[4]} for s, x in _PANELS.items()}
+    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE), "panels": panels,
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
                          "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
 

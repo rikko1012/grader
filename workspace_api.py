@@ -2915,16 +2915,20 @@ def _ready_board(srv, sport):
     """(board body, its snapshot) of any league beside NBA / NFL as a v3 member reads it; (None, None) with no board. get_board's own
     steps in the same order, each waited for: nobody reads it before it is whole (league_ready)."""
     import workspace_ready
+    workspace_ready.phase("snapshot")
     snap = _league_snapshot(srv, sport)
     if snap is None or background_turn.discovery_deferred():
         return None, None
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
+    workspace_ready.phase("grades")
     body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
     import member_coverage
+    workspace_ready.phase("comparison")
     with member_coverage.preparing(sport, snap, None, body, grade_every):
-        return grade_every.tail_body(sport, body, _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0),
-                                     wait=True), snap
+        attached = _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0)
+        workspace_ready.phase("tail")
+        return grade_every.tail_body(sport, body, attached, wait=True), snap
 
 
 _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)
@@ -2991,12 +2995,15 @@ def _league_board(srv, sport):
     steps, in the same order, as get_board's own path; it runs behind the readers, so each grading step is waited for here."""
     import workspace_listings
     import workspace_ready
+    workspace_ready.phase("snapshot")
     snap = None if workspace_ready.missing_primary(srv, sport) else _adapter(sport).snapshot(srv, sport)
     if background_turn.discovery_deferred():
         return None, None, None
+    workspace_ready.phase("listing")
     listing = workspace_listings.view(srv, sport, snap)
     if background_turn.discovery_deferred() or not (listing or snap):
         return None, None, None
+    workspace_ready.phase("grades")
     if not snap:  # Cold inventory has its own receipt, checked at delivery.
         return grade_every.board_body(sport, _held_body(sport, listing["body"], snap), wait=True), snap, listing
 
@@ -3010,10 +3017,12 @@ def _league_board(srv, sport):
     if body is None or not still_current():  # A cache hit can skip the callback.
         raise workspace_ready.Superseded()
     import member_coverage
+    workspace_ready.phase("comparison")
     with member_coverage.preparing(sport, snap, listing, body, grade_every):
         attached = _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0)
         if attached is not body and not still_current():
             raise workspace_ready.Superseded()
+        workspace_ready.phase("tail")
         body = grade_every.tail_body(sport, body, attached, wait=True)
     return body, snap, listing
 

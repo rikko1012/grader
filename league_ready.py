@@ -215,7 +215,7 @@ def _first(srv, sport, make, now, *, repair=False):
         try:
             if not repair:
                 board_handoff.mark_primary(srv, sport, run)
-            with _LOCKS[sport]:
+            with wr.reporting(run, "league queue"), _LOCKS[sport]:
                 # A concurrent warmer may have finished while we waited for the lock.
                 latest = _READY.get(sport)
                 reason = _why_not(sport, latest, time.time()) if repair else ("none yet" if latest is None else None)
@@ -244,8 +244,19 @@ def _first(srv, sport, make, now, *, repair=False):
             if repair:
                 raise board_handoff.NotYet()
             return None
-    if repair:
-        board_handoff.wait_first(run)
+    got = None if repair else board_handoff.first(sport, now)
+    if got is None:
+        try:
+            board_handoff.wait_first(run)
+        except board_handoff.NotYet:
+            # A new verified answer can publish before the worker has
+            # finished preparing the small first page and signaled the event.
+            current = _READY.get(sport)
+            if current is not None and not _why_not(sport, current, time.time()) and _READY.get(sport) is current:
+                return current
+            raise
+        if not repair:
+            return None
         current = _READY.get(sport)
         if current is None:
             return None
@@ -256,10 +267,6 @@ def _first(srv, sport, make, now, *, repair=False):
             # No previous bytes or extra attempt. Let the normal retry recheck.
             raise board_handoff.NotYet()
         return current
-    got = board_handoff.first(sport, now)
-    if got is None:
-        board_handoff.wait_first(run)
-        return None
     return {"etag": got["etag"], "br": got["br"], "gz": None, "raw": got["body"] if len(got["body"]) < srv.GZIP_MIN else None,
             "size": len(got["body"]), "lock": threading.Lock()}
 
@@ -268,6 +275,7 @@ def _make(srv, sport, make):
     """(the league's lock is held)"""
     src = _sources(sport, time.time())                              # read before the build: a change meanwhile is a mismatch later
     body, snap = make(srv, sport)
+    wr.phase("publication")
     return None if body is None else _keep(srv, sport, body, snap, src)
 
 
