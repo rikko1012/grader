@@ -1,0 +1,56 @@
+"""Read only bounded, numeric counts of the last completed hockey builds for admin ops."""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+LIMIT = 128 * 1024
+PASSES = 6
+COUNTS = frozenset(
+    "rows rows_joined history_time_deferred history_size_deferred history_read_errors "
+    "nhl_elapsed_ms nhl_cpu_ms nhl_verified_game_logs nhl_game_log_error nhl_box_reads nhl_detail_reads "
+    "nhl_pending_staged nhl_pending_warm nhl_pending_box_unseen nhl_board_check_ms nhl_board_check_errors "
+    "nhl_board_fact_hits nhl_board_fact_candidates".split()
+) | {
+    "nhl_pp_" + name for name in (
+        "candidates logs sent_logs unavailable 1p_candidates 1p_attempted 1p_logs 1p_sent_logs 1p_finish_logs "
+        "1p_warm 1p_time_deferred 1p_size_deferred 1p_source_deferred 1p_no_score_packet "
+        "elapsed_ms cpu_ms finish_ms time_deferred size_deferred read_errors box_reads detail_reads "
+        "reused_box reused_detail bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
+        "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried"
+    ).split()
+} | {
+    f"nhl_board_{kind}_{name}"
+    for kind in ("boxes", "splits")
+    for name in ("no_pin", "unstamped", "prime_skipped", "batch_marks", "read_marks", "hit", "exact", "changed", "saved")
+}
+
+
+def recent(root):
+    """Newest first. Never expose provider data or free text from a worker error."""
+    try:
+        with (Path(root) / "member-runs.jsonl").open("rb") as f:
+            offset = max(0, f.seek(0, 2) - LIMIT)
+            f.seek(offset)
+            lines = f.read(LIMIT).split(b"\n")
+    except OSError:
+        return []
+    out = []
+    # The writer appends a newline. Drop an interrupted final write and any
+    # first fragment cut off by our seek, even if it happens to parse.
+    for line in reversed(lines[bool(offset):-1][-24:]):
+        try:
+            row = json.loads(line)["sports"]["nhl"]
+            counts = row["counts"]
+            if row["status"] != "ok" or not isinstance(counts, dict):
+                continue
+            built = datetime.fromisoformat(row["built_at"])
+            if built.tzinfo is None:
+                continue
+            out.append({"built_at": built.astimezone(timezone.utc).isoformat(),
+                        "counts": {k: v for k, v in counts.items()
+                                   if k in COUNTS and type(v) is int and 0 <= v <= 100_000_000}})
+            if len(out) >= PASSES:
+                break
+        except (KeyError, IndexError, ValueError, TypeError, OverflowError, RecursionError):
+            continue
+    return out

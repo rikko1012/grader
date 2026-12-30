@@ -1024,6 +1024,10 @@ def ops_with_alerts():
     from .new_sports.capture_health import status as capture_status, alerts as capture_alerts
     from .new_sports.capture_health import receipt_alerts, shadow_status
     o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
+    from .new_sports import nhl_member_status
+    recent_nhl = nhl_member_status.recent(DATA_DIR / "new_sports")
+    if recent_nhl:
+        o["nhl_member_builds"] = recent_nhl
     try:
         from .new_sports.side_record import status as side_counts
         o["model_side_record"] = side_counts(DATA_DIR / "new_sports")
