@@ -265,6 +265,18 @@ def _current_team_display(key, entry, now, room):
             and entry[2].startswith(b'{"sport":"' + key[1].encode() + b'","events":{"'))
 
 
+def _current_edge_display(key, entry, now, limit):
+    """Eviction hint for exact comparison bytes also retained for the first board. No provider calls under _RG."""
+    ttl = getattr(sys.modules.get("workspace_market_edge"), "TTL", 0)
+    if (len(key) < 2 or len(entry) < 4 or entry[1] != 200 or not isinstance(entry[2], bytes) or _result_size(entry) > limit
+            or not 0 <= now - entry[0] < ttl or now >= entry[3] or entry[2].endswith(b'"rows":{},"props":{}}')):
+        return False
+    base = key[:3] if key[2:3] == ("epick-withdrawn",) else key[:2]
+    last = getattr(sys.modules.get("book_providers"), "_DABBLE_LAST", {}).get(base)
+    return (last is not None and last[1] == 200 and last[2] is entry[2] and last[0] == key[len(base):]
+            and 0 <= now - last[3] < ttl)
+
+
 def _store_result(key, status, body, ttl, keep, cost=None):
     """(caller holds _RG) Keep one answer; expired answers leave on insert (2026-10-13 audit: they were evicted by count only,
     so up to 20,000 old grade bodies stayed in memory) - a sweep at most every 5 s, never more than RESULTS_MAX kept."""
@@ -284,7 +296,9 @@ def _store_result(key, status, body, ttl, keep, cost=None):
     value += (incoming,)
     while _RESULTS and (len(_RESULTS) >= RESULTS_MAX or _RES_BYTES[0] + incoming > RESULTS_MAX_BYTES):
         room = RESULTS_MAX_BYTES - incoming
-        sheet = display = None
+        sheet = display = edge = None
+        edge_limit = min(8_000_000, RESULTS_MAX_BYTES // 12, room)
+        edge_bytes = 0
         for victim in _RESULTS:
             if victim == ("ws_slip_cal",):
                 # Losing this small calibration rereads several histories and invalidates every sport's picks.
@@ -302,9 +316,20 @@ def _store_result(key, status, body, ttl, keep, cost=None):
                 # Otherwise one large board can force every open card back into the full build queue.
                 display = display or victim
                 continue
+            elif (isinstance(victim, tuple) and victim[:1] == ("ws_market_edge",)
+                  and not (isinstance(key, tuple) and key[:2] == victim[:2])
+                  and _current_edge_display(victim, _RESULTS[victim], now, edge_limit)):
+                # Losing this index cannot release the retained body. Share
+                # one allowance across sports, dropping the oldest first.
+                edge = edge or victim
+                edge_bytes += size(_RESULTS[victim])
+                if edge_bytes > edge_limit:
+                    victim = edge
+                    break
+                continue
             break
         else:
-            victim = display or sheet or victim  # calibration first, then the ready sheet, then newer displays
+            victim = edge or display or sheet or victim  # calibration, ready sheet and team displays take priority
         _RES_BYTES[0] -= size(_RESULTS.pop(victim))
     # Retain a single oversized response for single-flight waiters, as before; it
     # cannot coexist with other answers and is now visible in the byte accounting.
