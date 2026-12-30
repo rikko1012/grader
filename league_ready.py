@@ -478,7 +478,7 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                 if background_turn.discovery_deferred():
                     return None
         with wr.ONE, _LOCKS[sport], claim() as allowed:
-            if not allowed or (not scheduled and not membudget.optional_room()):
+            if not allowed or not membudget.optional_room():
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)

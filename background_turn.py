@@ -22,9 +22,9 @@ def on():
 
 
 @contextmanager
-def turn(most):
+def turn(most, *, demand=None):
     """-> True while this pass runs alone, False when it goes on beside another one."""
-    with _alone(_ONE, STATS, most) as mine:
+    with _alone(_ONE, STATS, most, demand=demand) as mine:
         yield mine
 
 
@@ -38,7 +38,7 @@ def refresh():
 
 
 @contextmanager
-def _alone(lock, stats, most):
+def _alone(lock, stats, most, *, demand=None):
     if not on():
         yield False
         return
@@ -46,7 +46,18 @@ def _alone(lock, stats, most):
     mine = lock.acquire(blocking=False)
     if not mine:
         stats["waited"] += 1
-        mine = lock.acquire(timeout=max(0.0, most))
+        if demand is None:
+            mine = lock.acquire(timeout=max(0.0, most))
+        else:
+            # The board was safe to serve when it queued. A withdrawal can
+            # change that before we get the turn. Use the ordinary zero-wait
+            # policy once a real reader has joined this exact replacement.
+            end = t + most
+            while not mine and not getattr(demand, "demanded", False):
+                left = end - time.monotonic()
+                if left <= 0:
+                    break
+                mine = lock.acquire(timeout=min(RECHECK_S, left))
         stats["longest_s"] = max(stats["longest_s"], round(time.monotonic() - t, 2))
     stats["turns" if mine else "beside"] += 1
     try:
