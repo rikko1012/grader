@@ -667,6 +667,10 @@ def build(srv, sport, pid, now=None):
                        (o["subject_id"], o["raw_stat"], o["line"], o["game_id"]), read=read, **({"dfs": dfs} if dfs else {}))
             if pid == "dabble":
                 r["offer"]["expires_at"] = _iso(deadline)
+            elif pid == "kalshi_props":
+                r["extra"]["contract"] = o["subject_id"]
+                if o.get("closes") and o["closes"] < o["event_start"]:
+                    r["offer"]["expires_at"] = _iso(o["closes"])  # trading ends before the game: this copy of the tab ends the row then
             cov["line_chance"] = cov.get("line_chance", 0) + bool(r["extra"].get("line_chance"))
             cov["with_history"] = cov.get("with_history", 0) + bool((r.get("history") or {}).get("l5"))
             cov["same_line"] += r["extra"]["same_line_as"] is not None

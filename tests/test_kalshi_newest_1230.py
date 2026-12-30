@@ -31,7 +31,8 @@ def reader(monkeypatch):
 
 def listing(at, *tickers):
     """A complete list of the points series was read at that moment, with these contracts for sale."""
-    bp.state("kalshi_props")["series"] = {"KXNBAPTS": {"at": at.timestamp(), "offers": [], "skipped": {}, "open": frozenset(tickers)}}
+    bp.state("kalshi_props")["series"] = {"KXNBAPTS": {"at": at.timestamp(), "offers": [], "skipped": {}, "whole": at.timestamp(),
+                                                     "seen": {t: (at.timestamp(), 0, None) for t in tickers}}}
 
 
 def rows_of(doc):
@@ -158,22 +159,18 @@ def test_a_newer_complete_list_without_the_contract_hides_it_a_partial_or_failed
         listing(at, *tickers)
         assert len(rows_of(doc)) == n
     listing(NOW)
-    bp.state("kalshi_props")["series"]["KXNBAPTS"]["open"] = None            # only its first page was read
+    bp.state("kalshi_props")["series"]["KXNBAPTS"]["whole"] = 0              # only its first page was read
     assert len(rows_of(doc)) == 1
     listing(NOW - timedelta(seconds=30))
     reader.append(held(NOW - timedelta(seconds=10)))                        # listed again since
     assert len(rows_of(doc)) == 1
 
 
-def test_the_reader_survives_the_end_of_the_market_title():
+def test_a_contract_without_a_readable_title_has_no_price_and_a_further_page_is_reported():
     m = {"ticker": T, "event_ticker": T.rsplit("-", 2)[0], "yes_sub_title": "Kyle Anders: 23+", "floor_strike": 22.5, "status": "active", "strike_type": "greater",
-         "yes_ask_dollars": "0.51", "no_ask_dollars": "0.52", "occurrence_datetime": iso(NOW + timedelta(hours=5))}
-    want = None
-    for title in ({"title": "Kyle Anders: 23+ points"}, {"title": ""}, {}, {"title": "Will Kyle Anders score 23+ points?"}):
-        offers, skipped = bp.kalshi_props_offers({"markets": [dict(m, **title)]}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp())
-        assert not skipped and offers[0]["player"] == "Kyle Anders"
-        want = want or offers
-        assert offers == want
+         "title": "Kyle Anders: 23+ points", "yes_ask_dollars": "0.51", "no_ask_dollars": "0.52", "occurrence_datetime": iso(NOW + timedelta(hours=5))}
+    for title in ("", None, "Will Kyle Anders score 23+ points?", "Kyle Anders: at least 23 points"):
+        assert bp.kalshi_props_offers({"markets": [dict(m, title=title)]}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp()) == ([], {"no player title" if title else "no title": 1})
     got, skipped = bp.kalshi_props_offers({"markets": [m] * 1000, "cursor": "x"}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp())
     assert len(got) == 1000 and skipped == {"a further page not read": 1}
 

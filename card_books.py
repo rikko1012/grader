@@ -184,10 +184,28 @@ def _key(r):
     return wme.prop_key(r)
 
 
+def _contracts(sport, s):
+    """{(prop key, line): Kalshi ticker} the NBA / NFL board lists itself."""
+    if sport not in ("nba", "nfl"):
+        return {}
+    import workspace_sports
+    return workspace_sports.exchange_tickers(sport, s)
+
+
+def _exchange_lines(sport, s, now):
+    """Those contracts at their newest reading: the price the board's own Kalshi row shows, and no line for one that is gone."""
+    if _contracts(sport, s):
+        import workspace_sports
+        for ticker, r in workspace_sports.exchange_now(sport, s, now):
+            x = line_of(dict(r, market=dict(r["market"], line_type="alternate")), "ask", extra=True)
+            if x:
+                yield _key(r), dict(x, _contract=ticker)
+
+
 def _snapshot_rows(sport, recs, s):
     """The book rows the NBA / NFL snapshot keeps beside its records (Hard Rock Bet, ladder rungs, exchanges)."""
     index = (s or {}).get("index") or {}
-    seen = {}
+    seen, listed = {}, _contracts(sport, s)
     for r in recs if index else ():
         o = r.get("offer") or {}
         x = index.get((o.get("platform"), o.get("offer_id")))
@@ -203,6 +221,8 @@ def _snapshot_rows(sport, recs, s):
             if k not in seen or t > seen[k][0]:
                 seen[k] = (t, b, r)
     for (pk, book, line), (_t, b, r) in seen.items():
+        if book == "kalshi" and (pk, line) in listed:
+            continue                             # _exchange_lines has it
         exch = b.get("kind") == "mid" or book in EXCHANGES
         if exch:
             bid, ask = we._exchange(b.get("over"))
@@ -353,6 +373,8 @@ def _extra_lines(srv, sport):
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue
+                    if (r.get("extra") or {}).get("contract"):
+                        x["_contract"] = r["extra"]["contract"]
                     if (r.get("extra") or {}).get("reference_only"):
                         x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
                     rows.append((_key(r), x))
@@ -523,7 +545,7 @@ def collect(srv, sport, recs, s, now):
             seen[k] = y = dict(x)
             out.setdefault(pk, []).append(y)
     for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
-                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done),
+                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done), lambda: _exchange_lines(sport, s, now),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:
             add(source())
@@ -725,7 +747,7 @@ def _public(x):
 
 def _still_listed(x, now):
     """An app move or provider withdrawal beats every card cache."""
-    if wb.withdrawn(x.get("book")):
+    if wb.withdrawn(x.get("book")) or x.get("_contract") and bp.kalshi_gone(x["_contract"], _ts(x["seen_at"]), now):
         return False
     if not x.get("_sleeper_listing"):
         return True

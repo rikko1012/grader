@@ -1882,15 +1882,16 @@ def _exchange_live(lg, now):
         return _NO_READING
 
 
-_NO_READING = {}, lambda ticker: 0., None
+_NO_READING = {}, lambda ticker: (0, None), None
 
 
 def _exchange_newest(q, live, now):
-    """The same contract (exact ticker and line) with the newer of the two readings, None if a still newer list no longer has it. Price,
-    offered sides and that reading's own time change together; identity, holds and availability stay the sports service's."""
-    ticker, seen = q["r"][len("offer:kalshi:kalshi:"):].rsplit(":", 2)[0], _exchange_time(q["t"])
-    o, ended = live[0].get(ticker), live[1](ticker)
-    if ended and ended > max(seen.timestamp() if seen else 0, (o or {}).get("observed_at") or 0):
+    """The same contract (exact ticker and line) with the newer of the two readings, None if a still newer reading has no price for it or
+    its close time has passed since. Price, offered sides and that reading's own time change together; identity, holds and availability
+    stay the sports service's."""
+    ticker, seen = _exchange_ticker(q), _exchange_time(q["t"])
+    o, (ended, _) = live[0].get(ticker), live[1](ticker)
+    if ended and ended >= max(seen.timestamp() if seen else 0, (o or {}).get("observed_at") or 0):
         return None
     if not o or o.get("line") != q["l"]:
         return q
@@ -1905,6 +1906,10 @@ def _exchange_newest(q, live, now):
     if not _exchange_price_ok(k, offered):          # the sports service's own rules for a contract's price, unchanged
         return q
     return dict(q, k=k, o=offered, t=datetime.fromtimestamp(int(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def _exchange_ticker(q):
+    return q["r"][len("offer:kalshi:kalshi:"):].rsplit(":", 2)[0]
 
 
 def _exchange_price_ok(k, o):
@@ -1973,7 +1978,7 @@ def _exchange_row(lg, doc, m, q, now):
     return rec, price, end
 
 
-def _exchange_priced(contracts, live, now):
+def _exchange_priced(contracts, live, now, limit=None):
     """The rows members get: every contract at its newest reading, each only while that reading is under 15 minutes old."""
     import market_column
     out = []
@@ -1981,14 +1986,16 @@ def _exchange_priced(contracts, live, now):
         q = _exchange_newest(q, live, now)
         if q is None:
             continue
-        seen = _exchange_time(q["t"])
+        seen, closes = _exchange_time(q["t"]), live[1](_exchange_ticker(q))[1]
         end = min(stop, seen + timedelta(seconds=market_column.FRESH_S))
+        if closes and closes > seen.timestamp():         # a hard end for every price read before it (a later reading found it open again)
+            end = min(end, datetime.fromtimestamp(closes, timezone.utc))
         if end <= now:
             continue
         o = dict(rec["offer"], seen_at=q["t"], over=_side_prices(q, 0), under=_side_prices(q, 1), expires_at=end.isoformat().replace("+00:00", "Z"),
                  revision="d-" + _hash(q["r"], q["l"], q["o"], q["k"]))
         out.append(dict(rec, offer=o))
-        if len(out) == EXCHANGE_ROW_LIMIT:
+        if len(out) == (limit or EXCHANGE_ROW_LIMIT):
             break
     return out
 
@@ -2000,6 +2007,43 @@ def _exchange_keep(contracts):
 
 def _exchange_kept(blob):
     return [(r, q, datetime.fromtimestamp(e, timezone.utc)) for r, q, e in json.loads(zlib.decompress(blob))] if blob else []
+
+
+_CONTRACTS = {}                                    # league -> (the board's kept contracts, {(prop key, line): ticker})
+
+
+def exchange_tickers(lg, snap):
+    """{(prop key, line): Kalshi ticker} of the contracts of this board, worked out once per board build. {} with the newest readings off."""
+    kept = (snap or {}).get("exchange_kept")
+    if not kept or os.getenv("SCOUT_KALSHI_NEWEST_1230") == "0":
+        return {}
+    hit = _CONTRACTS.get(lg)
+    if not hit or hit[0] is not kept:
+        from workspace_market_edge import prop_key
+        hit = _CONTRACTS[lg] = kept, {(prop_key(r), q["l"]): _exchange_ticker(q) for r, q, _ in _exchange_kept(kept)}
+    return hit[1]
+
+
+def exchange_now(lg, snap, now):
+    """[(ticker, row)] of this board's contracts at their newest reading, for its cards."""
+    names = exchange_tickers(lg, snap)
+    if not names:
+        return []
+    at = datetime.fromtimestamp(now, timezone.utc)
+    rows = _exchange_priced(_exchange_kept(snap["exchange_kept"]), _exchange_live(lg, at), at, 2 * EXCHANGE_ROW_LIMIT)
+    from workspace_market_edge import prop_key
+    return [(names.get((prop_key(r), r["offer"]["line"])), r) for r in rows]
+
+
+def _exchange_listed(lg, snap, rec, books):
+    """A card's other prices without the Kalshi contracts this service has since read as gone or that closed. Nothing is priced anew."""
+    if not any(b["platform"] == "kalshi" for b in books):
+        return books
+    import book_providers
+    from workspace_market_edge import prop_key
+    names, pk, now = exchange_tickers(lg, snap), prop_key(rec), time.time()
+    return [b for b in books if b["platform"] != "kalshi" or not book_providers.kalshi_gone(
+        names.get((pk, b["line"])), t.timestamp() if (t := _ts(b["seen_at"])) else 0, now)]
 
 
 def _exchange_rows(lg, head, more, now):
@@ -2042,17 +2086,29 @@ def _exchange_contracts(lg, head, more, now):
 
 
 def _exchange_shown(rows):
-    return {r["offer"]["offer_id"]: r["offer"]["revision"] for r in rows}
+    """{side for sale: the price version of its row}."""
+    return {f'{r["offer"]["offer_id"]} {side}': r["offer"]["revision"] for r in rows for side in ("over", "under") if r["offer"][side]["offered"]}
 
 
 def _exchange_due(rows):
     return min((_ts(r["offer"]["expires_at"]).timestamp() for r in rows), default=None)
 
 
+def _exchange_closed(lg, since, now):
+    """Has a contract's own close time passed since the last look? The board does not carry it, so it is asked at every read (no scan)."""
+    if os.getenv("SCOUT_KALSHI_NEWEST_1230") == "0":
+        return False
+    try:
+        import book_providers
+        return book_providers.kalshi_closed(lg, since, now)
+    except Exception:                               # noqa: BLE001 - then at the next look, within a minute
+        return False
+
+
 def _expire_exchanges(lg):
     """Even a retained board or a 304 can cross a contract's expiry. Then the contracts of this board are priced again from this
-    service's own newest reading. No provider call or full board decode. Between two expiries, with a newer reading: at once (looked at
-    once a minute) when a shown contract is gone or no row is left, and every five minutes when only prices moved. A board that has no
+    service's own newest reading. No provider call or full board decode. Between two expiries: at once when a contract's close time passes;
+    with a newer reading at once (looked at once a minute) when a shown contract or one side of it is gone or no row is left, and every five minutes when only prices moved. A board that has no
     Kalshi contracts is never renewed here."""
     s, now = _SNAP[lg], time.time()
     due, kept = s.get("exchange_due"), s.get("exchange_kept")
@@ -2060,7 +2116,8 @@ def _expire_exchanges(lg):
         return s
     enabled = _exchange_on()
     ended = due is not None and (not enabled or now >= due)
-    if not ended and (not enabled or not kept or 0 <= now - s.get("exchange_looked", 0) < EXCHANGE_LOOK_S):
+    closed = not ended and enabled and kept and _exchange_closed(lg, s.get("exchange_looked", 0), now)
+    if not ended and not closed and (not enabled or not kept or 0 <= now - s.get("exchange_looked", 0) < EXCHANGE_LOOK_S):
         return s
     s["exchange_looked"] = now
     prefix, key, tail = s["body"].rpartition(b',"exchange_rows":')
@@ -2071,7 +2128,7 @@ def _expire_exchanges(lg):
         at = datetime.fromtimestamp(now, timezone.utc)
         live = _exchange_live(lg, at)
         mark = live[2]
-        if not ended and mark == s.get("exchange_mark"):
+        if not ended and not closed and mark == s.get("exchange_mark"):
             return s
         rows = _exchange_priced(_exchange_kept(kept), live, at)
         if not ended:
@@ -2858,7 +2915,7 @@ def line_doc(srv, lg, book, rid, snap=None):
             r = json.loads(o["rec"])
             books.append({"platform": bk, "platform_label": r["offer"]["platform_label"], "row_id": i, "key": r["key"], "line": o["l"], "line_type": o.get("line_type") or "standard", "over": r["offer"]["over"], "under": r["offer"]["under"],
                           "seen_at": r["offer"]["seen_at"], "scout_side": o["lean"], "p_side": r["scout"]["p_side"], "grade": r["scout"]["grade"]})
-    same, other = x.get("books") or ([], [])
+    same, other = (_exchange_listed(lg, snap, rec, b) for b in x.get("books") or ([], []))
     mk = rec.get("market_chance")
     forecast = {"id": x["fid"], "logged_at": x["at"], "model_version": x["model"], "p_saved": None} if x["fid"] else None
     if forecast and lg == "nba" and rec["scout"].get("projection_model"):

@@ -2012,8 +2012,8 @@ def _kalshi_split_teams(sport, pair_str):
 
 
 def kalshi_props_offers(doc, sport, series_ticker, mapped, now, open_=None):
-    """Parse one Kalshi public /trade-api/v2/markets response for a player prop series. open_: a set that takes the ticker of every
-    contract that has a price, also one whose game or team this parser cannot name."""
+    """Parse one Kalshi public /trade-api/v2/markets response for a player prop series. open_: a dict that takes {ticker: its close time
+    or None} of every contract that has a price, also one whose player, game or team this parser cannot name."""
     from price_contracts import kalshi_contract
     offers, skipped = [], {}
     skip = lambda why: skipped.__setitem__(why, skipped.get(why, 0) + 1)
@@ -2024,10 +2024,11 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now, open_=None):
     for m in markets:
         try:
             got, why = kalshi_contract.read(m, series_ticker, now)
+            closes = kalshi_contract.epoch(m.get("close_time")) if isinstance(m, dict) else None
+            if open_ is not None and (got or why == "no title"):      # open, but not named here: that is no withdrawal
+                open_[m["ticker"]] = closes
             if got is None:
                 skip(why); continue
-            if open_ is not None:
-                open_.add(m["ticker"])
             player, line, over_p, under_p = got
             over_ok, under_ok = over_p is not None, under_p is not None
             if not norm(player):
@@ -2062,11 +2063,11 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now, open_=None):
                 "over": {"offered": over_ok, "price": over_p if over_ok else None, "payout": None},
                 "under": {"offered": under_ok, "price": under_p if under_ok else None, "payout": None},
                 "source_at": None, "observed_at": now, "event_teams": teams, "event_start": start,
-                "market_id": tk,
+                "market_id": tk, "closes": closes,
             })
         except (TypeError, ValueError, KeyError, AttributeError):
             skip("unreadable market")
-    if doc.get("cursor") and len(markets) >= 1000:
+    if doc.get("cursor"):                         # only an empty cursor ends the list, however short the page
         skip("a further page not read")
     return offers, skipped
 
@@ -2088,6 +2089,28 @@ def _kalshi_get(url, timeout=None, tries=1):
     except requests.RequestException as e:
         raise FetchError(type(e).__name__, getattr(getattr(e, "response", None), "status_code", None))
     return r.status_code, r.content, None
+
+
+def _kalshi_read(old, doc, got, open_, now):
+    """What one successful answer changes in what is held of its series. It replaces only what it covers: the whole series when the list
+    ends with it (no cursor), else the contracts on this page. seen: {ticker: (last reading with a price, or 0; last reading without one,
+    or 0; close time)}. whole: the time of the last complete list. A withdrawal therefore stands until a newer reading of that very
+    contract has a price again, and a page that does not list a contract says nothing about it."""
+    page = {m.get("ticker") for m in doc["markets"] if isinstance(m, dict)}
+    whole = not doc.get("cursor")
+    seen = {} if whole else {t: x for t, x in (old.get("seen") or {}).items() if now - max(x[0], x[1]) < 3600}
+    seen.update({t: (now, 0, open_[t]) if t in open_ else (0, now, None) for t in page if isinstance(t, str)})
+    # the contracts it did not list, at their own age: for the view only rows and cards. The graded tab has the last answer's alone, as before
+    kept = [] if whole else [o for part in ("offers", "kept") for o in old.get(part) or () if o["subject_id"] not in page]
+    return {"offers": got, "kept": kept, "seen": seen, "whole": now if whole else old.get("whole", 0),
+            "closes": frozenset(x[2] for x in seen.values() if x[2])}          # a handful: the contracts of a game share theirs
+
+
+def _kalshi_state(lists, ticker):
+    """(when this contract was last known to have no price, or 0; its close time, or None) from this service's own lists."""
+    x = lists.get(ticker.split("-", 1)[0]) or {}
+    priced, bare, closes = (x.get("seen") or {}).get(ticker, (0, 0, None))
+    return bare or (x.get("whole", 0) if priced < x.get("whole", 0) else 0), closes
 
 
 def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.sleep):
@@ -2122,9 +2145,9 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
         code, raw, _ = fetch(feed["markets_url"].format(series=ticker), timeout=feed["timeout_s"], tries=1)
         if code != 200:
             raise FetchError(f"HTTP {code}", code)
-        doc, open_ = json.loads(raw.decode("utf-8", "replace")), set()
+        doc, open_ = json.loads(raw.decode("utf-8", "replace")), {}
         got, skipped = kalshi_props_offers(doc, sport, ticker, mapped, now, open_)
-        whole = not doc.get("cursor") or len(doc["markets"]) < 1000
+        read = _kalshi_read(held.get(ticker) or {}, doc, got, open_, now)
     except _KalshiHeld as e:
         sent = False
         resume = clock() + e.retry_after + 5
@@ -2148,7 +2171,7 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
             st["attempt_at"] = now
             st["requests"] += 1
     refused.pop(ticker, None)
-    held[ticker] = {"at": now, "offers": got, "skipped": skipped, "open": frozenset(open_) if whole else None}
+    held[ticker] = dict(read, at=now, skipped=skipped)
     fresh = [held[x[1]] for x in todo if now - read_at(x) <= feed["stale_after_s"]]
     offers, skipped = [o for x in fresh for o in x["offers"]], {}
     for x in fresh:
@@ -2179,23 +2202,38 @@ def offers(pid, sport=None, now=None):
                 and dabble_resume.number(o.get("observed_at")) and 0 < o["observed_at"] <= now
                 and now < dabble_resume.expiry(o, feed["stale_after_s"])]
     if pid == "kalshi_props":                 # read a series at a time: each leaves on its own age
-        return [o for o in st["offers"] if (sport is None or o["sport"] == sport) and now - o["observed_at"] <= feed["stale_after_s"]]
+        return [o for o in st["offers"] if (sport is None or o["sport"] == sport) and now - o["observed_at"] <= feed["stale_after_s"]
+                and not (o.get("closes") and o["closes"] <= now)]                       # its close time is a hard end, read again or not
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 
 def kalshi_reading(sport, now):
-    """What this service last read of Kalshi's player props: ({ticker: offer}, gone, mark). gone(ticker): the time of the complete list its
-    series was missing from (or had no valid price in), else 0 - a failed or partial read says nothing. mark changes with every read."""
+    """What this service last read of Kalshi's player props: ({ticker: offer}, ends, mark). ends(ticker): _kalshi_state's (time without a
+    price, close time); a failed read changes neither. mark changes with every read."""
     if not enabled("kalshi_props"):
-        return {}, lambda ticker: 0., None
+        return {}, lambda ticker: (0, None), None
     st = state("kalshi_props")
-    rows = {o["subject_id"]: o for o in offers("kalshi_props", sport, now)}
-    lists = dict(st.get("series") or {})
+    lists, limit = dict(st.get("series") or {}), providers()["kalshi_props"]["feed"]["stale_after_s"]
+    rows = {o["subject_id"]: o for x in lists.values() for o in x.get("kept") or () if o["sport"] == sport and now - o["observed_at"] <= limit}
+    rows.update((o["subject_id"], o) for o in offers("kalshi_props", sport, now))
+    return rows, lambda ticker: _kalshi_state(lists, ticker), (len(rows), max((o["observed_at"] for o in rows.values()), default=0), max((x["at"] for x in lists.values()), default=0))
 
-    def gone(ticker):
-        x = lists.get(ticker.split("-", 1)[0]) or {}
-        return x["at"] if x.get("open") is not None and ticker not in x["open"] else 0.
-    return rows, gone, (len(rows), max((o["observed_at"] for o in rows.values()), default=0), max((x["at"] for x in lists.values()), default=0))
+
+def kalshi_closed(sport, since, now):
+    """Did a contract of this sport reach the close time this service last read for it, after `since`?"""
+    if not enabled("kalshi_props"):
+        return False
+    held = state("kalshi_props").get("series") or {}
+    return any(since < t <= now for name in (providers()["kalshi_props"]["feed"].get("series") or {}).get(sport) or () for t in (held.get(name) or {}).get("closes") or ())
+
+
+def kalshi_gone(ticker, seen, now):
+    """Is a price of this contract read at `seen` no price any more: this service has since read that nothing is for sale, or its close
+    time has passed since? For the copies a card or a tab keeps between two builds."""
+    if not isinstance(ticker, str) or not enabled("kalshi_props"):
+        return False
+    bare, closes = _kalshi_state(state("kalshi_props").get("series") or {}, ticker)
+    return bool(bare and bare >= (seen or 0) or closes and (seen or 0) < closes <= now)
 
 
 def poll_one(pid, fn, data_dir, now=None):
