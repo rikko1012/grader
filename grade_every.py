@@ -2213,6 +2213,14 @@ def _requires_source_hold(rec):
                 and x.get("read_rev") and x["read_rev"] == s.get("read_rev"))
 
 
+def _sold_against(rec):
+    """proj-1227: one side offered, and a projection of ours (workspace_points.PROVEN) favours the other one. The row had a side and a letter
+    from the recent games before the projection came, so it keeps both, read from the projection now: 0U, never on a slip."""
+    s = rec.get("scout") or {}
+    return ((s.get("offer_fact") or {}).get("kind") == "model_side_not_offered" and s.get("model_version") in workspace_points.PROVEN
+            and s.get("no_stake") == "model_zero" and not protected(s))
+
+
 def _binding_offer(rec):
     """One app can veto a recommendation even when another has the same number.
 
@@ -2226,7 +2234,7 @@ def _binding_offer(rec):
         return
     fact = s.get("offer_fact")
     if isinstance(fact, dict):
-        if fact.get("actionable") is False:
+        if fact.get("actionable") is False and not _sold_against(rec):
             return "unavailable"
         if fact.get("stake"):
             return "payout"
@@ -2272,6 +2280,8 @@ def _bound_result(rec, original, lock=None):
         reason = fact.get("stake") or "This offer has no stake."
     elif lock == "native_research":
         reason = "Research only. Stake 0U."
+    elif _sold_against(original):
+        reason = workspace_points.NO_STAKE if sc.get("side") else "The model’s side is unavailable. Stake 0U."
     else:
         reason = (None if raw.get("units") else raw.get("stake_reason")) or "The sport model allocated 0U."
     # Keep the specific evidence warning on an already restricted research
@@ -3198,6 +3208,8 @@ def _view(rec, read=None, now=None):
     else:
         mid = shown(read, how, rec["offer"]["line"], po, sport, m.get("stat"), m.get("stat_label") or "")
     text = _basis(how, dict(x, shown=mid, ours=read.form is not None, from_full=read.from_full, period=read.period and read.period[0]), rec, side, p, one[0] if len(one) == 1 else None)
+    if how == "model" and _sold_against(rec):
+        text = (sc.get("validation") or {}).get("detail") or text       # "Model: Under 97.9% · only Over offered", and where the number is from
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
     new = {k: v for k, v in sc.items() if k not in _DROP}

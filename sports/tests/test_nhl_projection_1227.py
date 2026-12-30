@@ -133,6 +133,17 @@ def test_the_member_row(tmp_path, monkeypatch):
         with monkeypatch.context() as m:
             m.setitem(workspace_points.PROVEN, p["model"], True)
             assert open_view(r)["scout"]["grade"] in ("A+", "A", "A-", "B+", "B")
+        # only Over offered and ours says Under: the row keeps a side and a letter as today, 0U, on no slip; another model's row has neither (main)
+        r[np_.FIELD].update(p_over=.1, p_under=.9, projection=.1, top=0)
+        s = open_view(r)
+        assert (s["scout"]["side"], s["scout"]["grade"], s["scout"]["p_side"], s["scout"]["units"], s["slip_ok"]) == ("over", "D", .1, 0, False)
+        assert s["scout"]["validation"]["detail"].startswith("Model: Under 90.0% · only Over offered. ") and s["scout"]["projection"] == .1
+        bare = json.loads(json.dumps(web._bare_record(r, "nhl")))
+        slip = grade_every.for_slips("nhl", [bare])[0]
+        assert slip["slip_ok"] is False and not slip["scout"].get("units")
+        bare["scout"]["model_version"] = "ns-base-3"
+        other = grade_every.view(bare, now=datetime.fromisoformat(ASOF.replace("Z", "+00:00")).timestamp())["scout"]
+        assert other["side"] is None and other["grade"] is None and other["units"] == 0
         for over, top in ((.6, .6), (.71, .71), (.59, .6)):          # .60 on this line or on another app's: the whole prop keeps today's reading
             r[np_.FIELD].update(p_over=over, p_under=round(1 - over, 6), top=top)
             assert web._bare_record(r, "nhl") == plain and open_view(r) == open_view({k: v for k, v in r.items() if k != np_.FIELD})
