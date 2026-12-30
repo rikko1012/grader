@@ -95,6 +95,11 @@ def test_only_history_changes_and_both_views_expire(case, monkeypatch, units):
     status, card = ws.line_doc(None, "nhl", *key, on)
     assert status == 200 and not card["history"]["series"]
     assert not card["record"]["history"]["l10"]
+    # The linked Underdog view ends at 180 s. The PrizePicks price's own proof stands to 300 s (nhl-blink-1230) and ends there.
+    assert ws._retire_periods(None)["coverage"]["with_history"] == 1
+    clock[0] = NOW.timestamp() + 299.9
+    assert ws._retire_periods(None)["coverage"]["with_history"] == 1
+    clock[0] = NOW.timestamp() + 300
     assert ws._retire_periods(None)["coverage"]["with_history"] == 0
 
 

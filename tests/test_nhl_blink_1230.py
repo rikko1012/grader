@@ -315,3 +315,36 @@ def test_the_web_no_longer_strips_an_old_copy_while_the_newer_one_waits(site, mo
         gate.set()
         for event in list(server._INFLIGHT.values()):
             event.wait(10)
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+def test_a_price_feed_alone_sends_no_reader_of_the_ready_board_away(site, monkeypatch, switch):
+    """The end belongs to the proof. Were it to move with the quote, every feed would count as new research: a repair, up to 9 s, a 503."""
+    from types import SimpleNamespace
+    import board_handoff
+    monkeypatch.setenv(wire.PROOF_SWITCH, switch)
+    monkeypatch.setattr(web, "_SNAP", {})
+    for name, value in (("_READY", {}), ("_first_page", lambda *_: None), ("_trim", lambda: None),
+                        ("_sources", lambda *_: ((), set(), ())), ("time", web.time)):
+        monkeypatch.setattr(league_ready, name, value)
+    monkeypatch.setattr(board_handoff, "drop", lambda *_: None)
+    srv = SimpleNamespace(compress_br=lambda *_: ("tag", b"br"), GZIP_MIN=1)
+
+    def publish(t):
+        site.now, doc = C + t, site.read(t)
+        monkeypatch.setattr(web.remote, "call", lambda *a, **k: (json.loads(json.dumps(doc)), None))
+        assert web._build(server, "nhl")[0] == 200
+        return web._SNAP["nhl"]
+
+    site.worker(site.doc(seen=-60))
+    snap = publish(20)
+    ready = league_ready._keep(srv, "nhl", snap["body"], snap, ((), set(), ()))
+    assert ready["hard"] == C + 180                                 # this document's own 180 s; the proofs may outlive it
+    for seen in (60, 120):
+        site.feed(seen)
+        publish(seen + 2)
+        assert league_ready._why_not("nhl", ready, C + seen + 2) in (None, "board too old")
+    assert league_ready._why_not("nhl", dict(ready, snap_at=C + 122, hard=C + 300), C + 122) is None
+    site.feed(125, change=dict(line=1.5))                           # a changed line is news, as before
+    publish(126)
+    assert league_ready._why_not("nhl", ready, C + 126) == "switch or hold changed"

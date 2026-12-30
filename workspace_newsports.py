@@ -1037,7 +1037,7 @@ def _ladder_record(row, sport, count, *, now=None):
         rec["inventory_until"] = until
         rec["offer"]["expires_at"] = prices.iso(until)
     if "period_until" in row:
-        rec["history_until"] = row["period_until"]
+        rec["history_until"] = min(row["period_until"], until) if prices.proof_on() else row["period_until"]
         rec["history"]["listed_ids"] = [row["offer"]["event_id"], row["offer"]["player_id"]]
         # _bare_record counted only nhl_period.checked, identity-bound 1P
         # games. Compute the same point as history-p1 without altering the
@@ -1559,7 +1559,10 @@ def _build(srv, sport):
     if price_due is not None:
         publication.update(price_due=price_due, coverage=coverage)
     if sport == "nhl":
-        due = min((r["history_until"] for r in records if "history_until" in r), default=float("inf"))
+        # The proof's own end. A record's also stops at its quote, which moves with every price feed: read here, each feed would look
+        # like new research and send the readers of the finished board away to wait for the next (league_ready._why_not).
+        due = min((x["row"].get("period_until", x["rec"]["history_until"]) for x in index.values() if "history_until" in x["rec"]),
+                  default=float("inf"))
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)

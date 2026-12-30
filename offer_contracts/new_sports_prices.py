@@ -271,7 +271,8 @@ def extra(sport, seen, data, now, life=ANALYSIS_LIFE):
                     return
                 stop = ts(checked) + ANALYSIS_LIFE
                 if life > ANALYSIS_LIFE:
-                    stop = min(ts(checked) + life, until, nhl_period.source_end(log))
+                    # Not the quote's own end: that moves with every price feed. The quote takes the whole offer with it.
+                    stop = min(ts(checked) + life, ts(o["start"]), ts(lock) if lock else math.inf, nhl_period.source_end(log))
                 if now >= stop:
                     log = None  # A quote can outlive its optional evidence.
                 else:
