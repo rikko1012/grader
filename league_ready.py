@@ -17,7 +17,7 @@ sports service ready too, so the first tap on a league does not pay for its whol
 ready only for their own readers. A pass reads our own sports service and memory; it never asks an app or a sportsbook: a CS2 feed that
 is due is left to the board loop, and Dota (whose build may read a provider) is not in here at all."""
 import contextvars
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import gzip
 import os
 import threading
@@ -432,6 +432,25 @@ def _renewal(srv, sport):
         return run, 0
 
 
+@contextmanager
+def _assembly(sport, scheduled, claim):
+    """A first reader already building this league must not park every other warmer."""
+    lock = _LOCKS[sport]
+    with wr.ONE:
+        acquire = getattr(lock, "acquire", None) if scheduled else None
+        if acquire is None:
+            with lock, claim() as allowed:
+                yield allowed
+        elif acquire(blocking=False):
+            try:
+                with claim() as allowed:
+                    yield allowed
+            finally:
+                lock.release()
+        else:
+            yield False  # keep the due date, let this reader finish
+
+
 def refresh(srv, sport, make, snapshot, *, scheduled=False):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
@@ -477,7 +496,7 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                     snap = snapshot(srv, sport) or snap
                 if background_turn.discovery_deferred():
                     return None
-        with wr.ONE, _LOCKS[sport], claim() as allowed:
+        with _assembly(sport, scheduled, claim) as allowed:
             if not allowed or not membudget.optional_room():
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
@@ -525,11 +544,23 @@ def _open(sport):
     return sport in wn.enabled()
 
 
+def _new_hockey_read(sport, e, now):
+    # A line or card can publish verified research long before the scheduled
+    # remake. The old compressed answer cannot be served after this change.
+    if sport != "nhl" or not e or now - _ASKED.get(sport, 0) >= ASKED_S:
+        return False
+    snap = _slot(sport)
+    return bool(snap and snap.get("body") is not None and e["snap_at"] <= snap["at"] <= now
+                and snap.get("hold_rev", 0) != e.get("hold_rev", 0))
+
+
 def _next(sport, now):
     """When this league's answer should be made again."""
     e = _READY.get(sport)
     if e is None or sport in _DUE:
         return now
+    if _new_hockey_read(sport, e, now):
+        return e["at"] + wr.LEAST_S
     # An unchanged compressed body may have acquired a shorter service deadline.
     # It cannot be offered past either clock, even in the usual grace period.
     end = min(e["until"], e["hard"])
@@ -546,7 +577,7 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
         # Keep the same single pass. Don't put a requested league which is
         # about to go blank behind routine work on a usable board.
         current = _READY.get(s)
-        return (not own(s), bool(current and current["hard"] > now + wr.LEAD_S))
+        return (not own(s), bool(current and current["hard"] > now + wr.LEAD_S and not _new_hockey_read(s, current, now)))
 
     todo.sort(key=priority)
     for i, sport in enumerate(todo):

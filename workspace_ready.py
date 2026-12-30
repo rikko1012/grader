@@ -725,7 +725,11 @@ def warm_once(srv, make, now=None):
         if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or now < _FAILED.get(sport, 0):
             continue
         why = _why_not(srv, sport, e, now)
-        if now - _ENDED.get(sport, 0) < AGAIN_S if why else not _due(srv, sport, e, now, WARM_AGE_S):
+        # A confirmed removal or new hold is a hard stop. It can retire a
+        # just-built board. Keep the five-second floor and all pressure gates,
+        # but don't give it the transient price failure's 15-second delay.
+        delay = LEAST_S if why in ("offer withdrawn", "forecast replaced", "switch or hold changed") else AGAIN_S
+        if now - _ENDED.get(sport, 0) < delay if why else not _due(srv, sport, e, now, WARM_AGE_S):
             continue
         if not membudget.optional_room():
             break
