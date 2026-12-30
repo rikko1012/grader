@@ -276,11 +276,15 @@ def moved(ns, sport, tmp_path):  # noqa: F811
     ns.sports.boards["nba"] = (doc, view)
 
 
+def address(ns):  # noqa: F811
+    return getattr(ns, "port", None) or int(ns.url.rsplit(":", 1)[1])
+
+
 def raw(ns, name, **head):  # noqa: F811
     import http.client
 
     import whop_auth
-    c = http.client.HTTPConnection("127.0.0.1", ns.port, timeout=30)
+    c = http.client.HTTPConnection("127.0.0.1", address(ns), timeout=30)
     c.request("GET", "/api/upgrade/" + name, headers={"Cookie": f"{whop_auth.COOKIE}=good-u1", **head})
     r = c.getresponse()
     body = r.read()
