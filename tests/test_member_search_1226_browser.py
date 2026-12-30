@@ -113,6 +113,33 @@ def test_market_search(phone, width, theme):
     assert not p.errors
 
 
+def test_full_name_cannot_come_from_the_matchup_and_another_player(phone, monkeypatch):
+    monkeypatch.setenv("SCOUT_GENIE", "1")
+    now = time.time()
+    def matchup(page):
+        offers = [
+            line(i, now, stat="points", player=name, player__name=name, player__team=team,
+                 player__opponent=other, event__label="Orlando vs New York", market__stat_label="Points", book="underdog")
+            for i, (name, team, other) in enumerate([
+                ("Orlando Robinson", "NYK", "ORL"), ("Mitchell Robinson", "ORL", "NYK")
+            ], 1)
+        ]
+        body = board_of(offers, board_at=stamp(now))
+        def serve(route):
+            if parse_qs(urlsplit(route.request.url).query).get("sport") == ["nba"]:
+                return route.fulfill(status=200, content_type="application/json", body=body)
+            return route.fallback()
+        page.route(re.compile(r"/api/upgrade/board[?]"), serve)
+
+    p = phone(path="/#/board?sport=nba", w=390, theme="dark", setup=matchup, wait=ROW)
+    for query, count in [("Robinson", 2), ("Orlando Robinson", 1), ("Orlando points", 2), ("orlando  róbinson", 1)]:
+        find(p, query)
+        p.wait_for_function("([row,n])=>document.querySelectorAll(row).length===n", arg=[ROW, count], timeout=4500)
+        if count == 1:
+            assert "Orlando Robinson" in p.locator(ROW).first.inner_text()
+    assert not p.errors
+
+
 def test_board_search_uses_current_offers_and_respects_app_filter(phone, monkeypatch):
     from tests.test_member_navigation_1226_browser import app
 

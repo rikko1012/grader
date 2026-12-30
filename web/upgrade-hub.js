@@ -996,7 +996,8 @@ export function mount(C) {
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
-      && (!f.q||!foldQ(f.q)||(legacySearch?searchText(r).includes(foldQ(f.q)):searchLine(r,foldQ(f.q))))
+      && (!f.q||!foldQ(f.q)||(legacySearch?searchText(r).includes(foldQ(f.q)):
+        f.exactPlayer?searchPlayer(r)===f.exactPlayer:searchLine(r,foldQ(f.q))))
       && (typeof f.ask!=='function'||f.ask(r));                                     /* genieall: the names and stats of a typed request */
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
@@ -1006,7 +1007,7 @@ export function mount(C) {
   const graded=r=>gradeOrder.includes(r.scout.grade)&&!r.scout.hold&&pickOn(r);
   const gradeFilterOn=(sport=H.sport)=>sport==='all'?H.graded.size>0:H.graded.has(sport);
   /* the board's filters for one sport tab: the tab a member opens starts on All markets and all games (as the sport action does) */
-  const boardFilter=(sport=H.sport)=>({...filters(),sport,...(sport===H.sport?{}:{stat:'all',league:'all',game:'all'}),minGrade:gradeFilterOn(sport)?H.minGrade:'all',ask:askTest(sport)});
+  const boardFilter=(sport=H.sport)=>({...filters(),sport,exactPlayer:exactPlayerSearch(H.q),...(sport===H.sport?{}:{stat:'all',league:'all',game:'all'}),minGrade:gradeFilterOn(sport)?H.minGrade:'all',ask:askTest(sport)});
   /* N11: search reads the name, team, game and market, plus the exact other spellings the server sends for the row's two teams
      (the book's own name and maintained team aliases: player.aka). Plain substring of those exact strings, nothing fuzzy. */
   /* QOL 2026-11-07: case, accents and extra spaces never hide a row ("jokic" finds Jokić, " vargo  " finds vargo). The same exact
@@ -1023,10 +1024,27 @@ export function mount(C) {
     for(const k of [name,...aliases,...codes.toLowerCase().split(',')])CLUB_SEARCH.set(sport+'|'+k,hints);
   }
   const SEARCH_NAMES=new WeakMap();
+  const PLAYER_NAMES=new WeakMap();
+  function searchPlayer(r){
+    if(!PLAYER_NAMES.has(r))PLAYER_NAMES.set(r,searchFold(r.player.name));
+    return PLAYER_NAMES.get(r);
+  }
+  // A full player name wins over a surname plus the opponent's name.
+  // Keep namesakes and all matching offers. Market and team queries still
+  // use the normal parser. Cache a decision only for this board paint.
+  function exactPlayerSearch(text){
+    if(!text)return '';
+    const q=lineQuery(foldQ(text));
+    if(LIVE&&LIVE.has(q))return LIVE.get(q);
+    const phrase=searchFold(text);
+    const exact=phrase.includes(' ')&&liveOf(boardSource()).some(r=>searchPlayer(r)===phrase)?phrase:'';
+    if(LIVE)LIVE.set(q,exact);
+    return exact;
+  }
   function searchNames(r){
     let names=SEARCH_NAMES.get(r);
     if(names===undefined){
-      const p=r.player, raw=searchFold(p.name), parts=raw.split(' ');
+      const p=r.player, raw=searchPlayer(r), parts=raw.split(' ');
       const team=t=>t&&CLUB_SEARCH.get(r.sport+'|'+String(t).toLowerCase())||t;
       names=searchFold([raw,parts.length>1?parts[0][0]+' '+parts.slice(1).join(' '):'',
         team(p.team),team(p.team_abbr),p.opponent,r.event.label,r.event.competition_label,

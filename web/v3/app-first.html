@@ -77,11 +77,16 @@ position:fixed;inset:0;z-index:2147483600;visibility:visible;overflow:hidden;bac
 @media (max-width:399px){#af-first .a-cm .a-x{min-width:26px}#af-first .a-cm .a-x svg:last-child{display:none}}
 @media (max-width:389px){#af-first .a-cm{margin-left:-4px}#af-first .a-cm>*{padding:0 4px;font-size:13.5px}#af-first .a-cm b::after{inset:auto 4px 6px}}
 @media (max-width:385px){#af-first .a-cm~.a-fi{width:40px}}
-@media (max-width:374px){#af-first .a-cm>*{padding:0 3px}#af-first .a-cm b::after{inset:auto 3px 6px}#af-first .a-cm .a-x{min-width:22px}#af-first .a-cm~:is(.a-fi,.a-to){width:36px}#af-first .a-cm~.a-go{margin-right:-2px}#af-first .a-cm{margin-right:-2px}}
-@media (max-width:360px){#af-first .a-cm .a-x{min-width:26px}}
+/* Match the Community row's outside gutters in cards-1223.css until the member board is ready. */
+@media (max-width:374px){
+#af-first .a-cm{--gutter:clamp(-8px,calc(10vw - 40px),-4px);margin-left:calc(var(--gutter) - 4px);margin-right:-2px}
+#af-first .a-cm~:is(.a-fi,.a-to){width:36px}
+#af-first .a-cm~.a-to{margin-right:clamp(-8px,calc(10vw - 40px),-4px)}
+#af-first .a-cm~.a-go{margin-right:-2px}
+}
 @media (max-width:359px){#af-first .a-cm>*{font-size:13px}#af-first .a-cm~.a-go{width:38px;padding:0;font-size:0}#af-first .a-cm~.a-go svg{display:block}}
 @media (max-width:350px){#af-first .a-ctl>div{gap:4px}#af-first .a-ctl .a-cm,#af-first .a-ctl .a-cm~.a-go{margin-right:0}#af-first .a-sp .a-b{gap:3px;padding:0 7px 0 8px;font-size:12.5px}#af-first .a-no u{width:48px}}
-@media (max-width:345px){#af-first .a-cm>*{padding:0 2px;font-size:12.5px}#af-first .a-cm b::after{inset:auto 2px 6px}#af-first .a-cm~.a-go{width:36px}}
+@media (max-width:345px){#af-first .a-cm>*{font-size:12.5px}#af-first .a-cm .a-x{min-width:24px;padding:0 2px}#af-first .a-cm .a-c{padding-right:1px}#af-first .a-cm~.a-go{width:36px}}
 /* the board while it waits: the cards' shape and place (board.css .sc-bd-cards) */
 #af-first .a-rows>div{height:200px;margin:0 10px 10px;padding:12px 14px 0;border:1px solid var(--n);border-radius:14px;background:var(--1);overflow:hidden}
 #af-first .a-rows u{height:11px;border-radius:5px;background:linear-gradient(90deg,var(--2),var(--3) 40%,var(--2) 80%) 0/300% 100%;animation:a-sk 1.6s linear infinite}

@@ -1635,14 +1635,28 @@
          Replacing a research tab must leave that action and its listener intact. */
       if (cls === 'v3p-tabs3' && n.firstElementChild && n.firstElementChild.classList.contains('v3p-tabs3__in')) {
         var rail = n.firstElementChild, next = el('', html).firstElementChild;
-        // A new selection needs two attribute changes, not another scroller
-        // or a new native picker. Rebuild only when the available tabs change.
+        // A new selection needs two attribute changes. Even when one side
+        // has no comparable line history, keep the scroller and shared tabs.
         if (rail.childElementCount === next.childElementCount && [].every.call(rail.children, function (b, i) {
           return b.dataset.v3pTab === next.children[i].dataset.v3pTab && b.textContent === next.children[i].textContent;
         })) {
           var selected = next.querySelector('[aria-selected="true"]');
           if (selected) pickTab3(n.parentNode, selected.dataset.v3pTab);
-        } else rail.replaceWith(next);
+        } else {
+          var wanted = Array.from(next.children), available = new Map();
+          Array.from(rail.children).forEach(function (b) {
+            var key = b.dataset.v3pTab;
+            if (wanted.some(function (t) { return t.dataset.v3pTab === key; })) available.set(key, b);
+            else b.remove();
+          });
+          wanted.forEach(function (t, i) {
+            var b = available.get(t.dataset.v3pTab) || t;
+            if (rail.children[i] !== b) rail.insertBefore(b, rail.children[i] || null);
+            if (b.textContent !== t.textContent) b.textContent = t.textContent;
+            if (b.getAttribute('aria-selected') !== t.getAttribute('aria-selected')) b.setAttribute('aria-selected', t.getAttribute('aria-selected'));
+          });
+          rail.__tabsVersion = (rail.__tabsVersion || 0) + 1;
+        }
       } else if (SWITCH) swap(n, html);
       else n.innerHTML = html;
       n.__html = html;
@@ -1710,13 +1724,15 @@
       };
       tabs.appendChild(picker);
     }
-    if (picker.__strip === strip) return;
+    var firstBinding = picker.__strip !== strip;
+    if (!firstBinding && picker.__tabsVersion === strip.__tabsVersion) return;
     var select = picker.lastElementChild;
     select.options.length = 0;
     Array.prototype.forEach.call(strip.children, function (b) {
       select.add(new Option(b.textContent, b.dataset.v3pTab, false, b.getAttribute('aria-selected') === 'true'));
     });
     picker.__strip = strip;
+    picker.__tabsVersion = strip.__tabsVersion;
     // Clip only the text on a partly visible tab. Its label, focus, swipe area
     // and picker option remain available. No layout reads on a scroll event.
     if (picker.__edges) picker.__edges.disconnect();
@@ -1733,7 +1749,7 @@
       }, {root:strip, threshold:[0, .9, 1]});
       [].forEach.call(strip.children, function (b) { picker.__edges.observe(b); });
     }
-    strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
+    if (firstBinding) strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
     if (!cardsOn()) fitTabPicker(strip);          /* cards-1222: measured with the tab in view, on the next frame (paint3) */
   }
   /* ui-qol-1216: a repaint that rebuilds the tab strip leaves it scrolled back at the start, so a tab past the edge (Stats, Ask on a
@@ -3474,6 +3490,7 @@
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
     var priorTab = strip0 && strip0.querySelector('[aria-selected="true"]');
+    var priorVersion = strip0 && strip0.__tabsVersion;
     var aboveTabs = dec || lead;
     /* bl-1222 (book-lines.js): every book's line, right under the selected line */
     var books = !r.cs2_research_only && V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
@@ -3490,17 +3507,18 @@
     last.chart = function (selection) { return chart2Html(r, doc, st, id, study, selection); };
     if (!study || study.researchState !== 'loading') { last.tabs = {}; EXTRA_TABS.forEach(function (t) { if (panels[t[0]]) last.tabs[t[0]] = panels[t[0] + 'Label'] || t[1]; }); }
     tabPicker3(tabs);
-    if (cardsOn() && strip0 !== tabs.firstElementChild) {
+    var changedTabs = strip0 !== tabs.firstElementChild || priorVersion !== strip0.__tabsVersion;
+    if (cardsOn() && changedTabs) {
       /* cards-1222: the tab row is measured once, on the next frame before it is drawn, not in the middle of building the card */
       requestAnimationFrame(function () { if (!tabs.isConnected || !tabs.firstElementChild) return; 
         var now = tabs.firstElementChild;            /* its picker is fitted with the name (refit) */
-        if (left0 || now.firstElementChild.getAttribute('aria-selected') !== 'true') tabSeen3(tabs, strip0, left0);   /* the first tab is in view as it is */
+        if (left0 || now.firstElementChild.getAttribute('aria-selected') !== 'true') tabSeen3(tabs, null, left0);
       });
-    } else if (priorTab && priorTab.dataset.v3pTab !== cur) tabSeen3(tabs, null, left0);
+    } else if (changedTabs || (priorTab && priorTab.dataset.v3pTab !== cur)) tabSeen3(tabs, null, left0);
     else tabSeen3(tabs, strip0, left0);
-    if (focusedTab && strip0 !== tabs.firstElementChild) {
-      var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
-      if (found) found.focus({preventScroll: true});
+    if (focusedTab && changedTabs) {
+      var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]') || tabs.querySelector('[aria-selected="true"]');
+      if (found && found !== document.activeElement) found.focus({preventScroll: true});
     }
     var afterTabs = ladderPanel(box, r, doc, id, side, cur, tabs);
     if (cur === 'duo') {

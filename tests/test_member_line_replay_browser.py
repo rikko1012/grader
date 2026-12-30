@@ -311,6 +311,37 @@ def test_no_comparable_history_no_panel(browser, env, monkeypatch):
         c.close()
 
 
+def test_optional_history_preserves_shared_tabs_and_native_picker(browser, env, monkeypatch):
+    c, p, panel = open_replay(browser, env, monkeypatch)
+    try:
+        panel.wait_for()
+        tab3(p, 'results')
+        p.evaluate("""() => {
+          const V = window.ScoutV3, original = V.playerExtras;
+          const box = document.querySelector('#hub-detail');
+          window.tabRail = box.querySelector('.v3p-tabs3__in');
+          window.nativeTabs = box.querySelector('.v3p-picker3 select');
+          window.sharedTabs = [...tabRail.children].filter(b => b.dataset.v3pTab !== 'history');
+          V.playerExtras = ctx => ({...original(ctx),history:''});
+          window.bringHistoryBack = () => { V.playerExtras = original; lrUpdate(); };
+          lrUpdate();
+        }""")
+        for visible in (False, True):
+            if visible:
+                p.evaluate('bringHistoryBack()')
+            p.wait_for_function("""visible => !!document.querySelector('#hub-detail [data-v3p-tab="history"]') === visible""", arg=visible)
+            assert p.evaluate("""() => tabRail.isConnected && nativeTabs.isConnected &&
+              sharedTabs.every(b => b.parentNode === tabRail) && nativeTabs.value === 'results' &&
+              JSON.stringify([...nativeTabs.options].map(o=>o.value)) ===
+              JSON.stringify([...tabRail.children].map(b=>b.dataset.v3pTab))""")
+        p.locator('#hub-detail .v3p-picker3 select').select_option('history', force=True)
+        panel.wait_for()
+        assert p.evaluate('reads') == 1
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_withdrawal_and_expiry_never_replace_selected_line(browser, env, monkeypatch):
     c,p,panel = open_replay(browser,env,monkeypatch)
     try:
