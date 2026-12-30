@@ -17,6 +17,7 @@ sports service ready too, so the first tap on a league does not pay for its whol
 ready only for their own readers. A pass reads our own sports service and memory; it never asks an app or a sportsbook: a CS2 feed that
 is due is left to the board loop, and Dota (whose build may read a provider) is not in here at all."""
 import contextvars
+from contextlib import nullcontext
 import gzip
 import os
 import threading
@@ -157,10 +158,13 @@ def answer(srv, sport, make):
     if why and sport == "nhl" and e is not None:
         # A changed NHL research publication can retire even a two-second-old
         # board. Bound that repair before the browser's own 15-second abort.
+        import board_handoff
         if empty:                         # a first pass already used this request's wait budget
-            import board_handoff
-            raise board_handoff.NotYet()
-        return _first(srv, sport, make, now, repair=True)
+            raise board_handoff.NotYet("changed during build")
+        try:
+            return _first(srv, sport, make, now, repair=True)
+        except board_handoff.NotYet:
+            raise board_handoff.NotYet(why) from None
     if why:
         with _LOCKS[sport]:                                         # 700 first readers: one build, everybody gets the whole answer
             e = _READY.get(sport)
@@ -414,16 +418,38 @@ def _nhl_replacement(e, now):
     return snap
 
 
-def refresh(srv, sport, make, snapshot):
+def _renewal(srv, sport):
+    """Observe only this board's existing flight or optional cooldown. Never start one."""
+    import board_handoff
+    if not hasattr(srv, "_RG"):
+        return None, 0
+    key = board_handoff.primary_key(sport)
+    with srv._RG:
+        run = srv._INFLIGHT.get(key)
+        fail = srv._RESULTS.get(("!fail", key))
+        if run is None and fail and fail[1] is srv._REFRESH_SKIPPED and time.time() < fail[3]:
+            return None, fail[3]
+        return run, 0
+
+
+def refresh(srv, sport, make, snapshot, *, scheduled=False):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
     t0 = time.time()
     wr._BEHIND.on = True                                            # workspace_ready.behind(): work a reader never waits for
     deferred = False
+    # The scheduler owns this claim. A caller preparing a first page owns its
+    # own outer turn. Never keep the scheduler's 350 MB while waiting for an
+    # existing renewal, the grading lane, or a reader holding this league's lock.
+    claim = membudget.optional_turn if scheduled else lambda: nullcontext(True)
     try:
         if sport == "cs2" and _feeds_due(srv):
             return False
-        snap = snapshot(srv, sport)
+        with claim() as allowed:
+            if not allowed:
+                deferred = True
+                return None
+            snap = snapshot(srv, sport)
         if background_turn.discovery_deferred():
             return None
         if snap is None:
@@ -431,12 +457,28 @@ def refresh(srv, sport, make, snapshot):
         seen, stop = snap["at"], time.monotonic() + WAIT_NEW_S
         if sport in LEAGUES and time.time() - seen >= 20:            # served stale: its replacement is being built
             while time.monotonic() < stop and snap["at"] <= seen:
-                time.sleep(0.05)
-                snap = snapshot(srv, sport) or snap
+                flight, retry = _renewal(srv, sport) if scheduled else (None, 0)
+                if retry:
+                    # No replacement exists. Leave the due time intact, yield
+                    # the worker and respect the shared loader's own backoff.
+                    deferred = True
+                    _LATER[sport] = retry
+                    STATS["renewal_backoffs"] = STATS.get("renewal_backoffs", 0) + 1
+                    return None
+                if flight is not None:
+                    flight.wait(max(0, stop - time.monotonic()))
+                    flight = None
+                else:
+                    time.sleep(0.05)
+                with claim() as allowed:
+                    if not allowed:
+                        deferred = True
+                        return None
+                    snap = snapshot(srv, sport) or snap
                 if background_turn.discovery_deferred():
                     return None
-        with wr.ONE, _LOCKS[sport]:
-            if not membudget.optional_room():
+        with wr.ONE, _LOCKS[sport], claim() as allowed:
+            if not allowed or not membudget.optional_room():
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)
@@ -508,8 +550,7 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
 
     todo.sort(key=priority)
     for i, sport in enumerate(todo):
-        with membudget.optional_turn() as allowed:
-            result = refresh(srv, sport, make, snapshot) if allowed else None
+        result = refresh(srv, sport, make, snapshot, scheduled=True)
         if result is None:
             return todo[:i]                         # next normal pass, no failure penalty
         if not result:

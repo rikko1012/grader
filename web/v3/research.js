@@ -402,6 +402,7 @@
        if(!boardSport&&path.startsWith('team-odds?')){
          const job=queue.find(q=>q.path===path);
          if(job)job.boardSport=null;
+         else W.ScoutV3?.teamPrices?.retain?.(path.split('=')[1]);
        }
        return;
      }
@@ -422,13 +423,13 @@
      // All can queue a slate of team prices. Recheck the view before starting each read.
      while(queue[0]?.boardSport&&!watching(queue[0].boardSport))pending.delete(queue.shift().path);
      if(!queue.length)return;
-     const {path,ttl}=queue.shift();
+     const {path,ttl,boardSport}=queue.shift();
      jobs++;
      const teamSport=path.startsWith('team-odds?sport=')&&W.scoutTeamRead&&W.ScoutV3?.teamPrices ? path.split('=')[1] : null;
-     const read=teamSport ? W.ScoutV3.teamPrices.read(teamSport) :
+     const read=teamSport ? W.ScoutV3.teamPrices.read(teamSport,boardSport&&(()=>watching(boardSport))) :
        path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
      read.then(doc=>{
-       if(teamSport&&W.ScoutV3.teamPrices.get(teamSport)?.doc!==doc)return;
+       if(teamSport&&(!doc||W.ScoutV3.teamPrices.get(teamSport)?.doc!==doc))return;
        /* an index not built yet (the service has just started) is asked for again within a minute, also on a board nobody touches */
        const wait=askAgain(path,ttl,!doc?.at);
        cache.set(path,{data:doc,retry:Date.now()+(wait||(doc?.pending?12000:ttl))});
@@ -1420,7 +1421,8 @@
    function card(r){
      const sp=r.sport;
      if(allowed().includes(sp)&&(H.sport===sp||cardSports.has(sp)||cardSports.size<4)){
-       cardSports.add(sp);request(oddsPath(sp),CARD_ODDS_MS);request('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS);
+       cardSports.add(sp);enqueue(oddsPath(sp),CARD_ODDS_MS,false,H.detail?.startsWith(sp+'|')?null:sp);
+       request('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS);
      }
      const t=trend(r,R.hits), c=archiveFor(sp), out={avg:t.avg10??null,streak:t.run||null,run:t.run_side||'',win:M.win(r,team(r)),match:placeOf(r),allowed:null};
      if(c?.defense){

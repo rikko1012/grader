@@ -298,12 +298,15 @@
   var SEEN_PIC = {};
   if (typeof nativeFetch === 'function') {
     window.fetch = function (input, init) {
-      var p = (cardsOn() && fromHeld(input, init)) || nativeFetch.apply(this, arguments);
+      var saved = cardsOn() && fromHeld(input, init), p = saved || nativeFetch.apply(this, arguments);
       try {
         var u = typeof input === 'string' ? input : (input && input.url) || '';
         var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
         if (/\/api\/upgrade\/line\?/.test(u) && String(m).toUpperCase() === 'GET') {
-          toLoad((/[?&]sport=([a-z0-9]+)/.exec(u) || [0, 'cs2'])[1]);   /* beside the card's own read, so the odds arrive with it */
+          /* A phone validating a batch replays /line for each held row. Its prefetch
+             already selected the sports to warm. A real tap can use the held row too. */
+          var sport = (/[?&]sport=([a-z0-9]+)/.exec(u) || [0, 'cs2'])[1];
+          if (!saved || toOpen() === sport) toLoad(sport);
           var pre = hmUrlOf(u);
           if (pre) hmStart(pre);
           /* the hub reads the rewritten doc: a CS2 doc is HLTV only before any of it is painted (never the original on a failure) */
@@ -552,7 +555,14 @@
   function toNext() {
     if (toPaused || document.hidden || !toQueue.size) return;
     var open = toOpen();
-    toLoad(toQueue.has(open) ? open : toQueue.keys().next().value);
+    while (toQueue.size) {
+      var sport = toQueue.has(open) ? open : toQueue.keys().next().value, e = TO[sport];
+      /* A board request can still be waiting here after it left the research queue. */
+      if (sport === open || !e.wanted || e.wanted()) return toLoad(sport, e.wanted);
+      toQueue.get(sport)(null);
+      toQueue.delete(sport);
+      e.waiting = e.wanted = null;
+    }
   }
   function toClear() {
     toPaused = true;
@@ -581,13 +591,14 @@
       else if (V.teamPrices.retry) V.teamPrices.retry(sport);
     }, Math.min(2147483600, Math.max(0, e.due - Date.now())));
   }
-  function toLoad(sport) {
+  function toLoad(sport, wanted) {
     if (toPaused || !TO_SPORTS[sport] || !window.scoutTeamRead) return Promise.resolve(null);
     var e = TO[sport] || (TO[sport] = {at: 0, served: 0, due: 0, misses: 0, doc: null});
     if (e.busy) return e.busy;
     if (Date.now() < e.due || document.hidden) return Promise.resolve(e);
     var running = Object.keys(TO).filter(function (s) { return TO[s].busy; }).length;
     if (running && (running > 1 || toOpen() !== sport)) {
+      if (!e.waiting || !wanted) e.wanted = wanted;
       if (!e.waiting) e.waiting = new Promise(function (resolve) { toQueue.set(sport, resolve); });
       return e.waiting;
     }
@@ -620,15 +631,22 @@
     if (e.waiting) {
       toQueue.get(sport)(e.busy);
       toQueue.delete(sport);
-      e.waiting = null;
+      e.waiting = e.wanted = null;
     }
     return e.busy;
   }
   V.teamPrices = {
-    read: function (sport) { return toLoad(sport).then(function (e) {
+    read: function (sport, wanted) { return toLoad(sport, wanted).then(function (e) {
+      if (!e && wanted) return null;    /* abandoned before dispatch, no failed read or cooldown */
       if (!e || e !== TO[sport] || e.error || !e.doc) throw (e && e.error) || new Error('No team prices');
       return e.doc;
     }); },
+    /* A card can join a request already passed on by the research queue.
+       Retain the existing promise without starting a duplicate read. */
+    retain: function (sport) {
+      var e = TO[sport];
+      if (e && e.waiting) e.wanted = null;
+    },
     stop: function () { toEnded = true; toClear(); },
     paused: function () { return toPaused; },
     get: function (sport) { return TO[sport]; }
@@ -3814,6 +3832,8 @@
     }
     if (!r && L3) { box.classList.add('v3p-l3'); box.dataset.v3tab = 'error'; drop(box, 'v3p-tabs3'); drop(box, 'v3p-evfull3'); drop(box, 'v3p-res3'); drop(box, 'v3p-pool2'); }   /* no doc (research unavailable): the hub's own warning and Retry show */
     if (!r) { if (!firstLook(box, head, id)) drop(box, 'v3p-lead'); drop(box, 'v3p-top2'); drop(box, 'v3p-res2'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-game3'); drop(box, 'v3p-dock'); return; }
+    /* An already prepared card opens without a network read or a loading frame. */
+    if ((last.id !== id || !TO[r.sport] || TO[r.sport].waiting) && toOpen() === r.sport) toLoad(r.sport);
     try { V.setSport(r.sport); } catch (e) { /* accent only */ }
     paintHead(head, r, doc);
     var st = strip();

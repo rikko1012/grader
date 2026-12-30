@@ -16,6 +16,7 @@ warm_forever: a sport a member asked for within ASKED_S keeps its answer (and it
 open after a quiet minute does not pay for the whole build. Both sports count as asked for at a start, so the first member after a
 release does not wait either. No read for a sport nobody opened."""
 import contextvars
+from contextlib import nullcontext
 import os
 import threading
 import time
@@ -81,7 +82,12 @@ def _sources(sport, now):
         import nfl_listing_prices as lp
         env += (lp.token(now, sport),)
     have = {x[0] for x in pickem or ()} | ({"secondary"} if secondary else set()) | ({"sleeper"} if sleeper else set())
-    return (switches, member, env, units_all.key(), self_audit.enabled(), self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
+    auditing = self_audit.enabled()
+    if auditing and not self_audit._STATE["loaded"]:
+        # The first board also reads the persisted holds. Load them before
+        # stamping its generation, or even an empty file retires that board.
+        self_audit.holds_of(sport)
+    return (switches, member, env, units_all.key(), auditing, self_audit._STATE["gen"]), have, (pickem, secondary, sleeper)
 
 
 def _end(srv, e):
@@ -360,7 +366,7 @@ def _replacement(srv, sport, make, why, old):
         if hasattr(token, "repaired") or time.monotonic() >= end:
             break
     STATS["deferred"] += 1
-    raise board_handoff.NotYet()
+    raise board_handoff.NotYet(why)
 
 
 def _inline(srv, sport, make, why):
@@ -376,10 +382,16 @@ def _inline(srv, sport, make, why):
         if body is None:
             return None
         got = keep(srv, sport, body, snap, listing, src)
+        # A snapshot read can publish a new price panel before grading,
+        # or a hold can arrive during compression. Use the same two tries
+        # as a withdrawal. Never relabel the first body with newer inputs.
+        if (got is not None and _READY.get(sport) is got
+                and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
+            continue
         if not withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
             return got or {"body": body, "etag": None, "br": None}
     import board_handoff
-    raise board_handoff.NotYet()                    # never send superseded bytes or spin on a changing board
+    raise board_handoff.NotYet("changed during build")  # never send superseded bytes or spin on a changing board
 
 
 def _first(srv, sport, make, now):
@@ -523,7 +535,10 @@ def _run(srv, sport, make, token, first=False):
         if first:
             import board_handoff
             board_handoff.mark_primary(srv, sport, token)
-        with background_turn.turn(_patience(srv, sport)):
+        patience = _patience(srv, sport)
+        # Only a long wait behind unrelated work needs to be interruptible.
+        waking = {"demand": token} if patience > 1 and not first else {}
+        with background_turn.turn(patience, **waking):
             if not first and not membudget.optional_room():
                 return False
             return refresh(srv, sport, make, not first, token) is not None
@@ -590,9 +605,25 @@ def refresh(srv, sport, make, optional=False, token=None):
         _finish(sport, token)
 
 
+def _claim(token):
+    # Only the scheduled loop owns this reservation. First reads and preview
+    # builds retain their own admission policy.
+    return membudget.optional_turn() if getattr(token, "scheduled", False) else nullcontext(True)
+
+
+def _idle_primary(srv, sport):
+    """No actual shared snapshot read to join. A declined refresh has no event."""
+    import board_handoff
+    if not hasattr(srv, "_RG") or not hasattr(srv, "_INFLIGHT"):
+        return False
+    key = board_handoff.primary_key(sport)
+    with srv._RG:
+        return key not in srv._INFLIGHT
+
+
 def _warm_attempt(srv, sport, make, optional, token, missing, retry):
-    with ONE:
-        if (optional or retry) and not membudget.optional_room():
+    with ONE, _claim(token) as allowed:
+        if not allowed or (optional or retry) and not membudget.optional_room():
             return None
         if retry:
             # Take a new turn with the original capacity checks. Don't retry
@@ -627,15 +658,23 @@ def _refresh(srv, sport, make, optional, token):
     t0 = time.time()
     _BEHIND.on = True
     try:
-        snap = ws.snapshot(srv, sport)
+        with _claim(token) as allowed:
+            if not allowed:
+                return None
+            snap = ws.snapshot(srv, sport)
         if token is not None and not optional:
             token.primary = None             # remaining work may be period listings alone
         if background_turn.discovery_deferred():
             return None                         # no optional pack, no member failure or backoff
         seen = snap["at"] if snap else 0                            # a number: an unchanged board's own dict gets its new time in place
         if snap and time.time() - seen >= ws.BOARD_TTL:             # served stale: its replacement is being built
-            stop = time.time() + WAIT_NEW_S
-            while time.time() < stop and ws._SNAP[sport]["at"] <= seen:
+            stop = time.monotonic() + WAIT_NEW_S
+            while time.monotonic() < stop and ws._SNAP[sport]["at"] <= seen:
+                # A 15s warmer poll outlives the entire member wait. If no
+                # primary is running, go straight to the normal checked build.
+                # It re-reads both sources and rechecks withdrawals at delivery.
+                if getattr(token, "demanded", False) and _idle_primary(srv, sport):
+                    break
                 time.sleep(0.05)
         missing = snap is None
         del snap  # a replacement can publish before either turn
@@ -681,15 +720,15 @@ def warm_once(srv, make, now=None):
         why = _why_not(srv, sport, e, now)
         if now - _ENDED.get(sport, 0) < AGAIN_S if why else not _due(srv, sport, e, now, WARM_AGE_S):
             continue
-        with membudget.optional_turn() as allowed:
-            if not allowed:
-                break
-            with _GUARD:
-                if sport in _RUNNING:
-                    continue
-                _RUNNING[sport] = token = threading.Event()
-            if not _run(srv, sport, make, token):
-                break
+        if not membudget.optional_room():
+            break
+        with _GUARD:
+            if sport in _RUNNING:
+                continue
+            _RUNNING[sport] = token = threading.Event()
+            token.scheduled = True
+        if not _run(srv, sport, make, token):
+            break
         done.append(sport)
     for sport in done:                                              # after every board: pictures, then the cards opened from one
         try:

@@ -43,6 +43,10 @@ _READ = threading.Event()            # set = the last process's file has been lo
 _READ.set()
 READ_WAIT_S = 4.0
 STATS = {"saved": None, "loaded": None, "sent": 0, "asked_again": 0, "refused": {}}
+_RETRIES = {}  # sport -> why a real board request was asked to retry. No query strings, member or offer IDs.
+_REASONS = ("board replaced", "switch or hold changed", "document too old", "research ready", "price or list ended",
+            "board too old", "price source gone", "newer prices", "research retry", "forecast replaced", "offer withdrawn",
+            "changed during build")
 
 
 def on():
@@ -51,7 +55,7 @@ def on():
 
 def reset():
     with _LOCK:
-        for d in (_NOTED, _KEPT, _RUNS):
+        for d in (_NOTED, _KEPT, _RUNS, _RETRIES):
             d.clear()
         _DONE.clear()
         del FIRST[:]
@@ -309,7 +313,18 @@ def drop(sport):
 
 
 class NotYet(Exception):
-    """The first board of this process is still being made: the reader is asked to come again."""
+    """A new or replacement board is still being made. The optional argument describes why it was needed."""
+
+
+def note_retry(sport, pending):
+    """Count actual board_starting responses, including those outside wait_first()."""
+    import workspace_api as api
+    if sport not in api.READ_SPORTS + api.NEW_SPORTS:
+        return
+    reason = "first load" if not pending.args else pending.args[0] if pending.args[0] in _REASONS else "other"
+    with _LOCK:
+        counts = _RETRIES.setdefault(sport, {})
+        counts[reason] = counts.get(reason, 0) + 1
 
 
 def wait_first(ev):
@@ -389,4 +404,6 @@ def early(srv, sport, read, carried=True):
 
 
 def state():
-    return {"on": on(), **STATS, "kept": sorted(_KEPT), "asked_first": list(FIRST)}
+    with _LOCK:
+        retries = {sport: dict(counts) for sport, counts in _RETRIES.items()}
+    return {"on": on(), **STATS, "kept": sorted(_KEPT), "asked_first": list(FIRST), "board_retries": retries}
