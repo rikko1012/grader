@@ -4089,25 +4089,28 @@ def forget_tail(sport):
     _OUT.pop((sport, "+"), None)
 
 
-def _listed(text, dec):
+def _listed(text, dec, *, positions=False):
     """The price-only rows one by one."""
     for name in ("novig_rows", "comparison_rows"):
         m = re.search(r'"%s"\s*:\s*\[\s*' % name, text)
         i = m.end() if m else len(text)
         while i < len(text) and text[i] != "]":
+            position = i
             rec, i = dec(text, i)
             if isinstance(rec, dict):
-                yield rec
+                yield (position, rec) if positions else rec
             while i < len(text) and text[i] in ", \n\r\t":
                 i += 1
 
 
-def _joined(rows, base, sport, now):
+def _joined(rows, base, sport, now, *, positions=None):
     """std-1: these rows' numbers join the board's own reads; a prop the board does not list gets a read made of these rows alone, so a
     ladder nobody else lists has one standard number too. -> the reads for these rows; the board's own dict is not added to."""
     found, own = {}, {}
     for rec in rows:
         try:
+            if positions is not None:
+                position, rec = rec
             if rec.get("sleeper_listing_only") or rec.get("price_ladder_only"):
                 continue
             k, rec = prop_key(rec), as_offered(rec)
@@ -4119,11 +4122,18 @@ def _joined(rows, base, sport, now):
                 read = own.get(k) or own.setdefault(k, Read(rec.get("sport") or sport, m.get("stat"), m.get("stat_label") or ""))
                 if not read.add(rec, now, shared=True):
                     continue
+                end = read.donor_until
             elif closed(rec, now) or now >= (end := _donor_until(rec, now)):
                 continue
             elif rec["offer"]["line"] not in read.one:
                 read.lead(rec, now, end)
-            found.setdefault(id(read), (read, []))[1].append(standard_line.entry(rec))
+            group = found.setdefault(id(read), (read, []))[1]
+            entry = standard_line.entry(rec)
+            group.append(entry)
+            if positions is not None and entry is not None:
+                # On an existing board read the recipient can expire sooner.
+                # Reuse its own end, never just the shared board deadline.
+                positions[position] = read, (entry, end)
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
     for read in own.values():
@@ -4135,7 +4145,11 @@ def _joined(rows, base, sport, now):
 def _tail(text, sport, base, now, funding=None):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
     out, last, n = [], 0, 0
-    base = _joined(_listed(text, dec), base, sport, now) if standard_line.on() else base
+    positions = None
+    if standard_line.on():
+        if sport in ("nba", "nfl"):
+            positions = {}
+        base = _joined(_listed(text, dec, positions=positions is not None), base, sport, now, positions=positions)
     for name in ("novig_rows", "comparison_rows"):
         m = re.search(r'"%s"\s*:\s*\[\s*' % name, text[last:])
         if not m:
@@ -4147,8 +4161,12 @@ def _tail(text, sport, base, now, funding=None):
             rec, j = dec(text, i)
             new = rec
             try:
-                read = (base or {}).get(prop_key(rec))
-                new = view(rec, read, now)
+                if positions and i in positions:
+                    read, seen = positions.pop(i)
+                    new = view(rec, read, now, _seen=seen)
+                else:
+                    read = (base or {}).get(prop_key(rec))
+                    new = view(rec, read, now)
                 if funding is not None and read is not None and now < read.donor_until < math.inf:
                     funding["donor_until"] = min(funding.get("donor_until", math.inf), read.donor_until)
                 if funding is not None and _num(due := (new.get("scout") or {}).get("stake_until")):
