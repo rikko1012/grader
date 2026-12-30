@@ -217,6 +217,8 @@ class Observer:
         self.nba_period_tips = set()
         self.nba_tip_markets = {}
         self.nba_tip_games = set()
+        self.nba_market_keys = set()
+        self.nba_market_labels = {}
         self.fixture_caps = {}
         self.closed_prices = {lg: {} for lg in LEAGUES}
         self.minute_repeats = None
@@ -389,12 +391,24 @@ class Observer:
                         and all(re.fullmatch(r"[1-9][0-9]{0,19}", x) for x in (offer[0], offer[2][1], offer[3][1]))):
                     clocks = self.nba_clocks if a["event_type"] == "team" else self.nba_flagged_clocks
                     clocks[offer[0]] = (a["game_id"], a["description"])
+                    if clocks is self.nba_clocks and self.nba_early and len(self.nba_market_keys) < 4096:
+                        from . import pp_stat_clock
+                        if pp_stat_clock.typed_market(offer, a, rel):
+                            self.nba_market_keys.add(offer[0])
                 self.buffer.append(offer)
         elif k == "included":
             name = r["type"]
             if name == "new_player":
                 self.pictures.accept(r)
             pair = name, str(r["id"])
+            if name == "stat_type" and self.nba_market_keys:
+                from . import pp_stat_clock
+                if pair[1] in pp_stat_clock.MARKETS:
+                    attrs = r.get("attributes")
+                    self.nba_market_labels[pair[1]] = (
+                        attrs.get("name") if isinstance(attrs, dict) and pair[1] not in self.nba_market_labels else None
+                    )
+                return
             targets = [d for d in (self.refs, self.ladder_refs, self.punter_refs) if pair in d]
             if not targets:
                 return
