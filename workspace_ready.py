@@ -51,7 +51,7 @@ _BEHIND = threading.local()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
-         "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0}
+         "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0, "early_pulls": 0}
 
 
 def on():
@@ -298,9 +298,11 @@ def answer(srv, sport, make):
     now = time.time()
     _ASKED[sport] = now
     e = _READY.get(sport)
-    if e is not None:                                   # before the first board there is no card to make ready
-        _cards(srv, sport)
     why = _why_not(srv, sport, e, now)
+    # Do not price the previous card set before the replacement that
+    # invalidated it. A real card request retains its own independent path.
+    if e is not None and (not why or _late_ok(e, why, now)):
+        _cards(srv, sport)
     if why and _late_ok(e, why, now):
         STATS["late"] += 1
         if now - _ENDED.get(sport, 0) >= LEAST_S and now >= _FAILED.get(sport, 0):
@@ -313,7 +315,9 @@ def answer(srv, sport, make):
         if first is not None:
             return first
     if why and e is not None:
-        return _replacement(srv, sport, make, why, e)
+        replacement = _replacement(srv, sport, make, why, e)
+        _cards(srv, sport)
+        return replacement
     if why:
         return _inline(srv, sport, make, why)
     if _due(srv, sport, e, now, FRESH_S):
@@ -638,6 +642,30 @@ def _idle_primary(srv, sport):
         return key not in srv._INFLIGHT
 
 
+def _pull_ready(srv, sport, snap, now):
+    """Skip only an optional poll, never the checked snapshot, listing or grade.
+
+    While the primary is being renewed an app can independently publish a
+    confirmed removal. A joined member needs that correction now. Require
+    the same primary, fresh inventory and room on every clock. The normal
+    read still follows any replacement that publishes in the meantime.
+    """
+    import workspace_listings as wl
+    import workspace_sports as ws
+    old = _READY.get(sport)
+    live = wl.LIVE.get(sport)
+    if (not old or not live or not live.get("omit") or ws._SNAP.get(sport) is not snap
+            or snap.get("gen") != live.get("gen") or not snap.get("body") or not live.get("body")
+            or not 0 <= now - live["at"] < wl.READ_TTL or not hasattr(srv, "_board_stale")):
+        return False
+    basis = old.get("listing_basis")
+    if not basis or basis.omitted.issuperset(live["omit"]) or not withdrawn(sport, basis, now):
+        return False
+    end = snap["at"] + ws.BOARD_TTL + (srv._board_stale(("ws_sports",)) or 0)
+    return all(d is None or d > now + LEAD_S for d in (
+        end, snap.get("price_due"), snap.get("exchange_due"), live.get("stop"), live.get("hold"), live.get("proof_until")))
+
+
 def _warm_attempt(srv, sport, make, optional, token, missing, retry):
     with ONE, _claim(token) as allowed:
         if not allowed or (optional or retry) and not membudget.optional_room():
@@ -697,8 +725,12 @@ def _refresh(srv, sport, make, optional, token):
                 # A 15s warmer poll outlives the entire member wait. If no
                 # primary is running, go straight to the normal checked build.
                 # It re-reads both sources and rechecks withdrawals at delivery.
-                if getattr(token, "demanded", False) and _idle_primary(srv, sport):
-                    break
+                if getattr(token, "demanded", False):
+                    if _idle_primary(srv, sport):
+                        break
+                    if _pull_ready(srv, sport, snap, time.time()):
+                        STATS["early_pulls"] += 1
+                        break
                 time.sleep(0.05)
         missing = snap is None
         del snap  # a replacement can publish before either turn
