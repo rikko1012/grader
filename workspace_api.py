@@ -3000,10 +3000,8 @@ def _league_board(srv, sport):
     if not snap:  # Cold inventory has its own receipt, checked at delivery.
         return grade_every.board_body(sport, _held_body(sport, listing["body"], snap), wait=True), snap, listing
 
-    def still_current():
-        return workspace_ready.current_listing(sport, listing, snap)
-
-    # Cancel a confirmed pull before the full pass, including after waiting
+    still_current = workspace_ready.listing_guard(sport, listing, snap)
+    # Stop an obsolete grade before the full pass, including after waiting
     # for another grader. Only the caller owns the bounded replacement read.
     if not still_current():
         raise workspace_ready.Superseded()

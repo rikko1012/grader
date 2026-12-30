@@ -220,12 +220,29 @@ def withdrawn(sport, basis, now):
 
 
 class Superseded(Exception):
-    """An offer was confirmed withdrawn while this build was queued."""
+    """A confirmed removal, funding price or hold retired a build in progress."""
 
 
-def current_listing(sport, listing, snap):
-    """Only the ready-board path has the retry contract. Other callers grade their own snapshot."""
-    return not getattr(_BEHIND, "check_listing", False) or not withdrawn(sport, _basis(snap, listing), time.time())
+def listing_guard(sport, listing, snap):
+    """Only the ready-board path can abandon an obsolete pass and retry.
+
+    Freeze the exact inputs after the snapshot and its inventory arrive. The
+    ordinary comparison feeds may update without invalidating a grade. A
+    changed period price receipt or a new hold retires the whole answer.
+    """
+    if not getattr(_BEHIND, "check_listing", False):
+        return lambda: True
+    import nfl_listing_prices as lp
+    import self_audit
+    basis = _basis(snap, listing)
+    holds, panel = self_audit.gen(), lp.token(time.time(), sport)
+
+    def current():
+        now = time.time()
+        return (not withdrawn(sport, basis, now) and self_audit.gen() == holds
+                and lp.token(now, sport) == panel)
+
+    return current
 
 
 def _make_checked(srv, sport, make):
