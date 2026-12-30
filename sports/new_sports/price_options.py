@@ -321,7 +321,7 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
             nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None,
-            watched=((), None), nhl_period_room=False):
+            watched=((), None), nhl_period_room=False, nhl_goalie_room=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -489,6 +489,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         metrics = {}
         spare_periods = {}
         sealed_periods = {}
+        sealed_goalies = []
         if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
             metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
         seal_until = deadline
@@ -520,6 +521,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
                     and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"
                     and (not roomy or os.getenv("SPORTS_NHL_PP_ROOMY_1230", "1") == "1")):
+                if nhl_goalie_room and os.getenv("SPORTS_NHL_PP_GOALIES_1230", "1") == "1":
+                    metrics["_nhl_pp_want_goalies"] = True
 
                 def seal_periods():
                     # The reader has applied every lock. Freeze only the
@@ -540,6 +543,12 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                         if time.monotonic() >= seal_until:
                             break
                         sealed_periods[id(row)] = extra, size
+                    tail = metrics.pop("_nhl_pp_goalie_tail", None)
+                    if (tail and sealed_periods and not spare_periods and time.monotonic() < seal_until
+                            and nhl_goalie_room()):
+                        from . import nhl_pp_goalies
+                        sealed_goalies.extend(nhl_pp_goalies.seal(
+                            doc["rows"], tail, at, checked, seal_until, time.monotonic, _size))
 
                 # Leave the final 100 ms for sealing. When even the prices
                 # fit, only the original reader can decline its own turn.
@@ -674,6 +683,17 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 counts[key] = counts.get(key, 0) + 1
         elif lock:
             entry[0] = None  # never drop an earlier lock to fit an optional market
+    if sealed_goalies:
+        # No earlier turn, cache slot, clock or wire reservation. All
+        # ordinary receipts, locks and the verified periods took priority.
+        by_row = {id(row): (extra, size) for row, extra, size in sealed_goalies}
+        for entry, row in zip(refs, bare):
+            if id(row) not in by_row or not entry[0] or entry[2] is not None or row.get("source_lock"):
+                continue
+            extra, size = by_row[id(row)]
+            if size <= room:
+                entry[2] = extra
+                room -= size
     # A fresh join is authoritative, including missing, revised and void data.
     if college is not None:
         college["cfb_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
@@ -781,6 +801,8 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                **({"life": life, "held": held, "watched": watched,
                                                    "nhl_period_room": available >= wire.MAX_WIRE + 1024 * 1024}
                                                   if life > wire.ANALYSIS_LIFE else {}),
+                                               **({"nhl_goalie_room": lambda: _nhl_size_room(available, nhl_pending, measure, {})}
+                                                  if doc["sport"] == "nhl" and directory is not None and previous is None else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None
                                                   and seconds >= 6 and previous is None else {}))

@@ -1039,6 +1039,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             stop = archived_games.finish(ordered, end, metrics, periods_only=True)
             if stop > tick:
                 mixed, cutoff, end = archived_games, stop, stop
+                if metrics.pop("_nhl_pp_want_goalies", False):
+                    # Only the unvisited suffix. Its ordinary cold turn has
+                    # already expired. The pinned source closes after sealing.
+                    metrics["_nhl_pp_goalie_tail"] = (history, path, ordered, offset, nhl_tail, events, players)
         if size_tail:
             if tick >= reserve_until or process_time() >= size_cpu:
                 break
