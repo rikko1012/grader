@@ -168,7 +168,32 @@ def underdog(parsed, body, sport, sport_id, at):
         return
 
 
-def _past(sport, prior, at, now):
+# nhl-blink-1230: what the reader saw of the first-period offers since the worker's document they were proven in.
+_WATCHED = {}
+
+
+def _watch(sport, prior, block):
+    """-> (offers seen changed or gone, time of the last feed read without a gap). A changed offer loses its proof at once and until
+    the next pass, also when the old price comes back (A, B, A). A feed more than one quote life after the one before ends them all.
+    Known only for the feeds this process has read. Called under current_quotes' lock for the sport."""
+    old = ((prior or {}).get("research_prices") or {}).get(wire.PP) or {}
+    if not old.get("seen"):
+        return (), None
+    state = _WATCHED.get(sport)
+    if state is None or state[0] is not prior:
+        state = _WATCHED[sport] = [prior, set(), wire.ts(old["seen"])]
+    seen = wire.ts(block["seen"])
+    if state[2] <= seen < state[2] + wire.LIFE:
+        state[2] = seen
+        oid = wire.OFFER.index("offer_id")
+        current = {item[0][oid]: (item[0], item[1][1]) for item in wire.groups(sport, block["other"]) if wire.is_period(sport, item[0])}
+        for compact, prices, proof in wire.groups(sport, old["other"]):
+            if proof and proof[3] and wire.is_period(sport, compact) and current.get(compact[oid]) != (compact, prices[1]):
+                state[1].add(compact[oid])
+    return state[1], state[2]
+
+
+def _past(sport, prior, at, now, life=wire.ANALYSIS_LIFE, periods_only=False, watched=((), None)):
     """Only an unchanged quote may carry a log through an exact renewal."""
     old = (prior or {}).get("research_prices", {}).get(wire.PP) or {}
     seen = old.get("seen")
@@ -176,7 +201,9 @@ def _past(sport, prior, at, now):
     if not seen:
         return out
     start, renewed = wire.ts(seen), wire.ts(at)
-    if not (start <= renewed < start + wire.LIFE and renewed <= now < renewed + wire.LIFE):
+    fallen, last = watched
+    chained = last is not None and renewed == last and renewed >= start + wire.LIFE       # first periods: every feed between was read
+    if not (start <= renewed and (renewed < start + wire.LIFE or chained) and renewed <= now < renewed + wire.LIFE):
         return out
     expired = now >= start + wire.LIFE
     if expired and (sport != "nhl" or old.get("sport") != sport or old.get("platform") != wire.PP):
@@ -185,6 +212,9 @@ def _past(sport, prior, at, now):
         compact, prices, analysis = item
         if not analysis:
             continue
+        period = wire.is_period(sport, compact)
+        if ((periods_only or chained) and not period) or (period and compact[wire.OFFER.index("offer_id")] in fallen):
+            continue
         verify_at = now
         if expired:
             # A worker can finish its research after a replacement quote arrives.
@@ -192,14 +222,15 @@ def _past(sport, prior, at, now):
             # Only the new receipt can supply a price, at the actual serve time.
             try:
                 checked = wire.ts(analysis[1])
-                verify_at = max(renewed, checked)
-                if not checked <= now < checked + wire.ANALYSIS_LIFE or verify_at >= start + wire.LIFE:
+                verify_at = checked if chained else max(renewed, checked)
+                if (not checked <= now < checked + (life if period else wire.ANALYSIS_LIFE)
+                        or verify_at >= start + wire.LIFE):
                     continue
                 if analysis[2] and wire.ts(analysis[2]) <= now:
                     continue
             except ERRORS:
                 continue
-        result = wire.extra(sport, seen, item, verify_at)
+        result = wire.extra(sport, seen, item, verify_at, life)
         if result and result[0].get("research_log"):
             o = result[0]["offer"]
             out[o["offer_id"]] = compact, prices[1], analysis[1], result[0]["research_log"]
@@ -289,7 +320,7 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None):
+            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None, watched=((), None)):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -300,7 +331,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             o = r["offer"]
             if o["platform"] == wire.PP and o.get("variant") == "standard" and o.get("observed_at") == at:
                 listed.add((*_group(o)[:3], o["start"]))
-    past = _past(sport, previous, at, now.timestamp()) if previous else {}
+    past = _past(sport, previous, at, now.timestamp(), life, watched=watched) if previous else {}
+    if not previous and directory is None and life > wire.ANALYSIS_LIFE:
+        # The worker's document has ended. Of all it said only the finished games of an unchanged first-period offer still hold.
+        past = _past(sport, locks_from, at, now.timestamp(), life, True, watched)
     prior_locks, locks = _locks(locks_from), _locks(doc)
     out, refs, bare, renewals, comparisons = [], [], [], [], []
     period_count = 0
@@ -353,8 +387,14 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             stamp = wire.digest([sport, at, fresh[0], checked, None, log])
             extra = [stamp, checked, None, log]
             size = _size(extra) + 5
+            late = now_ts - wire.ts(checked) >= wire.ANALYSIS_LIFE
+            if late:
+                size += len(fresh[0][wire.OFFER.index("offer_id")]) + 24
             if size <= room:
-                fresh[2] = extra
+                if late:
+                    held[fresh[0][wire.OFFER.index("offer_id")]] = extra
+                else:
+                    fresh[2] = extra
                 room -= size
 
     for item in wire.groups(sport, block["other"]):
@@ -380,6 +420,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if not comparison and prior and prior[0] == compact and prior[1] == prices[1]:
             age = now.timestamp() - wire.ts(prior[2])
             if 0 <= age < wire.ANALYSIS_LIFE or (sport != "nhl" and age == wire.ANALYSIS_LIFE):
+                checked, log = prior[2:]
+            elif (held is not None and wire.is_period(sport, compact) and 0 <= age < life
+                    and now_ts < nhl_period.source_end(prior[3])):
                 checked, log = prior[2:]
         period = sport == "nhl" and o["scope"] == "first_period"
         if period and log:
@@ -663,6 +706,15 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
             current = dict(sport=doc["sport"], platform=app, seen=block["seen"], main=main, other=[])
             if app == wire.PP and "pp_period_prices" in doc:
                 current["period"] = wire.period_counts(doc["pp_period_prices"])
+            issuer = locks_from or previous                  # the worker's own document; None = this is the worker
+            issued = ((issuer or {}).get("research_prices") or {}).get(app)
+            life, held, watched = wire.ANALYSIS_LIFE, {}, ((), None)
+            if app == wire.PP and doc["sport"] == "nhl" and wire.proof_on():
+                life = wire.proof_life(issued) if issuer else wire.PROOF_LIFE
+                if life > wire.ANALYSIS_LIFE:
+                    current["nhl_1p_life"] = life            # what the pass stamped, never more
+                    if issuer and app in sources:
+                        watched = _watch("nhl", issuer, block)
             spare = room - len(_encode(current)) - 100
             if spare < 0:
                 continue
@@ -677,11 +729,15 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
                                                **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
                                                   if doc["sport"] == "nhl" else {}),
+                                               **({"life": life, "held": held, "watched": watched}
+                                                  if life > wire.ANALYSIS_LIFE else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None
                                                   and seconds >= 6 and previous is None else {}))
                     if current.get("size_tail_1p") and not doc["counts"].get("nhl_pp_1p_logs"):
                         current.pop("size_tail_1p")
+                    if held:
+                        current["nhl_1p_held"] = held
             block_bytes = len(_encode(current))
             size = block_bytes + 32
             panel_cost = 0
@@ -713,6 +769,8 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                 if isinstance(proof, list) and len(proof) == 4 and proof[3]:
                     sent += 1
                     first += compact[scope_index] == "first_period"
+            late = len(result.get(wire.PP, {}).get("nhl_1p_held", ()))
+            sent, first = sent + late, first + late
             doc["counts"].update(nhl_pp_sent_logs=sent, nhl_pp_1p_sent_logs=first)
         if measure:
             used = max_bytes - available - before

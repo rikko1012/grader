@@ -1000,10 +1000,13 @@ def _price_rows(doc, sport, index, now):
         if sport == "nhl":
             import workspace_nhl_return
             prior = workspace_nhl_return.prepare(doc, index, now)
-        for item in prices.groups(sport, block["other"]):
+        life = prices.proof_life(block)
+        for item in prices.with_held(sport, block):
             if len(index) >= MAX_ROWS:
                 break
-            decoded = prices.extra(sport, block["seen"], item, now)
+            decoded = prices.extra(sport, block["seen"], item, now, life)
+            if not decoded and life > prices.ANALYSIS_LIFE and item[2] is not None:
+                decoded = prices.extra(sport, block["seen"], [item[0], item[1], None], now)      # a bad proof never costs the price
             if not decoded:
                 continue
             row, opts = decoded
@@ -1045,6 +1048,8 @@ def _ladder_record(row, sport, count, *, now=None):
             checked = row["quote"]["evaluated_at"]
             at = _ts(checked)
             period_end = at + prices.ANALYSIS_LIFE
+            if prices.proof_on() and at < row["period_until"] <= at + prices.PROOF_LIFE:
+                period_end = row["period_until"]            # extra() worked it out from the sealed proof
             tick = time.time() if now is None else now
             log = row["research_log"]
             if (log["verified_splits"] is True and rec["history"]["l20"]["n"] == len(log["games"])
