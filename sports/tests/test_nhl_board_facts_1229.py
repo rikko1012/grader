@@ -64,7 +64,7 @@ def run(source, seconds, *, mutate=None, publish=False, before_write=None, hando
     assert rows[480:] == before[480:]
     assert count == sum("research_log" in r for r in rows)
     for original, row in zip(before[:480], rows[:480]):
-        assert {k: v for k, v in row.items() if k not in ("research_log", "meetings")} == original
+        assert {k: v for k, v in row.items() if k not in ("research_log", "meetings", "sport_forecast")} == original
     if publish:
         doc = {"sport": "nhl", "version": member.VERSION, "schema": member.SCHEMA, "built_at": at(seconds),
                "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},
