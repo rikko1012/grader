@@ -1350,8 +1350,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if skaters is not None and point:
                     skaters.add(row, proof, prior_games, card["games"])
                 if point and not shift:
-                    for board in boards:
-                        board.add(row, proof, prior_games)
+                    for ours in boards:
+                        ours.add(row, proof, prior_games)
                 if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
                         and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
                     if pid not in qb_history and qb_room > 0:
@@ -1450,8 +1450,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
     if skaters is not None:
         room = skaters.put(room, metrics, rows)
-    for board in boards:
-        room = board.put(room, metrics)
+    for ours in boards:
+        room = ours.put(room, metrics)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage
