@@ -585,6 +585,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if sport == "nhl" and not nhl_prices:
         from . import nhl_projection
         skaters = nhl_projection.Board(as_of) if any(map(nhl_projection.enabled, nhl_projection.PARTS)) else None
+    boards = []                                         # proj-1227: off = SPORTS_PROJ_CFBYARDS_1227 / _CFBTD_ / _CFBPERIODS_ = 0
+    if sport == "cfb" and not cfb_prices:
+        from . import cfb_plays, cfb_yards
+        boards = [cfb_yards.Board(as_of)] if cfb_yards.enabled() else []
+        if cfb_plays.enabled("td") or cfb_plays.enabled("span"):
+            boards.append(cfb_plays.Board(as_of))
 
     # Do not memoize a transient miss as an empty history for every other
     # market on this skater. Only retry the same auxiliary WAL snapshot.
@@ -1343,6 +1349,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 attached += 1
                 if skaters is not None and point:
                     skaters.add(row, proof, prior_games, card["games"])
+                if point and not shift:
+                    for board in boards:
+                        board.add(row, proof, prior_games)
                 if (sport == "cfb" and point and o["scope"] == "full_game" and (not cfb_prices or o.get("variant") == "standard")
                         and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
                     if pid not in qb_history and qb_room > 0:
@@ -1441,6 +1450,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
     if skaters is not None:
         room = skaters.put(room, metrics, rows)
+    for board in boards:
+        room = board.put(room, metrics)
     if qb and room >= 420 and time.monotonic() < end:
         try:
             from history_point import cfb_usage

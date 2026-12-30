@@ -30,12 +30,21 @@ def attach(record, point):
 _FIRST = ("His expected goals from the last {n} games, as a share of the goals expected in this game. "
           "The listed skaters of a game together never pass 100%.")
 _SHOTS = "Ice time and first-period shots a minute from the last {n} games."
+_YARDS = "Volume and yards a play from the last {n} games. Half of his games should land above the projection."
+_TD = "Touches and touchdowns a touch from the last {n} games, and the opponent."
+_SPAN = "Full-game volume from the last {n} games and the usual share of this period. Half of his games should land above the projection."
 FORECASTS = {"nhl-first-1": ("SPORTS_PROJ_NHLFIRST_1227", "nhl", {("full_game", "first_goal_scorer"): _FIRST}),
-             "nhl-shots1p-1": ("SPORTS_PROJ_NHL1P_1227", "nhl", {("first_period", "shots_on_goal"): _SHOTS})}
+             "nhl-shots1p-1": ("SPORTS_PROJ_NHL1P_1227", "nhl", {("first_period", "shots_on_goal"): _SHOTS}),
+             "cfb-yards-1": ("SPORTS_PROJ_CFBYARDS_1227", "cfb", {("full_game", s): _YARDS for s in ("rush_yds", "rec_yds")}),
+             "cfb-td-1": ("SPORTS_PROJ_CFBTD_1227", "cfb", {
+                 ("full_game", "rush_rec_td"): _TD, ("first_half", "rec_td"): _TD, ("first_half", "rush_td"): _TD,
+                 ("full_game", "first_td_scorer"): "His share of the touchdowns expected in this game, from the last {n} games. "
+                                                   "The listed players of a game together never pass 100%."}),
+             "cfb-span-1": ("SPORTS_PROJ_CFBPERIODS_1227", "cfb", {(p, s): _SPAN for p, s in (("first_half", "rush_yds"),)})}
 
-# False: not proven on settled lines yet, so its rows carry no better letter than recent games alone can give (grade_every.form_letter).
+# False: not proven on settled lines yet, so its rows carry no better letter than recent games alone can give (grade_every._no_better).
 # True lifts that for the one part, and the limit below with it.
-PROVEN = {"nhl-first-1": False, "nhl-shots1p-1": False}
+PROVEN = {"nhl-first-1": False, "nhl-shots1p-1": False, "cfb-yards-1": False, "cfb-td-1": False, "cfb-span-1": False}
 
 # An unproven projection prints no pick this sure. From here on the whole prop keeps today's reading, on every app (the packet's `top` is the
 # highest chance of a pick over the prop's standard lines): one prop, one source. Read as it is printed, 0.1% steps.

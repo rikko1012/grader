@@ -926,7 +926,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "plain", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -937,7 +937,6 @@ class Read:
         self.exact = None
         self.from_full = False
         self.previous_only = self.unproven = False
-        self.plain = None                                    # proj-1227: the same rows as they read without an unproven projection
         self.period = None                                   # sm-1p: (part, mean) of a quarter or half read from the full-game forecast; False = withdrawn
         self.period_inputs = None
         self.modifiers = None
