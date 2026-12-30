@@ -3353,13 +3353,17 @@ def _both_players(rec, people, reads=None, *, target=None):
     if (stat is None or start is None or len(names) != 2 or not all(n.strip() for n in names)
             or _name(sport, names[0]) == _name(sport, names[1])):
         return None
+    def own(r):
+        # The middle of two touchdown numbers does not add up to the middle of their sum: a pair keeps each player's own results.
+        return r.usual_centre() if r.period and r.period[0] is not period_forecast else r.centre()
+
     def combine(sources):
         # A pair can be the sole listing for its prop. Its borrowed form
         # depends on both independent clocks, even without a sibling offer.
         if target is not None:
             target.inputs += len(sources)
             target.donor_until = min(target.donor_until, *(r.donor_until for r in sources))
-        return sum(r.centre() for r in sources), min(r.form[1] if r.form else 0 for r in sources), 1
+        return sum(own(r) for r in sources), min(r.form[1] if r.form else 0 for r in sources), 1
 
     sources = []
     teams = {t.strip() for t in str(pl.get("team") or "").upper().split("/") if t.strip()}
@@ -3376,7 +3380,7 @@ def _both_players(rec, people, reads=None, *, target=None):
         # half of an ESPN pair. Require each exact read at this kickoff.
         for name, pid in zip(names, ids):
             read = reads.get((event, pid, stat, "full_game"))
-            if (read is None or read.centre() is None or
+            if (read is None or own(read) is None or
                     not any(people.get((key, t, int(start // 600), stat, "full_game")) is read
                             for key in (_name(sport, name), (_name(sport, name), pid)) for t in teams)):
                 return None
@@ -3384,7 +3388,7 @@ def _both_players(rec, people, reads=None, *, target=None):
         return combine(sources)
     for name in names:
         got = [r for t in teams
-               if (r := people.get((_name(sport, name), t, int(start // 600), stat, m.get("period")))) and r.centre() is not None]
+               if (r := people.get((_name(sport, name), t, int(start // 600), stat, m.get("period")))) and own(r) is not None]
         if len(got) != 1 or (sport == "nfl" and got[0].previous_only):
             return None
         sources.append(got[0])

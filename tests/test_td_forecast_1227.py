@@ -208,3 +208,21 @@ def test_a_projection_is_gone_with_its_quote(monkeypatch):
     read = g.Read("nfl", "rush_rec_td", "Anytime TDs")
     monkeypatch.setattr(g, "_donor_until", lambda r, now=None: 0.)
     assert read.add(rec, 1., shared=True) is False and read.period is None and not read.unproven
+
+
+def test_a_pair_of_two_players_keeps_its_own_reading(monkeypatch):
+    monkeypatch.setenv(FLAG, "1")
+    a, b, c, d = (g.Read("nfl", "rush_rec_td") for _ in range(4))
+    pair = line(app="prizepicks", name="First Man + Second Man", team="DAL")
+    pair["market"].update(stat="pp_combo_x", stat_label="Anytime TDs (Combo)")
+    pair["player"]["team"] = "DAL"
+    monkeypatch.setitem(g._COMBO, "anytimetds", "rush_rec_td")
+    for read, before, avg in ((a, c, .3), (b, d, .5)):
+        r = line(avg=avg)
+        before.add(r)
+        assert attach(r)
+        read.add(r)
+        assert read.period and read.centre() != read.usual_centre()
+    start = int(g._epoch(pair["event"]["start_utc"]) // 600)
+    people = {(g._name("nfl", n), "DAL", start, "rush_rec_td", "full_game"): r for n, r in (("First Man", a), ("Second Man", b))}
+    assert g._both_players(pair, people)[0] == pytest.approx(c.centre() + d.centre())
