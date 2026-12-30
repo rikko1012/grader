@@ -35,7 +35,7 @@ def test_a_sound_contract_is_shown_as_before():
     (dict(floor_strike=21.5, strike_type="less"), "contradictory contract"),
     (dict(floor_strike=21.5), "contradictory contract"),
     (dict(strike_type="less"), "contradictory contract"),
-    (dict(strike_type=None), "contradictory contract"),
+    (dict(strike_type=""), "contradictory contract"),
     (dict(strike_type="between", cap_strike=24.5), "contradictory contract"),
     (dict(cap_strike=24.5), "contradictory contract"),
     (dict(title="Jon Doe: 22+ points"), "contradictory contract"),
@@ -43,7 +43,7 @@ def test_a_sound_contract_is_shown_as_before():
     (dict(ticker=EVENT + "-NYKJDOE1-22"), "contradictory contract"),
     (dict(market_type="scalar"), "contradictory contract"),
     (dict(floor_strike=None), "no strike"),
-    *((dict(title=t, **sub), "no player title" if t else "no title") for sub in ({}, dict(yes_sub_title=None)) for t in
+    *((dict(title=t, **sub), "no player title") for sub in ({}, dict(yes_sub_title=None)) for t in
       (None, "", 20, "Jon Doe", "Will Jon Doe score 20+ points?", "Jon Doe: at least 20 points", "Sam Roe: at least 20 points", ": 20+ points")),
     (dict(yes_sub_title="Jon Doe: at least 20"), "no player title"),
     (dict(yes_sub_title="Sam Roe: 20+"), "contradictory contract"),
@@ -54,11 +54,14 @@ def test_a_sound_contract_is_shown_as_before():
     (dict(result="yes"), "not open"),
     (dict(close_time="2026-12-20T00:00:00Z"), "not open"),
     (dict(open_time="2027-12-20T00:00:00Z"), "not open"),
+    *((dict([(k, v)]), "unreadable time") for k in kc.TIMES for v in ("soon", 1798000000, "2027-12-20", "")),
+    *((dict([(k, v)]), "unreadable size") for k in ("yes_ask_size_fp", "yes_bid_size_fp") for v in ("-1.00", "many", True, "")),
     (dict(yes_ask_dollars=".40", no_ask_dollars=".40", yes_bid_dollars=None), "crossed price"),
     (dict(yes_ask_dollars=".40", no_ask_dollars=".60", yes_bid_dollars=None), "crossed price"),
     (dict(yes_ask_dollars=".40", no_ask_dollars=None, yes_bid_dollars=".45"), "crossed price"),
     (dict(yes_ask_dollars="1.0", no_ask_dollars="0"), "no two-sided price"),
-    (dict(yes_ask_dollars="nan", no_ask_dollars=True), "no two-sided price"),
+    (dict(yes_ask_dollars=None, no_ask_dollars=None), "no two-sided price"),
+    *((dict([(k, v)]), "unreadable price") for k in ("yes_ask_dollars", "no_ask_dollars", "yes_bid_dollars") for v in ("nan", True, "", "1.01", "-0.01")),
     *((dict.fromkeys(k, "0.00"), "a price with nothing for sale") for k in (("yes_ask_size_fp",), ("yes_bid_size_fp",), ("yes_ask_size_fp", "yes_bid_size_fp"))),
 ])
 def test_a_contract_that_does_not_hold_together_shows_no_price(change, why):

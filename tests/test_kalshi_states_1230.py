@@ -118,7 +118,7 @@ STATES = {
     "settled": ([OPEN, (302, page(m(result="yes")))], 365, None),
     "crossed": ([OPEN, (302, page(m(over="0.40", under="0.40")))], 365, None),
     "contradictory": ([OPEN, (302, page(m(floor_strike=19.5)))], 365, None),
-    "no title at all": ([OPEN, (302, page(m(title="")))], 365, {"tab": None, "row": (.46, .57), "304": (.46, .57), "card": (.46, .57)}),
+    "no title at all": ([OPEN, (302, page(m(title="")))], 365, None),
     "past its close time, not read since": ([(1, page(m(closes=310)))], 311, None),
     "past its close time within the first minute": ([(1, page(m(closes=40)))], 41, None),
     "just before its close time": ([(1, page(m(closes=310)))], 309, A),
@@ -145,6 +145,118 @@ def test_one_contract_in_every_state_on_every_surface(places, name):
             places.look(t + 61)
     # the graded tab shows the last answer alone, as before: a page without the contract has no row for it
     assert places.look(at) == (want if isinstance(want, dict) else dict.fromkeys(("tab", "row", "304", "card"), want))
+
+
+# everything that can be wrong with a contract, one change each: missing where it may not be, unreadable (each field the check uses), and
+# readable but wrong; and everything that may be missing or change on a sound one
+GARBAGE = {"title": ("", 20, "Karl Anders"), "yes_sub_title": ("", 20, "Karl Anders"), "floor_strike": ("", "x", True), "strike_type": ("", 1), "cap_strike": ("", "x"),
+           "market_type": ("", 1), "status": ("", 1), "result": (0, False, "?"), "event_ticker": ("", 7), "ticker": ("", 7),
+           **{k: ("", "x", True, "nan", "-0.10", "1.50") for k in ("yes_ask_dollars", "no_ask_dollars", "yes_bid_dollars")},
+           **{k: ("", "many", True, "nan", "-1.00") for k in ("yes_ask_size_fp", "yes_bid_size_fp")},
+           **{k: ("", "soon", 1798000000, "2026-12-22T00:00:00") for k in ("open_time", "close_time", "occurrence_datetime", "expected_expiration_time")}}
+DEFECTS = [{k: v} for k, values in GARBAGE.items() for v in values] + [{k: None} for k in ("title", "floor_strike", "status", "event_ticker", "occurrence_datetime")] + [
+    dict(title="Karl Anders: at least 21"), dict(title="Kyle Doe: 21+ points"), dict(title="Karl Anders: 22+ points"), dict(yes_sub_title="Kyle Doe: 21+"),
+    dict(yes_sub_title="Karl Anders: at least 21"), dict(title="Kyle Doe: 21+ points", yes_sub_title="Kyle Doe: 21+"), dict(floor_strike=50.5), dict(strike_type="less"),
+    dict(cap_strike=25), dict(market_type="scalar"), dict(status="closed"), dict(result="yes"), dict(close_time=iso(NOW - timedelta(seconds=5))),
+    dict(open_time=iso(NOW + timedelta(hours=1))), dict(yes_ask_dollars="0.40", no_ask_dollars="0.40"), dict(yes_ask_dollars=None, no_ask_dollars=None),
+    dict(yes_ask_dollars="1.0000", no_ask_dollars="1.0000"), dict(yes_bid_dollars="0.70"), dict(yes_ask_size_fp="0.00"), dict(yes_bid_size_fp="0"),
+    dict(event_ticker="KXNBAPTS-26DEC22NYKBOS"), dict(occurrence_datetime=iso(NOW - timedelta(hours=1))), dict(occurrence_datetime=iso(NOW + timedelta(hours=48)))]
+MAY_MISS = ("yes_sub_title", "strike_type", "cap_strike", "market_type", "result", "open_time", "close_time", "yes_bid_dollars", "yes_ask_size_fp",
+            "yes_bid_size_fp", "expected_expiration_time")
+SOUND = [({}, A), (dict(yes_ask_dollars="0.44", no_ask_dollars="0.58"), B), (dict(yes_ask_dollars="1.0000", yes_ask_size_fp="0.00"), (None, .62)),
+         (dict(no_ask_dollars="1.0000", yes_bid_size_fp="0.00"), (.40, None)), (dict(yes_ask_dollars=None), (None, .62)), (dict.fromkeys(MAY_MISS), A),
+         (dict(occurrence_datetime=None, expected_expiration_time=iso(NOW + timedelta(hours=24))), A), *(({k: None}, A) for k in MAY_MISS)]
+# a change over another one can undo it: only pairs that touch different fields are two defects at once
+PAIRS = [dict(a, **b) for i, a in enumerate(DEFECTS) for b in DEFECTS[i:] if a is b or not set(a) & set(b)]
+
+
+@pytest.fixture
+def again(places):
+    """Start over with an empty reader and the first board, without a new fixture for each of the thousand cases."""
+    first, listings = dict(ws._SNAP), dict(ws._MOVES)
+
+    def back():
+        ws._SNAP.clear()
+        ws._SNAP.update({k: dict(v) for k, v in first.items()})
+        ws._MOVES.clear()
+        ws._MOVES.update(listings)
+        bp._STATE.clear()
+        places.source.clock.now = NOW
+        return places
+    return back
+
+
+def everywhere(price):
+    return dict.fromkeys(("tab", "row", "304", "card"), price)
+
+
+def test_every_pair_of_defects_shows_no_price_anywhere_before_and_after_a_withdrawal(again):
+    assert len(PAIRS) > 2000
+    wrong = []
+    for change in PAIRS:
+        for gone in (False, True):
+            for cursor in ("", "next") if gone else ("",):
+                places = again()
+                read(1, page() if gone else page(m()))
+                read(302, page(m(**change), cursor=cursor))
+                got = places.look(365)
+                if got != everywhere(None):
+                    wrong.append((change, gone, cursor, got))
+    assert not wrong, (len(wrong), wrong[:5])
+
+
+def test_a_sound_contract_shows_the_same_price_everywhere_before_and_after_a_withdrawal(again):
+    for change, want in SOUND:
+        for first in (page(m()), page(), page(m(status="closed")), page(m(title=""), cursor="next")):
+            for cursor in ("", "next"):
+                places = again()
+                read(1, first)
+                read(302, page(m(**change), cursor=cursor))
+                assert places.look(365) == everywhere(want), (change, first, cursor)
+
+
+def test_a_contract_listed_twice(again):
+    # copies that state the same terms and prices count once, though one leaves a field out or gives the start in the other field
+    same = [{}] + [{k: None} for k in MAY_MISS if k != "close_time"] + [c for c, _ in SOUND if set(c) == {"occurrence_datetime", "expected_expiration_time"}]
+    for change in [{}] + [d for d in DEFECTS if "ticker" not in d] + [c for c, _ in SOUND[1:]]:
+        for copies in ([m(), m(**change)], [m(**change), m()], [m(), m(23), m(**change), m()]):
+            for gone in (False, True):
+                places = again()
+                read(1, page() if gone else page(m()))
+                read(302, page(*copies))
+                want = A if change in same else None
+                assert places.look(365) == everywhere(want), (change, gone)
+    places = again()                                                         # on two pages, one after the other: the newer answer counts
+    read(1, page(m(), cursor="next"))
+    read(302, page(m(over="0.44", under="0.58"), cursor="next"))
+    assert places.look(365) == everywhere(B)
+    places = again()                                                         # one player and line under two tickers: nobody can tell which
+    read(1, page(m(), dict(m(over="0.44"), ticker=f"{EVENT}-NYKKANDERS8-21")))
+    assert places.look(305) == everywhere(None)
+
+
+def test_another_readers_newer_price_does_not_end_a_withdrawal_while_our_list_is_current(places):
+    read(1, page())
+    places.source.doc["markets"][0].update(kn=[rung(21, t=iso(NOW + timedelta(seconds=60)))])
+    row = lambda at: ws._exchange_rows("nba", places.source.doc, None, NOW + timedelta(seconds=at))
+    assert row(61) == [] and row(900) == []
+    places.source.doc["markets"][0].update(kn=[rung(21, t=iso(NOW + timedelta(seconds=1190)))])
+    assert row(1200) == [] and len(row(1202)) == 1                          # our own list is old itself by now: it says nothing any more
+
+
+def test_half_a_day_of_short_pages_and_then_of_failed_reads_holds_only_rows_of_the_last_twenty_minutes(places):
+    limit = bp.providers()[P]["feed"]["stale_after_s"]
+    held = lambda: bp.state(P)["series"]["KXNBAPTS"]
+    for i in range(144):
+        read(1 + i * 301, page(m(21 + i, closes=86400), cursor="next"))
+        rows = held()["offers"] + held()["kept"]
+        assert len(rows) == min(i + 1, 4) and all(AT + 1 + i * 301 - o["observed_at"] <= limit for o in rows)
+        assert len(held()["seen"]) <= 12
+    last = 1 + 143 * 301
+    for i in range(1, 6):
+        read(last + i * 301, DOWN)
+        assert all(AT + last + i * 301 - o["observed_at"] <= limit for o in held()["kept"])
+    assert held()["kept"] == [] and bp.kalshi_reading("nba", AT + last + 1505)[0] == {}
 
 
 def test_what_only_the_sports_service_read_stays_its_own_price_until_a_reading_of_ours_says_otherwise(places):

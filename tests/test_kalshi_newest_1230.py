@@ -11,11 +11,13 @@ import workspace_sports as ws
 from tests.test_kalshi_display_1221 import NOW, listed, rung, source  # noqa: F401 - source is the fixture
 from tests.workspace_other_fixture import iso
 
+PLAYER = bp.norm(listed(rung())[0]["markets"][0]["n"])
 T = "KXNBAPTS-26DEC21NYKBOS-NYKKANDERS7-23"
 
 
 def held(at, over=.51, under=.52, line=22.5, ticker=T):
-    return {"subject_id": ticker, "line": line, "observed_at": at.timestamp(), "sport": "nba",
+    return {"subject_id": ticker, "line": line, "observed_at": at.timestamp(), "sport": "nba", "stat": "points", "period": "game", "player_norm": PLAYER,
+            "team_norm": "nyk", "event_teams": ["bos", "nyk"], "event_start": (NOW + timedelta(hours=24)).timestamp(),
             "over": {"offered": over is not None, "price": over}, "under": {"offered": under is not None, "price": under}}
 
 
@@ -52,7 +54,7 @@ def test_the_newer_reading_of_the_same_contract_is_shown_with_its_own_time(reade
 
 @pytest.mark.parametrize("other", [
     held(NOW - timedelta(seconds=300)),                                  # older than the sports service's reading
-    held(NOW + timedelta(seconds=5)), held(NOW, line=23.5), held(NOW, ticker=T[:-2] + "25"),
+    held(NOW + timedelta(seconds=5)), held(NOW, ticker=T[:-2] + "25"),
     held(NOW, over=None, under=None), held(NOW, over=.40, under=.40), held(NOW, over=1.2), held(NOW, over=True)])
 def test_anything_else_leaves_the_row_exactly_as_it_was(reader, other):
     doc, _ = listed(rung())
@@ -60,6 +62,15 @@ def test_anything_else_leaves_the_row_exactly_as_it_was(reader, other):
     assert before and before[0]["offer"]["seen_at"] == rung()["t"]
     reader.append(other)
     assert rows_of(doc) == before
+
+
+def test_a_newer_reading_that_names_another_line_player_team_or_game_is_no_price_for_this_row(reader):
+    doc, _ = listed(rung())
+    for wrong in (dict(line=23.5), dict(player_norm="kyledoe"), dict(team_norm="bos"), dict(event_start=(NOW + timedelta(hours=48)).timestamp())):
+        reader[:] = [dict(held(NOW), **wrong)]
+        assert rows_of(doc) == []
+    reader[:] = [held(NOW)]
+    assert len(rows_of(doc)) == 1
 
 
 def test_a_price_older_than_fifteen_minutes_is_not_shown_and_the_switch_restores_the_old_rows(reader, monkeypatch):
@@ -155,13 +166,13 @@ def test_a_board_that_has_no_kalshi_contracts_is_never_renewed(source, reader): 
 
 def test_a_newer_complete_list_without_the_contract_hides_it_a_partial_or_failed_one_does_not(reader):
     doc, _ = listed(rung())
-    for tickers, at, n in (((), NOW, 0), (("KXNBAPTS-26DEC21NYKBOS-NYKKANDERS7-24",), NOW, 0), ((T,), NOW, 1), ((), NOW - timedelta(seconds=121), 1)):
+    for tickers, at, n in (((), NOW, 0), (("KXNBAPTS-26DEC21NYKBOS-NYKKANDERS7-24",), NOW, 0), ((T,), NOW, 1), ((), NOW - timedelta(seconds=1200), 0), ((), NOW - timedelta(seconds=1201), 1)):
         listing(at, *tickers)
         assert len(rows_of(doc)) == n
     listing(NOW)
     bp.state("kalshi_props")["series"]["KXNBAPTS"]["whole"] = 0              # only its first page was read
     assert len(rows_of(doc)) == 1
-    listing(NOW - timedelta(seconds=30))
+    listing(NOW - timedelta(seconds=10), T)
     reader.append(held(NOW - timedelta(seconds=10)))                        # listed again since
     assert len(rows_of(doc)) == 1
 
@@ -170,8 +181,9 @@ def test_a_contract_without_a_readable_title_has_no_price_and_a_further_page_is_
     m = {"ticker": T, "event_ticker": T.rsplit("-", 2)[0], "yes_sub_title": "Kyle Anders: 23+", "floor_strike": 22.5, "status": "active", "strike_type": "greater",
          "title": "Kyle Anders: 23+ points", "yes_ask_dollars": "0.51", "no_ask_dollars": "0.52", "occurrence_datetime": iso(NOW + timedelta(hours=5))}
     for title in ("", None, "Will Kyle Anders score 23+ points?", "Kyle Anders: at least 23 points"):
-        assert bp.kalshi_props_offers({"markets": [dict(m, title=title)]}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp()) == ([], {"no player title" if title else "no title": 1})
-    got, skipped = bp.kalshi_props_offers({"markets": [m] * 1000, "cursor": "x"}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp())
+        assert bp.kalshi_props_offers({"markets": [dict(m, title=title)]}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp()) == ([], {"no player title": 1})
+    many = [dict(m, ticker=f"{T[:-2]}{n}", title=f"Kyle Anders: {n}+ points", yes_sub_title=f"Kyle Anders: {n}+", floor_strike=n - .5) for n in range(1, 1001)]
+    got, skipped = bp.kalshi_props_offers({"markets": many, "cursor": "x"}, "nba", "KXNBAPTS", ["points", "game"], NOW.timestamp())
     assert len(got) == 1000 and skipped == {"a further page not read": 1}
 
 

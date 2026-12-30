@@ -1882,19 +1882,23 @@ def _exchange_live(lg, now):
         return _NO_READING
 
 
-_NO_READING = {}, lambda ticker: (0, None), None
+_NO_READING = {}, lambda ticker, seen: (False, None), None
 
 
-def _exchange_newest(q, live, now):
-    """The same contract (exact ticker and line) with the newer of the two readings, None if a still newer reading has no price for it or
-    its close time has passed since. Price, offered sides and that reading's own time change together; identity, holds and availability
-    stay the sports service's."""
+def _exchange_newest(rec, q, live, now):
+    """The same contract (exact ticker and line) with the newer of the two readings, None if this service's own list has no sound price for
+    it (book_providers._kalshi_verdict) or names another player, team or game (the Kalshi tab's own match). Price, offered sides
+    and that reading's own time change together; identity, holds and availability stay the sports service's."""
     ticker, seen = _exchange_ticker(q), _exchange_time(q["t"])
-    o, (ended, _) = live[0].get(ticker), live[1](ticker)
-    if ended and ended >= max(seen.timestamp() if seen else 0, (o or {}).get("observed_at") or 0):
+    o = live[0].get(ticker)
+    if live[1](ticker, max(seen.timestamp() if seen else 0, (o or {}).get("observed_at") or 0))[0]:
         return None
-    if not o or o.get("line") != q["l"]:
+    if not o:
         return q
+    import book_providers
+    import workspace_books
+    if o.get("line") != q["l"] or workspace_books.match(workspace_books.subjects([rec]), o, book_providers.providers()["kalshi_props"].get("match"))[0] is None:
+        return None
     at = o.get("observed_at")
     if not _nn(at) or not 0 < at <= now.timestamp() or (seen and seen.timestamp() >= at):
         return q
@@ -1983,12 +1987,13 @@ def _exchange_priced(contracts, live, now, limit=None):
     import market_column
     out = []
     for rec, q, stop in contracts:
-        q = _exchange_newest(q, live, now)
+        q = _exchange_newest(rec, q, live, now)
         if q is None:
             continue
-        seen, closes = _exchange_time(q["t"]), live[1](_exchange_ticker(q))[1]
+        seen = _exchange_time(q["t"])
+        closes = live[1](_exchange_ticker(q), seen.timestamp())[1]
         end = min(stop, seen + timedelta(seconds=market_column.FRESH_S))
-        if closes and closes > seen.timestamp():         # a hard end for every price read before it (a later reading found it open again)
+        if closes:                                       # a hard end, read again or not
             end = min(end, datetime.fromtimestamp(closes, timezone.utc))
         if end <= now:
             continue
