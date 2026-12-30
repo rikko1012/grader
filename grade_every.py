@@ -431,6 +431,27 @@ def _counts(line, sport, stat, label):
     return (line < 7 or _extra(sport, stat) != .09) and not _is_yards(stat, label) and not _longest(stat)
 
 
+def _count_over(m, line, r, top, ratios=None):
+    q = r / (r + m)
+    p = q ** r
+    tot = 0.
+    if ratios is None:
+        k = 0
+        while k <= top:
+            tot += p
+            p *= (k + r) / (k + 1) * (1 - q)
+            k += 1
+    else:
+        for ratio in ratios:
+            tot += p
+            p *= ratio * (1 - q)
+    push = 0.
+    if line == top:                                      # a whole number: results on the line are given back
+        push = p / ((top + r) / (top + 1) * (1 - q)) if top >= 0 else 0.
+        tot -= push
+    return min(.995, max(.005, (1 - tot - push) / max(1e-9, 1 - push)))
+
+
 def _over(mean, line, sport, stat, label, *, count_tail=False):
     """P(result over line) for a prop whose centre is `mean`: a count model on low lines, a normal one above."""
     if sport == "nfl" and stat in _SEGMENTS:
@@ -449,19 +470,7 @@ def _over(mean, line, sport, stat, label, *, count_tail=False):
             # most 32. Even the variance bound puts this conditional tail
             # below our .005 floor. Never loop to an untrusted target.
             return .005
-        r = 1 / _extra(sport, stat)
-        q = r / (r + m)
-        p = q ** r
-        tot, k, top = 0., 0, math.floor(line)
-        while k <= top:
-            tot += p
-            p *= (k + r) / (k + 1) * (1 - q)
-            k += 1
-        push = 0.
-        if line == top:                                      # a whole number: results on the line are given back
-            push = p / ((top + r) / (top + 1) * (1 - q)) if top >= 0 else 0.
-            tot -= push
-        return min(.995, max(.005, (1 - tot - push) / max(1e-9, 1 - push)))
+        return _count_over(m, line, 1 / _extra(sport, stat), math.floor(line))
     mean *= _longest(stat) or 1.
     return _phi((mean - line) / spread(sport, stat, max(line, mean), label))
 
@@ -498,10 +507,20 @@ def _over_at(mean, source, line, sport, stat, label):
 def _centre(p, line, sport, stat, label):
     """The centre a chance `p` at `line` implies (inverse of _over)."""
     if _counts(line, sport, stat, label):
-        lo, hi = (0., _SEGMENTS[stat]) if sport == "nfl" and stat in _SEGMENTS else (.01, max(4., line * 4 + 4))
+        segment = sport == "nfl" and stat in _SEGMENTS
+        lo, hi = (0., _SEGMENTS[stat]) if segment else (.01, max(4., line * 4 + 4))
+        # Only the mean changes between steps. Keep the count factors local
+        # to this inversion, with the same floating-point operation order.
+        # The search stays above .01. Bound the temporary table even for a
+        # malformed count and use the normal forward call outside that range.
+        ratios = None
+        if not segment and sport in ("nba", "nfl") and 0 <= line < 64:
+            r, top = 1 / _extra(sport, stat), math.floor(line)
+            ratios = tuple((k + r) / (k + 1) for k in range(top + 1))
         for _ in range(24):
             m = (lo + hi) / 2
-            if _over(m, line, sport, stat, label) < p:
+            chance = _count_over(m, line, r, top, ratios) if ratios is not None else _over(m, line, sport, stat, label)
+            if chance < p:
                 lo = m
             else:
                 hi = m
