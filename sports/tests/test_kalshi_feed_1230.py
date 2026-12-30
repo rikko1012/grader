@@ -478,6 +478,46 @@ def test_nhl_rows_come_from_the_stream_with_the_same_rules(store, monkeypatch):
     assert se._streamed("nhl", now, saved) is saved
 
 
+def test_the_route_for_the_web_service_needs_a_token_and_says_no_more_than_prices(store, monkeypatch):
+    import http.client
+    from sports import authtoken, service
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv(kf.KEY_ID, SENTINEL)
+    monkeypatch.setitem(kf._BODY, "at", 0.)
+    f, _, now = joined(n=2)
+    for t in f.book:
+        f.message(tick(t))
+    f.flush()
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, **head):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+        c.request("GET", path, headers=head)
+        r = c.getresponse()
+        return r.status, r.read().decode()
+    try:
+        assert get("/api/sports/kalshi/live")[0] == 401
+        token = "Bearer " + authtoken.mint("someone", "member")["token"]
+        status, body = get("/api/sports/kalshi/live", Authorization=token)
+        doc = json.loads(body)
+        assert status == 200 and doc["state"] == "live" and len(doc["markets"]) == 2 and SENTINEL not in body
+        assert {"ticker", "seen", "yes_ask_dollars", "no_ask_dollars"} <= set(doc["markets"][0])
+        assert get("/api/sports/admin/kalshi_series", Authorization=token)[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_ops_says_when_the_stream_is_down():
+    from sports import service
+    say = lambda **f: [a["detail"] for a in service.kalshi_alerts({"kalshi_feed": {"on": True, "key": True, **f}}, {}, now=10000)]
+    assert say(state="key refused", error="Kalshi refused the key") == [{"state": "key refused", "error": "Kalshi refused the key"}]
+    assert say(state="waiting", since=9000) and not say(state="waiting", since=9900) and not say(state="live", since=1)
+    assert not say(state="stopped", key=False) and not say(state="stopped", on=False)
+
+
 def test_the_offers_store_is_untouched_until_the_owner_says_so(store, monkeypatch):
     from sports import worker
     stored = []

@@ -180,6 +180,22 @@ def read(leagues, now=None, max_age=900.):
     return st["state"], out
 
 
+_BODY, _BODY_LOCK = {"at": 0., "made": b""}, threading.Lock()
+
+
+def live_body(now=None):
+    """The NBA and NFL prices for the web service's Kalshi tab, made at most once in 20 seconds however often it is asked."""
+    now = time.time() if now is None else now
+    with _BODY_LOCK:
+        if not 0 <= now - _BODY["at"] < 20:
+            state, rows = read(("nba", "nfl"), now)
+            keep = ("league", "series", "ticker", "event_ticker", "yes_sub_title", "floor_strike", "status", "yes_ask_dollars", "no_ask_dollars",
+                    "occurrence_datetime", "expected_expiration_time", "seen")
+            doc = {"at": now, "state": state, "markets": [{k: m[k] for k in keep if m.get(k) is not None} for m in rows]}
+            _BODY.update(at=now, made=json.dumps(doc, separators=(",", ":")).encode())
+        return _BODY["made"]
+
+
 def events(markets):
     """The same markets as REST's events with nested markets, the shape of the existing parsers."""
     out = {}

@@ -641,7 +641,11 @@ def kalshi_alerts(o, jobs, now=None):
     02:29Z (4 h) while the feed age said 93 min and nothing alerted. This reads the persisted sweep progress
     (kalshi_pacing.props.sports.<league>.last_series_ok, written by the worker) and warns when a league's newest successful
     series read is older than SPORTS_ALERT_KALSHI_PROPS_STALE_S (7,200 s; 0 = off). Admin ops only; no new read."""
-    out = []
+    out, feed = [], o.get("kalshi_feed")
+    if isinstance(feed, dict) and feed.get("on") and feed.get("key"):       # kalshi-live-1230: the live stream has its key and is not running
+        down = (time.time() if now is None else now) - (feed.get("since") or 0)
+        if feed.get("state") in ("key refused", "stopped", "unreadable") or (feed.get("state") == "waiting" and down > 900):
+            out.append({"level": "warn", "code": "kalshi_stream_down", "detail": {"state": feed["state"], "error": feed.get("error")}})
     try:
         lim = float(os.environ.get("SPORTS_ALERT_KALSHI_PROPS_STALE_S", KALSHI_PROPS_STALE_S))
     except ValueError:
@@ -1403,10 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
         q ={k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/api/sports/kalshi/live" and method == "GET":     # kalshi-live-1230: the stream's NBA and NFL prices, for the web service's Kalshi tab
             from . import kalshi_feed
-            state, rows = kalshi_feed.read(("nba", "nfl"))
-            keep = ("league", "series", "ticker", "event_ticker", "yes_sub_title", "floor_strike", "status", "yes_ask_dollars", "no_ask_dollars",
-                    "occurrence_datetime", "expected_expiration_time", "seen")
-            return self._send(200, {"at": time.time(), "state": state, "markets": [{k: m[k] for k in keep if m.get(k) is not None} for m in rows]}, headers=cors)
+            return self._send(200, kalshi_feed.live_body(), "application/json", cors)
         req = web.Request(path=u.path, query=q, method=method, body=body, member=claims["sub"], role=claims["role"], delete=claims.get("delete"))
         self._member_ok = True
         try:
