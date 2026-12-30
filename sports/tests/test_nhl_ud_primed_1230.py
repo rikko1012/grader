@@ -11,6 +11,7 @@ from sports.tests.test_nhl_middle_pages_1230 import board, build, NOW, seal  # n
 
 
 SWITCH = "SPORTS_NHL_UD_PRIMED_1230"
+LATE = "SPORTS_NHL_UD_LATE_1230"
 
 
 @pytest.fixture
@@ -32,9 +33,10 @@ def stalled(board, monkeypatch):
     assert n == 452
     saved = {p: p.read_bytes() for p in (root/pages.NAME, root/"splits"/pages.NAME)}
     source, prime, plan = store.history_batch, pages.Slate.prime, pages.Pages.plan
-    cold = {p["id"] for p in players[:18]}
 
-    def replay(enabled=True, *, split_miss=()):
+    def replay(enabled=True, *, split_miss=(), stall_at=None, late=True):
+        block = players[:18] if stall_at is None else players[stall_at:stall_at+24]
+        cold = {p["id"] for p in block}
         for name, data in saved.items():
             name.write_bytes(data)
         elapsed, reads, started = [0.], [], monotonic()
@@ -53,7 +55,7 @@ def stalled(board, monkeypatch):
 
         def slow(self, path, roster, end):
             prime(self, path, roster, end)
-            elapsed[0] += 1.85
+            elapsed[0] += 1.85 if stall_at is None else .5
 
         def partial(self, roster, stop):
             for pid in cold:
@@ -69,8 +71,11 @@ def stalled(board, monkeypatch):
             mp.setattr(pages.Slate, "prime", slow)
             mp.setattr(pages.Pages, "plan", partial)
             mp.setenv(SWITCH, str(int(enabled)))
+            mp.setenv(LATE, str(int(late)))
             n, current, metrics = build(active, 60)
-        assert metrics["nhl_wall_deferred"] and metrics["nhl_primed_reordered"] > 0
+        assert metrics["nhl_wall_deferred"]
+        if stall_at is None:
+            assert metrics["nhl_primed_reordered"] > 0
         return n, current, metrics, reads, elapsed[0]
 
     return replay, reference, players
@@ -102,3 +107,26 @@ def test_a_period_hint_never_stands_in_for_identity_role_or_either_page(stalled)
     assert all("research_log" not in r for r in rows[448:451])
     assert not any(pid == lost for _, pid in reads)
     assert rows[451] == reference[451] and "research_log" in rows[451]
+
+
+def test_fast_prefix_then_stalled_lookups_still_use_the_original_check_once(stalled):
+    run, reference, _ = stalled
+    # 264/452 histories are reached before the first scheduling check.
+    # Until the interrupted batch, the pass paid for no individual seek.
+    n, prior, old, calls, wall = run(stall_at=72, late=False)
+    total, rows, new, now, elapsed = run(stall_at=72)
+    assert "nhl_primed_reordered" not in old and new["nhl_primed_reordered"] > 0
+    assert n == 295 and total == 414 and len(calls) == 21 and now == calls and elapsed == wall
+    assert old["nhl_finish_limit_ms"] == new["nhl_finish_limit_ms"] == 23_000
+    assert all(a == b or "research_log" not in a and b == c for a,b,c in zip(prior, rows, reference, strict=True))
+    added = [b["offer"]["stat"] for a,b in zip(prior, rows, strict=True) if a != b]
+    assert added.count("first_goal_scorer") == 25 and added.count("shots_on_goal") == 74
+    assert added.count("plus_minus") == 20
+
+
+def test_late_check_cannot_qualify_a_slow_pass_for_additional_time(stalled):
+    run, _, _ = stalled
+    before = run(stall_at=44, late=False)
+    after = run(stall_at=44)
+    assert before[0] < 226 and before[:2] == after[:2] and before[3:] == after[3:]
+    assert "nhl_primed_reordered" not in after[2]

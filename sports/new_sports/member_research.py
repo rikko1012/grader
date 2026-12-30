@@ -146,7 +146,7 @@ def _period_batch(ordered):
                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
 
 
-def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None):
+def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False):
     """Schedule groups with every required page already on hand.
 
     The links are read hints only. Keep one early turn for a different cold
@@ -163,10 +163,11 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None):
             ready.append(batch)
         else:
             cold.append(batch)
-    if not ready or not cold:
+    if not cold or (not ready and not late):
         return rows
-    at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
-    ready.insert(4, cold.pop(at))
+    if not late:
+        at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
+        ready.insert(4, cold.pop(at))
     if period_hints:
         # The full-game groups and the rotating disk turn keep their
         # original places. A period-only ID can have both current pages
@@ -979,6 +980,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         turns = cbb_groups.turns(ordered, box_logs)
     else:
         turns = ((i, r, False) for i, r in enumerate(ordered))
+    # The once-only scheduling check can miss a stall after a fast
+    # prefix. Give the remaining primed skaters a turn before another
+    # slow seek. Keep the original order of every remaining disk group.
+    # The existing productive-pass threshold must already be satisfied.
+    late_primed = (started + (end - started) * 2 / 3
+                   if slate and period_hints and len(period_hints) >= 24
+                   and os.getenv("SPORTS_NHL_UD_LATE_1230", "1") == "1" else None)
     for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
@@ -991,15 +999,19 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
-        if (check_primed and warm != "board" and offset * 3 < hockey_rows and started + (end - started) / 3 <= tick < end - .025
+        if (check_primed and warm != "board" and tick < end - .025
+                and (offset * 3 < hockey_rows and started + (end - started) / 3 <= tick
+                     or late_primed and offset <= hockey_rows - 24 and late_primed <= tick
+                     and attached * progress_scale >= hockey_rows)
                 and (not offset or _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row))):
-            # A slow bulk read or early disk stall. Only the unvisited
+            # A slow bulk read or disk stall. Only the unvisited
             # history prefix can move. Keep all forecast and wire positions.
             check_primed = False
             boxes = slate.primed(path) if slate else history.primed_nhl(path, as_of)
             if boxes:
                 details = slate.primed(split_db) if slate else history.primed_nhl(split_db, as_of)
-                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details, period_hints)
+                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details, period_hints,
+                                         late=offset * 3 >= hockey_rows)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
