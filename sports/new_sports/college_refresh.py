@@ -131,7 +131,7 @@ def _log(row, at):
     title = titles.get(o["label"][len(label):])
     if sport == "cbb" and app == wire.UD and not title:
         title = BASKETBALL.get(o["label"])
-    if (set(row) - {"row_id", "offer", "quote", "no_forecast", "link", "research_log", "meetings"}
+    if (set(row) - {"row_id", "offer", "quote", "no_forecast", "link", "research_log", "meetings", "sport_forecast"}
             or row["quote"].get("missing_reason")
             or set(log) - set(FIELDS) - {"point", "cfb_usage"} or set(o) != set(m.OFFER_KEYS)
             or not wire.valid(o) or o["variant"] != "standard" or o["role"] not in ROLES[sport]
