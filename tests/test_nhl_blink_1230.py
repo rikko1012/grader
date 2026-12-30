@@ -256,7 +256,8 @@ def test_a_web_of_before_reads_the_price_and_no_old_proof(site):
     assert sum(x is None for x in inside) == 4
 
 
-def test_a_broken_proof_beside_the_offer_never_costs_the_price(site):
+def test_a_broken_proof_takes_only_its_own_offer_down(site):
+    """As a broken receipt inside the offer always did. The price is not asked for again without it: it could have carried a lock."""
     site.worker(site.doc())
     site.feed(210)
     doc = deepcopy(site.read(220))
@@ -264,7 +265,7 @@ def test_a_broken_proof_beside_the_offer_never_costs_the_price(site):
     held["8100"][0] = "broken"
     held["8101"][3]["games"][0][3] += 1
     got = site.shown(doc, 220)
-    assert len(got) == 5 and not got["8100"] and not got["8101"] and periods(got) == 2
+    assert set(got) == {"8000", "8102", "8103"} and periods(got) == 2
 
 
 def test_the_switch_does_not_lengthen_what_a_pass_already_issued(site, monkeypatch):
@@ -372,3 +373,79 @@ def test_no_view_shows_the_games_past_the_offers_own_end(site, t):
             else:
                 assert status == 404 and web.price_state(s, *k) != state[k]
     assert snap["price_due"] <= C + 330 and league_ready._hard("nhl", snap) <= C + 330
+
+
+def lock_at(block, scope, when):
+    """The pass had verified that this offer's game closes at `when`: its receipt says so, sealed."""
+    pos, oid = wire.OFFER.index("scope"), wire.OFFER.index("offer_id")
+    entry = next(x for x in block["other"] if x[0][pos] == scope)
+    entry[2][2] = at(when)
+    entry[2][0] = wire.digest(["nhl", block["seen"], entry[0], *entry[2][1:]])
+    return entry[0][oid]
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+@pytest.mark.parametrize("scope", ["first_period", "full_game"])
+@pytest.mark.parametrize("lock,t", [(100, 99.999), (100, 100), (100, 100.001), (100, 170)])
+def test_a_lock_takes_the_price_away_on_the_web(site, monkeypatch, switch, scope, lock, t):
+    monkeypatch.setenv(wire.PROOF_SWITCH, switch)
+    doc = site.doc()
+    oid = lock_at(doc["research_prices"][wire.PP], scope, lock)
+    got = site.shown(doc, t)
+    assert (oid in got) == (t < lock) and len(got) == 4 + (t < lock)
+    if t < lock:                                                    # a board and a card kept from before it end there too
+        snap = web._SNAP["nhl"]
+        key = next(k for k, x in snap["index"].items() if x["offer"]["offer_id"] == oid)
+        assert web.line_doc(server, "nhl", *key, snap=snap)[0] == 200
+        assert snap["price_due"] <= C + lock and league_ready._hard("nhl", snap) <= C + lock
+        site.now = C + lock
+        assert web.line_doc(server, "nhl", *key, snap=snap)[0] == 404
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+@pytest.mark.parametrize("scope", ["first_period", "full_game"])
+@pytest.mark.parametrize("lock,t", [(150, 149.999), (150, 150), (150, 150.001), (240, 239.999), (240, 240), (240, 240.001), (240, 290)])
+def test_a_lock_of_the_pass_holds_through_every_later_feed(site, monkeypatch, switch, scope, lock, t):
+    """Before and after the document's own 180 s. The lock belongs to the game, so every offer of it goes."""
+    monkeypatch.setenv(wire.PROOF_SWITCH, switch)
+    doc = site.doc()
+    oid = lock_at(doc["research_prices"][wire.PP], scope, lock)
+    site.worker(doc)
+    for seen in (60, 140, 220):
+        if seen < t:
+            site.feed(seen)
+            assert oid in site.board(seen + 1)
+    read = site.read(t)
+    got = site.shown(read, t) or {}
+    assert bool(got) == (oid in got) == (t < lock)
+    if t < lock:                                                    # the web still holds this answer when the lock comes
+        assert not site.shown(read, lock)
+
+
+@pytest.mark.parametrize("t", [239.999, 240, 240.001])
+def test_a_lock_inside_a_proof_beside_the_offer_wins_too(site, t):
+    """The reader never writes one there. Should one arrive, the price goes with it."""
+    site.worker(site.doc())
+    site.feed(210)
+    block = (doc := deepcopy(site.read(220)))["research_prices"][wire.PP]
+    entry = next(x for x in block["other"] if x[0][wire.OFFER.index("offer_id")] == "8100")
+    assert entry[2] is None and all(p[2] is None for p in block["nhl_1p_held"].values())
+    proof = block["nhl_1p_held"]["8100"]
+    proof[2] = at(240)
+    proof[0] = wire.digest(["nhl", block["seen"], entry[0], *proof[1:]])
+    got = site.shown(doc, t)
+    assert ("8100" in got) == (t < 240) and len(got) == 4 + (t < 240)
+
+
+@pytest.mark.parametrize("switch", ["1", "0"])
+@pytest.mark.parametrize("left", [.001, 0, -.001])
+def test_the_start_wins_over_a_held_proof(site, monkeypatch, switch, left):
+    monkeypatch.setenv(wire.PROOF_SWITCH, switch)
+    from sports.new_sports import member_research
+    start = wire.ts(offer()["start"]) - C
+    for reading in member_research.discover.load():
+        reading[0]["observed_at"] = at(start - 300)
+    site.worker(site.doc(seen=start - 251, checked=start - 250))
+    site.feed(start - 50)
+    got = site.board(start - left) or {}
+    assert len(got) == (5 if left > 0 else 0) and periods(got) == (4 if left > 0 and switch == "1" else 0)

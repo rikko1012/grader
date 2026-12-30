@@ -1005,10 +1005,8 @@ def _price_rows(doc, sport, index, now):
             if len(index) >= MAX_ROWS:
                 break
             decoded = prices.extra(sport, block["seen"], item, now, life)
-            if not decoded and life > prices.ANALYSIS_LIFE and item[2] is not None:
-                decoded = prices.extra(sport, block["seen"], [item[0], item[1], None], now)      # a bad proof never costs the price
             if not decoded:
-                continue
+                continue                # over (start, lock, quote end) or broken: never ask again without the proof, it carries the lock
             row, opts = decoded
             o, rid = row["offer"], row["row_id"]
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
