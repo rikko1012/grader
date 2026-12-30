@@ -326,7 +326,9 @@ class Board:
                 rid = row.get("row_id")
                 if rid in self.out and rid in records and rid not in self.used:
                     digest, line = self.out.pop(rid)
-                    if records[rid][6].get("verified_splits") is True and wire.digest(row) == digest:
+                    # The projection joins the row after its facts were captured. It is made from them and is never saved here.
+                    same = wire.digest({k: v for k, v in row.items() if k != "sport_forecast"}) == digest
+                    if records[rid][6].get("verified_splits") is True and same:
                         lines.append(line)
             if len(lines) > 1 and len(header) <= 1024:
                 _publish(directory / NAME, b"\n".join(lines))

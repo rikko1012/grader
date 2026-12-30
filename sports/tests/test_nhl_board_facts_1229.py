@@ -346,6 +346,10 @@ def test_more_than_twenty_games_preserve_older_meetings_and_respect_the_file_bud
     assert cold[0]["row_id"] in p.board.used
     for name in ("research_log", "meetings"):
         assert warm[0][name] == cold[0][name]
+    # A row served from the saved facts gets the projection a full read gives it.
+    ours = [(c, w) for c, w in zip(cold, warm) if w.get("row_id") in p.board.used and "sport_forecast" in c]
+    assert ours and all({k: v for k, v in w["sport_forecast"].items() if k != "at"} == {k: v for k, v in c["sport_forecast"].items() if k != "at"}
+                        for c, w in ours)
 
 
 def test_only_an_unchanged_successfully_published_row_can_seed_the_next_worker(source):
