@@ -509,8 +509,10 @@ def _cs2_on(monkeypatch):
 
 
 def test_flags_off_is_the_base_branch_and_on_leaves_prizepicks_underdog_unchanged(env, monkeypatch):
+    import card_books
     import server
     import workspace_api
+    import workspace_market_edge as wme
     from tests.test_dfs_more_1209 import _member_bytes
     now = time.time()
     monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
@@ -523,7 +525,11 @@ def test_flags_off_is_the_base_branch_and_on_leaves_prizepicks_underdog_unchange
     _cs2_on(monkeypatch)
     ud = records(env)[("vargo", "underdog")]
     bp.state("hotstreak").update(at=now, offers=_cs2_offer(ud["offer"]["line"], 0.6, 0.6, now))
-    got = _member_bytes(env)
+    got, end = _member_bytes(env), time.time() + 12
+    while got["counts"] == off["counts"] and time.time() < end:       # the count joins once the card's own index is made, behind the board
+        card_books.ready(server, "cs2")
+        st, edge = wme.build(server, "cs2")
+        got["counts"] = {k: p["n"] for k, p in edge["props"].items()}
     for route in ("board", "board?sport=cs2", "edge"):
         assert got[route] == off[route], route                                      # PrizePicks / Underdog bytes unchanged
     assert {got["counts"][k] - n for k, n in off["counts"].items()} - {0} == {1}    # ... but it counts as a book that lists the prop
