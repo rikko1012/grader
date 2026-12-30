@@ -796,6 +796,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # already verified PrizePicks rows can use this worker's spare time.
         end = archived_games.finish(ordered, end, metrics)
     mixed = archived_games if nhl_prices and getattr(archived_games, "late_left", None) is not None else None
+    period_finish = (nhl_prices and not mixed and archived_games and archived_games.first_reads
+                     and metrics is not None and metrics.get("_nhl_pp_finish_periods"))
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
@@ -1027,6 +1029,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics[field] = metrics.get(field, 0) + 1
         save_prefix = (cfb_write_at is not None and cfb_write_at <= tick < end and offset * 10 < len(ordered) * 9
                        and attached > archived_games.hits and bool(archived_games.main[1]))
+        # Only after an actual cutoff in the verified 1P queue. A regular
+        # turn already under way must keep its full read and byte priority.
+        if (period_finish and end <= tick < period_finish and not warm and room >= 200
+                and row.get("price_ladder_only") and id(row) not in nhl_tail):
+            period_finish = None
+            stop = archived_games.finish(ordered, end, metrics, periods_only=True)
+            if stop > tick:
+                mixed, cutoff, end = archived_games, stop, stop
         if size_tail:
             if tick >= reserve_until or process_time() >= size_cpu:
                 break
@@ -1074,7 +1084,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if size_tail:
                     continue
             break
-        if mixed and tick >= mixed.read_until and (warm is True or not mixed.late_ready(row, tick)):
+        if mixed and tick >= mixed.read_until and (warm is True or not mixed.late_ready(row, tick)
+                                                   or mixed.periods_only and id(row) in nhl_tail):
             # Once the standard pass ends, skip even the identity work for
             # misses. Optional companions still have an ordinary turn later.
             if not warm:
@@ -1322,6 +1333,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if period:
                 record["nhl_1p"] = [nhl_period.seal(o, record, as_of, evidence), evidence]
                 if not nhl_period.checked(o, record, as_of):
+                    continue
+                if (row.get("_nhl_period_finish") and (not row.get("_games_matched")
+                        or time.monotonic() >= mixed.late_stop or not all(pin() for pin in mixed.pinned))):
                     continue
             skater = sport == "nhl" and detail and o["stat"] == "pp_skater_fantasy"
             if skater:

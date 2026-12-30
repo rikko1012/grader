@@ -135,6 +135,7 @@ def _same_list(added, games, values):
 
 class Kept(Facts):
     first_reads = True
+    periods_only = False
 
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
@@ -234,13 +235,13 @@ class Kept(Facts):
         self.lines = tuple(self.lines)
         self.sound = True
 
-    def finish(self, rows, end, metrics):
+    def finish(self, rows, end, metrics, *, periods_only=False):
         """Under pressure allow only current, already pinned facts to finish.
 
         Use the caller's spare time once. No second comparison, roster read,
         unverified prefix, new box/split lookup or change to the evidence clock.
         """
-        limit = metrics.pop("_nhl_pp_finish_at", None)
+        limit = metrics.pop("_nhl_pp_finish_periods" if periods_only else "_nhl_pp_finish_at", None)
         mixed = metrics.pop("_nhl_pp_finish_mixed", False)
         if (limit is None or limit <= end or not self.sound or self.spare or self.stale
                 or len(self.ready) < 400 or not self.rink or not self.box
@@ -249,12 +250,11 @@ class Kept(Facts):
         now = time.monotonic()
         if now >= limit or not self.pinned[0]() or not self.pinned[1]():
             return end
-        if mixed:
-            # The 2 KiB whole-board check cannot pass at this scale. Only
-            # extend a productive, mixed pass. Count current offer keys, never
-            # the number of facts left on disk by an earlier publication.
+        if mixed or periods_only:
+            # The 2 KiB estimate exceeds either the whole wire or the
+            # space after current prices. Count only current offer keys.
             stop = min(limit, end + .55, now + 1.75)
-            if now >= stop or stop <= end or len(rows) * 2048 <= wire.MAX_WIRE:
+            if now >= stop or stop <= end or (not periods_only and len(rows) * 2048 <= wire.MAX_WIRE):
                 return end
             full = ready = periods = 0
             for r in rows:
@@ -266,6 +266,9 @@ class Kept(Facts):
                     periods += hit
             if ready < 400 or ready * 4 < full * 3 or not periods:
                 return end
+            if periods_only and (now < end or periods < 400 or not self.first):
+                return end
+            self.periods_only = periods_only
             self.late_left = 400
             self.late_stop = stop
         else:
@@ -278,6 +281,8 @@ class Kept(Facts):
 
     def late_ready(self, row, tick):
         return (self.late_left and tick < self.late_stop and row.get("_ladder_key") in self.ready
+                and (not self.periods_only or (row.get("price_ladder_only") and not row.get("source_lock")
+                                              and row["offer"]["scope"] == "first_period"))
                 and self.pinned[0]() and self.pinned[1]())
 
     def lookup(self, row, proof, detail, warm):
@@ -295,6 +300,8 @@ class Kept(Facts):
                 return []
             self.late_left -= 1
             row["_nhl_pp_late"] = True
+            if self.periods_only:
+                row["_nhl_period_finish"] = True
         card = super().lookup(row, proof, detail, warm)
         if card is None and self.read_until is not None and time.monotonic() >= self.read_until:
             # None asks the caller to open a cold page. An empty game list

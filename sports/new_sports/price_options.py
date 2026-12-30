@@ -320,7 +320,8 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None, watched=((), None)):
+            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None,
+            watched=((), None), nhl_period_room=False):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -511,6 +512,14 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 metrics["_nhl_pp_finish_mixed"] = True
                 if nhl_size_room is not None:
                     metrics["_nhl_pp_size_room"] = nhl_size_room
+            elif (nhl_period_room and period_count >= 400 and len(bare) * 2048 <= wire.MAX_WIRE
+                  and room >= 400 * 2048 and life == wire.PROOF_LIFE
+                  and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
+                  and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"):
+                # The bare estimates fit the wire alone, but not alongside
+                # their quotes. Only current, pinned 1P facts may finish.
+                # Leave the final 100 ms for the existing wire encoder.
+                metrics["_nhl_pp_finish_periods"] = seal_until - .1
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -576,6 +585,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         # Each envelope stays in its original position in out.
         def priority(pair):
             entry, row = pair
+            if row.get("_nhl_period_finish") and not row.get("source_lock"):
+                return 5  # after every ordinary receipt, including compact periods
             if id(row) in spare_periods and not row.get("source_lock") and entry[2] is None:
                 return 4
             if row.get("_nhl_pp_late"):
@@ -588,6 +599,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
             entry[0] = None
             continue
+        if lock and row.get("_nhl_period_finish"):
+            log = None  # an earlier sibling lock discovered after the turn wins
         spare = False
         if not log and not lock:
             # Only this worker's newly verified, otherwise bare 1P quotes.
@@ -614,7 +627,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 size = _size(extra) - _size(entry[2])
         else:
             size = len(_encode(extra)) + 5
-        if spare:
+        if spare or (row.get("_nhl_period_finish") and not lock):
             sealed_at = time.monotonic()
             if sealed_at >= seal_until:
                 break
@@ -731,7 +744,8 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
                                                **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
                                                   if doc["sport"] == "nhl" else {}),
-                                               **({"life": life, "held": held, "watched": watched}
+                                               **({"life": life, "held": held, "watched": watched,
+                                                   "nhl_period_room": available >= wire.MAX_WIRE + 1024 * 1024}
                                                   if life > wire.ANALYSIS_LIFE else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None
