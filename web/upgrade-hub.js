@@ -2474,15 +2474,22 @@ export function mount(C) {
   const mxBoardAt=new Map();
   function edgeIfStale(sports=visibleSports(),force=false) {
     if(!MX||!edgeVisible())return;
-    const old=sports.filter(s=>!boardRequests.has(s)&&
-      (force||mxRetry.get(s)?.due||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000));
+    // Prices can expire while an empty sport is off screen. Its last read
+    // time alone cannot suppress the first check when it becomes active.
+    const old=sports.filter(s=>!boardRequests.has(s)&&priceVisible(s)&&
+      (force||mxRetry.get(s)?.due||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000||
+        !H.mx[s]&&!mxRetry.has(s)&&!mxBusy.has(s)));
     if(old.length)loadMarketEdge(old);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
   const mxBusy=new Set(),mxNext=new Set(),mxQueued=new Set(),mxRetry=new Map();
   function priceVisible(s){
-    return isOpen()&&!document.hidden&&(H.section==='board'&&visibleSports().includes(s)||
+    // All includes unread and empty sports. Check again when a price slot
+    // opens, keeping the first board, individual books and open cards eligible.
+    const b=R.boards[s],empty=H.sport==='all'&&H.book==='all'&&(b?.first||b)?.recs?.size===0&&
+      !b.exchangeRows?.length&&!b.novigRows?.length&&!b.comparisonRows?.length;
+    return isOpen()&&!document.hidden&&(H.section==='board'&&!empty&&visibleSports().includes(s)||
       cardOpen()&&H.detail?.startsWith(s+'|')&&allowed().includes(s));
   }
   function retryPrice(s,error){
@@ -3783,6 +3790,11 @@ export function mount(C) {
   async function loadMore() {
     const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
     if(moreLoading.has(sp)||(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000))return;
+    // More props require a main-board player. Only skip a confirmed empty
+    // board, and still recheck any sportsbook rows already on display.
+    const b=R.boards?.[sp];
+    if(b?.at&&!b.error&&!b.refreshFailed&&!b.early&&!b.first&&!b.retry&&!b.busy&&b.recs?.size===0&&
+       !b.exchangeRows?.length&&!b.novigRows?.length&&!b.comparisonRows?.length&&!H.extraRecs.some(isMore))return;
     const owner=R.me?.member;
     const same=()=>H.book==='all'&&H.sport===sp&&owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
     const visible=()=>isOpen()&&H.section==='board'&&!document.hidden;
@@ -3853,6 +3865,12 @@ export function mount(C) {
       // while a sibling sport or a previously loaded page is still retrying.
       H.extraRecs=dedupeOffers(docs.flatMap(d=>d.records).concat(paged).filter(openBookRow));
       H.extraState={book:b,want,state,at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};
+      // A sportsbook filter can bring the first rows to an otherwise empty
+      // sport without a new main-board read.
+      if(tab==='all'){
+        const added=sports.filter(s=>R.boards?.[s]?.recs?.size===0&&H.extraRecs.some(r=>r.sport===s));
+        if(added.length)edgeIfStale(added);
+      }
       if(done)paintBoard();else paintBoardSoon();
     };
     let waiting=false;
@@ -4166,6 +4184,7 @@ export function mount(C) {
     // One flight per sport. Switching to another tab is never queued behind
     // unrelated requests, including a timed-out all-sports refresh.
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
+    const tab=H.sport,bookRead=extraRead;
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
     const tasks=sports.map(s=>requestBoard(s,force));
     R.readBoard.drain(); // promote a tapped sport already queued by All
@@ -4239,7 +4258,13 @@ export function mount(C) {
     if(H.cardLive){H.cardLive=false;if(cardOpen()&&!H.detailReload)paintDetail();}
     if(!unchanged)paintBoard();
     refreshHints();checkAlerts();
-    if(isExtra(H.book))loadExtra();else loadMore();
+    // A late board must not restart a newer book visit or refresh another
+    // sport. The Sportsbooks shortcut starts its book beside this board.
+    if(H.sport===tab&&(tab==='all'||sports.includes(tab))){
+      if(isExtra(H.book)){
+        if(extraRead===bookRead)loadExtra();
+      }else loadMore();
+    }
     loadBookLines();
     edgeIfStale(sports,force);
     openPending();
