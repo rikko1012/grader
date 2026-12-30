@@ -409,6 +409,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
            pending_cbb=None, college_proofs=None, nhl_pages=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
+    queue = []
     board_pages = []
     cbb = None
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
@@ -423,7 +424,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
-                         bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb)
+                         bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb, queue)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:
@@ -432,6 +433,12 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         cbb.flush()
     for reader in board_pages:
         reader.finish(metrics)
+    if queue:
+        from . import nhl_pp_facts
+        try:
+            queue[0].save(rows)
+        except nhl_pp_facts.BAD:
+            pass
     if prepared:
         from . import nhl_pp_facts
         try:
@@ -448,7 +455,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None, cbb=None):
+            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None, cbb=None, queue=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -721,8 +728,19 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
-    turn = set()
-    if sport == "nhl" and archived_games and archived_games.ready:
+    turn, waited, unread_full = set(), None, False
+    if sport == "nhl" and archived_games and archived_games.first_reads and queue is not None:
+        from . import nhl_pp_turns
+        if nhl_pp_turns.enabled():
+            waited = nhl_pp_turns.Turns(directory, as_of)
+            queue.append(waited)
+    if waited:
+        # Every line that needs no read, then the ones that waited longest for theirs.
+        unread_full = len(archived_games.ready) >= 400 and any(
+            r["offer"]["scope"] != "first_period" and id(r) not in nhl_tail and r["_ladder_key"] not in archived_games.ready
+            for r in ordered)
+        ordered = waited.order(ordered, archived_games.ready, _pp_hint)
+    elif sport == "nhl" and archived_games and archived_games.ready:
         # Current full-game quotes always go first. Within each market,
         # finish verified in-memory games before the cold optional tail.
         # With the kept games, a cold full-game line no longer delays a first-period line that needs no read at all.
@@ -904,7 +922,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     size_tail = None
     if (keep and nhl_prices and form_deadline is None and room >= 256_000
             and os.environ.get("SPORTS_NHL_PP_COMPANIONS_1226", "1") == "1"):
-        if turn and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
+        if (turn or unread_full) and os.getenv("SPORTS_NHL_PP_READY_1228", "1") == "1":
             reserve_until = (getattr(archived_games, "read_until", None) if compact is not None
                              and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1"
                              and os.getenv("SPORTS_NHL_PP_SAVED_TAIL_1229", "1") == "1" else None)
@@ -1043,6 +1061,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if not warm:
                 metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
             continue
+        if waited and not warm:
+            waited.turn(row)
         if reserves and not warm:
             reserves.pop(id(row), None)  # Its ordinary turn is authoritative.
         o = row["offer"]
@@ -1318,7 +1338,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         metrics["history_size_deferred"] = metrics.get("history_size_deferred", 0) + 1
                     continue
                 row["_nhl_price_tail"] = True  # local to price_options, never part of the log
-            if needed <= room:
+            if needed <= (room - waited.held() if waited and period else room):
                 if cbb_late and cbb_expired():
                     continue
                 if cbb_late and metrics is not None:
