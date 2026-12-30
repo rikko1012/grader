@@ -64,10 +64,11 @@ def test_a_price_older_than_fifteen_minutes_is_not_shown_and_the_switch_restores
 
 
 def test_one_sided_and_held_contracts(reader):
-    doc, _ = listed(rung())
+    # a contract only one side of which is for sale: main lists it with that side, from either reading (never graded, never on a slip)
+    (own,) = rows_of(listed(rung(k=[None, .51], o=[1, 0]))[0])
     reader.append(held(NOW, under=None))
-    (r,) = rows_of(doc)
-    assert r["offer"]["over"]["ask"] == .51 and r["offer"]["under"]["offered"] is False
+    (r,) = rows_of(listed(rung())[0])
+    assert r["offer"]["over"] == own["offer"]["over"] and r["offer"]["under"] == own["offer"]["under"] and r["offer"]["under"]["offered"] is False
     for held_back in ({"x": {"b": "av_out"}}, {"availability": "suspended"}):   # the sports service's holds stay
         assert rows_of(listed(rung(**held_back))[0]) == []
 

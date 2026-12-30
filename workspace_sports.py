@@ -1891,13 +1891,22 @@ def _exchange_newest(q, live, now):
     if not _nn(at) or not 0 < at <= now.timestamp() or (seen and seen.timestamp() >= at):
         return q
     ask, no = (v["price"] if (v := o.get(side) or {}).get("offered") is True else None for side in ("over", "under"))
-    if any(v is not None and not (_nn(v) and 0 < v < 1) for v in (ask, no)) or (ask is None and no is None):
+    if any(v is not None and not _nn(v) for v in (ask, no)):
         return q
-    bid = None if no is None else round(1 - no, 4)
-    if bid is not None and ask is not None and bid >= ask:
-        return q                                    # a crossed pair is no price
-    return dict(q, k=[bid, None if ask is None else round(ask, 4)], o=[int(ask is not None), int(bid is not None)],
-                t=datetime.fromtimestamp(int(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    k = [None if no is None else round(1 - no, 4), None if ask is None else round(ask, 4)]
+    offered = [int(ask is not None), int(no is not None)]
+    if not _exchange_price_ok(k, offered):          # the sports service's own rules for a contract's price, unchanged
+        return q
+    return dict(q, k=k, o=offered, t=datetime.fromtimestamp(int(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def _exchange_price_ok(k, o):
+    """YES [bid, ask] and [over, under] offered: every number a price, never crossed, and each offered side with its own ask."""
+    (bid, ask), (over, under) = k, o
+    return not (any(v is not None and (not _nn(v) or not 0 <= v <= 1 or round(v, 4) != v) for v in (bid, ask))
+                or (bid is not None and ask is not None and bid >= ask)
+                or any(type(v) is not int or v not in (0, 1) for v in (over, under)) or not (over or under)
+                or any(on and not 0 < (_exchange_ask(k, i) or 0) < 1 for i, on in enumerate((over, under))))
 
 
 def _exchange_row(lg, doc, m, q, now):
@@ -1927,12 +1936,7 @@ def _exchange_row(lg, doc, m, q, now):
     # never a decimal price. A NO ask is 1 - the YES bid on this exact contract.
     if not isinstance(q["k"], list) or not isinstance(q["o"], list):
         return None
-    bid, ask = q["k"]
-    over, under = q["o"]
-    if (any(v is not None and (not _nn(v) or not 0 <= v <= 1 or round(v, 4) != v) for v in (bid, ask))
-            or (bid is not None and ask is not None and bid >= ask)
-            or any(type(v) is not int or v not in (0, 1) for v in (over, under)) or not (over or under)
-            or any(on and not 0 < (_exchange_ask(q["k"], i) or 0) < 1 for i, on in enumerate((over, under)))):
+    if not _exchange_price_ok(q["k"], q["o"]):
         return None
     seen, start = _exchange_time(q["t"]), _exchange_time(ev["start_utc"])
     if not seen or seen > now or not start:

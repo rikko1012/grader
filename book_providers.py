@@ -2165,8 +2165,8 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
     if now < max(st["next_at"], st["backoff_until"]):
         return st
     if st.get("stream_state") == "live":
-        # a series the stream priced in the last five minutes needs no request; the others keep their turn
-        heard = {o["raw_stat"] for o in (st.get("stream") or {}).values() if now - o["observed_at"] <= feed["poll_s"]}
+        # a series the stream priced in the last ten minutes needs no request (it asks quiet markets again after five); the others keep their turn
+        heard = {o["raw_stat"] for o in (st.get("stream") or {}).values() if now - o["observed_at"] <= 2 * feed["poll_s"]}
         rest = [x for x in todo if x[1] not in heard]
         if not rest:
             return st

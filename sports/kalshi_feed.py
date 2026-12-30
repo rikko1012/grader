@@ -49,7 +49,7 @@ MAX_MARKETS, BATCH = 12000, 250
 SEND_GAP_S, FLUSH_S, SCAN_S = .3, 5., 5.
 SILENT_S = 30.                          # Kalshi pings every 10 s: neither a message nor a ping in 30 s is a dead connection
 REPLY_S = 20.                           # an unanswered subscribe
-QUIET_S = 600.                          # a market with no message in this long is asked for again (the board shows 15 minutes)
+QUIET_S = 300.                          # a market with no message in this long is asked for again (the board shows 15 minutes)
 KEEP_S = 86400.
 RECHECK_S, AFTER_BREAK_S, EMPTY_S = 6 * 3600., 1800., 86400.
 FIND_GAP_S = 20.                        # at most three discovery reads a minute, behind the shared gate
@@ -220,6 +220,7 @@ class Market:
 
 
 def _iso(ts):
+    ts = ts / 1000 if type(ts) in (int, float) and ts > 1e11 else ts        # seconds in the docs; milliseconds read the same
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if type(ts) in (int, float) and 0 < ts < 4e9 else None
 
 
@@ -380,10 +381,11 @@ class Feed:
         now = self.clock()
         if self.ws is None or now - self.last_send < SEND_GAP_S:
             return
-        for i, (cmd, at, *_) in list(self.sent.items()):
+        for i, (cmd, at, _, tickers) in list(self.sent.items()):
             if now - at > REPLY_S:
-                if cmd == "subscribe":
+                if cmd == "subscribe" and tickers:
                     raise Broken("a subscription was not answered")
+                self.no_lifecycle = self.no_lifecycle or cmd == "subscribe"
                 del self.sent[i]                        # an update may stay unanswered: the prices themselves show that it worked
         if self.sid == 0:
             return                                      # asked; the reply gives the subscription's number
@@ -466,6 +468,9 @@ class Feed:
         else:
             self._sequence(doc.get("sid"), doc.get("seq"), kind)
             if kind == "ticker":
+                if not self.sid and type(doc.get("sid")) is int:        # the price names its subscription even if the reply did not come
+                    self.sid, self.state, self.since = doc["sid"], "live", now
+                    self.sent = {i: c for i, c in self.sent.items() if not (c[0] == "subscribe" and c[3])}
                 self._ticker(msg, now)
             elif kind == "market_lifecycle_v2":
                 self._lifecycle(msg, now)
@@ -528,6 +533,7 @@ class Feed:
             event = x.get("event_ticker") or ticker.rsplit("-", 2)[0]
             if m is None:
                 opened = msg.get("open_ts")
+                opened = opened / 1000 if type(opened) in (int, float) and opened > 1e11 else opened
                 self.put(series, dict({k: x.get(k) for k in ("yes_sub_title", "floor_strike", "strike_type")}, ticker=ticker, event_ticker=event, market_type="binary",
                                       status="active" if type(opened) in (int, float) and opened <= now else "initialized", open_time=_iso(opened),
                                       close_time=_iso(msg.get("close_ts")), expected_expiration_time=_iso(x.get("expected_expiration_ts"))), self.titles.get(event), now)
@@ -656,20 +662,37 @@ def catalogue():
         return {"at": None, "series": []}
 
 
+def _my_turn(oldest, now=None):
+    """The props job reads the prices behind today's letters through the same gate: this one goes after it. Not within ten minutes of a 429,
+    not while that job waits for its turn; a list more than two hours late waits for the hold only."""
+    from . import kalshi_pace, kalshi_window
+    now = time.time() if now is None else now
+    gate = kalshi_pace.status()
+    last = gate.get("last_limit")
+    if gate.get("state") != "observed" or gate.get("hold_s") or type(last) not in (int, float):
+        return False
+    return now - oldest > RECHECK_S + 7200 or (now - last >= 600 and not kalshi_window.waiting({}, now))
+
+
 def _find(wanted, done, stop):
     """The REST side, in its own thread so that a waiting gate never stops the socket. One series a turn. What the props job read
     lately is used as it is. A hold or a refusal is waited out before the next series is asked."""
+    began = time.time()
     while not stop.is_set():
         try:
             series, oldest = wanted.get(timeout=1)
         except queue.Empty:
-            if catalogue_due():
+            if catalogue_due() and _my_turn(began):
                 stop.wait(save_catalogue())
             continue
         rest = .1
         try:
             at = cache.saved_at("kalshi:events", series)
             evs = cache.get("kalshi:events", series) if at and at >= oldest else None
+            if evs is None and not _my_turn(oldest if oldest > 1 else began):
+                done.put((series, None, None, 60.))
+                stop.wait(FIND_GAP_S)
+                continue
             if evs is None:
                 at, rest = time.time(), FIND_GAP_S
                 evs = kalshi._events(series)

@@ -271,7 +271,7 @@ def test_a_quiet_market_is_asked_again_and_otherwise_ages_out(store):
     f, w, now = joined()
     a, *_ = tickers("KXNBAPTS", GAME, 4)
     f.message(tick(a))
-    now.t += 601
+    now.t += 301
     f.last_frame = now.t
     f.tick()
     assert [x[0] for x in f.out] + [w.sent[-1]["params"]["action"]] == ["add_markets", "delete_markets"] and f.n["asked_again"] == 4
@@ -279,7 +279,7 @@ def test_a_quiet_market_is_asked_again_and_otherwise_ages_out(store):
     now.t += 30
     f.last_frame = now.t
     f.tick()
-    assert f.n["asked_again"] == asked and f.book[a].seen == now.t - 631
+    assert f.n["asked_again"] == asked and f.book[a].seen == now.t - 331
 
 
 def test_one_refused_market_does_not_cost_the_others(store):
@@ -327,6 +327,7 @@ def test_what_the_props_job_read_lately_is_used_instead_of_a_new_request(store, 
     monkeypatch.setattr(kalshi, "_events", lambda s: asked.append(s) or [])
     monkeypatch.setattr(kf, "FIND_GAP_S", .01)
     monkeypatch.setattr(kf, "catalogue_due", lambda: False)
+    monkeypatch.setattr(kf, "_my_turn", lambda *a: True)
     wanted, done, stop = queue.Queue(), queue.Queue(), threading.Event()
     t = threading.Thread(target=kf._find, args=(wanted, done, stop))
     t.start()
@@ -343,6 +344,43 @@ def test_what_the_props_job_read_lately_is_used_instead_of_a_new_request(store, 
     assert evs is None and 500 < rest <= 531                                   # waited out, no other series is asked meanwhile
     stop.set()
     t.join(5)
+
+
+def test_it_goes_after_the_props_job_at_the_shared_gate(monkeypatch):
+    from sports import kalshi_pace, kalshi_window
+    gate, waiting = {"state": "observed", "hold_s": 0, "last_limit": 0}, []
+    monkeypatch.setattr(kalshi_pace, "status", lambda: gate)
+    monkeypatch.setattr(kalshi_window, "waiting", lambda *a: waiting)
+    now = 1e9
+    assert kf._my_turn(now, now)
+    gate["last_limit"] = now - 599
+    assert not kf._my_turn(now, now) and kf._my_turn(now - 9 * 3600, now)      # hours late: the hold alone counts
+    gate.update(last_limit=now - 601)
+    waiting.append("nba")
+    assert not kf._my_turn(now, now)
+    gate["hold_s"] = 5
+    assert not kf._my_turn(now - 9 * 3600, now)
+    gate.clear()
+    assert not kf._my_turn(now - 9 * 3600, now)
+
+
+def test_a_missing_reply_does_not_stop_the_prices(store):
+    now = Clock()
+    f, w = feed(now, 4), Wire()
+    f.connected(w)
+    now.t += 1
+    f.pump()
+    assert f.sid == 0
+    f.message(tick(tickers("KXNBAPTS", GAME, 1)[0]))
+    assert (f.sid, f.state) == (7, "live")
+    now.t += 25
+    f.last_frame = now.t
+    f.tick()                                                                   # neither subscription was ever answered: no break
+    assert f.ws is w and f.no_lifecycle
+
+
+def test_times_in_milliseconds_read_like_seconds():
+    assert kf._iso(1.8e9) == kf._iso(1.8e12) and kf._iso(None) is None and kf._iso(True) is None
 
 
 def test_series_are_the_ones_the_readers_already_checked():
@@ -476,6 +514,13 @@ def test_nhl_rows_come_from_the_stream_with_the_same_rules(store, monkeypatch):
     assert set(rows) == {"old", "both", tickers("KXNHLPTS", GAME, 2)[1]} and rows["both"]["seen"] == now and rows["old"]["seen"] == now - 800
     monkeypatch.setenv("SPORTS_KALSHI_FEED", "0")
     assert se._streamed("nhl", now, saved) is saved
+    monkeypatch.setattr(se, "_streamed", lambda *a: 1 / 0)
+    monkeypatch.setattr(se, "_on", lambda: True)
+    monkeypatch.setattr(se.member, "member_on", lambda s: True)
+    monkeypatch.setattr(se.member, "_default_root", lambda: store)
+    monkeypatch.setattr(se, "_file", lambda p: {"rows": saved})
+    monkeypatch.setattr(se, "_verified", lambda *a: True)
+    assert se.offers("nhl", now) == saved                                      # a broken stream costs its own rows only
 
 
 def test_the_route_for_the_web_service_needs_a_token_and_says_no_more_than_prices(store, monkeypatch):
@@ -505,6 +550,47 @@ def test_the_route_for_the_web_service_needs_a_token_and_says_no_more_than_price
         assert status == 200 and doc["state"] == "live" and len(doc["markets"]) == 2 and SENTINEL not in body
         assert {"ticker", "seen", "yes_ask_dollars", "no_ask_dollars"} <= set(doc["markets"][0])
         assert get("/api/sports/admin/kalshi_series", Authorization=token)[0] == 403
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.parametrize("mode", ["service", "proxy"])
+def test_the_web_service_reaches_it_the_way_it_reads_the_boards(store, monkeypatch, mode):
+    """server.Handler._sports_route -> gateway -> this service, with the real token: the path book_providers.KALSHI_LIVE takes."""
+    import book_providers as bp
+    import server
+    import workspace_sports as ws
+    from sports import gateway, service
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv("SPORTS_API_MODE", mode)
+    monkeypatch.setenv("SPORTS_API_INTERNAL", "0")
+    for k in ("SCOUT_BOOK_KALSHI_PROPS", "SCOUT_DFS_KALSHI_PROPS"):
+        monkeypatch.setenv(k, "1")
+    monkeypatch.setitem(kf._BODY, "at", 0.)
+    monkeypatch.setattr(ws, "_TOKEN", {"token": None, "exp": 0.0, "base": ""})
+    f, _, now = joined(n=2)
+    for t in f.book:
+        f.message(tick(t))
+    f.flush()
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    at = f"127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setenv("SPORTS_API_BASE", "http://" + at)
+    monkeypatch.setenv("SPORTS_UPSTREAM", at)
+    if hasattr(gateway, "_PROXY"):
+        monkeypatch.setattr(gateway, "_PROXY", type(gateway._PROXY)())
+    try:
+        doc = ws.call(server, "/api/sports/kalshi/live")[0]
+        assert doc["state"] == "live" and len(doc["markets"]) == 2
+        monkeypatch.setattr(bp, "_STATE", {})
+        monkeypatch.setattr(bp, "KALSHI_LIVE", lambda: ws.call(server, "/api/sports/kalshi/live")[0])
+        bp.poll_kalshi_props(None, fetch=lambda url, **k: (200, b'{"markets": []}', None))
+        rows = bp.offers("kalshi_props", "nba")
+        assert {(o["player"], o["team"], o["line"], o["over"]["price"], o["under"]["price"]) for o in rows} == {
+            ("Mae Upton", "NYK", 9.5, .46, .56), ("Lou Garner", "BOS", 14.5, .46, .56)}
+        assert all(abs(o["observed_at"] - now.t) < 2 for o in rows)
     finally:
         srv.shutdown()
         srv.server_close()

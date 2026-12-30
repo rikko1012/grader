@@ -172,7 +172,10 @@ def offers(sport, now):
         rows = _file(member._default_root() / sport / STATE).get("rows") or []
         if not isinstance(rows, list) or len(rows) > MAX_ROWS:
             return []
-        rows = _streamed(sport, now, rows)
+        try:
+            rows = _streamed(sport, now, rows)
+        except Exception:                               # noqa: BLE001 - the saved rows do not depend on the stream
+            pass
         counts = Counter(r["source_id"] for r in rows)
         return [r for r in rows if counts[r["source_id"]] == 1 and _verified(r, sport, now)]
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
