@@ -110,6 +110,41 @@ def test_recovery_only_after_due_bounded_success(mini, name, delay):
     assert m.sch._urgency(name, now) is None
 
 
+def test_kalshi_retry_after_one_slow_cycle_keeps_provider_and_lock_gates(mini, monkeypatch):
+    from sports import kalshi_window
+    key = "ingest-kalshi"
+    m = mini(scheduler, {key, "ingest-nba"}, {key: 16, "ingest-nba": 120})
+    job = scheduler.JOBS[key]
+    now = m.clock[0]
+    # Observed on Dec 30. The 78s cycle held a 15s retry at normal
+    # priority for an hour after the provider's next request time.
+    job.update(recent_ran_s=[13.5, 78.4, 15.5], last_exit={"code": 0, "ran_s": 15.5},
+               rate_deferred=True, next_start=now-600, queued_since=now-600)
+    assert m.sch._urgency(key, now-1) is None
+    assert m.sch._urgency(key, now) == "starved"
+    monkeypatch.setattr(kalshi_window, "waiting", lambda *_: True)
+    assert key not in m.sch.due()
+    monkeypatch.setattr(kalshi_window, "waiting", lambda *_: False)
+    assert key in m.sch.due()
+    m.sch.start("ingest-nba")
+    assert m.sch._fit_gate(key) == "lock"
+    assert job["next_start"] == now-600 and job["rate_deferred"]
+
+
+@pytest.mark.parametrize("durations,code,deferred,enabled", [
+    ([13.5, 78.4, 60.1], 0, True, True), ([13.5, 120.1, 15.5], 0, True, True),
+    ([13.5, 78.4, 15.5], 0, False, True), ([13.5, 78.4, 15.5], 1, True, True),
+    ([13.5, 78.4, 15.5], 0, True, False), ([78.4, 78.4, 15.5], 0, True, True),
+])
+def test_no_priority_on_unbounded_or_non_deferred_kalshi_runs(mini, durations, code, deferred, enabled):
+    key = "ingest-kalshi"
+    m = mini(scheduler, {key}, {key: 16})
+    m.sch.catchup_1222 = enabled
+    scheduler.JOBS[key].update(recent_ran_s=durations, last_exit={"code": code, "ran_s": durations[-1]},
+                               rate_deferred=deferred, next_start=m.clock[0]-601)
+    assert m.sch._urgency(key, m.clock[0]) is None
+
+
 def test_long_board_ages_from_read_only_after_fresh_ingest(mini):
     name, source = "ui-snapshots-nfl", "ingest-nfl"
     m = mini(scheduler, {name, source, "archive-verify"}, {name: 130, source: 180})

@@ -2021,6 +2021,14 @@ class Scheduler:
                 # canonical lock and all transport cooldowns. No new requests.
                 delay = 300. if deferred else 1200.
                 own = min(delay, float(own or delay))
+            elif (deferred and job.get("rate_deferred") and len(recent) >= 3
+                  and recent[-1] <= 60 and max(recent) <= KALSHI_TURN_RUN_MAX_S
+                  and sum(seconds > 60 for seconds in recent) == 1):
+                # A single slow sweep in the rolling window otherwise gives a
+                # fast, deferred retry the full one-hour queue delay. Give
+                # this mixed history twice the normal recovery wait. due()
+                # and _fit_gate still enforce the provider and worker limits.
+                own = min(600., float(own or 600.))
         # Sheets waited 35+ minutes after a 16s pass. Age only successful,
         # bounded readers after three missed cycles. Keep the normal first run
         # and never compete early following a timeout or long read.
