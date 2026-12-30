@@ -486,6 +486,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     try:
         metrics = {}
         spare_periods = {}
+        if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
+            metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
         seal_until = deadline
         if remember and period_count and previous is None:
             metrics["_nhl_pp_compact"] = spare_periods

@@ -997,8 +997,10 @@ def _price_rows(doc, sport, index, now):
         covered = {key(v["offer"]) for (p, _), v in index.items() if p == app}
         room = workspace_ladders.MAX_BOARD
         prior = {}
+        pending = []
         if sport == "nhl":
             import workspace_nhl_return
+            from offer_contracts import nhl_full
             prior = workspace_nhl_return.prepare(doc, index, now)
         life = prices.proof_life(block)
         for item in prices.with_held(sport, block):
@@ -1015,14 +1017,38 @@ def _price_rows(doc, sport, index, now):
                 row = workspace_nhl_return.attach(row, prior, doc["feeds"], now)
             try:
                 rec = _ladder_record(row, sport, len(opts[1]), now=now)
-                room -= len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
+                size = len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
+                room -= size
             except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
                 continue
             if room < 0:
                 break
             covered.add(key(o))
             index[app, rid] = {"row": row, "rec": rec, "offer": o, "price_data": opts}
+            if sport == "nhl" and nhl_full.FIELD in block and o["scope"] == "full_game" and not row.get("research_log"):
+                pending.append((index[app, rid], size))
             yield rec, _tab_deadline(row)
+        # A detached log is last, after every accepted price and first period. Keep the
+        # original public identity too: the alternate can't acquire a model by matching it.
+        for entry, before in pending:
+            if room <= 0:
+                break
+            options = entry["price_data"]
+            recovered = nhl_full.read(entry["row"], options, block[nhl_full.FIELD], now)
+            if recovered:
+                try:
+                    games = _past_games(recovered, sport)
+                    if not games or len(games) != len(recovered["research_log"]["games"]):
+                        continue
+                    rec = dict(entry["rec"], history=_past_tally(games, recovered["offer"]),
+                               history_until=min(recovered["period_until"], _tab_deadline(recovered)))
+                    delta = len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1 - before
+                    if delta <= room:
+                        entry["row"] = recovered
+                        entry["rec"].update(rec)
+                        room -= delta
+                except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
+                    continue
 
 
 def _ladder_record(row, sport, count, *, now=None):
@@ -1154,7 +1180,7 @@ def _match_nhl_forwards(index, now, doc, checked):
                 targets[k] = None if k in targets else item
                 if len(targets) > 16:
                     return
-        elif book == prices.PP and "period_until" in row and o["stat"] == "shots_on_goal":
+        elif book == prices.PP and "period_until" in row and o["stat"] == "shots_on_goal" and o["scope"] == "first_period":
             link = row.get("link") or {}
             k = (link.get("event_id"), link.get("player_id"))
             if all(isinstance(v, str) for v in k):
@@ -1440,8 +1466,9 @@ def _price_flags(sport):
     """One publication signature for the board and the matching photo index."""
     base = prices.enabled(prices.PP), prices.enabled(prices.UD), prices.periods_on()
     if sport == "nhl":
+        from offer_contracts import nhl_full
         from workspace_nhl_games import enabled
-        return base + (enabled(),)
+        return base + (nhl_full.enabled(), enabled())
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
 
 
@@ -1665,6 +1692,8 @@ def price_state(snap, book, rid):
         elif (row.get("research_log") or {}).get("prior_only"):
             # A still-open full-game alternative can outlive either standard source.
             key += (("prior", row["period_until"], prices.digest(row["research_log"])),)
+        elif (row.get("research_log") or {}).get("nhl_full"):
+            key += (("full", row["research_log"]["nhl_full"]),)
         elif x.get("price_data"):
             key += (("period", row["research_log"]["nhl_1p"][0]),)
     return key

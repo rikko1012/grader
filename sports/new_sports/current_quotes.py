@@ -70,6 +70,9 @@ def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources
         current.pop(rid, None)
     if price_sources is not None:
         price_sources[platform] = doc.get("research_prices")
+        if sport == "nhl" and platform == "prizepicks" and isinstance(price_sources[platform], dict):
+            import hashlib
+            price_sources[platform]["_nhl_capture"] = hashlib.sha256(raw).hexdigest()
     return at, current
 
 
@@ -376,6 +379,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
     doc.pop("research_prices", None)
+    doc.pop("_nhl_full_pass", None)  # never propagate the worker's private proofs into a new generation
     # These belong to the response, not the original worker join.
     counts.pop("nhl_pp_sent_logs", None)
     counts.pop("nhl_pp_1p_sent_logs", None)
@@ -438,7 +442,9 @@ def current(root, sport, env, now=None):
         if sport == "nhl" and prior and not base:
             # The finished games of first periods end with their own clock, not with this answer's (nhl-blink-1230).
             from offer_contracts import new_sports_prices as wire
+            from offer_contracts import nhl_full as full_games
             key += (wire.proof_on() and 0 <= (now - m._instant(prior["built_at"])).total_seconds() < wire.PROOF_LIFE,)
+            key += (full_games.enabled() and wire.ANALYSIS_LIFE < (now - m._instant(prior["built_at"])).total_seconds() < full_games.LIFE,)
         game_file = None
         cbb_file = None
         college_file = None
@@ -494,6 +500,9 @@ def current(root, sport, env, now=None):
             # Reserve every current price first. The old analysis is only a
             # generation fence, never a source of rows or clock extensions.
             nhl_refresh.restore(directory, result, prior.get("built_at"), now, base=base, captures=captures)
+        if sport == "nhl" and not base and prior and histories and research_on and result and price_sources.get("prizepicks"):
+            from . import nhl_full
+            nhl_full.renew(result, prior, price_sources["prizepicks"], now.timestamp(), m.MAX_BYTES)
         if cbb_file and result and result["counts"].get("awaiting_analysis"):
             result = cbb_refresh.restore(directory, result, prior, now)
         if college_file and captures and result and result["counts"].get("awaiting_analysis"):

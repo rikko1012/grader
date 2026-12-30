@@ -1115,6 +1115,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 proof = nhl_price_rosters.resolve(nhl_tail[id(row)], o, as_of)
                 if not proof:
                     continue
+            direct_identity = proof is None
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
             if (sport == "nhl" and not nhl_prices and not proof["resolved"]
                     and proof.get("reason") == "unverified_player_event_team" and "forecast" not in row
@@ -1354,6 +1355,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 if cbb_late and metrics is not None:
                     metrics["cbb_wait_logs"] = metrics.get("cbb_wait_logs", 0) + 1
                 row["research_log"] = record
+                if nhl_prices and direct_identity and metrics and "_nhl_full_proofs" in metrics and o["scope"] == "full_game":
+                    metrics["_nhl_full_proofs"][o["offer_id"]] = proof  # transient, only until this worker pass is sealed
                 if exact_nhl or final:
                     row["link"] = link
                 if college_proofs is not None and not cbb_late and not final and not cfb_prices:
