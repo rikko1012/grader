@@ -1012,7 +1012,7 @@ def ops():
             "forward_leagues": settle_stages("model/api/forward_leagues.json"),     # fo-1: per-league forward stamps
             "learning_state": settle_stages("model/learning_state.json"),
             "expansion_learning": expansion_learning_status(), "expansion_storage": expansion_storage(),
-            "expansion_pp_soccer": expansion_pp_soccer(), "kalshi_pacing": kalshi_pace.status(),
+            "expansion_pp_soccer": expansion_pp_soccer(), "kalshi_pacing": kalshi_pace.status(), "kalshi_feed": __import__("sports.kalshi_feed", fromlist=["x"]).status(),
             "token_configured": authtoken.configured(), "feeds": feed_state(),
             "encoding": dict(ENC_STATS, cached_bodies=len(_ENC)),
             "restarts": service_life.recent(10), "rss_high": service_life.high_recent(5), "cgroup": service_life.cgroup()}
@@ -1366,6 +1366,10 @@ class Handler(BaseHTTPRequestHandler):
             if ops_admin or (claims and claims["role"] == "admin"):
                 return self._send(200, scout_flags.effective(scout_flags.SPORTS), headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == "/api/sports/admin/kalshi_series" and method == "GET":     # same auth: the daily list of Kalshi's sports series
+            if ops_admin or (claims and claims["role"] == "admin"):
+                return self._send(200, __import__("sports.kalshi_feed", fromlist=["x"]).catalogue(), headers=cors)
+            return self._send(403, {"error": "admin_only"}, headers=cors)
         if u.path == RO1_SUMMARY_PATH and method == "GET" and ro1_summary_on():   # same auth as /admin/ops
             if ops_admin or (claims and claims["role"] == "admin"):
                 code, data = ro1_summary()
@@ -1397,6 +1401,12 @@ class Handler(BaseHTTPRequestHandler):
         if not flags.on("SPORTS_API"):
             return self._send(404, {"error": "not found"}, headers=cors)
         q ={k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/sports/kalshi/live" and method == "GET":     # kalshi-live-1230: the stream's NBA and NFL prices, for the web service's Kalshi tab
+            from . import kalshi_feed
+            state, rows = kalshi_feed.read(("nba", "nfl"))
+            keep = ("league", "series", "ticker", "event_ticker", "yes_sub_title", "floor_strike", "status", "yes_ask_dollars", "no_ask_dollars",
+                    "occurrence_datetime", "expected_expiration_time", "seen")
+            return self._send(200, {"at": time.time(), "state": state, "markets": [{k: m[k] for k in keep if m.get(k) is not None} for m in rows]}, headers=cors)
         req = web.Request(path=u.path, query=q, method=method, body=body, member=claims["sub"], role=claims["role"], delete=claims.get("delete"))
         self._member_ok = True
         try:
@@ -1602,6 +1612,7 @@ def _stop_children(join_s=None):
     """sg-stability 2026-11-20: a deploy's SIGTERM reaches the job children too: the scheduler stops starting jobs and
     gives every running child SIGTERM plus a grace (Scheduler.terminate_all) before the kill, inside Render's shutdown
     window. Never raises; returns at most join_s (grace + 2 s) later."""
+    _KALSHI_FEED["stop"].set()
     sch, t = _SCHED.get("obj"), _SCHED.get("thread")
     if sch is None:
         return
@@ -1732,6 +1743,18 @@ def supervise(stop=None, jobs=None):
     return sch
 
 
+_KALSHI_FEED = {"stop": threading.Event(), "thread": None}
+
+
+def start_kalshi_feed():
+    """kalshi-live-1230: Kalshi's price stream in one child process (sports/kalshi_feed.py). Without the key or with the switch off: nothing."""
+    from . import kalshi_feed
+    if not (kalshi_feed.on() and kalshi_feed.has_key()):
+        return
+    _KALSHI_FEED["thread"] = threading.Thread(target=kalshi_feed.supervise, args=(_KALSHI_FEED["stop"],), daemon=True, name="kalshi-feed")
+    _KALSHI_FEED["thread"].start()
+
+
 def serve(host="0.0.0.0", port=None):
     port = int(port or os.environ.get("PORT", "10000"))
     tune_allocator()                                    # sched-sweep-1212: before the request threads start
@@ -1746,6 +1769,7 @@ def serve(host="0.0.0.0", port=None):
         pass
     threading.Thread(target=_watchdog, args=(srv,), daemon=True, name="sports-watchdog").start()
     supervise()
+    start_kalshi_feed()
     print(f"scout sports service {VERSION} on {host}:{srv.server_address[1]} (threads {THREADS}, db pool "
           f"{web.DB_POOL}, token {'set' if authtoken.configured() else 'NOT SET - every request refused'})",
           flush=True)

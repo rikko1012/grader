@@ -2105,6 +2105,52 @@ def _kalshi_get(url, timeout=None, tries=1):
     return r.status_code, r.content, None
 
 
+KALSHI_LIVE = None              # server.py: () -> the sports service's {"state", "markets"} (its Kalshi price stream), or None
+
+
+def _kalshi_stream(st, feed, now):
+    """kalshi-live-1230: once a minute, the prices the sports service hears from Kalshi's own live stream; no request to Kalshi. Every market
+    goes through kalshi_props_offers with the moment its own price arrived. Without the stream (no key there, switched off, not reachable):
+    nothing, and one more look in ten minutes."""
+    if KALSHI_LIVE is None or os.getenv("SPORTS_KALSHI_FEED") == "0" or now < st.get("stream_next", 0):
+        return False
+    try:
+        doc = KALSHI_LIVE() or {}
+        state, markets = doc.get("state"), doc.get("markets") or []
+    except Exception as e:                    # noqa: BLE001 - the public reader below is the answer to any failure here
+        state, markets = f"not reachable ({type(e).__name__})", []
+    st["stream_next"], st["stream_state"] = now + (60 if state in ("live", "connecting", "waiting") else 600), state
+    known = {(sport, t): mapped for part in ("series", "stream_series") for sport, smap in (feed.get(part) or {}).items() for t, mapped in smap.items()}
+    got, skipped = {}, {}
+    for m in markets:
+        mapped, seen = known.get((m.get("league"), m.get("series"))), m.get("seen")
+        if mapped and isinstance(seen, (int, float)) and 0 < seen <= now + 5:
+            one, why = kalshi_props_offers({"markets": [m]}, m["league"], m["series"], mapped, min(seen, now))
+            for o in one:
+                got[o["subject_id"]] = o
+            for k in why:
+                skipped[k] = skipped.get(k, 0) + 1
+    st["stream"], st["stream_skipped"] = got, skipped
+    return True
+
+
+def _kalshi_merge(st, feed, todo, now):
+    """What is shown: of each contract the newer reading, stream or public list, each until its own age limit."""
+    rows, skipped = {}, dict(st.get("stream_skipped") or {})
+    for x in (r for r in (st.get("series", {}).get(t[1]) for t in todo) if r and now - r["at"] <= feed["stale_after_s"]):
+        rows.update((o["subject_id"], o) for o in x["offers"])
+        for k, v in x["skipped"].items():
+            skipped[k] = skipped.get(k, 0) + v
+    for t, o in (st.get("stream") or {}).items():
+        if now - o["observed_at"] <= feed["stale_after_s"] and not (t in rows and rows[t]["observed_at"] > o["observed_at"]):
+            rows[t] = o
+    offers, cap = list(rows.values()), feed["stream_max_offers"] if st.get("stream") else feed["max_offers"]
+    if len(offers) > cap:
+        skipped["over the row cap"] = len(offers) - cap
+        offers = offers[:cap]
+    st.update(offers=offers, skipped=skipped, parsed_at=now)
+
+
 def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.sleep):
     """One turn of Kalshi's public player prop series (NBA and NFL): one request for the oldest due series.
 
@@ -2112,9 +2158,20 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
     read per turn of the poller (5 s apart), each at most once in poll_s. A hold keeps what was read: a series leaves on its own age."""
     p = providers()["kalshi_props"]
     feed, st, now = p["feed"], state("kalshi_props"), clock()
+    todo = [(sport, ticker, mapped) for sport, smap in (feed.get("series") or {}).items() for ticker, mapped in smap.items()]
+    if _kalshi_stream(st, feed, now) and st["stream"]:
+        _kalshi_merge(st, feed, todo, now)
+        st["at"] = now
     if now < max(st["next_at"], st["backoff_until"]):
         return st
-    todo = [(sport, ticker, mapped) for sport, smap in (feed.get("series") or {}).items() for ticker, mapped in smap.items()]
+    if st.get("stream_state") == "live":
+        # a series the stream priced in the last five minutes needs no request; the others keep their turn
+        heard = {o["raw_stat"] for o in (st.get("stream") or {}).values() if now - o["observed_at"] <= feed["poll_s"]}
+        rest = [x for x in todo if x[1] not in heard]
+        if not rest:
+            return st
+    else:
+        rest = todo
     if not todo:
         return st
     held = st.setdefault("series", {})
@@ -2127,7 +2184,7 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
         last = max(read_at(item), refused.get(item[1], 0))
         return last + feed["poll_s"] if last else 0
 
-    earliest = min(todo, key=due_at)
+    earliest = min(rest, key=due_at)
     if now < (next_allowed := due_at(earliest)):
         st["next_at"] = next_allowed
         return st
@@ -2162,15 +2219,7 @@ def poll_kalshi_props(data_dir, fetch=_kalshi_get, clock=time.time, sleep=time.s
             st["requests"] += 1
     refused.pop(ticker, None)
     held[ticker] = {"at": now, "offers": got, "skipped": skipped}
-    fresh = [held[x[1]] for x in todo if now - read_at(x) <= feed["stale_after_s"]]
-    offers, skipped = [o for x in fresh for o in x["offers"]], {}
-    for x in fresh:
-        for k, v in x["skipped"].items():
-            skipped[k] = skipped.get(k, 0) + v
-    if len(offers) > feed["max_offers"]:
-        skipped["over the row cap"] = len(offers) - feed["max_offers"]
-        offers = offers[:feed["max_offers"]]
-    st.update(offers=offers, skipped=skipped, parsed_at=now)
+    _kalshi_merge(st, feed, todo, now)
     on_success(st, feed, now)
     st["next_at"] = max(now, min(map(due_at, todo)))
     return st

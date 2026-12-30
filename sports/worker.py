@@ -889,6 +889,37 @@ def _read_injuries(con, lg):
     return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | retry
 
 
+def _store_stream(con, lg, resolver):
+    """kalshi-live-1230. SPORTS_KALSHI_FEED_GRADES=1 only (the owner's switch, off): Kalshi's streamed prices enter the offers store instead of
+    this pass's REST reads. They then count in NBA and NFL letters, more of them and younger than today's. Each price keeps the minute it
+    arrived in, rounded down; a partial observation, so nothing is withdrawn by it. None = the stream has nothing now: REST as before."""
+    from . import kalshi_cycle, kalshi_feed
+    series_list = kalshi.SERIES.get(lg["key"])
+    if not series_list or not kalshi_feed.grades_on():
+        return None
+    state, rows = kalshi_feed.read((lg["key"],))
+    if state != "live" or not rows:
+        return None
+    minutes, out, progress = {}, {}, {}
+    for m in rows:
+        if m.get("sub_title") and m["series"] in series_list:
+            minutes.setdefault(int(m["seen"] // 60) * 60, []).append(m)
+    for at in sorted(minutes):
+        received = datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        batch = adapters.Batch()
+        for ev in kalshi_feed.events(minutes[at]):
+            one = adapters.kalshi_offers([ev], lg, received, series_list[ev["series_ticker"]], resolver)
+            n = progress.get(ev["series_ticker"], (0, 0))[1]
+            progress[ev["series_ticker"]] = at, n + len(one.records)
+            batch.extend(one)
+        for k, v in _store_offers(con, "kalshi", lg["key"], batch, received, False).items():
+            if isinstance(v, int):
+                out[k] = out.get(k, 0) + v
+    if kalshi_cycle.enabled():
+        kalshi_cycle.record(lg["key"], [(s, at, "ok", n) for s, (at, n) in progress.items()])
+    return dict(out, streamed=True, series_checked=len(progress), series_total=len(series_list)) if minutes else None
+
+
 def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
     _check_budget()
     lg = config.league(league)
@@ -899,7 +930,10 @@ def ingest_league(con, league, sources=SOURCES, *, prop_plan=None):
         _source(out, "prizepicks", lambda: _read_pp(con, lg, resolver), con=con)
     if "ud" in sources:
         _source(out, "underdog", lambda: _read_ud(con, lg, resolver), con=con)
-    if "kalshi" in sources and kalshi.SERIES.get(league):
+    streamed = _store_stream(con, lg, resolver) if tuple(sources) == ("kalshi",) else None
+    if streamed:
+        out["kalshi"] = streamed
+    elif "kalshi" in sources and kalshi.SERIES.get(league):
         from . import kalshi_cycle, kalshi_window
         kb, failed, progress = adapters.Batch(), [], []
         fair=tuple(sources)==("kalshi",) and kalshi_cycle.enabled()

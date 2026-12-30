@@ -129,6 +129,41 @@ def _verified(r, sport, now):
             and (len(prices) == 1 or sum(prices) >= 1 - 1e-9))
 
 
+_STREAM = {}                            # sport -> (made at, {source_id: row}); the schedule and rosters -> read again every 5 minutes
+
+
+def _streamed(sport, now, rows):
+    """Kalshi's live stream (sports/kalshi_feed.py) beside the saved rows: the same markets through the same _quote, each at the moment its
+    own price arrived. The newer reading of a contract is kept. Nothing here without that stream; the saved file is not touched."""
+    from sports import kalshi_feed
+    if not kalshi_feed.on():
+        return rows
+    made, live, listed, catalog = _STREAM.get(sport) or (0, {}, 0, None)
+    if not 0 <= now - made < 30:
+        live, markets = {}, kalshi_feed.read((sport,), now, TTL)[1]
+        if markets and not 0 <= now - listed < 300:
+            listed, catalog = now, _catalog(sport, now)
+        for event in kalshi_feed.events(markets):
+            series, parent = event["series_ticker"], event["event_ticker"]
+            hits = catalog[0].get(parent[len(series) + 1:], []) if series in SERIES[sport] else []
+            pair = parse_game(event["sub_title"])
+            if len(hits) != 1 or pair not in ((None, None), (hits[0][3], hits[0][4])):
+                continue
+            for m in event["markets"]:
+                try:
+                    row = _quote(m, parent, hits[0], catalog[1], series, m["seen"])
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+                if row:
+                    live[row["source_id"]] = row
+        _STREAM[sport] = now, live, listed, catalog
+    if not live:
+        return rows
+    kept = [r for r in rows if not (r["source_id"] in live and live[r["source_id"]]["seen"] >= r["seen"])]
+    have = {r["source_id"] for r in kept}
+    return (kept + [r for k, r in live.items() if k not in have])[:MAX_ROWS]
+
+
 def offers(sport, now):
     """Bounded read-only public market data for the sports service sidecar. No cache initialization or I/O writes."""
     if not _on() or sport not in SERIES or not _number(now) or not member.member_on(sport):
@@ -137,6 +172,7 @@ def offers(sport, now):
         rows = _file(member._default_root() / sport / STATE).get("rows") or []
         if not isinstance(rows, list) or len(rows) > MAX_ROWS:
             return []
+        rows = _streamed(sport, now, rows)
         counts = Counter(r["source_id"] for r in rows)
         return [r for r in rows if counts[r["source_id"]] == 1 and _verified(r, sport, now)]
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):

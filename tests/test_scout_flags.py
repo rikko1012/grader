@@ -19,7 +19,7 @@ WEB_START = """SCOUT_BOARD_H2H SCOUT_GENIE SCOUT_GENIE_AI SCOUT_SLIP_HEADER SCOU
 SCOUT_RECORD_STATUS SCOUT_CLOSING_LINES SCOUT_ALERT_DEEPLINK SCOUT_POST_FILTER SCOUT_DELETE_ACCOUNT SCOUT_APPLE_LISTED SCOUT_APPLE_BACK SCOUT_APPLE_DIRECT SCOUT_BOOK_SLEEPER SCOUT_BOOK_DABBLE SCOUT_PICKEM_EXTRA SCOUT_BOOK_FANDUEL
 SCOUT_BOOK_BETRIVERS SCOUT_MARKET_TOOLS SCOUT_BOOK_DRAFTKINGS SCOUT_BOOK_UNIBET_AU SCOUT_BOOK_BOVADA SCOUT_GENIE_PERSONA
 SCOUT_ADMIN_COVERAGE SCOUT_WB_ONETIME SCOUT_DFS_SLEEPER SCOUT_DFS_DABBLE SCOUT_BOOK_SPLASH SCOUT_DFS_SPLASH SCOUT_BOOK_EPICK
-SCOUT_DFS_EPICK SCOUT_BOOK_HOTSTREAK SCOUT_BOOK_KALSHI_PROPS SCOUT_DFS_KALSHI_PROPS SCOUT_KALSHI_NEWEST_1230 SCOUT_DFS_HOTSTREAK SCOUT_BOOK_THUNDERPICK SCOUT_PARITY_EDGE SCOUT_PARITY_EV_BAND
+SCOUT_DFS_EPICK SCOUT_BOOK_HOTSTREAK SCOUT_BOOK_KALSHI_PROPS SCOUT_DFS_KALSHI_PROPS SCOUT_KALSHI_NEWEST_1230 SPORTS_KALSHI_FEED SCOUT_DFS_HOTSTREAK SCOUT_BOOK_THUNDERPICK SCOUT_PARITY_EDGE SCOUT_PARITY_EV_BAND
 SCOUT_PARITY_HIT_SAMPLES SCOUT_PARITY_HIT_SORT SCOUT_PARITY_PLAYS SCOUT_PARITY_PREFS SCOUT_PARITY_REPORT SCOUT_LINE_HISTORY
 SCOUT_PICKEM_EV SCOUT_SLIP_HEADER_V2 SCOUT_MARKET_EDGE SCOUT_LINE_MOVE_NOTES SCOUT_LINE_USUAL SCOUT_TWO_MAP_HISTORY SCOUT_CS2_UD_BALANCED SCOUT_CS2_QUOTE_PRIORITY SCOUT_CS2_UD_ACTIVE SCOUT_POTD SCOUT_TOOLS_NEW
 SCOUT_SEO SCOUT_JEMALLOC SCOUT_JEMALLOC_REST SCOUT_AUTOBUILD_WARM SCOUT_REVIEW_ASK SCOUT_LANDING_MULTI SCOUT_LANDING_MULTI2 SCOUT_LANDING_MULTI3 CAL_TIER_1220
@@ -64,7 +64,7 @@ def test_web_starts_with_the_values_it_had_before_the_list():
 
 def test_owner_switches_are_never_set_and_shown_off_until_exactly_1():
     """SCOUT_APPLE_TESTERS lets purchases of Apple's test store in: only the owner turns it on, in Render."""
-    assert [s.name for s in sf.OWNER_ONLY] == ["SCOUT_APPLE_TESTERS"]
+    assert [s.name for s in sf.OWNER_ONLY] == ["SCOUT_APPLE_TESTERS", "SPORTS_KALSHI_FEED_GRADES"]
     for s in sf.OWNER_ONLY:
         assert s.what.endswith(".") and s.used_by and s.name not in sf.names() and s.name not in server.DEFAULT_ON
         for base in ({}, {"RENDER": "true"}):
@@ -77,7 +77,7 @@ def test_owner_switches_are_never_set_and_shown_off_until_exactly_1():
                 shown = {r["name"]: r["on"] for r in sf.effective(service, {} if value is None else {s.name: value})["switches"]}
                 assert shown.get(s.name) == (on if service in s.used_by else None), (service, value)
         for service in s.used_by:                           # and it is read there, by its name
-            assert any(s.name in texts(p) for p in ROOT.glob("*.py") if service in services_of(p.name)), s.name
+            assert any(s.name in texts(p) for d in ("*.py", "sports/*.py") for p in ROOT.glob(d) if service in services_of(p.relative_to(ROOT).as_posix())), s.name
 
 
 def test_rows_are_complete_and_named_once():
