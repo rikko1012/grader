@@ -20,11 +20,17 @@ PICKEM = ("prizepicks", "underdog")
 NAMED = frozenset(("goblin", "demon", "promo", "alternate", "alt", "taco", "boost", "discount"))
 NEAR = .1                            # 40% to 60%: a book's own main line; further out it is a price for another number
 SIDES = ("over", "under")
+KALSHI = frozenset(("kalshi", "kalshi_props"))       # one exchange, two names: its contracts on a board, and its own tab
 
 
 def on():
     """Off switch: SCOUT_STD_LINE=0 on cs2-scout (every line keeps its own letter, as before)."""
     return os.environ.get("SCOUT_STD_LINE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def kalshi_on():
+    """Off switch: SCOUT_KALSHI_STD_1230=0 on cs2-scout (a Kalshi rung keeps the letter of before)."""
+    return on() and os.environ.get("SCOUT_KALSHI_STD_1230", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _num(x):
@@ -159,6 +165,23 @@ class Lines:
                     self.at = app, main[app][0]
                     break
         return self
+
+    def without_kalshi(self):
+        """The same standards as the other apps and sportsbooks alone set them, or None where no other one has a standard."""
+        main = {a: v for a, v in self.main.items() if a not in KALSHI}
+        if not main:
+            return None
+        out = Lines()
+        out.main = main
+        app = self.at[0] if self.at and self.at[0] in main else next((a for a in PICKEM + tuple(sorted(main)) if a in main))
+        out.at = app, self.at[1] if self.at and self.at[0] == app else main[app][0]
+        return out
+
+    def halves(self):
+        """The standard numbers a contract ("21 or more" = 20.5) can stand at. A whole number is never one of them: where every standard is
+        whole, the contracts right beside it count (4.5 and 5.5 for 5)."""
+        std = self.numbers()
+        return {n for n in std if n % 1} or {n + d for n in std for d in (-.5, .5)}
 
     def side(self, x):
         """Is this row (entry) a side line of the prop?"""

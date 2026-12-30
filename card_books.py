@@ -104,7 +104,7 @@ def _side(v, kind):
 def _chances(r, extra=False):
     """(p_over, p_under) exactly as that record's own card prints them (pb-2: scout.shown on a whole line), or (None, None)."""
     s = r.get("scout") or {}
-    if s.get("chance_withheld") or (extra and (s.get("hold") or not s.get("side"))):
+    if s.get("chance_withheld") or (extra and (s.get("hold") and not (s.get("std") or {}).get("chance") or not s.get("side"))):
         return None, None
     d = s.get("shown") if isinstance(s.get("shown"), dict) else None
     d = d if d and d.get("basis") == "excl_push" and _num(d.get("p_push")) else s
@@ -344,7 +344,7 @@ def _live_rows(fresh, done):
 def _as_exchange(o, book):
     """That feed's offer as the exchange's own: its contract prices are asks, under the exchange's rules (time limit, far rungs)."""
     sides = {k: {"offered": (o.get(k) or {}).get("offered") is True, "ask": (o.get(k) or {}).get("price")} for k in ("over", "under")}
-    return dict(o, platform=book, **sides)
+    return dict(o, platform=book, tab=o.get("platform"), **sides)      # tab: whose list it is from (grade_every._kalshi_form)
 
 
 def _extra_lines(srv, sport):
