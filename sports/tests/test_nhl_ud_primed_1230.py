@@ -1,0 +1,104 @@
+"""Dec 30 UD board. All 74 period-only skaters can be primed but treated as cold."""
+from contextlib import contextmanager
+from types import SimpleNamespace
+from time import monotonic
+
+import pytest
+
+from offer_contracts import new_sports_prices as wire
+from sports.new_sports import member, member_research as mr, nhl_board_pages as pages, store
+from sports.tests.test_nhl_middle_pages_1230 import board, build, NOW, seal  # noqa: F401
+
+
+SWITCH = "SPORTS_NHL_UD_PRIMED_1230"
+
+
+@pytest.fixture
+def stalled(board, monkeypatch):
+    root, raw, players = board
+    added = []
+    for row in raw[:285]:
+        o = row["offer"]
+        if o["stat"] != "plus_minus" or len(added) == 93:
+            continue
+        goal = dict(o, offer_id="goal-"+o["offer_id"], stat="goals", label="Goals", line=.5)
+        seal(goal)
+        added.append(dict(member._bare_row("nhl", wire.rid(goal), goal, NOW), link=row["link"]))
+    rows = raw[:285]+added+raw[285:359]+raw[375:]
+    rows.extend(dict(r, offer=dict(r["offer"], offer_id="more-"+r["offer"]["offer_id"])) for r in raw[375:449])
+    active = root, rows, players
+    assert len(rows) == 1024 and all("link" not in r for r in rows[378:452])
+    n, reference, _ = build(active, 60)
+    assert n == 452
+    saved = {p: p.read_bytes() for p in (root/pages.NAME, root/"splits"/pages.NAME)}
+    source, prime, plan = store.history_batch, pages.Slate.prime, pages.Pages.plan
+    cold = {p["id"] for p in players[:18]}
+
+    def replay(enabled=True, *, split_miss=()):
+        for name, data in saved.items():
+            name.write_bytes(data)
+        elapsed, reads, started = [0.], [], monotonic()
+
+        @contextmanager
+        def delayed(**options):
+            with source(**options) as original:
+                def read(path, sport, pid, limit, *, as_of):
+                    reads.append((path.parent.name, pid))
+                    if pid in cold:
+                        elapsed[0] += 1.05
+                    return original(path, sport, pid, limit, as_of=as_of)
+                read.__dict__ = original.__dict__
+                read.prime_nhl = lambda *args: None  # interrupted cold batch
+                yield read
+
+        def slow(self, path, roster, end):
+            prime(self, path, roster, end)
+            elapsed[0] += 1.85
+
+        def partial(self, roster, stop):
+            for pid in cold:
+                self.slots.pop(pid, None)
+            if self.path.parent.name == "splits":
+                for pid in split_miss:
+                    self.slots.pop(pid, None)
+            plan(self, roster, stop)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(store, "history_batch", delayed)
+            mp.setattr(mr, "time", SimpleNamespace(monotonic=lambda: started+elapsed[0]))
+            mp.setattr(pages.Slate, "prime", slow)
+            mp.setattr(pages.Pages, "plan", partial)
+            mp.setenv(SWITCH, str(int(enabled)))
+            n, current, metrics = build(active, 60)
+        assert metrics["nhl_wall_deferred"] and metrics["nhl_primed_reordered"] > 0
+        return n, current, metrics, reads, elapsed[0]
+
+    return replay, reference, players
+
+
+def test_period_hint_keeps_ready_full_groups_and_the_rotating_disk_turn(stalled):
+    run, reference, _ = stalled
+    before, old, prior, reads, wall = run(False)
+    after, current, metrics, now, elapsed = run()
+    assert before == 320 and after == 393 and reads == now and len(now) == 19 and wall == elapsed
+    assert metrics["nhl_period_hints"] == prior["nhl_period_hints"] == 74
+    assert sum("research_log" in r for r in old[378:452]) == 1
+    assert current[378:452] == reference[378:452]
+    assert all("research_log" in r and r["research_log"]["verified_splits"] for r in current[378:452])
+    assert old[:378] == current[:378] and current[452:] == old[452:]
+    for db in ("boxes", "splits"):
+        key = "nhl_board_"+db+"_hit"
+        assert metrics[key] == prior[key]+73
+
+
+def test_a_period_hint_never_stands_in_for_identity_role_or_either_page(stalled):
+    run, reference, players = stalled
+    # The real reader must still prove the current role and a single
+    # official player. The third player has no verified split page.
+    players[191]["role"] = "C"
+    players.append(dict(players[192], id="nhl:nhl:7900001"))
+    lost = players[193]["id"]
+    _, rows, _, reads, _ = run(split_miss=[lost])
+    assert all("research_log" not in r for r in rows[448:451])
+    assert not any(pid == lost for _, pid in reads)
+    assert rows[451] == reference[451] and "research_log" in rows[451]

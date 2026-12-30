@@ -146,8 +146,8 @@ def _period_batch(ordered):
                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
 
 
-def _nhl_primed_first(rows, as_of, boxes, details):
-    """Schedule full-game groups with every required page already on hand.
+def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None):
+    """Schedule groups with every required page already on hand.
 
     The links are read hints only. Keep one early turn for a different cold
     group each minute so the same disk miss cannot block the rest forever.
@@ -167,6 +167,15 @@ def _nhl_primed_first(rows, as_of, boxes, details):
         return rows
     at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
     ready.insert(4, cold.pop(at))
+    if period_hints:
+        # The full-game groups and the rotating disk turn keep their
+        # original places. A period-only ID can have both current pages
+        # primed, even without a full-game forecast pointing to it.
+        # This changes scheduling only. Never use a hint to form a link.
+        def on_hand(batch):
+            pid = period_hints.get(id(batch[0]))
+            return len(batch) == 1 and pid is not None and pid in boxes and pid in details
+        cold.sort(key=lambda batch: not on_hand(batch))
     return [r for group in ready + cold for r in group]
 
 
@@ -850,6 +859,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # The ordinary pass still has its own clock, including for cache hits.
         slate = nhl_board_pages.Slate(history, as_of, max(end, finish_end), share=share_board)
         board_pages.append(slate)
+    period_hints = ({} if check_primed and os.getenv("SPORTS_NHL_UD_PRIMED_1230", "1") == "1" else None)
     if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.
@@ -892,6 +902,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         hinted.add(pid)
                         primary.append(pid)
                         secondary.append(pid)
+                        if (period_hints is not None and o.get("platform") == "underdog"
+                                and o.get("stat") == "shots_on_goal" and o.get("variant") == "standard"
+                                and not row.get("source_lock") and not row.get("research_log")
+                                and resolved.get("source") == "nhl" and resolved.get("source_start") == o.get("start")
+                                and resolved.get("role") in ("C", "L", "R", "D")
+                                and resolved["role"] == {"C":"C", "LW":"L", "RW":"R", "D":"D"}.get(o.get("role"))):
+                            period_hints[id(row)] = pid
                 except (KeyError, TypeError, ValueError):
                     continue
             if hinted and metrics is not None:
@@ -982,7 +999,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             boxes = slate.primed(path) if slate else history.primed_nhl(path, as_of)
             if boxes:
                 details = slate.primed(split_db) if slate else history.primed_nhl(split_db, as_of)
-                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details)
+                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details, period_hints)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
