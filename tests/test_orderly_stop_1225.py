@@ -203,6 +203,9 @@ def test_a_child_that_inherited_the_handler_leaves_no_note(tmp_path):
 
 @pytest.fixture
 def me(monkeypatch, tmp_path):
+    # Never seed the fictitious process from the real Linux cgroup. Its
+    # existing counter is unrelated to this test's memory.events file.
+    monkeypatch.setattr(orderly_stop, "EVENTS", str(tmp_path / "memory.events"))
     monkeypatch.setattr(orderly_stop, "_ME", {**orderly_stop._ME, "born": time.monotonic(), "asked": False, "before": None, "answered": None,
                                               "stumbled": None, "killed": None, "kills": None})
     monkeypatch.setattr(orderly_stop, "_WRITTEN", orderly_stop.threading.Event())
