@@ -435,6 +435,10 @@ def current(root, sport, env, now=None):
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
         research_on = env.get("SCOUT_RESEARCH_1220") != "0"
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
+        if sport == "nhl" and prior and not base:
+            # The finished games of first periods end with their own clock, not with this answer's (nhl-blink-1230).
+            from offer_contracts import new_sports_prices as wire
+            key += (wire.proof_on() and 0 <= (now - m._instant(prior["built_at"])).total_seconds() < wire.PROOF_LIFE,)
         game_file = None
         cbb_file = None
         college_file = None

@@ -52,6 +52,11 @@ def target(o, proof, checked):
         pass
 
 
+def source_end(log):
+    """Six hours from the older of the two readings behind the identity: their own times, never the time of a pass."""
+    return min(wire.ts(t) for t in log["nhl_1p"][1][4:6]) + 21600
+
+
 def seal(o, log, checked, evidence):
     # Retain the original evidence clock across an identical price renewal.
     return wire.digest(["nhl.pp.1p.1", wire.pack(o), checked, evidence, [log[k] for k in FIELDS]])
