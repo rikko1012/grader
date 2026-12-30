@@ -2542,7 +2542,9 @@ def get_market_edge(h, srv, q, member, scratch, name):
         st = 503
     if st != 200:
         return h.send(503, {"error": "market_edge_unavailable"}, headers={"Retry-After": "4"})
-    return h.send_shared(("ws_market_edge", sport), 200, body, keep=60)
+    # The shared body keeps its original as_of. Timestamp this delivery, including 304 revalidation.
+    return h.send_shared(("ws_market_edge", sport), 200, body, keep=60,
+                         headers={"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})
 
 
 def get_card_lines(h, srv, q, member, scratch, name):

@@ -105,6 +105,9 @@
   // A history response can change independently of the board. Revalidate the
   // exact rows that were received, never a first-page seed or another account.
   const hitCopies = new WeakMap();
+  // Keep the delivery time with this comparison only. Other responses can
+  // arrive between its headers and its body with an earlier HTTP Date.
+  const marketReceipts = new WeakMap();
   async function apiOnce(path, body, keepalive, teamClock) {
     // A signed-out page can still receive a question that was already on its way.
     const genie = path === "genie" || path === "genie-ask" || path === "genie-slip";
@@ -150,6 +153,8 @@
         return priorHits.doc;
       }
       const receipt = teamClock && { at: Date.now(), served: Date.parse(r.headers.get("X-Served-At") || "") || serverNow() };
+      const served = r.ok && path.startsWith("market-edge?") ? Date.parse(r.headers?.get("X-Served-At") || "") : NaN;
+      const market = Number.isFinite(served) ? { at: Date.now(), served } : null;
       let doc = prefs?.doc ?? null;
       if (!prefs) {
         try { doc = await r.json(); } catch (e) {
@@ -175,6 +180,7 @@
       if (path === "me") askPrefs(doc?.member);
       if ((receipt || genie) && (SESSION.ended || owner !== R.me?.member)) throw sessionError();
       if (receipt) return { ...receipt, doc };
+      if (market && doc && typeof doc === "object") marketReceipts.set(doc, market);
       return doc;
     } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
   }
@@ -3767,7 +3773,8 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, marketReceipt: doc => marketReceipts.get(doc), lockTime: event => locks.get(event)?.at,
+        forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();

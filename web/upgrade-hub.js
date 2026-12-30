@@ -861,16 +861,22 @@ export function mount(C) {
     return at != null && at === r.offer.line && [...by.values()].some(l => l != null && l !== at); };
   // An earlier fixture can expire while a newer one in the same feed is current.
   // Wake only for visible publications, never issue a book request from a client.
-  let nextPriceExpiry=Infinity,nextGameExpiry=Infinity,expiryTimer=0,retiringGames=false,cardWarmObserver;
+  let nextPriceExpiry=Infinity,nextGameExpiry=Infinity,nextMarketExpiry=Infinity,expiryTimer=0,retiringGames=false,cardWarmObserver;
   function armExpiry(){
     clearTimeout(expiryTimer);expiryTimer=0;
-    if(!$('u-hub')?.isConnected){nextPriceExpiry=nextGameExpiry=Infinity;return;}
-    if(!document.hidden&&Number.isFinite(nextPriceExpiry))
-      expiryTimer=setTimeout(expirePrices,Math.max(100,Math.min(2147483600,nextPriceExpiry-C.serverNow()+2)));
+    if(!$('u-hub')?.isConnected){nextPriceExpiry=nextGameExpiry=nextMarketExpiry=Infinity;return;}
+    const delay=Math.min(Math.max(100,nextPriceExpiry-C.serverNow()+2),nextMarketExpiry-Date.now());
+    if(!document.hidden&&Number.isFinite(delay))
+      expiryTimer=setTimeout(expirePrices,Math.max(1,Math.min(2147483600,delay)));
   }
-  function noteDeadline(until){
-    if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry)return;
-    nextPriceExpiry=until;armExpiry();
+  function noteDeadline(until,clock){
+    // The same repaint timer observes both the shared server clock and
+    // elapsed time from a comparison's own receipt, whichever expires first.
+    const local=clock?clock.at+(until-clock.served):Infinity;
+    if(!Number.isFinite(until)||until<=C.serverNow()||until>=nextPriceExpiry&&local>=nextMarketExpiry)return;
+    nextPriceExpiry=Math.min(nextPriceExpiry,until);
+    nextMarketExpiry=Math.min(nextMarketExpiry,local);
+    armExpiry();
   }
   // A contract belongs to its exchange even on All, on a player card,
   // and after a saved filter falls back to another tab.
@@ -927,8 +933,8 @@ export function mount(C) {
   }
   function expirePrices(){
     const t=C.serverNow();
-    if(document.hidden||!$('u-hub')?.isConnected||t<nextPriceExpiry){armExpiry();return;}
-    nextPriceExpiry=Infinity;clearTimeout(expiryTimer);expiryTimer=0;
+    if(document.hidden||!$('u-hub')?.isConnected||t<nextPriceExpiry&&Date.now()<nextMarketExpiry){armExpiry();return;}
+    nextPriceExpiry=nextMarketExpiry=Infinity;clearTimeout(expiryTimer);expiryTimer=0;
     retiringGames=t>=nextGameExpiry;
     if(retiringGames)nextGameExpiry=Infinity;
     try{redrawExpired(t);}
@@ -960,7 +966,7 @@ export function mount(C) {
     if(reread&&['board','books'].includes(H.section))loadBookLines(true);
   }
   function resumeExpiries(){
-    if(!document.hidden&&nextPriceExpiry<=C.serverNow())expirePrices();
+    if(!document.hidden&&(nextPriceExpiry<=C.serverNow()||nextMarketExpiry<=Date.now()))expirePrices();
     else armExpiry();
   }
   document.addEventListener('visibilitychange',resumeExpiries);
@@ -2322,6 +2328,9 @@ export function mount(C) {
   // The server keeps a shared price document for 30s plus at most 60s stale.
   // Never reset this deadline on a retry. Weak keys avoid retaining retired boards.
   const mxEditions=new WeakMap(),mxValidity=new WeakMap();
+  // A late HTTP Date cannot rewind a comparison past its own delivery.
+  // Honour the board's clock too if it has already reached an expiry.
+  const mxNow=clock=>clock?Math.max(C.serverNow(),clock.served+Math.max(0,Date.now()-clock.at)):C.serverNow();
   function mxEdition(s){
     const b=R.boards[s], rows=(b?.first||b)?.recs;
     if(!rows||b.error)return null;
@@ -2329,30 +2338,35 @@ export function mount(C) {
     return mxEditions.get(rows);
   }
   function keepPrices(s,d,edition){
-    const made=Date.parse(d?.as_of), now=C.serverNow();
+    const clock=C.marketReceipt?.(d),made=Date.parse(d?.as_of),now=mxNow(clock);
     const until=Math.min(made+90000,d?.expires_at==null?Infinity:Date.parse(d.expires_at),
       R.boards[s]?.first?.until??Infinity);
-    if(!edition||edition!==mxEdition(s)||d?.sport!==s||!(made<=now&&now<until)||
+    if(!edition||edition!==mxEdition(s)||d?.sport!==s||!(made<=(clock?.served??now)&&now<until)||
       ![d.rows,d.props].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))return false;
     const prev=mxValidity.get(H.mx[s]);
     if(prev&&(made<prev.made||made===prev.made&&edition!==prev.edition&&!H.mx[s].early))return false;
-    mxValidity.set(d,{made,until,edition});
+    mxValidity.set(d,{made,until,edition,clock});
     H.mx[s]=d;
     return true;
   }
   function mxDoc(r){
     if(!MX||r.exchange_only)return null;
     const d=H.mx[r.sport],v=mxValidity.get(d);
-    const now=C.serverNow();
+    const now=mxNow(v?.clock);
     if(!v||!(v.made<=now&&now<v.until)||v.edition!==mxEdition(r.sport)||expiredOffer(r)||C.started(r))return null;
-    noteDeadline(v.until);
+    // started() just checked and indexed the earlier of the lock and start.
+    // Neither it nor the offer's own cutoff may pass while the body decodes.
+    const until=v.clock?Math.min(v.until,C.lockTime?.(r.event)??Infinity,
+      r.offer?.expires_at==null?Infinity:Date.parse(r.offer.expires_at)):v.until;
+    if(!(now<until))return null;
+    noteDeadline(until,v.clock);
     return d;
   }
-  function currentBest(prop){
+  function currentBest(prop,clock){
     if(!prop?.expires_at)return prop||null;
-    const now=C.serverNow(), first=Date.parse(prop.expires_at);
+    const now=mxNow(clock), first=Date.parse(prop.expires_at);
     if(!Number.isFinite(first))return null;
-    if(now<first){noteDeadline(first);return prop;}
+    if(now<first){noteDeadline(first,clock);return prop;}
     // Old snapshots without a deadline per quote cannot safely be split.
     if(!Array.isArray(prop.bk)||!prop.bk.some(row=>row[5]?.expires_at))return null;
     const bk=prop.bk.filter(row=>{
@@ -2360,7 +2374,7 @@ export function mount(C) {
       if(!until)return row[2]!=='dabble';
       const t=Date.parse(until);
       if(!(now<t))return false;
-      noteDeadline(t);return true;
+      noteDeadline(t,clock);return true;
     });
     if(!bk.length)return null;
     const has=(book,line,slot)=>bk.some(row=>row[2]===book&&row[1]===line&&(slot==null||row[slot]!=null));
@@ -2372,19 +2386,20 @@ export function mount(C) {
   }
   function mxRow(r){
     if(unpricedPP(r))return {why:'No published break-even for this pick’s payout.'};
-    const o=r.offer,x=mxDoc(r)?.rows?.[o.platform+'|'+o.offer_id],e=x?.evidence;
+    const o=r.offer,d=mxDoc(r),x=d?.rows?.[o.platform+'|'+o.offer_id],e=x?.evidence;
+    const clock=mxValidity.get(d)?.clock;
     if(!e){
       if(x?.until!=null){
-        if(!Number.isSafeInteger(x.until)||!(C.serverNow()<x.until))return null;
-        noteDeadline(x.until);
+        if(!Number.isSafeInteger(x.until)||!(mxNow(clock)<x.until))return null;
+        noteDeadline(x.until,clock);
       }
       return x||null;
     }
     const id=[r.sport,o.platform,o.offer_id,o.revision,r.event.id,r.player.key,r.market.stat,r.market.period,o.line];
-    const now=C.serverNow();
+    const now=mxNow(clock);
     if(!Array.isArray(e.id)||e.id.length!==id.length||!id.every((v,i)=>v!=null&&v===e.id[i])||
-       !Number.isSafeInteger(e.at)||!Number.isSafeInteger(e.until)||!(0<e.at&&e.at<=now&&now<e.until))return null;
-    noteDeadline(e.until);
+       !Number.isSafeInteger(e.at)||!Number.isSafeInteger(e.until)||!(0<e.at&&e.at<=(clock?.served??now)&&now<e.until))return null;
+    noteDeadline(e.until,clock);
     return x;
   }
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
@@ -2429,7 +2444,10 @@ export function mount(C) {
   }
   /* best line and price per side across every book (Over: the lowest line, then the payout needing the lowest chance; Under: the highest) */
   const propKeyOf = r => [r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
-  const bestOf = r => currentBest(mxDoc(r)?.props?.[propKeyOf(r)]);
+  const bestOf = r => {
+    const d=mxDoc(r);
+    return currentBest(d?.props?.[propKeyOf(r)],mxValidity.get(d)?.clock);
+  };
   const bestText = (x,sd) => `${sd==='over'?'O':'U'}\u2009${x.line} ${x.short}${x.price?'\u2009'+x.price:''}`;   /* thin spaces: the price fits the 90px button */
   const bestSay = (x,sd) => `Best ${sideWord(sd)}: ${x.label} ${x.line}${x.price?` at ${x.price}`:''}${num(x.needs)?` (needs ${pct(x.needs)} a pick)`:''}`;
   /* line discrepancy (owner 2026-10-19, CS2 chip ca84528, now every sport): another book's standard line for the same player, stat and
@@ -2543,7 +2561,7 @@ export function mount(C) {
     for(const s of targets){
       if(!priceVisible(s)||boardRequests.has(s)||mxBusy.has(s)||mxQueued.has(s))continue;
       const wait=mxRetry.get(s),v=mxValidity.get(H.mx[s]);
-      if(wait?wait.due:!v||C.serverNow()>=v.until)due.push(s);
+      if(wait?wait.due:!v||mxNow(v.clock)>=v.until)due.push(s);
     }
     if(due.length)loadMarketEdge(due);
   }
@@ -2551,7 +2569,7 @@ export function mount(C) {
     const due=[];
     for(const [s,d] of Object.entries(H.mx)){
       const v=mxValidity.get(d);
-      if(!v||C.serverNow()<v.until)continue;
+      if(!v||mxNow(v.clock)<v.until)continue;
       delete H.mx[s];
       if(priceVisible(s)&&!mxBusy.has(s)&&!mxQueued.has(s)&&!mxRetry.has(s)&&!boardRequests.has(s))due.push(s);
     }
