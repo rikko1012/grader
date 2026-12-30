@@ -782,7 +782,10 @@ def _own(sc, sport=None):
 
 def _decimal(rec, side):
     """What this side pays on 1 staked, at an app that prices each side; None = no price of its own."""
-    o = _side(rec, side)
+    return _decimal_leg(_side(rec, side))
+
+
+def _decimal_leg(o):
     if o is None:
         return None
     if _num(o.get("ask")) and 0 < o["ask"] < 1:
@@ -805,7 +808,7 @@ def ratio(rec, side):
     if plat == "underdog":
         m = o.get("payout")
         return float(m) if _num(m) and m > 0 else None
-    d = _decimal(rec, side) or o.get("short")
+    d = _decimal_leg(o) or o.get("short")
     if d is not None:
         return d / STANDARD_DECIMAL
     be = ((rec.get("payout") or {}).get("break_even") or {}).get(side)
@@ -815,8 +818,10 @@ def ratio(rec, side):
 def _price_source(rec):
     """Use the same book for a native price and a relay of that book."""
     key = str((rec.get("offer") or {}).get("platform") or "").lower()
-    base, sep, feed = key.partition(":")
-    return feed if sep and base in ("oddsapi", "oddspapi", "espn") else base
+    if ":" not in key:
+        return key
+    base, _, feed = key.partition(":")
+    return feed if base in ("oddsapi", "oddspapi", "espn") else base
 
 
 def _price_deadline(row, now, book="", sport=None):
@@ -858,13 +863,24 @@ def _price_input(rec, now):
     return book, at, current and not (isinstance(hold, dict) and hold.get("code") == "price_old")
 
 
+_DONOR_FLAGS = ("stale", "started", "closed", "locked", "suspended", "cancelled", "canceled", "withdrawn", "disabled")
+_DONOR_KEYS = frozenset(_DONOR_FLAGS)
+
+
+def _donor_blocked(row):
+    # Most offers and events do not carry any of these keys. A present
+    # false flag still needs the same truth-value check as before.
+    if type(row) is dict and _DONOR_KEYS.isdisjoint(row):
+        return False
+    return any(row.get(key) for key in _DONOR_FLAGS)
+
+
 def _donor_until(rec, now):
     """Last use as evidence for another offer, independent of the target's own clocks."""
     from market_column import _stamp
     o, e, s = rec.get("offer") or {}, rec.get("event") or {}, rec.get("scout") or {}
     if (rec.get("stale") or o.get("available") is False
-            or any(x.get(k) for x in (o, e) for k in
-                   ("stale", "started", "closed", "locked", "suspended", "cancelled", "canceled", "withdrawn", "disabled"))
+            or _donor_blocked(o) or _donor_blocked(e)
             or o.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired", "disabled")
             or e.get("status") not in (None, "scheduled", "pregame", "upcoming")):
         return 0.
@@ -909,7 +925,7 @@ def _unpriced_exchange(rec, now=None):
     if _price_source(rec) not in EXCHANGES:
         return False
     a, b = _side(rec, "over"), _side(rec, "under")
-    return (not (a or b) or any(_side(rec, s) and _decimal(rec, s) is None for s in SIDES)
+    return (not (a or b) or (a is not None and _decimal_leg(a) is None) or (b is not None and _decimal_leg(b) is None)
             or not _price_input(rec, time.time() if now is None else now)[2])
 
 
@@ -930,7 +946,7 @@ def _two_sided_price(rec, plat):
         if not (_num(x) and _num(y)) or x <= 0 or y <= 0 or x == y:
             return None
         return (1 / x) / (1 / x + 1 / y), 1.
-    x, y = _decimal(rec, "over"), _decimal(rec, "under")
+    x, y = _decimal_leg(a), _decimal_leg(b)
     if not x or not y:
         return None
     s = 1 / x + 1 / y
@@ -964,8 +980,11 @@ class Read:
         """External prices only. App modifiers cannot corroborate a book or shift a player's projection."""
         own = {k: sum(a * w for a, w in v) / sum(w for _, w in v) for k, v in self.own.items()}
         table = {**own, **{k: v[0] for k, v in self.books.items()}}
-        std = {} if every or self.lines is None else {k: v for k, v in table.items() if k in self.lines.numbers()}
-        if not every and not std and self.lines is not None and self.modifiers and any(k in self.lines.numbers() for k in self.modifiers):
+        if every or self.lines is None or not table:
+            return table
+        numbers = self.lines.numbers()
+        std = {k: v for k, v in table.items() if k in numbers}
+        if not std and numbers and self.modifiers and not numbers.isdisjoint(self.modifiers):
             return {}                                      # a far alternate cannot replace the standard app line
         return std or table
 
@@ -1676,11 +1695,11 @@ def as_one(rec, one, now=None):
     return rec
 
 
-def _counted(rec, sc, read=None, now=None):
+def _counted(rec, sc, read=None, now=None, *, short=None, price=_NONE):
     """ap-3: a new sport's own graded row as members see it: its chance at the measured width, its letter with the payout counted. The side
     stays, a letter only goes down, a row without a letter gets none. The block itself where nothing changes."""
     sport, side, po = rec.get("sport"), sc.get("side"), _own(sc, rec.get("sport"))
-    k, pays = width(sport), paid(sport) or _short(rec, side)
+    k, pays = width(sport), paid(sport) or (_short(rec, side) if short is None else short)
     if (k is None and not pays) or po is None or sc.get("ap") or sc.get("drawn"):      # drawn: read this way already, never drawn in twice
         return sc
     new = {}
@@ -1698,7 +1717,9 @@ def _counted(rec, sc, read=None, now=None):
                 new["donor_until"] = end
             elif now >= end:
                 pays = False
-    was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, ratio(rec, side) if pays else 1.)
+    if pays and price is _NONE:
+        price = ratio(rec, side)
+    was, name = sc.get("grade"), letter(sport, po if side == "over" else 1 - po, price if pays else 1.)
     if was in RANK and RANK.index(name) > RANK.index(was):
         new["grade"] = name
     if not new:
@@ -2033,9 +2054,7 @@ def _special_view(rec, read, now):
     lines = getattr(read, "lines", None)
     at = lines.at if lines else None
     ref = dict(line=at[1], grade=read.given) if at else dict(line=None, grade=None)
-    label = "Standard line " + format(at[1], "g") if at else "Alternate line"
-    if ref["grade"]:
-        label += " · " + ref["grade"]
+    label = _ladder_label(at[1], ref["grade"]) if at else "Alternate line"
     why = ("PrizePicks prices the full entry. A letter refers to the standard line only."
            if at else "Price depends on the full entry. No standard line is available for this prop.")
     new.update(std=ref, hold={"short":label,"label":label,"code":"std_line","reason":why},
@@ -2665,10 +2684,12 @@ def _lean_budget(rec, original):
     allocation or a separately verified board budget at a supported price.
     Do not change the projection, side, letter or tracking entitlement.
     """
-    if not isinstance(rec, dict) or not enabled() or not offer_sizing.selection_enabled():
+    if not isinstance(rec, dict):
         return rec
     s = rec.get("scout") or {}
-    if (s.get("grade") not in ("Lean", "LEAN") or not _num(s.get("units"))
+    if isinstance(s, dict) and s.get("grade") not in ("Lean", "LEAN"):
+        return rec
+    if (not enabled() or not offer_sizing.selection_enabled() or not _num(s.get("units"))
             or s["units"] <= 0 or s.get("std")):
         return rec
     src = (original or {}).get("scout") or {}
@@ -2935,12 +2956,14 @@ def _native_price_neighbor(read, line, po, now):
 def _ordered_aside(out, raw, read, now):
     """Member display only, after removing all grade and stake fields.
     Leave the native model, shared calculation, and draft proof untouched."""
-    if raw.get("sport") != "nba" or not read or not one_on() or not standard_line.on() or not _on("SCOUT_CURVE_ORDER"):
+    if raw.get("sport") != "nba" or not read:
         return out
     sc = out.get("scout") or {}
-    line = raw["offer"]["line"]
     how = sc.get("ap")
-    if (how not in ("model+books", "books") or (sc.get("hold") or {}).get("code") != "std_line"
+    if how not in ("model+books", "books") or not one_on() or not standard_line.on() or not _on("SCOUT_CURVE_ORDER"):
+        return out
+    line = raw["offer"]["line"]
+    if ((sc.get("hold") or {}).get("code") != "std_line"
             or out.get("slip_ok") or not out.get("research_only") or sc.get("side") not in SIDES
             or sc.get("grade") or sc.get("units") or sc.get("p_push") != 0 or read.period
             or not _num(line) or line % 1 != .5 or line in read.one or line not in read.both
@@ -2986,6 +3009,7 @@ def _member_view(rec, read=None, now=None):
         return _listed_quote(rec)
     if isinstance(rec, dict) and rec.get("price_ladder_only"):
         return _special_view(rec, read, now)
+    one = read is not None and one_on()
     decision = _soccer_decision(rec)
     if decision:
         out = _restricted_view(rec, decision)
@@ -2993,7 +3017,7 @@ def _member_view(rec, read=None, now=None):
             return out
     else:
         if read is not None and isinstance(rec, dict):
-            rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one_on() else None, now)
+            rec = as_one(rec, read.one.get((rec.get("offer") or {}).get("line")) if one else None, now)
         out = _view(rec, read, now)
         if (raw.get("scout") or {}).get("period_forecast") and "period_forecast" not in (out.get("scout") or {}):
             raw = _without_new(raw)                          # sent back to today's reading: its stake and sentence too
@@ -3018,7 +3042,7 @@ def _member_view(rec, read=None, now=None):
         return _aside(out) if _by_name(rec) else out
     x = standard_line.entry(as_offered(rec), known=lines.main)
     side = lines.side(x)
-    if one_on() and standard_line.on():
+    if one and standard_line.on():
         if _orphan(raw, lines):
             return _aside(out, lines)
         kind = (raw.get("market") or {}).get("line_type")
@@ -3037,12 +3061,20 @@ _ASIDE = ("grade", "units", "units_model", "stake_basis", "stake_until", "stake_
 
 def _orphan(rec, lines):
     """one-1: a goblin, a demon or an alternate of a prop nobody lists a standard line for."""
-    return one_on() and lines.at is None and standard_line.named(rec)
+    return lines.at is None and one_on() and standard_line.named(rec)
 
 
 def _by_name(rec):
     """No board was graded yet, or it does not know this prop: only the app's own word (goblin, demon, alternate) says it is a side line."""
     return standard_line.on() and standard_line.Lines().side(standard_line.entry(rec))
+
+
+def _ladder_label(line, given):
+    return f"Standard line {line:g}" + (" · " + given if given else "")
+
+
+def _aside_label(line, given):
+    return f"Graded at {line:g} \u00b7 {given}" if given else f"Standard line {line:g}"
 
 
 def _aside(rec, lines=None, given=None):
@@ -3071,7 +3103,7 @@ def _aside(rec, lines=None, given=None):
         return dict(rec, scout=new)
     at = f"{lines.at[1]:g}"
     new.update(grade=None, units=None, stake_reason=None, std={"line": lines.at[1], "grade": given},
-               hold={"label": "Model estimate", "short": f"Graded at {at} \u00b7 {given}" if given else f"Standard line {at}", "code": "std_line",
+               hold={"label": "Model estimate", "short": _aside_label(lines.at[1], given), "code": "std_line",
                      "reason": f"Grader grades the standard line, {at}. This is another line for the same prop, so it shows its own chance only."})
     return dict(rec, scout=new)
 
@@ -3143,8 +3175,11 @@ def _view(rec, read=None, now=None):
         return _no_pick(real, read or Read(sport, rec["market"]["stat"]), even=True)
     if graded(rec):
         was = sc
-        sc = _counted(rec, sc, read, now)
-        if _short(rec, sc["side"]):
+        # This side and its offer stay fixed through the letter and stake calculations.
+        price = ratio(rec, sc["side"]) if pays_on() else _NONE
+        short = price is not _NONE and price is not None and price < SHORT
+        sc = _counted(rec, sc, read, now, price=price, short=short)
+        if short:
             sc = dict(sc, pays_less=True)                    # std-1: such a pick stands behind the standard-price ones on the board
         proj = None if _measured_point(sc) else _fits(rec, sc)
         if proj is not None:
@@ -3154,9 +3189,9 @@ def _view(rec, read=None, now=None):
         own = sc["units"] if _num(sc.get("units")) and sc["units"] > 0 else 0.0
         if own and sc.get("grade") == was.get("grade") and (own <= LEAN_STAKE or not half(sport)):
             return real if sc is was else dict(real, scout=sc)
-        u = stake(sport, name, ratio(rec, side), _cap(sc))
+        u = stake(sport, name, ratio(rec, side) if price is _NONE else price, _cap(sc))
         u = min(u, own) if own else u                        # the model's own stake never rises here
-        less = "" if sc.get("grade") == was.get("grade") or not _short(rec, side) else PAYS_LESS
+        less = "" if sc.get("grade") == was.get("grade") or not short else PAYS_LESS
         new = dict(sc, units=u, units_model=own, stake_reason=less + _stake_text(name, u))
         said = _said(sc.get("validation"))
         if said is not None:
@@ -3265,7 +3300,7 @@ def _view(rec, read=None, now=None):
             new["exchange_projection"] = sc["projection"]
     if read.period:                                          # also on a line whose app names the player differently: the same 0U and sentence
         new["period_forecast"] = read.period[0].block(*read.period[1:])
-    if _short(rec, side):
+    if pays_on() and r is not None and r < SHORT:
         new["pays_less"] = True
     if not new.get("model_version"):
         new["model_version"] = "xf-1" if "exchange_form" in x else VERSION
@@ -3468,6 +3503,22 @@ def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=T
     return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint)
 
 
+def _complete_reference(row, given):
+    """Only the standard line's description was pending. These fields were created by _aside or _special_view."""
+    if given is None:
+        return row
+    sc = row["scout"]
+    ref, hold = sc["std"], sc["hold"]
+    ref["grade"] = given
+    if row.get("price_ladder_only"):
+        hold["short"] = hold["label"] = _ladder_label(ref["line"], given)
+        if sc["validation"]["kind"] == "research":
+            sc["validation"]["label"] = hold["label"]
+    else:
+        hold["short"] = _aside_label(ref["line"], given)
+    return row
+
+
 def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True, checkpoint=None):
     text = body.decode("utf-8")
     start = _rows(text)
@@ -3560,11 +3611,13 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     # JSON input and the fields copied into the response form acyclic trees.
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
+    primary = sport in ("nba", "nfl") and base is None
     for index, (a, b, matched) in enumerate(spans):
         if checkpoint and index % 512 == 0 and not checkpoint():
             return None, {}, {}
         rec, _ = dec(text, a)
         new = rec
+        pending = False
         try:
             if drop and empty(rec):
                 gone += 1
@@ -3583,8 +3636,18 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             if funding is not None and not funding and (rec.get("scout") or {}).get("ga") == MARK and _offer_zero(rec) == "grade_only":
                 funding.update(sport=sport, stamp=_proof_stamp(sport), checked=now)
             new = view(rec, read, now)
-            if (new.get("scout") or {}).get("std") and read is not None and read.given is None:
-                later.append((len(parts) + 1, rec, read))    # its standard line comes further down: this row is written once that is graded
+            sc = new.get("scout") or {}
+            if sc.get("std") and read is not None and read.given is None:
+                # On the primary board the donors and prices are already final. Only finish the
+                # freshly created pointer. Keep the full replay for repricing, existing pointers, point
+                # holds, and NBA curve checks that could still see a sibling's first read on this line.
+                pending = (primary and read.exact is None and sc["std"] is not (rec.get("scout") or {}).get("std")
+                           and not sc.get("point_hold") and (sc.get("hold") or {}).get("code") == "std_line"
+                           and sc["std"].get("line") is not None
+                           and (sport != "nba" or sc.get("ap") not in ("model+books", "books")
+                                or rec["offer"]["line"] in read.said)
+                           and not (read._paired and read.expired_pair(rec, now)))
+                later.append((len(parts) + 1, new if pending else rec, read, pending))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
         m = rec.get("market") or {}
@@ -3597,7 +3660,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             parts += (b",", text[a:b].encode("utf-8") if raw is None else raw[a:b])
             continue
         changed += 1
-        parts += (b",", dump(new).encode())
+        parts += (b",", None if pending else dump(new).encode())
         o, s = rec.get("offer") or {}, new["scout"]
         if selected and s.get("listing_price"):
             priced.append((len(parts)-1, a, read, s["donor_until"]))
@@ -3630,8 +3693,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 parts[offset] = dump(row).encode()
                 o, s = rec["offer"], row["scout"]
                 rows[str(o["platform"]), str(o["offer_id"])] = s.get("grade"), s.get("p_side"), s.get("side")
-    for at, rec, read in later:
-        if read.given is not None:
+    for at, rec, read, pending in later:
+        if pending:
+            parts[at] = dump(_complete_reference(rec, read.given)).encode()
+        elif read.given is not None:
             parts[at] = dump(view(rec, read, now)).encode()
     try:
         while seen and (bad := [r for r in _above(seen) if not any(r is k for k in known.values())]):
