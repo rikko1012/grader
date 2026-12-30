@@ -641,6 +641,12 @@
       if (!e || e !== TO[sport] || e.error || !e.doc) throw (e && e.error) || new Error('No team prices');
       return e.doc;
     }); },
+    /* A card can join a request already passed on by the research queue.
+       Retain the existing promise without starting a duplicate read. */
+    retain: function (sport) {
+      var e = TO[sport];
+      if (e && e.waiting) e.wanted = null;
+    },
     stop: function () { toEnded = true; toClear(); },
     paused: function () { return toPaused; },
     get: function (sport) { return TO[sport]; }

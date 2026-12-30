@@ -17,6 +17,7 @@ const drain=async()=>{
   assert.equal(pending.size,0);
   assert.equal(queue.length,0);
   assert.equal(jobs,0);
+  assert.equal(toQueue.size,0);
 };
 """
 
@@ -27,10 +28,13 @@ def test_departed_board_does_not_start_leftover_background_work(tmp_path):
   assert.deepEqual(asked(),['nba']);
   H.section='account';
   await drain();
-  assert.deepEqual(asked(),['nba','nfl']);
+  // NFL was picked up by the research queue, but the shared phone loader
+  // had not sent it yet. Abandon both levels without a negative cache entry.
+  assert.deepEqual(asked(),['nba']);
+  assert.equal(cache.has(oddsPath('nfl')),false);
   assert.equal(cache.has(oddsPath('nhl')),false);
   H.section='board';H.sport='nhl';fetchTeam();
-  assert.deepEqual(asked(),['nba','nfl','nhl']);
+  assert.deepEqual(asked(),['nba','nhl']);
   await finish('nhl');
   assert.equal(cache.get(oddsPath('nhl')).data.sport,'nhl');
 })();
@@ -43,9 +47,24 @@ def test_keep_new_tab_and_any_card_joining_the_queue(tmp_path):
   H.sport='tennis';fetchTeam();
   request(oddsPath('cs2'),240000);
   await drain();
-  assert.deepEqual(asked(),['nba','nfl','cs2','tennis']);
+  assert.deepEqual(asked(),['nba','cs2','tennis']);
+  assert.equal(cache.has(oddsPath('nfl')),false);
   assert.equal(cache.get(oddsPath('cs2')).data.sport,'cs2');
   assert.equal(cache.get(oddsPath('tennis')).data.sport,'tennis');
+})();
+""", tmp_path)
+
+
+def test_card_can_join_after_dispatch_to_the_second_queue(tmp_path):
+    run(ALL + """
+(async()=>{
+  assert.deepEqual(asked(),['nba']);
+  assert.ok(toQueue.has('nfl'));
+  H.section='account';
+  request(oddsPath('nfl'),240000);
+  await drain();
+  assert.deepEqual(asked(),['nba','nfl']);
+  assert.equal(cache.get(oddsPath('nfl')).data.sport,'nfl');
 })();
 """, tmp_path)
 

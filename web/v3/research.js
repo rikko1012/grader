@@ -402,6 +402,7 @@
        if(!boardSport&&path.startsWith('team-odds?')){
          const job=queue.find(q=>q.path===path);
          if(job)job.boardSport=null;
+         else W.ScoutV3?.teamPrices?.retain?.(path.split('=')[1]);
        }
        return;
      }
