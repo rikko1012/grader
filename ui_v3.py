@@ -341,6 +341,9 @@ def bundle(name):
         parts = tuple(parts) + (("book-lines" + name[6:],) if card_books.on() else ())
         if qol_on():
             parts += ("qol-1223" + name[6:],)
+        if name == "member.js":                         # live-1230 (SCOUT_LIVE_LINES=1): the changed rows of an open board
+            import live_lines
+            parts += ("live-lines.js",) if live_lines.on() else ()
         if my_sports_on():
             parts += ("my-sports" + name[6:],)
         if tools_new_on():

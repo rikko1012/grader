@@ -1596,6 +1596,7 @@ export function mount(C) {
     return run;
   }
   R.readBoard=readQueue(true);
+  window.scoutLiveHooks={R,H,load,sports:()=>isOpen()&&H.section==='board'?visibleSports().filter(s=>!boardRequests.has(s)):[]};window.ScoutLive?.start();   /* live-1230: web/v3/live-lines.js, there only with SCOUT_LIVE_LINES=1 */
   const readHint=readQueue(false,true), readPrice=readQueue();
   // A direct link loads only one board. Request book names for the others.
   const slateHints=new Map(), hintBusy=new Set();

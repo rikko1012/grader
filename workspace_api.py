@@ -342,6 +342,8 @@ def reset():
         _ST["sports"] = False
     if "board_first" in sys.modules:
         sys.modules["board_first"].reset()
+    if "live_lines" in sys.modules:
+        sys.modules["live_lines"].reset()
     _PRIVATE.clear()
     _SNAP.pop("publication_watch", None)
     _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
@@ -2983,6 +2985,28 @@ def std_ready(srv, sport, newest=False, card=None, published=None):
                 _STD_FAILED.pop(sport, None)
     except Exception as e:                                   # noqa: BLE001 - a board blip: the card opens without it
         print("[std-line]", sport, "board not graded for a card:", type(e).__name__, str(e)[:120], flush=True)
+
+
+def get_live(h, srv, q, member, scratch, name):
+    """live-1230 (live_lines, SCOUT_LIVE_LINES=1): the versions of the boards a page has open, or the rows that changed since its version."""
+    import live_lines
+    acc = access(h, srv, q)
+    return live_lines.answer(h, srv, q, {s for s in read_sports() if s == "cs2" or acc.get(s)}, _live_read)
+
+
+def _live_read(srv, sport):
+    """(live_lines' own reader: nobody waits) the kept board of a sport, asked for exactly as a member's read does -> (its bytes, its ETag).
+    It never takes the last build slot from a member's own read (background_turn.discovery)."""
+    import league_ready
+    import workspace_ready
+    with background_turn.discovery():
+        if sport in league_ready.SPORTS and league_ready.on():
+            e = league_ready.answer(srv, sport, _ready_board)
+            return e and ((lambda: league_ready._text(srv, e)), e["etag"])
+        if sport in workspace_ready.SPORTS and workspace_ready.on():
+            e = workspace_ready.answer(srv, sport, _league_board)
+            return e and e["etag"] and (e["body"], e["etag"])
+    return None
 
 
 def _league_board(srv, sport):
@@ -6725,6 +6749,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None and method == "GET" and name == "board-first" and q.get("sport") and _v3_request(h):
         import board_first
         fn = get_board_first if board_first.on() else None      # board-instant 1222: off, "board-first" is the unknown-route answer
+    if fn is None and method == "GET" and name == "live" and _v3_request(h):
+        import live_lines
+        fn = get_live if live_lines.on() and not srv.android_member.native(h.headers) and not _demo(h) else None       # live-1230: off = the unknown-route answer
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)

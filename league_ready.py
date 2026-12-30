@@ -309,6 +309,8 @@ def _keep(srv, sport, body, snap, src):
         e["gz"] = gzip.compress(body, 6, mtime=0)
     with _GUARD:
         _READY[sport] = e
+    import live_lines
+    live_lines.note(sport, body, etag)                              # live-1230: what changed, for the pages that hold the board before
     import board_handoff
     board_handoff.drop(sport)                                       # this process has its own answer now
     _first_page(srv, sport, body, snap, src, hard)

@@ -64,7 +64,7 @@ def test_web_starts_with_the_values_it_had_before_the_list():
 
 def test_owner_switches_are_never_set_and_shown_off_until_exactly_1():
     """SCOUT_APPLE_TESTERS lets purchases of Apple's test store in: only the owner turns it on, in Render."""
-    assert [s.name for s in sf.OWNER_ONLY] == ["SCOUT_APPLE_TESTERS"]
+    assert [s.name for s in sf.OWNER_ONLY] == ["SCOUT_APPLE_TESTERS", "SCOUT_LIVE_LINES"]
     for s in sf.OWNER_ONLY:
         assert s.what.endswith(".") and s.used_by and s.name not in sf.names() and s.name not in server.DEFAULT_ON
         for base in ({}, {"RENDER": "true"}):
@@ -183,4 +183,4 @@ def test_admin_switches_read_needs_the_token_and_never_prints_a_value(site, monk
     h = read({"X-Admin-Token": "a" * 30})
     on = {s["name"]: s["on"] for s in h.body()["switches"]}
     assert h.code == 200 and h.body()["service"] == "web" and on["SCOUT_SEO"] is True and on["SCOUT_POTD"] is False
-    assert set(on) == set(sf.names("web")) | {"SCOUT_APPLE_TESTERS"} and on["SCOUT_APPLE_TESTERS"] is False and "secret-looking-text" not in str(h.body()) and "a" * 30 not in str(h.body())
+    assert set(on) == set(sf.names("web")) | {"SCOUT_APPLE_TESTERS", "SCOUT_LIVE_LINES"} and on["SCOUT_APPLE_TESTERS"] is on["SCOUT_LIVE_LINES"] is False and "secret-looking-text" not in str(h.body()) and "a" * 30 not in str(h.body())

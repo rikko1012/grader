@@ -485,6 +485,8 @@ def keep(srv, sport, body, snap, listing, src):
             except Exception:                           # optional pictures never delay or invalidate a board
                 pass
             _READY[sport] = e
+            import live_lines
+            live_lines.note(sport, body, etag)              # live-1230: what changed, for the pages that hold the board before
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
         board_first.note(srv, sport, body, dict(snap, listing_basis=basis), src, until)

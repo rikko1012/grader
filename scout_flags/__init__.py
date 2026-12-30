@@ -186,6 +186,7 @@ SWITCHES = (
 OWNER_ONLY = (
     Switch("SCOUT_APPLE_TESTERS", _W, "Purchases of Apple's test store (App Review, TestFlight) open the live product; needs SCOUT_APPLE_IAP=1 "
            "(apple_purchase.py).", value=""),
+    Switch("SCOUT_LIVE_LINES", _W, "An open page gets the rows that moved every 15 to 20 seconds; not 1 = pages read whole boards on their timer.", value=""),
 )
 
 
