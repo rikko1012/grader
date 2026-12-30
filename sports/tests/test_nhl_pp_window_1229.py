@@ -244,7 +244,8 @@ def test_changed_page_clock_or_missing_split_has_no_priority(slate, stale):
 
 
 @pytest.mark.parametrize("slate", [401], indirect=True)
-def test_reserved_cold_turn_before_saved_periods_is_untouched(slate):
+def test_reserved_cold_turn_before_saved_periods_is_untouched(slate, monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_PP_TURNS_1230", "0")      # the later order has no such turn
     old, new = slate(False), slate(True)
     assert old.counts["nhl_pp_fact_hits"] >= 384
     assert not new.hints

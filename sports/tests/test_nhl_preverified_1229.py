@@ -17,6 +17,7 @@ FLAG = "SPORTS_NHL_PP_SAVED_TAIL_1229"
 @pytest.mark.parametrize("case", ["stall", "complete", "unpin", "player", "revision", "expire",
                                   "cpu", "no_seal", "no_room", "missing_pin"])
 def test_only_ready_periods_can_use_unspent_companion_time(db, monkeypatch, case):
+    monkeypatch.setenv("SPORTS_NHL_PP_TURNS_1230", "0")      # the later order needs no allowance: every saved period goes first
     offers = _packed(db)
     seed = attach(db, offers)
     assert seed["counts"]["nhl_pp_facts_kept"] == 405

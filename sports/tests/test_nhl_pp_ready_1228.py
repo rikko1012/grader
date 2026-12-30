@@ -16,6 +16,7 @@ from sports.tests.test_pp_nhl_period_research_1226 import NOW, offer, attach, ro
 def test_period_checks_only_before_a_slow_cold_read(db, monkeypatch, clock, seconds, enabled, binding, expected):
     monkeypatch.setenv("SPORTS_NHL_PP_KEEP_1227", "1")
     monkeypatch.setenv("SPORTS_NHL_PP_READY_1228", enabled)
+    monkeypatch.setenv("SPORTS_NHL_PP_TURNS_1230", "0")      # the 48 unread full games of the earlier order
     _, old = publish(db)
     now = NOW + timedelta(seconds=90)
     offers = [offer("goals", scope="full_game", label="Goals", offer_id="8000")]
