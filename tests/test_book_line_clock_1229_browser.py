@@ -51,7 +51,15 @@ def board(phone, monkeypatch, ua=APP, earlier_lock=False, closed=False, delay_ca
     if not closed:
         p.locator(ROW + ' .h-player').tap()
         p.locator(OPEN).wait_for()
-        assert p.locator('#hub-detail [data-hub=detail-add]').is_enabled() != delay_card
+        add = p.locator('#hub-detail [data-hub=detail-add]')
+        if delay_card:
+            # The reply is held by the test. An early Add must stay impossible.
+            assert add.is_disabled()
+        else:
+            # The book link can paint before the line request finishes.
+            # Wait for the confirmed state, including on a slow WebKit runner.
+            from playwright.sync_api import expect
+            expect(add).to_be_enabled(timeout=3000)
     assert p.evaluate('scoutNow()') == int(clock[0].timestamp() * 1000)
 
     def lock():
@@ -140,3 +148,19 @@ def test_open_link_and_copy_expire_without_a_new_board(phone, monkeypatch, wake)
         }""")
     assert p.locator(MODAL).count() == 0 and not p.locator('#u-book-line a[href]').count()
     assert len(calls) == 1 and not p.errors
+
+
+@pytest.mark.parametrize('ua', [APP, SAFARI], ids=['app', 'safari'])
+def test_only_a_live_confirmed_line_enables_add(phone, monkeypatch, ua):  # noqa: F811
+    from playwright.sync_api import expect
+
+    p, calls, lock, answer = board(phone, monkeypatch, ua=ua, delay_card=True)
+    add = p.locator('#hub-detail [data-hub=detail-add]')
+    assert len(calls) == 1 and add.is_disabled()
+    answer()
+    expect(add).to_be_enabled(timeout=3000)
+    assert len(calls) == 1 and not p.errors
+    lock()
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.locator(ROW).wait_for(state='detached')
+    assert p.locator('#hub-card').is_hidden() and not p.errors
