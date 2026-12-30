@@ -22,8 +22,16 @@ def held(at, over=.51, under=.52, line=22.5, ticker=T):
 @pytest.fixture
 def reader(monkeypatch):
     rows = []
+    monkeypatch.setenv("SCOUT_BOOK_KALSHI_PROPS", "1")
+    monkeypatch.setenv("SCOUT_DFS_KALSHI_PROPS", "1")
+    monkeypatch.setattr(bp, "_STATE", {})
     monkeypatch.setattr(bp, "offers", lambda pid, sport=None, now=None: list(rows) if (pid, sport) == ("kalshi_props", "nba") else [])
     return rows
+
+
+def listing(at, *tickers):
+    """A complete list of the points series was read at that moment, with these contracts for sale."""
+    bp.state("kalshi_props")["series"] = {"KXNBAPTS": {"at": at.timestamp(), "offers": [], "skipped": {}, "open": frozenset(tickers)}}
 
 
 def rows_of(doc):
@@ -64,10 +72,11 @@ def test_a_price_older_than_fifteen_minutes_is_not_shown_and_the_switch_restores
 
 
 def test_one_sided_and_held_contracts(reader):
-    doc, _ = listed(rung())
+    # a contract only one side of which is for sale: main lists it with that side, from either reading (never graded, never on a slip)
+    (own,) = rows_of(listed(rung(k=[None, .51], o=[1, 0]))[0])
     reader.append(held(NOW, under=None))
-    (r,) = rows_of(doc)
-    assert r["offer"]["over"]["ask"] == .51 and r["offer"]["under"]["offered"] is False
+    (r,) = rows_of(listed(rung())[0])
+    assert r["offer"]["over"] == own["offer"]["over"] and r["offer"]["under"] == own["offer"]["under"] and r["offer"]["under"]["offered"] is False
     for held_back in ({"x": {"b": "av_out"}}, {"availability": "suspended"}):   # the sports service's holds stay
         assert rows_of(listed(rung(**held_back))[0]) == []
 
@@ -88,8 +97,76 @@ def test_at_expiry_the_rows_are_priced_again_without_another_read(source, reader
     assert "exchange_rows" not in json.loads(ws._expire_exchanges("nba")["body"])   # nothing new was read: they leave
 
 
+def shown(source):  # noqa: F811
+    """What a member gets after the sports service answered 304."""
+    doc = json.loads(ws._build(None, "nba")[1])
+    return [r["offer"]["over"]["ask"] for r in doc.pop("exchange_rows", [])], doc, ws._SNAP["nba"]["gen"]
+
+
+def test_a_board_without_a_fresh_price_gets_the_next_one_though_the_board_itself_is_unchanged(source, reader):  # noqa: F811
+    source.doc["markets"][0]["kn"] = [rung(t=iso(NOW - timedelta(hours=3)))]
+    asks, board, gen = shown(source)
+    assert asks == [] and ws._SNAP["nba"]["exchange_due"] is None           # every held price is old and the list is absent from the body
+    source.clock.now += timedelta(seconds=61)
+    assert shown(source) == ([], board, gen)                                # nothing newer yet: the same board, not a new one
+    reader.append(held(source.clock.now))
+    source.clock.now += timedelta(seconds=61)
+    assert shown(source) == ([.51], board, gen + 1)
+
+
+def test_the_last_row_leaves_when_it_is_old_and_comes_back_with_a_fresh_price(source, reader):  # noqa: F811
+    asks, board, gen = shown(source)
+    assert asks == [.46]
+    source.clock.now += timedelta(seconds=781)
+    assert shown(source) == ([], board, gen + 1)
+    source.clock.now += timedelta(seconds=30)
+    reader.append(held(source.clock.now))
+    assert shown(source)[0] == []                                           # looked at once a minute
+    source.clock.now += timedelta(seconds=31)
+    assert shown(source) == ([.51], board, gen + 2)
+
+
+def test_moved_prices_renew_a_board_every_five_minutes_at_most_and_a_withdrawn_one_within_a_minute(source, reader):  # noqa: F811
+    _, board, gen = shown(source)
+    reader.append(held(NOW))
+    seen = []
+    for i in range(1, 121):                                                 # ten minutes, a new price every five seconds
+        source.clock.now += timedelta(seconds=5)
+        reader[0] = held(source.clock.now, over=.50 + i / 1000, under=.52)
+        asks, doc, at = shown(source)
+        assert doc == board
+        seen.append(at)
+    assert seen[-1] == gen + 2
+    reader.clear()
+    listing(source.clock.now + timedelta(seconds=1))                        # the next complete list no longer has it
+    source.clock.now += timedelta(seconds=61)
+    assert shown(source) == ([], board, gen + 3)
+
+
+def test_a_board_that_has_no_kalshi_contracts_is_never_renewed(source, reader):  # noqa: F811
+    source.doc["markets"][0].update(kn=[], kr=0)
+    _, board, gen = shown(source)
+    for i in range(10):                                                     # after that the board renews itself for its own feeds
+        source.clock.now += timedelta(seconds=61)
+        reader[:] = [held(source.clock.now, over=.50 + i / 1000)]
+        assert shown(source) == ([], board, gen)
+
+
+def test_a_newer_complete_list_without_the_contract_hides_it_a_partial_or_failed_one_does_not(reader):
+    doc, _ = listed(rung())
+    for tickers, at, n in (((), NOW, 0), (("KXNBAPTS-26DEC21NYKBOS-NYKKANDERS7-24",), NOW, 0), ((T,), NOW, 1), ((), NOW - timedelta(seconds=121), 1)):
+        listing(at, *tickers)
+        assert len(rows_of(doc)) == n
+    listing(NOW)
+    bp.state("kalshi_props")["series"]["KXNBAPTS"]["open"] = None            # only its first page was read
+    assert len(rows_of(doc)) == 1
+    listing(NOW - timedelta(seconds=30))
+    reader.append(held(NOW - timedelta(seconds=10)))                        # listed again since
+    assert len(rows_of(doc)) == 1
+
+
 def test_the_reader_survives_the_end_of_the_market_title():
-    m = {"ticker": T, "event_ticker": T.rsplit("-", 2)[0], "yes_sub_title": "Kyle Anders: 23+", "floor_strike": 22.5, "status": "active",
+    m = {"ticker": T, "event_ticker": T.rsplit("-", 2)[0], "yes_sub_title": "Kyle Anders: 23+", "floor_strike": 22.5, "status": "active", "strike_type": "greater",
          "yes_ask_dollars": "0.51", "no_ask_dollars": "0.52", "occurrence_datetime": iso(NOW + timedelta(hours=5))}
     want = None
     for title in ({"title": "Kyle Anders: 23+ points"}, {"title": ""}, {}, {"title": "Will Kyle Anders score 23+ points?"}):
