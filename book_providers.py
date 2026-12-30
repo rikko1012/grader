@@ -2062,12 +2062,12 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
                 "source_at": None, "observed_at": now, "event_teams": teams, "event_start": start,
                 "market_id": tk, "closes": kalshi_contract.epoch(m.get("close_time")),
             })
-        except (TypeError, ValueError, KeyError, AttributeError):
+        except Exception:                         # noqa: BLE001 - one odd entry never costs the others of this answer
             skip("unreadable market")
     copies, lines = {}, {}
     for m in markets:
-        if isinstance(m, dict):
-            copies[str(m.get("ticker"))] = copies.get(str(m.get("ticker")), 0) + 1
+        if isinstance(m, dict) and isinstance(m.get("ticker"), str):
+            copies[m["ticker"]] = copies.get(m["ticker"], 0) + 1
     if any(n > 1 for n in copies.values()):
         read = {}
         for o in offers:
@@ -2080,7 +2080,7 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
     if len(lines) < len(offers):
         skipped["one line, two contracts"] = sum(len(rows) for rows in lines.values() if len(rows) > 1)
         offers = [rows[0] for rows in lines.values() if len(rows) == 1]
-    if doc.get("cursor"):                         # only an empty cursor ends the list, however short the page
+    if doc.get("cursor") not in (None, ""):       # only an empty cursor ends the list, however short the page
         skip("a further page not read")
     return offers, skipped
 
@@ -2110,10 +2110,10 @@ def _kalshi_read(old, doc, got, sound, now, limit=1200):
     one on the page has no price, whatever is wrong with it. seen: {ticker: (last sound reading, or 0; last other one, or 0; close time)}.
     whole: the time of the last complete list. A withdrawal therefore stands until a newer sound reading of that very contract, and a page
     that does not list a contract says nothing about it."""
-    page = {m.get("ticker") for m in doc["markets"] if isinstance(m, dict)}
-    whole = not doc.get("cursor")
+    page = {t for m in doc["markets"] if isinstance(m, dict) and isinstance(t := m.get("ticker"), str)}
+    whole = doc.get("cursor") in (None, "")
     seen = {} if whole else {t: x for t, x in (old.get("seen") or {}).items() if now - max(x[0], x[1]) < 3600}
-    seen.update({t: (now, 0, sound[t]) if t in sound else (0, now, None) for t in page if isinstance(t, str)})
+    seen.update({t: (now, 0, sound[t]) if t in sound else (0, now, None) for t in page})
     # the contracts it did not list, at their own age: for the view only rows and cards. The graded tab has the last answer's alone, as before
     kept = [] if whole else [o for part in ("offers", "kept") for o in old.get(part) or () if o["subject_id"] not in page and now - o["observed_at"] <= limit]
     return {"offers": got, "kept": kept, "seen": seen, "whole": now if whole else old.get("whole", 0),

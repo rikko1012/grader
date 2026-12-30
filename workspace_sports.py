@@ -1987,7 +1987,10 @@ def _exchange_priced(contracts, live, now, limit=None):
     import market_column
     out = []
     for rec, q, stop in contracts:
-        q = _exchange_newest(rec, q, live, now)
+        try:
+            q = _exchange_newest(rec, q, live, now)
+        except Exception:                             # noqa: BLE001 - one odd contract has no price; the others keep theirs
+            q = None
         if q is None:
             continue
         seen = _exchange_time(q["t"])
@@ -2065,9 +2068,12 @@ def _exchange_contracts(lg, head, more, now):
             continue
         for m in doc.get("markets") or ():
             for q in m.get("q") or ():
-                if q.get("p") == "kalshi":
-                    duplicates.add(row_id_of("kalshi", q.get("r")))
-                    duplicates.add((m.get("k"), q.get("l")))
+                try:
+                    if q.get("p") == "kalshi":
+                        duplicates.add(row_id_of("kalshi", q.get("r")))
+                        duplicates.add((m.get("k"), q.get("l")))
+                except (AttributeError, TypeError, ValueError):
+                    continue
             kn = m.get("kn")
             if not (isinstance(kn, list) and 0 < len(kn) <= 2 and type(m.get("kr")) is int and len(kn) <= m["kr"]):
                 continue

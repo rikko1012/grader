@@ -17,12 +17,18 @@ from tests.workspace_other_fixture import iso
 
 P, AT = "kalshi_props", NOW.timestamp()
 EVENT = "KXNBAPTS-26DEC21NYKBOS"
+T23 = EVENT + "-NYKKANDERS7-23"
+
+
+def prices(over, under):
+    """One order book as Kalshi states it: an ask and the other side's bid make a dollar."""
+    return {"yes_ask_dollars": over, "no_ask_dollars": under, "yes_bid_dollars": f"{1 - float(under):.4f}", "no_bid_dollars": f"{1 - float(over):.4f}"}
 
 
 def m(n=21, over="0.40", under="0.62", closes=22 * 3600, **kw):
     return dict({"ticker": f"{EVENT}-NYKKANDERS7-{n}", "event_ticker": EVENT, "title": f"Karl Anders: {n}+ points", "yes_sub_title": f"Karl Anders: {n}+",
                  "floor_strike": n - .5, "strike_type": "greater", "market_type": "binary", "status": "active", "result": "",
-                 "yes_ask_dollars": over, "no_ask_dollars": under, "yes_ask_size_fp": "10.00", "yes_bid_size_fp": "20.00",
+                 **prices(over, under), "yes_ask_size_fp": "10.00", "yes_bid_size_fp": "20.00",
                  "open_time": iso(NOW - timedelta(hours=1)), "close_time": iso(NOW + timedelta(seconds=closes)),
                  "occurrence_datetime": iso(NOW + timedelta(hours=24))}, **kw)
 
@@ -151,23 +157,32 @@ def test_one_contract_in_every_state_on_every_surface(places, name):
 # readable but wrong; and everything that may be missing or change on a sound one
 GARBAGE = {"title": ("", 20, "Karl Anders"), "yes_sub_title": ("", 20, "Karl Anders"), "floor_strike": ("", "x", True), "strike_type": ("", 1), "cap_strike": ("", "x"),
            "market_type": ("", 1), "status": ("", 1), "result": (0, False, "?"), "event_ticker": ("", 7), "ticker": ("", 7),
-           **{k: ("", "x", True, "nan", "-0.10", "1.50") for k in ("yes_ask_dollars", "no_ask_dollars", "yes_bid_dollars")},
-           **{k: ("", "many", True, "nan", "-1.00") for k in ("yes_ask_size_fp", "yes_bid_size_fp")},
+           **{k: ("", "x", True, "nan", "-0.10", "1.50") for k in ("yes_ask_dollars", "no_ask_dollars", "yes_bid_dollars", "no_bid_dollars")},
+           **{k: ("", "many", True, "nan", "-1.00") for k in ("yes_ask_size_fp", "yes_bid_size_fp", "no_ask_size_fp", "no_bid_size_fp")},
            **{k: ("", "soon", 1798000000, "2026-12-22T00:00:00") for k in ("open_time", "close_time", "occurrence_datetime", "expected_expiration_time")}}
 DEFECTS = [{k: v} for k, values in GARBAGE.items() for v in values] + [{k: None} for k in ("title", "floor_strike", "status", "event_ticker", "occurrence_datetime")] + [
     dict(title="Karl Anders: at least 21"), dict(title="Kyle Doe: 21+ points"), dict(title="Karl Anders: 22+ points"), dict(yes_sub_title="Kyle Doe: 21+"),
     dict(yes_sub_title="Karl Anders: at least 21"), dict(title="Kyle Doe: 21+ points", yes_sub_title="Kyle Doe: 21+"), dict(floor_strike=50.5), dict(strike_type="less"),
     dict(cap_strike=25), dict(market_type="scalar"), dict(status="closed"), dict(result="yes"), dict(close_time=iso(NOW - timedelta(seconds=5))),
     dict(open_time=iso(NOW + timedelta(hours=1))), dict(yes_ask_dollars="0.40", no_ask_dollars="0.40"), dict(yes_ask_dollars=None, no_ask_dollars=None),
-    dict(yes_ask_dollars="1.0000", no_ask_dollars="1.0000"), dict(yes_bid_dollars="0.70"), dict(yes_ask_size_fp="0.00"), dict(yes_bid_size_fp="0"),
+    prices("1.0000", "1.0000"), prices("0.40", "0.40"), prices("0.40", "0.60"), dict(yes_bid_dollars="0.70"), dict(no_bid_dollars="0.78"), dict(no_bid_dollars="0.6001"),
+    dict(yes_bid_dollars="0.0000"), dict(yes_ask_dollars="1.0000"), dict(no_ask_dollars="0"), dict(no_bid_dollars=None, yes_ask_dollars="0.38"),
+    dict(no_ask_size_fp="0"), dict(no_bid_size_fp="0.00"), dict(yes_ask_size_fp="0.00"), dict(yes_bid_size_fp="0"),
     dict(event_ticker="KXNBAPTS-26DEC22NYKBOS"), dict(occurrence_datetime=iso(NOW - timedelta(hours=1))), dict(occurrence_datetime=iso(NOW + timedelta(hours=48)))]
-MAY_MISS = ("yes_sub_title", "strike_type", "cap_strike", "market_type", "result", "open_time", "close_time", "yes_bid_dollars", "yes_ask_size_fp",
-            "yes_bid_size_fp", "expected_expiration_time")
-SOUND = [({}, A), (dict(yes_ask_dollars="0.44", no_ask_dollars="0.58"), B), (dict(yes_ask_dollars="1.0000", yes_ask_size_fp="0.00"), (None, .62)),
-         (dict(no_ask_dollars="1.0000", yes_bid_size_fp="0.00"), (.40, None)), (dict(yes_ask_dollars=None), (None, .62)), (dict.fromkeys(MAY_MISS), A),
+MAY_MISS = ("yes_sub_title", "strike_type", "cap_strike", "market_type", "result", "open_time", "close_time", "yes_bid_dollars", "no_bid_dollars",
+            "yes_ask_size_fp", "yes_bid_size_fp", "no_ask_size_fp", "no_bid_size_fp", "expected_expiration_time")
+SOUND = [({}, A), (prices("0.44", "0.58"), B), (dict(prices("1.0000", "0.62"), yes_ask_size_fp="0.00"), (None, .62)),
+         (dict(prices("0.40", "1.0000"), yes_bid_size_fp="0.00"), (.40, None)), (dict(yes_ask_dollars=None), (None, .62)),
+         (dict(yes_ask_dollars="0", no_bid_dollars="0"), (None, .62)), (dict(yes_bid_dollars=None, no_bid_dollars=None), A), (prices("0.4005", "0.6005"), (.4005, .6005)),
+         (dict(no_ask_size_fp="20.00", no_bid_size_fp="10.00"), A), (dict.fromkeys(MAY_MISS), A),
          (dict(occurrence_datetime=None, expected_expiration_time=iso(NOW + timedelta(hours=24))), A), *(({k: None}, A) for k in MAY_MISS)]
 # a change over another one can undo it: only pairs that touch different fields are two defects at once
-PAIRS = [dict(a, **b) for i, a in enumerate(DEFECTS) for b in DEFECTS[i:] if a is b or not set(a) & set(b)]
+# entries of an answer that are no readable contract, of every kind: whatever they are, they say nothing about the others
+BROKEN = [None, 5, "x", True, [], {}, [m(23)], {"ticker": T23}, *({"ticker": x} for x in ([], {}, None, 7, 1e400)), m(23, ticker=[]), m(23, ticker={}), m(23, ticker=""),
+          *(m(23, **{k: x}) for k in ("title", "yes_sub_title", "floor_strike", "status", "result", "event_ticker", "market_type", "strike_type", "cap_strike", "close_time",
+                                      "occurrence_datetime", "yes_ask_dollars", "no_bid_dollars", "yes_bid_size_fp") for x in ([], {"a": 1}, 10 ** 400))]
+PAIRS = [dict(a, **b) for i, a in enumerate(DEFECTS) for b in DEFECTS[i:] if (a is b or not set(a) & set(b))
+         and dict(a, **b) != dict(yes_bid_dollars="0.0000", no_ask_dollars="0")]          # those two agree: nobody sells the Under
 
 
 @pytest.fixture
@@ -193,12 +208,13 @@ def everywhere(price):
 def test_every_pair_of_defects_shows_no_price_anywhere_before_and_after_a_withdrawal(again):
     assert len(PAIRS) > 2000
     wrong = []
-    for change in PAIRS:
+    for i, change in enumerate(PAIRS):
         for gone in (False, True):
             for cursor in ("", "next") if gone else ("",):
                 places = again()
                 read(1, page() if gone else page(m()))
-                read(302, page(m(**change), cursor=cursor))
+                near = [BROKEN[i % len(BROKEN)]] if i % 2 else []             # every other pair beside an entry that is no contract
+                read(302, page(*near, m(**change), *near, cursor=cursor))
                 got = places.look(365)
                 if got != everywhere(None):
                     wrong.append((change, gone, cursor, got))
@@ -215,9 +231,50 @@ def test_a_sound_contract_shows_the_same_price_everywhere_before_and_after_a_wit
                 assert places.look(365) == everywhere(want), (change, first, cursor)
 
 
+def test_an_entry_that_is_no_contract_changes_nothing_for_the_others(again):
+    wrong = []
+    for bad in BROKEN:
+        for change, want in [(c, None) for c in DEFECTS] + SOUND:             # beside every defect and every sound contract
+            places = again()
+            read(1, page(m()))
+            read(302, page(bad, m(**change), bad))
+            if (got := places.look(365)) != everywhere(want):
+                wrong.append((str(bad)[:80], change, got))
+        for answer, want in ((page(bad), None), (page(bad, m(22)), None), (page(bad, m(status="closed"), cursor="next"), None), (page(m(), bad, cursor="next"), A)):
+            for first in (page(m()), page(bad, m()), page()):                 # beside a withdrawal, and beside an opening
+                places = again()
+                read(1, first)
+                read(302, answer)
+                if (got := places.look(365)) != everywhere(want):
+                    wrong.append((str(bad)[:80], str(answer)[:80], got))
+    assert not wrong, (len(wrong), wrong[:4])
+
+
+def test_only_a_missing_or_empty_cursor_ends_the_list(again):
+    for cursor in ("next", 0, False, [], {}, 7):                              # an unreadable one says nothing about the rest of the list
+        places = again()
+        read(1, page(m()))
+        read(302, page(m(23), cursor=cursor))
+        assert places.look(305)["row"] == A, cursor
+    for answer in (page(m(23)), page(m(23), cursor=None), {"markets": [m(23)]}):
+        places = again()
+        read(1, page(m()))
+        read(302, answer)
+        assert places.look(365) == everywhere(None)
+
+
+def test_a_broken_entry_of_the_sports_service_costs_only_itself(places):
+    read(1, page(m()))
+    good = places.source.doc["markets"][0]["kn"]
+    for bad in (None, 5, [], {}, "x", dict(rung(23), r=[]), dict(rung(23), l=[]), dict(rung(23), k=None), dict(rung(23), t=7), dict(rung(23), x="y")):
+        places.source.doc["markets"][0].update(kn=[bad, *good], kr=2)
+        assert [r["offer"]["line"] for r in ws._exchange_rows("nba", places.source.doc, None, NOW + timedelta(seconds=65))] == [20.5], bad
+
+
 def test_a_contract_listed_twice(again):
     # copies that state the same terms and prices count once, though one leaves a field out or gives the start in the other field
-    same = [{}] + [{k: None} for k in MAY_MISS if k != "close_time"] + [c for c, _ in SOUND if set(c) == {"occurrence_datetime", "expected_expiration_time"}]
+    same = [{}] + [{k: None} for k in MAY_MISS if k != "close_time"] + [c for c, _ in SOUND if set(c) in ({"occurrence_datetime", "expected_expiration_time"}, {"yes_bid_dollars", "no_bid_dollars"},
+                                                                                                            {"no_ask_size_fp", "no_bid_size_fp"})]
     for change in [{}] + [d for d in DEFECTS if "ticker" not in d] + [c for c, _ in SOUND[1:]]:
         for copies in ([m(), m(**change)], [m(**change), m()], [m(), m(23), m(**change), m()]):
             for gone in (False, True):
