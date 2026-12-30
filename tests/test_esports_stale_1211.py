@@ -198,6 +198,8 @@ def _build_real(monkeypatch, body):
 def test_dota_stale_estimate_is_not_stakeable_or_slipable(show, monkeypatch):
     """The forecast worker's last successful pass was 3 h ago: the board, card and pool get no estimate, no letter, no stake."""
     monkeypatch.setenv(OWNER, mv())
+    # these rows carry no past games, and dota_funding alone would already refuse them: here the age of the estimate is on trial
+    monkeypatch.setattr("dota_funding.missing", lambda rec: False)
     _live_index(show)
     _set_pass(ago(minutes=2))
     b = _build_real(monkeypatch, _body(show))
