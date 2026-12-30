@@ -47,7 +47,8 @@ def test_only_evidence_survives_continuous_exact_price_refresh(snapshot, gap):
 
 
 @pytest.mark.parametrize("age,valid", [(179.999, True), (180, False), (180.001, False)])
-def test_renewal_cannot_refresh_its_own_evidence_clock(snapshot, age, valid):
+def test_renewal_cannot_refresh_its_own_evidence_clock(snapshot, monkeypatch, age, valid):
+    monkeypatch.setenv(wire.PROOF_SWITCH, "0")          # with it on a first period has 300 s: test_nhl_blink_1230.py
     prior, offers = snapshot()
     at = NOW + timedelta(seconds=age)
     later = attach(None, offers, now=at, previous=prior)

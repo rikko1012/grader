@@ -1000,12 +1000,13 @@ def _price_rows(doc, sport, index, now):
         if sport == "nhl":
             import workspace_nhl_return
             prior = workspace_nhl_return.prepare(doc, index, now)
-        for item in prices.groups(sport, block["other"]):
+        life = prices.proof_life(block)
+        for item in prices.with_held(sport, block):
             if len(index) >= MAX_ROWS:
                 break
-            decoded = prices.extra(sport, block["seen"], item, now)
+            decoded = prices.extra(sport, block["seen"], item, now, life)
             if not decoded:
-                continue
+                continue                # over (start, lock, quote end) or broken: never ask again without the proof, it carries the lock
             row, opts = decoded
             o, rid = row["offer"], row["row_id"]
             if ((app, rid) in index or key(o) in covered or _bare_problem(row, sport, now, alternative=True)):
@@ -1034,7 +1035,7 @@ def _ladder_record(row, sport, count, *, now=None):
         rec["inventory_until"] = until
         rec["offer"]["expires_at"] = prices.iso(until)
     if "period_until" in row:
-        rec["history_until"] = row["period_until"]
+        rec["history_until"] = min(row["period_until"], until) if prices.proof_on() else row["period_until"]
         rec["history"]["listed_ids"] = [row["offer"]["event_id"], row["offer"]["player_id"]]
         # _bare_record counted only nhl_period.checked, identity-bound 1P
         # games. Compute the same point as history-p1 without altering the
@@ -1045,6 +1046,8 @@ def _ladder_record(row, sport, count, *, now=None):
             checked = row["quote"]["evaluated_at"]
             at = _ts(checked)
             period_end = at + prices.ANALYSIS_LIFE
+            if prices.proof_on() and at < row["period_until"] <= at + prices.PROOF_LIFE:
+                period_end = row["period_until"]            # extra() worked it out from the sealed proof
             tick = time.time() if now is None else now
             log = row["research_log"]
             if (log["verified_splits"] is True and rec["history"]["l20"]["n"] == len(log["games"])
@@ -1554,7 +1557,10 @@ def _build(srv, sport):
     if price_due is not None:
         publication.update(price_due=price_due, coverage=coverage)
     if sport == "nhl":
-        due = min((r["history_until"] for r in records if "history_until" in r), default=float("inf"))
+        # The proof's own end. A record's also stops at its quote, which moves with every price feed: read here, each feed would look
+        # like new research and send the readers of the finished board away to wait for the next (league_ready._why_not).
+        due = min((x["row"].get("period_until", x["rec"]["history_until"]) for x in index.values() if "history_until" in x["rec"]),
+                  default=float("inf"))
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)

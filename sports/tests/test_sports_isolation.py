@@ -49,6 +49,11 @@ _CONTRACTS = {
         "sports.tests.test_nhl_position_1227.fixture", "sports.tests.test_nhl_position_1227.seal",
         "sports.tests.test_pp_nhl_period_research_1226.item",
         "sports.tests.test_pp_nhl_period_research_1226.offer"},
+    # The first-period proof from the worker's pass through the price reader to the web board, over the next pass.
+    "tests/test_nhl_blink_1230.py": {"sports.new_sports.current_quotes", "sports.new_sports.member", "sports.new_sports.member_research",
+        "sports.new_sports.price_options", "sports.tests.test_pp_nhl_period_research_1226.NOW",
+        "sports.tests.test_pp_nhl_period_research_1226.attach", "sports.tests.test_pp_nhl_period_research_1226.item",
+        "sports.tests.test_pp_nhl_period_research_1226.offer", "sports.tests.test_pp_nhl_period_research_1226.setup"},
     "tests/test_nhl_period_pin_1226_browser.py": {"sports.new_sports.member_research",
         "sports.tests.test_pp_nhl_period_research_1226.attach",
         "sports.tests.test_pp_nhl_period_research_1226.offer",

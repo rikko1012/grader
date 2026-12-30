@@ -20,6 +20,12 @@ PERIOD_COUNTS = ("received", "prices", "groups", "rejected", "capacity", "unavai
 MAX_PRICES = 24
 LIFE = 300
 ANALYSIS_LIFE = 180
+# nhl-blink-1230. 180 s is the life of the worker's document, not of what a first-period proof says: his finished games at one exact
+# offer. The next document needs up to 260 s to reach a board (passes up to 194 s apart, then 35 to 65 s), so every first period on it
+# lost its games together until then. This one kind of proof holds PROOF_LIFE from the pass which issued it, never past the offer's own
+# end, the start, a lock or the six hours of its two sources (nhl_period.source_end). Prices, full games and other sports keep 180 s.
+PROOF_LIFE = 300
+PROOF_SWITCH = "SCOUT_NHL_1P_PROOF_1230"          # "0" on either service = 180 s on both
 IDENTITY = ("event_id", "player_id", "player", "role", "team", "team_name", "teams",
             "opponent", "opponent_name", "match", "stat", "label", "scope", "start")
 OFFER = (*IDENTITY, "offer_id", "variant", "line", "revision")
@@ -28,6 +34,34 @@ OFFER = (*IDENTITY, "offer_id", "variant", "line", "revision")
 def enabled(app):
     return (app in (PP, UD) and os.environ.get("SCOUT_RESEARCH_1220") != "0"
             and (app != PP or ladders.enabled()))
+
+
+def proof_on():
+    return os.getenv(PROOF_SWITCH, "1") == "1"
+
+
+def proof_life(block):
+    """The life the issuing pass stamped on its block, and only while this service reads it too. Everything else: ANALYSIS_LIFE."""
+    if (proof_on() and isinstance(block, dict) and (block.get("sport"), block.get("platform")) == ("nhl", PP)
+            and type(block.get("nhl_1p_life")) is int and block["nhl_1p_life"] == PROOF_LIFE):
+        return PROOF_LIFE
+    return ANALYSIS_LIFE
+
+
+def is_period(sport, compact):
+    return sport == "nhl" and compact[OFFER.index("scope")] == "first_period"
+
+
+def with_held(sport, block):
+    """groups(), each with the proof kept beside it. Past 180 s a proof travels in its own field: a reader of before refuses a whole
+    offer over an older proof inside it, and must go on showing the price instead."""
+    held = block.get("nhl_1p_held") if proof_life(block) > ANALYSIS_LIFE else None
+    for item in groups(sport, block["other"]):
+        if isinstance(held, dict) and item[2] is None and is_period(sport, item[0]):
+            oid = item[0][OFFER.index("offer_id")]
+            if isinstance(oid, str) and oid in held:
+                item = [item[0], item[1], held[oid]]
+        yield item
 
 
 def periods_on():
@@ -210,7 +244,7 @@ def rid(o):
     return "n-" + hashlib.sha256(f'{o["sport"]}|{o["platform"]}|{o["offer_id"]}'.encode()).hexdigest()[:24]
 
 
-def extra(sport, seen, data, now):
+def extra(sport, seen, data, now, life=ANALYSIS_LIFE):
     """Unpack one actual offer. A corrupt optional log cannot substitute another athlete."""
     try:
         compact, prices, analysis = data
@@ -225,7 +259,7 @@ def extra(sport, seen, data, now):
         if analysis:
             stamp, checked, lock, log = analysis
             if (stamp != digest([sport, seen, compact, checked, lock, log]) or
-                    not ts(seen) - ANALYSIS_LIFE <= ts(checked) <= now):
+                    not ts(seen) - (life if is_period(sport, compact) else ANALYSIS_LIFE) <= ts(checked) <= now):
                 return
             evaluated = checked
             if lock:
@@ -235,10 +269,14 @@ def extra(sport, seen, data, now):
                 from . import nhl_period
                 if not nhl_period.checked(o, log, checked):
                     return
-                if now >= ts(checked) + ANALYSIS_LIFE:
+                stop = ts(checked) + ANALYSIS_LIFE
+                if life > ANALYSIS_LIFE:
+                    # Not the quote's own end: that moves with every price feed. The quote takes the whole offer with it.
+                    stop = min(ts(checked) + life, ts(o["start"]), ts(lock) if lock else math.inf, nhl_period.source_end(log))
+                if now >= stop:
                     log = None  # A quote can outlive its optional evidence.
                 else:
-                    row["period_until"] = ts(checked) + ANALYSIS_LIFE
+                    row["period_until"] = stop
             if log:
                 if (log.get("scope") != o["scope"] or log.get("stat") != o["stat"]
                         or not isinstance(log.get("games"), list) or not 0 < len(log["games"]) <= 20
