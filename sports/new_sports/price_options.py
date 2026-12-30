@@ -488,7 +488,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     try:
         metrics = {}
         spare_periods = {}
-        sealed_periods = {}
+        sealed_pinned = {}
         sealed_goalies = []
         if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
             metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
@@ -529,8 +529,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     # optional receipts, before its cache files are flushed.
                     # No byte or quote receives a reservation here.
                     checked = member._iso(now)
+                    period_sealed = False
                     for entry, row in zip(refs, bare):
-                        if not row.get("_nhl_period_finish") or row.get("source_lock") or entry[2] is not None:
+                        if (not (row.get("_nhl_period_finish") or row.get("_nhl_full_finish"))
+                                or row.get("source_lock") or entry[2] is not None):
                             continue
                         log = row.get("research_log")
                         if not log or not row.get("_games_matched") or any(log.get(k) for k in excluded):
@@ -542,9 +544,10 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                         size = _size(extra) - _size(None)
                         if time.monotonic() >= seal_until:
                             break
-                        sealed_periods[id(row)] = extra, size
+                        sealed_pinned[id(row)] = extra, size
+                        period_sealed |= bool(row.get("_nhl_period_finish"))
                     tail = metrics.pop("_nhl_pp_goalie_tail", None)
-                    if (tail and sealed_periods and not spare_periods and time.monotonic() < seal_until
+                    if (tail and period_sealed and not spare_periods and time.monotonic() < seal_until
                             and nhl_goalie_room()):
                         from . import nhl_pp_goalies
                         sealed_goalies.extend(nhl_pp_goalies.seal(
@@ -622,7 +625,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         # Each envelope stays in its original position in out.
         def priority(pair):
             entry, row = pair
-            if row.get("_nhl_period_finish") and not row.get("source_lock"):
+            if (row.get("_nhl_period_finish") or row.get("_nhl_full_finish")) and not row.get("source_lock"):
                 return 5  # after every ordinary receipt, including compact periods
             if id(row) in spare_periods and not row.get("source_lock") and entry[2] is None:
                 return 4
@@ -636,9 +639,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
             entry[0] = None
             continue
-        if row.get("_nhl_period_finish"):
+        if row.get("_nhl_period_finish") or row.get("_nhl_full_finish"):
             if not lock:
-                receipt = sealed_periods.get(id(row))
+                receipt = sealed_pinned.get(id(row))
                 if receipt and receipt[0][3] is log and entry[2] is None and receipt[1] <= room:
                     entry[2] = receipt[0]
                     room -= receipt[1]

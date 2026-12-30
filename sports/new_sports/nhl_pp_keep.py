@@ -20,6 +20,7 @@ SPORTS_NHL_PP_SEAL_1229 ("1" by default). "0" ends optional period sealing at th
 SPORTS_NHL_PP_MIDDLE_1230 ("1" by default). "0" disables the finish for mixed boards that fit only without price bytes.
 SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer a separate turn on those boards.
 SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit when all estimates fit with their prices.
+SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
 """
 from functools import lru_cache
 import hashlib
@@ -141,6 +142,8 @@ class Kept(Facts):
     periods_only = False
     period_group = None
     group_periods = False
+    early_full = False
+    group_scope = "first_period"
 
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
@@ -271,8 +274,15 @@ class Kept(Facts):
                     periods += hit
             if ready < 400 or ready * 4 < full * 3 or not periods:
                 return end
-            if periods_only and (now < end or periods < 400 or not self.first):
+            if periods_only and (now < end or periods < 400):
                 return end
+            if periods_only and not self.first:
+                # A genuine cutoff can precede the first period. Require
+                # a productive prefix of current exact full-game hits in
+                # its place. Charge both scopes to the same 400 turns.
+                if self.hits < 400 or os.getenv("SPORTS_NHL_PP_EARLY_1230", "1") != "1":
+                    return end
+                self.early_full = True
             self.periods_only = periods_only
             self.group_periods = (periods_only and self.fast
                                   and os.getenv("SPORTS_NHL_PP_PERIOD_FRAMES_1230", "1") == "1")
@@ -285,7 +295,7 @@ class Kept(Facts):
                 return end
             if early:
                 # The regular finish declines solely because time looks
-                # ample. Arm a check at a real 1P cutoff. Never add it to
+                # ample. Arm a check at a real cutoff. Never add it to
                 # an active finish or drop the original 75% requirement.
                 metrics["_nhl_pp_finish_periods"], metrics["_nhl_pp_seal_periods"] = standby
                 return end
@@ -301,14 +311,20 @@ class Kept(Facts):
             return False
         frame, event, player, stats = self.period_group
         o = row["offer"]
-        return (self.open is frame and self.ready.get(row["_ladder_key"]) == (True, frame[0])
+        entry = self.ready.get(row["_ladder_key"])
+        return (self.open is frame and entry is not None and entry[1] == frame[0] and self.group_scope == o["scope"]
+                and (entry[0] or self.early_full and self.group_scope == "full_game")
                 and (o["event_id"], o["player_id"]) == (event, player)
                 and o["stat"] not in stats and len(stats) < 4)
 
     def late_ready(self, row, tick):
+        if self.periods_only:
+            period = row.get("price_ladder_only")
+            if row.get("source_lock") or not (period or self.early_full):
+                return False
+            if row["offer"]["scope"] != ("first_period" if period else "full_game"):
+                return False
         return (self.late_left is not None and tick < self.late_stop and row.get("_ladder_key") in self.ready
-                and (not self.periods_only or (row.get("price_ladder_only") and not row.get("source_lock")
-                                              and row["offer"]["scope"] == "first_period"))
                 and (self.late_left or self._same_period_frame(row))
                 and self.pinned[0]() and self.pinned[1]())
 
@@ -332,7 +348,7 @@ class Kept(Facts):
                 self.late_left -= 1
             row["_nhl_pp_late"] = True
             if self.periods_only:
-                row["_nhl_period_finish"] = True
+                row["_nhl_period_finish" if row.get("price_ladder_only") else "_nhl_full_finish"] = True
         card = super().lookup(row, proof, detail, warm)
         if grouped:
             # A successful lookup owns one of 400 frame turns. Only the
@@ -343,6 +359,7 @@ class Kept(Facts):
                 self.period_group[3].add(row["offer"]["stat"])
             else:
                 o = row["offer"]
+                self.group_scope = o["scope"]
                 self.period_group = self.open, o["event_id"], o["player_id"], {o["stat"]}
         if card is None and self.read_until is not None and time.monotonic() >= self.read_until:
             # None asks the caller to open a cold page. An empty game list

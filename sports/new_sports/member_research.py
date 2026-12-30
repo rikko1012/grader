@@ -1031,10 +1031,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics[field] = metrics.get(field, 0) + 1
         save_prefix = (cfb_write_at is not None and cfb_write_at <= tick < end and offset * 10 < len(ordered) * 9
                        and attached > archived_games.hits and bool(archived_games.main[1]))
-        # Only after an actual cutoff in the verified 1P queue. A regular
+        # Only after an actual cutoff in the verified PP queue. A regular
         # turn already under way must keep its full read and byte priority.
         if (period_finish and end <= tick < period_finish and not warm and room >= 200
-                and row.get("price_ladder_only") and id(row) not in nhl_tail):
+                and (row.get("price_ladder_only") or not archived_games.first) and id(row) not in nhl_tail):
             period_finish = None
             stop = archived_games.finish(ordered, end, metrics, periods_only=True)
             if stop > tick:
@@ -1330,7 +1330,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
             import history_point
-            point = None if period or cbb_late or defender_history else history_point.estimate(
+            # Additional pinned full-game values are history only. A late
+            # pass cannot issue a projection or relax an earlier lock.
+            full_finish = row.get("_nhl_full_finish")
+            point = None if period or cbb_late or defender_history or full_finish else history_point.estimate(
                 ((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
@@ -1340,9 +1343,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 record["nhl_1p"] = [nhl_period.seal(o, record, as_of, evidence), evidence]
                 if not nhl_period.checked(o, record, as_of):
                     continue
-                if (row.get("_nhl_period_finish") and (not row.get("_games_matched")
-                        or time.monotonic() >= mixed.late_stop or not all(pin() for pin in mixed.pinned))):
-                    continue
+            if ((row.get("_nhl_period_finish") or full_finish) and (not row.get("_games_matched")
+                    or time.monotonic() >= mixed.late_stop or not all(pin() for pin in mixed.pinned))):
+                continue
             skater = sport == "nhl" and detail and o["stat"] == "pp_skater_fantasy"
             if skater:
                 parts = [g["parts"] for g in card["games"][:20]]

@@ -13,6 +13,7 @@ from sports.tests.test_pp_nhl_period_research_1226 import NOW, offer, attach
 SWITCH = "SPORTS_NHL_PP_MIDDLE_1230"
 GROUPS = "SPORTS_NHL_PP_PERIOD_FRAMES_1230"
 ROOMY = "SPORTS_NHL_PP_ROOMY_1230"
+EARLY = "SPORTS_NHL_PP_EARLY_1230"
 AT = NOW + timedelta(seconds=82)
 
 
@@ -73,7 +74,7 @@ def board(db, clock, monkeypatch):
             if pressure:
                 clock[0] += (3-lead)/cut if clock[0] < 3 else cost
             result = lookup(reader, row, proof, detail, warm)
-            if row.get("_nhl_period_finish"):
+            if row.get("_nhl_period_finish") or row.get("_nhl_full_finish"):
                 issued.append(row["offer"]["offer_id"])
                 if stale == "pin":
                     reader.pinned = reader.pinned[0], lambda: False
@@ -192,7 +193,9 @@ def test_roomy_board_only_arms_when_the_original_finish_declines_for_time(board,
     assert current == active[0] and not issued and not active[2]
     assert 13 < counts["nhl_pp_1p_sent_logs"] < 607
     assert counts["nhl_pp_finish_ms"] == active[1]["nhl_pp_finish_ms"] > 0  # no second finish
-    assert replay(roomy=True, cut=700.5)[2] == []  # not yet in the period queue
+    with monkeypatch.context() as mp:
+        mp.setenv(EARLY, "0")
+        assert replay(roomy=True, cut=700.5)[2] == []  # original policy without a period hit
     assert replay(False, **args)[0] == ordinary
     for case in ("pin", "deadline", "seal"):
         assert replay(stale=case, **args)[0] == ordinary
@@ -242,7 +245,7 @@ def test_incomplete_pins_locks_terms_and_unproven_identities_never_gain_a_period
         with monkeypatch.context() as mp:
             mp.setenv(name, "0")
             assert replay()[2] == []
-    for case in ({"seconds": 6}, {"cut": 800.5}, {"limit": wire.MAX_WIRE+1024}):
+    for case in ({"seconds": 6}, {"cut": 398.5}, {"limit": wire.MAX_WIRE+1024}):
         assert replay(**case)[2] == []
     # Three distinct late skaters. A term change, ambiguity and a changed
     # official role each prevent the corresponding current proof.
@@ -258,3 +261,81 @@ def test_incomplete_pins_locks_terms_and_unproven_identities_never_gain_a_period
     assert ordinary["other"][:948] == current["other"][:948]
     assert issued and all(not item[2] for item in current["other"][-3:])
     assert current["other"][-1][0] != base["other"][-1][0]
+
+
+def test_pinned_finish_at_544_full_hits_before_the_first_period(board, clock, monkeypatch):
+    replay, _, _ = board
+    # The observed interruption left 544 full-game alternatives and
+    # no periods. The fixture has 948 and 607 available, respectively.
+    args = dict(cut=543.5, cost=.00018)
+    with monkeypatch.context() as mp:
+        mp.setenv(EARLY, "0")
+        old, before, extra = replay(**args)
+        assert before["nhl_pp_sent_logs"] == 544 and before["nhl_pp_1p_sent_logs"] == 0 and not extra
+        assert not replay(cut=800.5)[2]
+    current, after, issued = replay(**args)
+    assert after["nhl_pp_sent_logs"] == 948+530 and len(issued) == 404+530
+    assert after["nhl_pp_1p_sent_logs"] == 530  # 135 full player turns, 265 two-stat period turns
+    assert 3 < clock[0] < 3.55 and 0 < after["nhl_pp_finish_ms"] <= 450
+    normal = replay(pressure=False)[0]
+    for prior, sent, ordinary in zip(old["other"], current["other"], normal["other"], strict=True):
+        assert prior[:2] == sent[:2]
+        if prior[2] or not sent[2]:
+            assert prior == sent
+            continue
+        _, checked, lock, log = sent[2]
+        assert checked == AT.isoformat() and lock is None and "point" not in log
+        assert log == {k:v for k,v in ordinary[2][3].items() if k != "point"}
+        seen = current["seen"]
+        row = wire.extra("nhl", seen, sent, AT.timestamp(), wire.proof_life(current))[0]
+        assert row["research_log"] == log and not row.get("forecast")
+        assert not wire.extra("nhl", seen, sent, wire.ts(seen)+wire.LIFE, wire.proof_life(current))
+    # Per-offer mode uses exactly 400 turns across both scopes. A full
+    # turn cannot continue after the last allowed frame or clock tick.
+    plain, counts, plain_issued = replay(grouped=False, **args)
+    assert len(plain_issued) == 400 and counts["nhl_pp_sent_logs"] == 944
+    assert counts["nhl_pp_1p_sent_logs"] == 0 and all(not r[2] for r in plain["other"][948:])
+    assert 544 < replay(cut=543.5, cost=.002)[1]["nhl_pp_sent_logs"] <= 544+225
+
+
+def test_early_finish_requires_current_pins_proof_and_clock(board):
+    replay, offers, roster = board
+    args = dict(cut=543.5, cost=.00018)
+    base = replay(False, **args)[0]
+    for stale in ("pin", "deadline", "seal"):
+        assert replay(stale=stale, **args)[0] == base
+    for case in ({"seconds": 6}, {"limit": wire.MAX_WIRE+1024}):
+        assert not replay(**args, **case)[2]
+    assert replay(cut=700.5, roomy=True, cost=.00018)[1]["nhl_pp_1p_sent_logs"] == 607
+    # The final full-game skaters are beyond the ordinary turn. None
+    # may import a proof for a changed line, role or ambiguous player.
+    offers[947] = dict(offers[947], revision="b"*64)
+    roster.append(dict(roster[-2], id="nhl:nhl:99001"))
+    roster[-4]["role"] = "C"
+    previous, before, _ = replay(False, changed=True, **args)
+    current, after, issued = replay(changed=True, **args)
+    assert issued and all(not r[2] for r in current["other"][939:945])
+    assert not current["other"][947][2]
+    assert all(not a[2] or a == b for a,b in zip(previous["other"], current["other"], strict=True))
+    for key in ("nhl_pp_box_reads", "nhl_pp_detail_reads"):
+        assert before[key] == after[key]
+
+
+def test_last_full_frame_cannot_pay_for_another_scope_provider_or_locked_market():
+    reader = object.__new__(keep.Kept)
+    reader.periods_only = reader.early_full = True
+    reader.late_left, reader.late_stop = 0, 3.45
+    reader.ready = {"a": (False, 12), "b": (True, 12)}
+    reader.open = 12, object()
+    reader.pinned = lambda: True, lambda: True
+    o = offer("goals", scope="full_game")
+    reader.group_scope = "full_game"
+    reader.period_group = reader.open, o["event_id"], o["player_id"], {"points"}
+    row = dict(offer=o, _ladder_key="a")
+    assert reader.late_ready(row, 3.1)
+    assert not reader.late_ready(dict(row, source_lock="closed"), 3.1)
+    assert not reader.late_ready(dict(row, offer=dict(o, player_id="other")), 3.1)
+    assert not reader.late_ready(dict(row, offer=dict(o, stat="points")), 3.1)
+    assert not reader.late_ready(dict(row, offer=offer("goals"), _ladder_key="b", price_ladder_only=True), 3.1)
+    reader.period_group[3].update(("shots_on_goal", "hits", "assists"))
+    assert not reader.late_ready(row, 3.1)
