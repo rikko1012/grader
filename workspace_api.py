@@ -3262,6 +3262,50 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
     return _line_once(srv, sport, book, rid, focus=focus)
 
 
+def _reviewed_nfl_groups(listing, reviewed, body):
+    """Bind one unchanged player's ranges to the *audited* publication.
+
+    A hold on a different player can change every subsequent byte offset.
+    Re-locate all rows in the original group (including other books, aliases
+    and periods) in order. Never grade from the pre-review bytes. The caller
+    rechecks both the hold generation and the live publication after grading.
+    """
+    import self_audit
+
+    try:
+        groups = listing.get("card_groups")
+        source = listing["body"]
+        if not groups or groups[0] is not source or not isinstance(reviewed, bytes):
+            return None
+        rec = json.loads(body)["record"]
+        if rec["market"]["period"] != "full_game" or rec["market"]["line_type"] != "standard":
+            return None
+        who = grade_every._name("nfl", rec["player"]["name"])
+        spans = groups[1].get(who)
+        held = self_audit.holds_of("nfl")
+        if not who or not spans or not held or any(
+                not h.get("player") or grade_every._name("nfl", h["player"]) == who for h in held.values()):
+            return None
+        cursor = reviewed.index(b'"records":[') + len(b'"records":[')
+        verified = []
+        for a, b in spans:
+            row = source[a:b]
+            record = json.loads(row)
+            if self_audit.rkey(record) in held or grade_every._name("nfl", record["player"]["name"]) != who:
+                return None
+            start = reviewed.find(row, cursor)
+            if start < 0 or reviewed[start - 1] not in b"[,":
+                return None
+            end = start + len(row)
+            if reviewed[end] not in b",]":
+                return None
+            verified.append((start, end))
+            cursor = end + 1
+        return reviewed, {who: verified}
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None
+
+
 def _member_player_card(sport, book, rid, body, published):
     """A member needn't queue behind the warmers grading every other player.
     Leave the ordinary path in charge of startup, holds and incomplete joins.
@@ -3278,10 +3322,17 @@ def _member_player_card(sport, book, rid, body, published):
         return None, "replaced"
     generation = self_audit.gen()
     board = _held_body(sport, listing["body"], snap)
-    if board is not listing["body"] or self_audit.card_body(sport, book, rid, body) is not body:
+    groups = listing.get("card_groups")
+    if board is not listing["body"]:
+        if sport != "nfl" or book not in ("prizepicks", "underdog") or not rid.startswith("s-"):
+            return None, "audit"
+        groups = _reviewed_nfl_groups(listing, board, body)
+        if not groups or generation != self_audit.gen():
+            return None, "audit"
+    if self_audit.card_body(sport, book, rid, body) is not body:
         return None, "audit"
     reasons = []
-    result = grade_every.current_player_card(sport, book, rid, body, board, listing.get("card_groups"), reasons.append)
+    result = grade_every.current_player_card(sport, book, rid, body, board, groups, reasons.append)
     if generation != self_audit.gen():
         return None, "audit"
     return result, reasons[0] if reasons else None

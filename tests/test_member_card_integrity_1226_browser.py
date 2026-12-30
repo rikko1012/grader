@@ -19,7 +19,7 @@ SCOPE = {
 }
 
 
-def snapshot(sport):
+def snapshot(sport, *, longer=False):
     name, role, team, opp, stat, label = SCOPE[sport]
     row = record(17, name, grade="A", units=0, line=1.5, stat=stat, label=label, app="underdog",
                  team=team, opp=opp, role=role, proj=2.3, sport=sport, key=sport + ":17",
@@ -33,7 +33,8 @@ def snapshot(sport):
         row["scout"].update(side="under", p_side=.961, p_under=.961, p_over=.039, projection=18.7,
                             model_grade="A+", hold={"short": "Model estimate", "reason": "Test estimate"})
         del row["history"]["h2h"], row["history"]["season"]
-        row["history"].update(l10=tally(2, 6), l20=tally(2, 6))
+        row["history"].update(l10=tally(3, 7) if longer else tally(2, 6),
+                              l20=tally(6, 14) if longer else tally(2, 6))
     if sport == "dota":
         row["market"].update(period="maps_1_2", period_label="Maps 1-2")
         row["history"].update(scope="maps_1_2", scope_label="Maps 1-2", season=tally(128, 112, 3))
@@ -83,7 +84,9 @@ def test_same_mobile_frame_and_exact_evidence(phone):
             card = page.locator(f'{CARD}[data-record^="{sport}|"]')
             assert card.locator(".v3f-img").get_attribute("src") == f"/img/p/{sport}/17.webp"
             assert card.locator(".pc-name").inner_text() == SCOPE[sport][0]
-            assert card.locator(".pc-w").count() == (3 if sport == "cfb" else 5)
+            # The CFB fixture has just eight games. L10 and L20 describe
+            # those same eight, so only one Last 8 cell may be displayed.
+            assert card.locator(".pc-w").count() == (2 if sport == "cfb" else 5)
             assert card.locator(".h-c-scout .pc-seal").count() == 1
             assert card.locator(".h-c-compare").count() == 1
             assert card.evaluate("e=>e.getBoundingClientRect().right<=innerWidth")
@@ -99,12 +102,29 @@ def test_same_mobile_frame_and_exact_evidence(phone):
         assert direct.get_attribute("aria-label").startswith("Add Duncan Robinson")
         assert direct.evaluate("e=>getComputedStyle(e,'::after').content!=='none'")
         cfb = page.locator(f'{CARD}[data-record^="cfb|"]')
+        assert cfb.locator(".pc-w-l5").count() == 1
+        assert cfb.locator(".pc-w-l10 small").text_content() == "Last 8"
         assert cfb.locator(".pc-w-l10").inner_text().endswith("6/8")
+        assert cfb.locator(".pc-w-l20").count() == 0
         assert cfb.locator(".pc-stake").inner_text().endswith("0U")
         assert cfb.locator(".h-add-info").count() == 1
         hold = page.locator(f'{CARD}[data-record^="nhl|"] .pc-seal')
         assert "Projection far below line" in hold.inner_text() and "%" not in hold.inner_text()
         assert not page.errors and page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+
+
+def test_equal_rates_keep_distinct_game_samples(phone, monkeypatch):
+    original = snapshot
+    monkeypatch.setitem(globals(), "snapshot", lambda sport: original(sport, longer=True))
+    page = phone(path="/#/board?sport=all", w=320, h=1460, setup=setup, wait=CARD)
+    cfb = page.locator(f'{CARD}[data-record^="cfb|"]')
+    cfb.wait_for()
+    assert cfb.locator(".pc-w").count() == 3
+    for w, result in (("l10", "7/10"), ("l20", "14/20")):
+        cell = cfb.locator(".pc-w-" + w)
+        assert cell.locator("small").text_content() == w.upper()
+        assert cell.inner_text().endswith(result)
+    assert not page.errors
 
 
 def test_very_long_names_do_not_leave_a_single_letter_or_suffix_on_a_new_line(phone, monkeypatch):
