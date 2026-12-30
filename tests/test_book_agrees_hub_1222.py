@@ -20,11 +20,13 @@ def test_a_ba1_side_is_staked_and_a_slip_leg(monkeypatch, v2):
     m.update(st="rebounds", k="nba:ev1|p1|rebounds|full_game")
     q["p"] = "underdog"
     rec, _ = ws.record_of("nba", doc, m, q, {})
+    rec = dict(rec, offer=dict(rec["offer"], seen_at=NOW.isoformat()))       # a price of now: an old one is refused first
     s = rec["scout"]
     assert s["side"] == "over" and s["grade"] == "A" and "no_stake" not in s and s["units"] == 1.0
     plain, _ = ws.record_of("nba", doc, m, dict(q, x=dict(X_N4, pe=True, gr="A")), {})        # an ordinary A: same stake fields
     assert all(s.get(k) == plain["scout"].get(k) for k in ("grade", "units", "units_model", "stake_reason", "no_stake", "p_side"))
     assert slip_quality.exclusion(rec, NOW, None, True) is None
     old, _ = ws.record_of("nba", doc, m, dict(q, x=dict(X_N4)), {})
+    old = dict(old, offer=dict(old["offer"], seen_at=NOW.isoformat()))
     assert old["scout"]["no_stake"] == "no_edge" and old["scout"]["units"] == 0
-    assert slip_quality.exclusion(old, NOW, None, True) == "grade"
+    assert slip_quality.exclusion(old, NOW, None, True) == "no_stake"         # source_exclusion names the 0U before the letter

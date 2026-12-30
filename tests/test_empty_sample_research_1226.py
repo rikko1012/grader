@@ -24,8 +24,9 @@ def test_offer_with_manual_entry_never_funds_empty_history(sport, blank, monkeyp
         if not idx:
             continue
         s = row["scout"]
-        assert s["ga"] and s["ap"] and s["grade"]
-        assert s["units"] == 0 and s["no_stake"] == "missing_history"
+        # since 2e9ad4481 the held forecast keeps its letter back too, not only its stake
+        assert s["ga"] and s["ap"] == "source_hold" and s["grade"] is None
+        assert s["units"] == 0 and s["no_stake"]
         assert row["slip_ok"] is False and row["research_only"] is True
     assert original == raw
 

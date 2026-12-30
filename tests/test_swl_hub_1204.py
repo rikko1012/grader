@@ -40,5 +40,5 @@ def test_alert_message_names_no_chance():
     title, content, _ = wa.message("m1", "My filter", r, 0, base="https://example.invalid")
     assert "%" not in title + content and "87" not in content and "202.5" in content
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    notice = hub[hub.index("H.notices.unshift("):hub.index("H.seen.set(alert.id,now)")]
+    notice = hub[hub.index("fresh.push({id,rev,"):hub.index("H.seen.set(alert.id,now)")]
     assert "pct(" not in notice and "p_side" not in notice and "chance" not in notice

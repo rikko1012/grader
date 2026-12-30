@@ -347,6 +347,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                      "_line_answer", "_member_player_card",    # member detail only, bounded below
                      "get_market_more",                        # read-only, unstaked pregame alternate groups
                      "_expansion_model_hold",                  # only vetoes a held soccer or tennis letter
+                     "_reviewed_nfl_groups",                  # finds one player's rows in the reviewed board; grades nothing
                      "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
                      "_gen_publication", "_gen_batch",          # Recheck the same grade revision at slip publication and on subsequent reads.
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from

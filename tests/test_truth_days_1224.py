@@ -87,7 +87,7 @@ const code=cut('  const num = ',"\n")+cut('  const plain = ',"\n")+cut('  const 
  +'const esc=String,button=(a,b)=>b,flagKeys=[],flags=()=>"",mapName=String,numberAt=(g,k)=>g[k],categories=()=>[];'
  +cut('  function compareLog(',"\n  }\n")+cut('  function log(c, rows, stat) {',"\n  }\n");
 const log=new Function(code+'return log;')();
-const c={line:18.5,fields:new Map([['minutes',{key:'minutes',label:'Minutes',numeric:true}]])};
+const c={line:18.5,comparable:true,fields:new Map([['minutes',{key:'minutes',label:'Minutes',numeric:true}]])};
 const rows=[18.46,18.54,18.5,18,0].map((value,i)=>({date:'2026-12-0'+(9-i),opponent:'UT',value,minutes:31.26}));
 const html=log(c,rows,'Fantasy');
 console.log(JSON.stringify([...html.matchAll(/<tr data-v3s-row="\d+">(.*?)<\/tr>/g)].map(m=>[...m[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(x=>x[1].replace(/<[^>]*>/g,'')).slice(2))));
