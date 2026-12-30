@@ -4,8 +4,8 @@ One pass has 3 s. Lines whose games are already verified in memory (nhl_pp_keep)
 went before the saved first-period lines. On a growing board the pass ended inside those 48: on Dec 30 at 19:18Z 311
 unchanged first-period lines went out bare behind them.
 
-Now every line that needs no read goes first. The rest of the pass belongs to the lines that need one: a game that starts
-within the hour, then the lines that waited longest since their last turn, then the soonest start. A skater's full-game and
+Now every line that needs no read goes first. The rest of the pass belongs to the lines that need one: the lines
+that waited longest since their last turn, where a start within the hour counts as ten minutes more, then the soonest start. A skater's full-game and
 first-period lines use the same two pages and stay together, except on a cold board of 400 unread full games: there the
 full games stay in one block, because member_research reads pages already in memory first within such a block. As before, 48
 unread full games keep their bytes when the wire is almost full, so saved first periods cannot shut them out for good.
@@ -25,6 +25,7 @@ NAME = ".nhl-pp-turns-v1.bin"
 LIMIT = 400_000
 LIFE = 1800         # between two passes, as in nhl_pp_keep
 SOON = 3600
+AHEAD = 600
 BLOCK = 400                 # member_research._pp_window
 FULL, BYTES = 48, 1700      # unread full games whose room is kept, and the size of twenty games
 
@@ -63,7 +64,9 @@ class Turns:
                 return 0, first, later
             # A reading order only. Every line still proves its own skater and game.
             place = skaters.setdefault((o["start"], hint(o) or o["player_id"]), len(skaters))
-            return 1, later, block and first, self.last.get(name[:16], self.at), start, place, first
+            # The last hour before a start counts as AHEAD seconds of waiting, so later games still get their turn.
+            waited = self.last.get(name[:16], self.at) - (0 if later else AHEAD)
+            return 1, later and block and first, waited, start, place, first
         rows = sorted(rows, key=key)
         unread = [r["_ladder_key"][:16] for r in rows if r["_ladder_key"] not in ready and r["offer"]["scope"] != "first_period"]
         self.full = set(unread[:FULL])

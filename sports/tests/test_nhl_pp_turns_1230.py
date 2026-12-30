@@ -147,6 +147,25 @@ def test_longest_waiting_first_soonest_game_first_among_equals(tmp_path):
     assert [r["_ladder_key"][0] for r in second.order([new, early, period, late], set(), lambda o: None)] == list("bcaf")
 
 
+def test_lines_within_the_hour_that_never_link_do_not_shut_out_later_games(tmp_path):
+    from sports.new_sports import nhl_pp_turns as turns
+    at = NOW.timestamp()
+
+    def row(name, hours):
+        return dict(_ladder_key=name * 32, offer=dict(start=wire.iso(at + 3600 * hours), scope="full_game", player_id=name))
+    later, soon = row("a", 6), [row(name, .9) for name in "bcdef"]
+    for n in range(12):                                  # every pass has time for two lines, and none of them links
+        order = turns.Turns(tmp_path, wire.iso(at + 90 * n))
+        queue = order.order([later, *soon], set(), lambda o: None)
+        assert n or queue[0] in soon                     # the last hour still comes first among equals
+        for r in queue[:3]:
+            order.turn(r)
+        order.save(queue)
+        if later in queue[:2]:
+            break
+    assert later in queue[:2] and n <= 10            # ten minutes ahead plus the turns of the others
+
+
 def test_new_full_games_get_their_bytes_on_a_full_wire(board, monkeypatch):
     board.price = 0
     everything = board.work(0)
