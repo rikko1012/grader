@@ -382,6 +382,12 @@ def _inline(srv, sport, make, why):
         if body is None:
             return None
         got = keep(srv, sport, body, snap, listing, src)
+        # A snapshot read can publish a new price panel before grading,
+        # or a hold can arrive during compression. Use the same two tries
+        # as a withdrawal. Never relabel the first body with newer inputs.
+        if (got is not None and _READY.get(sport) is got
+                and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
+            continue
         if not withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
             return got or {"body": body, "etag": None, "br": None}
     import board_handoff
