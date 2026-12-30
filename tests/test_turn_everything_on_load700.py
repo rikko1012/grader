@@ -168,8 +168,9 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
         assert 1 <= xbuilds.get(("cs2", pid), 0) <= int(took // wb.TTL) + 2, (pid, xbuilds, took)
         d = xdocs[pid]
         assert d["platforms"][pid]["graded"] is True and d["records"] and all(r["offer"]["slip"] is False for r in d["records"])
-        got = d["records"][0]["scout"]                    # std-1: paid_from is the letter before a side that pays less took a step off it
-        assert (got.get("paid_from") or got["grade"]) in {recs[("vargo", b)]["scout"]["grade"] for b in ("underdog", "prizepicks")}   # a board row's own letter
+        got = d["records"][0]["scout"]
+        want = {recs[("vargo", b)]["scout"]["grade"] for b in ("underdog", "prizepicks")}                    # a board row's own letter,
+        assert got["grade"] in want or got.get("pays_less") and want == {"B"} and got["grade"] == "B-", (pid, got)     # one step lower where the side pays less
     assert len(gens) == len(GEN) and all(n == 1 for n in gens.values()), gens                # one shared generate build per option set
     assert evs and all((e.get("payout") or {}).get("multiple") == 3.0 for e in evs), evs[:2]     # verified PrizePicks table
     pp2 = docs[0]
