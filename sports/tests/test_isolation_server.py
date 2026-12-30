@@ -348,3 +348,50 @@ def test_owner_mode_in_a_fresh_process_imports_nothing_for_non_owners(tmp_path):
     for p in ("/sports", "/api/sports/status", "/api/sports/offers?league=nba", "/api/sports/token"):
         assert out[p] == unknown, p
     assert out["/auth/me"][0] == 200
+
+
+from sports.tests.test_kalshi_feed_1230 import store as kalshi_store  # noqa: E402,F401 - the fixture
+
+
+@pytest.mark.parametrize("mode", ["service", "proxy"])
+def test_the_kalshi_stream_reaches_the_web_tab_the_way_the_boards_do(kalshi_store, monkeypatch, mode):
+    """server.Handler._sports_route -> gateway -> this service, with the real token: the path book_providers.KALSHI_LIVE takes."""
+    import threading
+
+    import book_providers as bp
+    import server
+    import workspace_sports as ws
+    from sports import gateway, kalshi_feed as kf, service
+    from sports.tests.test_kalshi_feed_1230 import joined, tick
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv("SPORTS_API_MODE", mode)
+    monkeypatch.setenv("SPORTS_API_INTERNAL", "0")
+    for k in ("SCOUT_BOOK_KALSHI_PROPS", "SCOUT_DFS_KALSHI_PROPS"):
+        monkeypatch.setenv(k, "1")
+    monkeypatch.setitem(kf._BODY, "at", 0.)
+    monkeypatch.setattr(ws, "_TOKEN", {"token": None, "exp": 0.0, "base": ""})
+    f, _, now = joined(n=2)
+    for t in f.book:
+        f.message(tick(t))
+    f.flush()
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    at = f"127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setenv("SPORTS_API_BASE", "http://" + at)
+    monkeypatch.setenv("SPORTS_UPSTREAM", at)
+    if hasattr(gateway, "_PROXY"):
+        monkeypatch.setattr(gateway, "_PROXY", type(gateway._PROXY)())
+    try:
+        doc = ws.call(server, "/api/sports/kalshi/live")[0]
+        assert doc["state"] == "live" and len(doc["markets"]) == 2
+        monkeypatch.setattr(bp, "_STATE", {})
+        monkeypatch.setattr(bp, "KALSHI_LIVE", lambda: ws.call(server, "/api/sports/kalshi/live")[0])
+        bp.poll_kalshi_props(None, fetch=lambda url, **k: (200, b'{"markets": []}', None))
+        rows = bp.offers("kalshi_props", "nba")
+        assert {(o["player"], o["team"], o["line"], o["over"]["price"], o["under"]["price"]) for o in rows} == {
+            ("Mae Upton", "NYK", 9.5, .46, .56), ("Lou Garner", "BOS", 14.5, .46, .56)}
+        assert all(abs(o["observed_at"] - now.t) < 2 for o in rows)
+    finally:
+        srv.shutdown()
+        srv.server_close()
