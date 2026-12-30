@@ -44,6 +44,9 @@ _READ.set()
 READ_WAIT_S = 4.0
 STATS = {"saved": None, "loaded": None, "sent": 0, "asked_again": 0, "refused": {}}
 _RETRIES = {}  # sport -> why a real board request was asked to retry. No query strings, member or offer IDs.
+_WAITING_FOR = {}
+_PHASES = ("warm queue", "assembly queue", "league queue", "snapshot", "renewal", "listing",
+           "grades", "comparison", "tail", "publication", "repair")
 _REASONS = ("board replaced", "switch or hold changed", "document too old", "research ready", "price or list ended",
             "board too old", "price source gone", "newer prices", "research retry", "forecast replaced", "offer withdrawn",
             "changed during build")
@@ -55,7 +58,7 @@ def on():
 
 def reset():
     with _LOCK:
-        for d in (_NOTED, _KEPT, _RUNS, _RETRIES):
+        for d in (_NOTED, _KEPT, _RUNS, _RETRIES, _WAITING_FOR):
             d.clear()
         _DONE.clear()
         del FIRST[:]
@@ -322,9 +325,17 @@ def note_retry(sport, pending):
     if sport not in api.READ_SPORTS + api.NEW_SPORTS:
         return
     reason = "first load" if not pending.args else pending.args[0] if pending.args[0] in _REASONS else "other"
+    import league_ready
+    import workspace_ready
+    event = workspace_ready._RUNNING.get(sport) or league_ready._RUNS.get(sport)
+    phase = getattr(event, "stage", None)
+    if phase not in _PHASES:
+        phase = "starting" if event else "no active pass"
     with _LOCK:
         counts = _RETRIES.setdefault(sport, {})
         counts[reason] = counts.get(reason, 0) + 1
+        stages = _WAITING_FOR.setdefault(sport, {})
+        stages[phase] = stages.get(phase, 0) + 1
 
 
 def wait_first(ev):
@@ -406,4 +417,6 @@ def early(srv, sport, read, carried=True):
 def state():
     with _LOCK:
         retries = {sport: dict(counts) for sport, counts in _RETRIES.items()}
-    return {"on": on(), **STATS, "kept": sorted(_KEPT), "asked_first": list(FIRST), "board_retries": retries}
+        stages = {sport: dict(counts) for sport, counts in _WAITING_FOR.items()}
+    return {"on": on(), **STATS, "kept": sorted(_KEPT), "asked_first": list(FIRST), "board_retries": retries,
+            "board_waiting_for": stages}

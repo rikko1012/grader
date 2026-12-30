@@ -56,20 +56,30 @@ def its_own(rec):
 
 def both(rec):
     o = rec.get("offer") or {}
-    return all(isinstance(o.get(s), dict) and o[s].get("offered") for s in SIDES)
+    a, b = o.get("over"), o.get("under")
+    return bool(isinstance(a, dict) and a.get("offered") and isinstance(b, dict) and b.get("offered"))
+
+
+def _quoted(side):
+    ask = side.get("ask")
+    return 1 / ask if _num(ask) and 0 < ask < 1 else side.get("price")
 
 
 def gap(rec):
     """How far this number is from even (0 = even, .5 = certain): by its own two prices, else by the books' chance here, else by the
     chance printed on the row; None where nothing says."""
     o, mc, sc = rec.get("offer") or {}, rec.get("market_chance"), rec.get("scout") or {}
-    a, b = (o.get(s) if isinstance(o.get(s), dict) and o[s].get("offered") else {} for s in SIDES)
-    x, y = a.get("payout"), b.get("payout")
+    a, b = o.get("over"), o.get("under")
+    if not isinstance(a, dict) or not a.get("offered"):
+        a = {}
+    if not isinstance(b, dict) or not b.get("offered"):
+        b = {}
     if app_of(rec) in PICKEM:
+        x, y = a.get("payout"), b.get("payout")
         if _num(x) and _num(y) and x > 0 and y > 0:
             return abs((1 / x) / (1 / x + 1 / y) - .5)
     else:
-        x, y = ((1 / v["ask"] if _num(v.get("ask")) and 0 < v["ask"] < 1 else v.get("price")) for v in (a, b))
+        x, y = _quoted(a), _quoted(b)
         if _num(x) and _num(y) and x > 1 and y > 1 and 1 / x + 1 / y <= 1.2:
             return abs((1 / x) / (1 / x + 1 / y) - .5)
     if isinstance(mc, dict) and _num(mc.get("p_over")) and _num(mc.get("p_under")) and mc["p_over"] + mc["p_under"] > 0:
@@ -80,10 +90,17 @@ def gap(rec):
     return None
 
 
-def entry(rec):
-    """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None."""
+def entry(rec, *, known=None):
+    """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None.
+    For an existing app, Lines.side only consults the first three fields.
+    Always read the full entry when collecting or updating the standards."""
     line = (rec.get("offer") or {}).get("line")
-    return (app_of(rec), float(line), called(rec), both(rec), gap(rec)) if _num(line) else None
+    if not _num(line):
+        return None
+    app = app_of(rec)
+    if known is not None and app in known:
+        return app, float(line), called(rec), None, None
+    return app, float(line), called(rec), both(rec), gap(rec)
 
 
 def _even(x):

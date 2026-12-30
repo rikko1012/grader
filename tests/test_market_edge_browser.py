@@ -126,11 +126,16 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width(browser, live, wid
         p.wait_for_selector('#hub-rows tr[data-record^="nba|underdog|"]')
         row = p.locator('#hub-rows tr[data-record^="nba|underdog|"]', has_text='Deni Avdija').first
         cell = row.locator('td.h-c-medge')
-        # every line carries a side, a grade and a stake (owner 2026-12-23, grade_every); the books' own number stays beside it.
-        # This older design prints a Lean's stake on the card only (the members' design prints it on the row): read from the record here
-        sc = p.evaluate("""async () => (await (await fetch('/api/upgrade/board?sport=nba')).json()).records
-          .find(r => r.offer.platform === 'underdog' && r.player.name === 'Deni Avdija').scout""")
-        assert sc['side'] in ('over', 'under') and sc['grade'] and sc['units'] > 0, sc
+        # The board can display a Lean and the books' prices on a held forecast.
+        # Check the row's exact offer since this layout shows its stake only inside the card.
+        rec = p.evaluate("""async key => (await (await fetch('/api/upgrade/board?sport=nba')).json()).records
+          .find(r => [r.sport, r.offer.platform, r.offer.offer_id].join('|') === key)""", row.get_attribute('data-record'))
+        assert rec['player']['name'] == 'Deni Avdija' and rec['offer']['line'] == 6.5
+        sc = rec['scout']
+        assert (sc['side'], sc['grade']) == ('under', 'Lean'), sc
+        assert sc['units'] == sc['units_model'] == 0 and sc['no_stake'] == sc['sizing']['reason'] == 'model_hold', sc
+        assert rec['research_only'] is True and rec['slip_ok'] is False
+        assert row.locator('[data-hub=add].h-add-info').inner_text() == 'Info'
         assert row.locator('.h-direction').count() == 1 and sc['side'] in row.locator('.h-direction').inner_text().lower()
         assert sc['grade'] in row.locator('td.h-c-scout .h-scout-grade').inner_text()
         assert cell.locator('.h-medge b').inner_text().startswith(('+', '−', '±'))

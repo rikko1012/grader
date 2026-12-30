@@ -399,10 +399,10 @@
      if(path.startsWith('team-odds?')&&W.ScoutV3?.teamPrices?.paused())return;
      if(pending.has(path)){
        // A card joining a queued board read still needs the answer after a tab switch.
-       if(!boardSport&&path.startsWith('team-odds?')){
+       if(!boardSport&&(path.startsWith('team-odds?')||path.startsWith('research-index?'))){
          const job=queue.find(q=>q.path===path);
          if(job)job.boardSport=null;
-         else W.ScoutV3?.teamPrices?.retain?.(path.split('=')[1]);
+         else if(path.startsWith('team-odds?'))W.ScoutV3?.teamPrices?.retain?.(path.split('=')[1]);
        }
        return;
      }
@@ -449,8 +449,11 @@
      });
    }
    const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
+   // The phone cards use the filtered board. A team filter, sort or games
+   // view can need prices to decide which rows qualify in the first place.
+   let priceRows=null;
    const watching=sp=>H.section==='board'&&!document.hidden&&bar.isConnected&&allowed().includes(sp)&&
-     (H.sport===sp||H.sport==='all'&&pool.some(r=>r.sport===sp));
+     (H.sport===sp||H.sport==='all'&&(priceRows||pool).some(r=>r.sport===sp));
    if(W.ScoutV3?.teamPrices){
      W.ScoutV3.teamPrices.clear=()=>{
        for(const k of cache.keys())if(k.startsWith('team-odds?'))cache.delete(k);
@@ -466,6 +469,7 @@
      };
    }
    function fetchTeam(){
+     priceRows=pool;
      const names=H.sport==='all'?new Set(pool.map(r=>r.sport)):[H.sport];
      for(const sp of names)if(allowed().includes(sp))enqueue(oddsPath(sp),55000,false,sp);
    }
@@ -585,7 +589,7 @@
          else if(any){update({...f,marketPeriod:null});C.say('Showing all periods available for this market.');}
        }
      }
-     pool=src;quickExpiry=Infinity;priceIndex=null;classify=null;currentTime=C.serverNow();memo=new WeakMap();
+     pool=src;priceRows=null;quickExpiry=Infinity;priceIndex=null;classify=null;currentTime=C.serverNow();memo=new WeakMap();
      fetchColumns();
      if(f.team||f.match||f.order==='team'||H.view==='games'||(pane==='board'&&inlineLook==='form'))fetchTeam();
    }
@@ -700,6 +704,8 @@
      return (H.book!=='all'||!hide.includes(r.offer.platform))&&(!active||M.matches(r,view,meta,currentTime,category));
    }
    function sorted(rows){
+     // A draft filter in the open sheet may need the entire pool as well.
+     if(pane==='board'&&!dlg.open)priceRows??=rows;
      if(!f.order)return false;
      rows.sort((a,b)=>M.order(meta(a)[f.order],meta(b)[f.order],f.asc)||Date.parse(a.event.start_utc)-Date.parse(b.event.start_utc));
      H.sortBy='research';
@@ -1421,8 +1427,9 @@
    function card(r){
      const sp=r.sport;
      if(allowed().includes(sp)&&(H.sport===sp||cardSports.has(sp)||cardSports.size<4)){
-       cardSports.add(sp);enqueue(oddsPath(sp),CARD_ODDS_MS,false,H.detail?.startsWith(sp+'|')?null:sp);
-       request('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS);
+       const boardSport=H.detail?.startsWith(sp+'|')?null:sp;
+       cardSports.add(sp);enqueue(oddsPath(sp),CARD_ODDS_MS,false,boardSport);
+       enqueue('research-index?sport='+encodeURIComponent(sp),CARD_INDEX_MS,false,boardSport);
      }
      const t=trend(r,R.hits), c=archiveFor(sp), out={avg:t.avg10??null,streak:t.run||null,run:t.run_side||'',win:M.win(r,team(r)),match:placeOf(r),allowed:null};
      if(c?.defense){

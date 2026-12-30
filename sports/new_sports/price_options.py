@@ -320,7 +320,8 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
-            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None, watched=((), None)):
+            nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None,
+            watched=((), None), nhl_period_room=False):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -483,9 +484,13 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             counts["nhl_pp_1p_logs"] = sum(bool(item[2] and item[2][3]) for item, _, _ in renewals)
         return finish()
     from . import member_research
+    excluded = ("schedule_difference", "participants", "late_roster_at", "prior_only")
     try:
         metrics = {}
         spare_periods = {}
+        sealed_periods = {}
+        if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
+            metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
         seal_until = deadline
         if remember and period_count and previous is None:
             metrics["_nhl_pp_compact"] = spare_periods
@@ -498,7 +503,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             if period_count and os.getenv("SPORTS_NHL_PP_SEAL_1229", "1") == "1":
                 seal_until = min(nhl_finish, deadline + .55)
             # Private to this one worker call. Only allowlisted counts leave it.
-            if room >= len(bare) * 2048:
+            roomy = room >= len(bare) * 2048
+            if roomy:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
             elif (period_count and len(bare) * 2048 > wire.MAX_WIRE and room >= 400 * 2048
                   and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"):
@@ -509,6 +515,39 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 metrics["_nhl_pp_finish_mixed"] = True
                 if nhl_size_room is not None:
                     metrics["_nhl_pp_size_room"] = nhl_size_room
+            if (nhl_period_room and period_count >= 400 and len(bare) * 2048 <= wire.MAX_WIRE
+                    and room >= 400 * 2048 and life == wire.PROOF_LIFE
+                    and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
+                    and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"
+                    and (not roomy or os.getenv("SPORTS_NHL_PP_ROOMY_1230", "1") == "1")):
+
+                def seal_periods():
+                    # The reader has applied every lock. Freeze only the
+                    # optional receipts, before its cache files are flushed.
+                    # No byte or quote receives a reservation here.
+                    checked = member._iso(now)
+                    for entry, row in zip(refs, bare):
+                        if not row.get("_nhl_period_finish") or row.get("source_lock") or entry[2] is not None:
+                            continue
+                        log = row.get("research_log")
+                        if not log or not row.get("_games_matched") or any(log.get(k) for k in excluded):
+                            continue
+                        if time.monotonic() >= seal_until:
+                            break
+                        stamp = wire.digest([sport, at, entry[0], checked, None, log])
+                        extra = [stamp, checked, None, log]
+                        size = _size(extra) - _size(None)
+                        if time.monotonic() >= seal_until:
+                            break
+                        sealed_periods[id(row)] = extra, size
+
+                # Leave the final 100 ms for sealing. When even the prices
+                # fit, only the original reader can decline its own turn.
+                if roomy:
+                    metrics["_nhl_pp_roomy_periods"] = seal_until - .1, seal_periods
+                else:
+                    metrics["_nhl_pp_finish_periods"] = seal_until - .1
+                    metrics["_nhl_pp_seal_periods"] = seal_periods
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -574,6 +613,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         # Each envelope stays in its original position in out.
         def priority(pair):
             entry, row = pair
+            if row.get("_nhl_period_finish") and not row.get("source_lock"):
+                return 5  # after every ordinary receipt, including compact periods
             if id(row) in spare_periods and not row.get("source_lock") and entry[2] is None:
                 return 4
             if row.get("_nhl_pp_late"):
@@ -586,6 +627,14 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
             entry[0] = None
             continue
+        if row.get("_nhl_period_finish"):
+            if not lock:
+                receipt = sealed_periods.get(id(row))
+                if receipt and receipt[0][3] is log and entry[2] is None and receipt[1] <= room:
+                    entry[2] = receipt[0]
+                    room -= receipt[1]
+                continue
+            log = None  # an earlier sibling lock discovered after the turn wins
         spare = False
         if not log and not lock:
             # Only this worker's newly verified, otherwise bare 1P quotes.
@@ -596,7 +645,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 break  # all remaining entries are optional compact periods
             log = spare_periods[id(row)]
             spare = True
-        if log and any(log.get(k) for k in ("schedule_difference", "participants", "late_roster_at", "prior_only")):
+        if log and any(log.get(k) for k in excluded):
             log = None
         if not log and not lock:
             continue
@@ -729,7 +778,8 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
                                                **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
                                                   if doc["sport"] == "nhl" else {}),
-                                               **({"life": life, "held": held, "watched": watched}
+                                               **({"life": life, "held": held, "watched": watched,
+                                                   "nhl_period_room": available >= wire.MAX_WIRE + 1024 * 1024}
                                                   if life > wire.ANALYSIS_LIFE else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None

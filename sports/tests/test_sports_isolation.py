@@ -49,6 +49,11 @@ _CONTRACTS = {
         "sports.tests.test_nhl_position_1227.fixture", "sports.tests.test_nhl_position_1227.seal",
         "sports.tests.test_pp_nhl_period_research_1226.item",
         "sports.tests.test_pp_nhl_period_research_1226.offer"},
+    # The worker and capture file must agree before the web can display a late full-game log.
+    "tests/test_nhl_full_1230.py": {"sports.new_sports.current_quotes", "sports.new_sports.member",
+        "sports.new_sports.member_research", "sports.new_sports.nhl_full", "sports.new_sports.quotes",
+        "sports.tests.test_pp_nhl_period_research_1226.NOW", "sports.tests.test_pp_nhl_period_research_1226.item",
+        "sports.tests.test_pp_nhl_period_research_1226.offer", "sports.tests.test_pp_nhl_period_research_1226.setup"},
     # The first-period proof from the worker's pass through the price reader to the web board, over the next pass.
     "tests/test_nhl_blink_1230.py": {"sports.new_sports.current_quotes", "sports.new_sports.member", "sports.new_sports.member_research",
         "sports.new_sports.price_options", "sports.tests.test_pp_nhl_period_research_1226.NOW",

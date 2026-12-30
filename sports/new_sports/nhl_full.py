@@ -1,0 +1,147 @@
+"""Preserve finished PP skater games across one NHL worker gap. No quotes, predictions or clocks are renewed here."""
+import hashlib
+import time
+
+from offer_contracts import new_sports_prices as wire, nhl_full as contract, nhl_period
+
+
+BEFORE = "nhl_preceding_file"
+PASS = "_nhl_full_pass"
+SOURCE = "_nhl_capture"
+PROOFS = "_nhl_full_proofs"
+MAX_CAPTURE = 4 * 1024 * 1024
+
+
+def preceding(directory, parsed):
+    """Record the immediately preceding complete file even if the quote reader was down.
+
+    A third capture can never go back to the first. In particular A -> B -> A
+    and a withdrawal followed by a relisting both need a new worker pass.
+    """
+    if not isinstance(parsed.get("research_prices"), dict):
+        return
+    parsed["research_prices"].pop(BEFORE, None)
+    if not contract.enabled():
+        return
+    try:
+        with (directory / "offers.json").open("rb") as f:
+            raw = f.read(MAX_CAPTURE + 1)
+        if 0 < len(raw) <= MAX_CAPTURE:
+            parsed["research_prices"][BEFORE] = hashlib.sha256(raw).hexdigest()
+    except OSError:
+        pass
+
+
+def _games(log):
+    # In particular never copy a point, forecast, side, letter or stake.
+    return {k: v for k, v in log.items() if k != "point"}
+
+
+def _single(block, seen, *, raw=False):
+    """The normal board keeps the first duplicate. Don't base any extra evidence on such a capture."""
+    if (block["sport"], block["platform"], block["seen"]) != ("nhl", wire.PP, seen):
+        return False
+    ids, groups = set(), set()
+    fields = tuple(wire.OFFER.index(k) for k in ("event_id", "player_id", "scope", "stat"))
+    for compact, _, analysis in wire.groups("nhl", block["other"]):
+        oid = compact[wire.OFFER.index("offer_id")]
+        group = tuple(compact[n] for n in fields)
+        if oid in ids or group in groups or (raw and analysis is not None):
+            return False
+        ids.add(oid)
+        groups.add(group)
+    return True
+
+
+def issue(doc, source, limit):
+    """Only the worker sees fresh identity evidence. Seal eligible games after all ordinary work has its bytes."""
+    from .price_options import _size
+    try:
+        deadline = time.perf_counter() + .30
+        proof = source[PROOFS]
+        if not proof or not contract.enabled():
+            return
+        block = doc["research_prices"][wire.PP]
+        checked, seen = doc["built_at"], block["seen"]
+        receipt = [source[SOURCE], seen, checked, doc["source"]["last_success"]]
+        at, history = wire.ts(checked), wire.ts(doc["source"]["last_success"])
+        if (not history <= at < history + 21600 or not wire.ts(seen) <= at < wire.ts(seen) + wire.LIFE
+                or doc["feeds"][wire.PP]["at"] != seen or not _single(source, seen, raw=True)):
+            return
+        left, notes = limit - 1024 - _size(doc) - _size({PASS: [receipt, {}]}), {}
+        for compact, prices, analysis in wire.groups("nhl", block["other"]):
+            if left < 100 or time.perf_counter() >= deadline:
+                break
+            if not analysis or analysis[2] or not analysis[3] or analysis[1] != checked:
+                continue
+            oid = compact[wire.OFFER.index("offer_id")]
+            if oid not in proof or wire.is_period("nhl", compact):
+                continue
+            p, o, log = proof[oid], wire.unpack("nhl", seen, compact), _games(analysis[3])
+            facts = p["proof"]
+            evidence = [p["role"], p["team_id"], p["opponent_id"], p["source_start"],
+                        facts["event_observed_at"], facts["player_observed_at"]]
+            if (not o or p["checked_at"] != checked or p["resolved"] is not True or p["sport"] != p["source"]
+                    or p["source"] != "nhl" or facts.get("roster_basis") or facts.get("delayed_slot")
+                    or any(facts["provider_" + k] != o[k] or p[k] != log[k] for k in ("event_id", "player_id"))
+                    or not nhl_period._valid(o, p["event_id"], p["player_id"], evidence, at)
+                    or not contract.eligible(o, log, min(at, wire.ts(seen)))):
+                continue
+            stop = min(contract.end(receipt, evidence), wire.ts(o["start"]))
+            if stop <= at + wire.ANALYSIS_LIFE:
+                continue
+            note = [evidence, contract.seal(receipt, compact, prices[1], evidence, log)]
+            size = _size(note) + len(oid) + 5
+            if size <= left:
+                notes[oid] = note
+                left -= size
+        if notes:
+            doc[PASS] = [receipt, notes]  # private to this generation, stripped before renewal or transport
+    except contract.BAD:
+        return
+
+
+def renew(doc, prior, source, now, limit):
+    """An expired worker generation is evidence only. Never recover a quote, a missing worker log or a changed ladder."""
+    from .price_options import _size
+    try:
+        old, current = (d["research_prices"][wire.PP] for d in (prior, doc))
+        receipt, notes = prior[PASS]
+        origin, seen, checked, history = receipt
+        first, latest, at = wire.ts(seen), wire.ts(current["seen"]), wire.ts(checked)
+        if (not contract.enabled() or prior["feeds"][wire.PP]["at"] != seen or doc["feeds"][wire.PP]["at"] != current["seen"]
+                or prior["built_at"] != checked or history != prior["source"]["last_success"]
+                or not at + wire.ANALYSIS_LIFE < now < at + contract.LIFE
+                or not first <= latest < first + wire.LIFE or not latest <= now < latest + wire.LIFE
+                or origin != (source[SOURCE] if latest == first else source.get(BEFORE))
+                or not _single(source, current["seen"], raw=True) or not _single(old, seen)):
+            return
+        left = min(wire.MAX_WIRE - _size(doc["research_prices"]), limit - 512 - _size(doc))
+        left -= _size({contract.FIELD: [receipt, current["seen"], {}]})
+        if left <= 0:
+            return
+        pos = wire.OFFER.index("offer_id")
+        previous = {c[pos]: (c, p[1], a) for c, p, a in wire.groups("nhl", old["other"]) if c[pos] in notes}
+        kept = {}
+        for compact, prices, analysis in wire.groups("nhl", current["other"]):
+            oid = compact[pos]
+            if analysis is not None or oid not in previous:
+                continue  # includes every earlier lock
+            old_terms, choices, proof = previous[oid]
+            evidence, stamp = notes[oid]
+            if (old_terms != compact or choices != prices[1] or not proof or proof[2] or proof[1] != checked
+                    or now >= contract.end(receipt, evidence)
+                    or proof[0] != wire.digest(["nhl", seen, old_terms, *proof[1:]])):
+                continue
+            games = _games(proof[3])
+            if stamp != contract.seal(receipt, compact, choices, evidence, games):
+                continue
+            item = [evidence, stamp, games]
+            size = _size(item) + len(oid) + 5
+            if size <= left:
+                kept[oid] = item
+                left -= size
+        if kept:
+            current[contract.FIELD] = [receipt, current["seen"], kept]
+    except contract.BAD:
+        return

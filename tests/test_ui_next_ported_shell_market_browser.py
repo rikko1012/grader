@@ -8,6 +8,7 @@ Differences the ports allow for: headings and some labels are upper-cased by CSS
 player + stat with a ladder of its lines, desktop controls 30-32px high and phone controls 44px."""
 import json
 import re
+import time
 import urllib.request
 
 import pytest
@@ -330,6 +331,57 @@ def grader_reads(p, sport, name):
 
 
 @pytest.mark.parametrize("width", WIDTHS)
+def test_eligible_ladder_lines_add_their_own_side_and_remove_without_opening_a_card(browser, live, width):
+    """Exercise both slip actions on eligible fixture offers independently of the held forecast below."""
+    from tests.test_board_first_1222 import board_of, stamp
+    from tests.test_cards_1223_browser import record
+
+    rows = [record(898, 'Sample Guard', side='under', app=app, line=line, stat='rebounds', label='Rebounds', proj=5.5,
+                   offer={'offer_id': 'line-' + app, 'revision': 'rev-' + app})
+            for app, line in [('underdog', 6.5), ('prizepicks', 7.5)]]
+    ud = rows[0]
+    ud['parity'] = None
+    for side in ('over', 'under'):
+        ud['offer'][side]['payout'] = 1.0
+    c = nxt(browser, live, {"width": width, "height": 900 if width >= 768 else 844})
+    try:
+        p = c.new_page()
+        doc = board_of(rows, 'nba', board_at=stamp(time.time()))
+        p.route('**/api/upgrade/board?sport=nba*', lambda route: route.fulfill(content_type='application/json', body=doc))
+        p.route('**/api/upgrade/line?sport=nba&book=underdog&id=line-underdog',
+                lambda route: route.fulfill(json={'sport': 'nba', 'record': ud}))
+        p.goto(live.url + '/#/board?sport=nba')
+        is_next(p)
+        p.locator('#hub-rows [data-hub=ladder]').first.click()
+        lad = p.locator('#hub-rows tr.h-ladder-row')
+        assert lad.locator('tr[data-line]').count() == 2
+        for r in rows:
+            o, sc = r['offer'], r['scout']
+            key = f"nba|{o['platform']}|{o['offer_id']}"
+            ln = lad.locator(f'tr[data-line="{key}"]')
+            act = ln.locator('.h-ld-act')
+            assert sc['units'] > 0 and act.inner_text() == '+ Add' and act.get_attribute('data-hub') == 'add'
+            says = "([k, w]) => document.querySelector(`tr[data-line=\"${k}\"] .h-ld-act`)?.textContent === w"
+            act.click()
+            p.wait_for_function(says, arg=[key, 'On slip'])
+            assert not p.locator('#hub-detail').is_visible()
+            off = p.locator(f"#u-hub [data-u=leg-x][aria-label='Remove {r['player']['name']} {sc['side'].capitalize()} {o['line']}']").first
+            off.wait_for(state='attached')
+            off.evaluate("b => b.click()")
+            p.wait_for_function(says, arg=[key, '+ Add'])
+            assert not p.locator('#u-hub [data-u=leg-x]').count()
+        p.locator('#hub-rows [data-hub=ladder]').first.click()
+        in_sheet(p, '#hub-platform [data-id=underdog]').click()
+        close_sheet(p)
+        p.locator('tr.h-row[data-record="nba|underdog|line-underdog"] .h-player').first.click()
+        p.wait_for_selector('#hub-decision .h-dec-stake')
+        assert p.locator('#hub-decision .h-dec-stake').text_content() == f"Stake {ud['scout']['units']:g}U"
+        assert p.locator('#hub-decision .h-dec-add').is_enabled()
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", WIDTHS)
 def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(browser, live, width):
     # a running server: the graded NBA board is made before the page asks for the market edge beside it (after a start the first answer
     # can come before the grades and has the favoured side's number only, until the next one half a minute later)
@@ -352,8 +404,7 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
             assert [round(x['l']) for x in p.evaluate(TABS)['tabs']] == before   # a count changing never moves a tab
             assert p.locator('#hub-table thead th.h-c-medge').count() == 1
             assert p.locator('#hub-table thead th.h-c-edge').count() == 1      # Grader's Edge column stays
-        # NBA, Deni Avdija rebounds: one board row for the prop and a ladder with both lines. The model held both chances back, so both
-        # carry the side, grade and stake every line gets (owner 2026-12-23, grade_every): the row shows the line nearest the projection
+        # Both Avdija lines are held. The board still shows the estimate and the line nearest the projection.
         pick(p, 'nba')
         find_player(p, 'Deni Avdija')
         rows = p.locator('#hub-rows tr.h-row')
@@ -379,18 +430,18 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
             assert ln.locator('.h-ld-side').text_content().lower().endswith(sc[app]['side']) and sc[app]['side'] in ('over', 'under')
             assert ln.locator('.h-ld-p').inner_text() == f"{sc[app]['p_side'] * 100:.1f}%"
             assert sc[app]['grade'] in ln.locator('.h-ld-grade').text_content()
-            # its button does what it says (it read "+ Add" and opened the card). A line with a stake goes on a slip like any other pick
-            # (main, track-1223): pressed, it is on the slip with its line and side, and no card opened; the slip's own button takes it off
+            # A model hold keeps the card available but cannot add a leg to a slip.
+            assert sc[app]['no_stake'] == sc[app]['sizing']['reason'] == 'model_hold'
+            assert sc[app]['units'] == sc[app]['units_model'] == 0
             act = ln.locator('.h-ld-act')
-            assert sc[app]['units'] > 0 and act.inner_text() == '+ Add' and act.get_attribute('data-hub') == 'add'
-            says = "([k, w]) => document.querySelector(`tr[data-line^=\"${k}\"] .h-ld-act`)?.textContent === w"
+            assert act.inner_text() == 'Card' and act.get_attribute('data-hub') == 'expand'
+            assert act.get_attribute('data-id') == ln.get_attribute('data-line')
             act.click()
-            p.wait_for_function(says, arg=[f'nba|{app}|', 'On slip'])
-            assert not p.locator('#hub-detail').is_visible()
-            off = p.locator(f"#u-hub [data-u=leg-x][aria-label='Remove Deni Avdija {sc[app]['side'].capitalize()} {'6.5' if app == 'underdog' else '7.5'}']").first
-            off.wait_for(state='attached')
-            off.evaluate("b => b.click()")
-            p.wait_for_function(says, arg=[f'nba|{app}|', '+ Add'])
+            p.wait_for_selector('#hub-decision .h-dec-stake')
+            assert p.locator('#hub-decision .h-dec-stake').text_content() == 'Stake 0U'
+            assert f"{sc[app]['p_side'] * 100:.1f}%" in p.locator('#hub-decision').inner_text()
+            assert not p.locator('#hub-decision .h-dec-add, #u-hub [data-u=leg-x]').count()
+            p.locator('#hub-detail [data-hub=card-close]').first.click()
         assert pp.locator('.h-ld-best').text_content() == 'Best Under' and pp.locator('.h-ld-best').is_visible()   # the highest line
         assert sc['prizepicks']['side'] == 'under' and sc['prizepicks']['p_side'] > sc['underdog']['p_side']   # the higher line: the likelier Under
         btn.click()
@@ -441,7 +492,7 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         assert box and box['width'] >= 44 - 0.5 and box['height'] >= (44 if width <= 1100 else 24) - 0.5, box
         opener.click()
         p.wait_for_selector('#hub-detail .h-card-head', timeout=20000)
-        assert sc['underdog']['units'] > 0 and p.locator('#hub-decision .h-dec-stake').text_content() == f"Stake {sc['underdog']['units']:g}U"
+        assert sc['underdog']['units'] == 0 and p.locator('#hub-decision .h-dec-stake').text_content() == 'Stake 0U'
         p.locator('#hub-detail [data-hub=card-tab][data-id=lines]').click()
         p.wait_for_selector('#hub-detail .h-best-lines', timeout=20000)
         best = p.locator('#hub-detail .h-best-lines')

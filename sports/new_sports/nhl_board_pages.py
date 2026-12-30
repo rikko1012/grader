@@ -407,6 +407,44 @@ class Slate:
             return ready | active.ready
         return ready
 
+    def warm_nhl(self, path, player, *, as_of, period=False):
+        """Keep an optional skater visible after a duplicate prime was skipped.
+
+        Never open a page or issue SQL here. Require the original stamped
+        snapshot or an exact mark already checked by this pass's bulk plan.
+        The ordinary role and repricing validators still check every offer.
+        """
+        start = None
+        try:
+            rows = self.history.warm_nhl(path, player, as_of=as_of, period=period)
+            if rows is not None or self.at != as_of or self.left <= 0:
+                return rows
+            start = time.monotonic()
+            stop = min(self.end, start + self.left)
+            active = self.files.get(path)
+            if (not active or not active.source.stamp or not isinstance(player, str)
+                    or not player.startswith("nhl:nhl:") or not active.source.alive()
+                    or (period and path.parts[-3:] != ("nhl", "splits", "history.db"))
+                    or (not period and path.parts[-2:] != ("nhl", "history.db"))):
+                return
+            slot = active.slots.get(player)
+            if not slot or start >= stop:
+                return
+            stamp, mark, snapshot, _ = slot
+            if not 0 <= active.now - stamp < LIFE:
+                return
+            if (snapshot != active.source.stamp
+                    and (player not in active.ready or active.source.marks.get(player) != mark)):
+                return
+            rows = active.get(player, stop)
+            if time.monotonic() < stop:
+                return rows
+        except ERRORS:
+            self.errors += 1
+        finally:
+            if start is not None:
+                self.left -= time.monotonic() - start
+
     def read(self, path, pid):
         start = time.monotonic()
         active = None

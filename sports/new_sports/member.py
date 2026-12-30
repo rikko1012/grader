@@ -216,7 +216,14 @@ def read_offers(root, sport, now, counts, feeds, price_sources=None):
                 feeds[platform] = {"state": "failed", "at": None}
                 counts["offers_oversize"] = counts.get("offers_oversize", 0) + 1
                 continue
-            board = json.loads(path.read_text(encoding="utf-8"))
+            origin = None
+            if sport == "nhl" and platform == "prizepicks":
+                raw = path.read_bytes()
+                origin = hashlib.sha256(raw).hexdigest()
+                board = json.loads(raw.decode("utf-8"))
+                del raw
+            else:
+                board = json.loads(path.read_text(encoding="utf-8"))
             if board.get("sport") != sport:
                 raise ValueError("snapshot sport mismatch")
             built = _instant(board["built_at"])
@@ -241,6 +248,14 @@ def read_offers(root, sport, now, counts, feeds, price_sources=None):
             continue
         if price_sources is not None and isinstance(board.get("research_prices"), dict):
             price_sources[platform] = board["research_prices"]
+            if origin:
+                from . import nhl_full
+                price_sources[platform].pop(nhl_full.PROOFS, None)
+                price_sources[platform].pop(nhl_full.SOURCE, None)
+                if (nhl_full.contract.enabled() and board.get("inventory_v") == 1 and board.get("platform") == platform
+                        and board.get("inventory_rows") == len(offers) and type(board.get("received")) is int
+                        and board["received"] >= len(offers)):
+                    price_sources[platform].update({nhl_full.SOURCE: origin, nhl_full.PROOFS: {}})
         out.extend((platform, o) for o in offers if isinstance(o, dict))
     return out
 
@@ -1165,6 +1180,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             pass  # Never let optional logs block the current board.
     if pending_hockey:
         publish_hockey()
+    if (sport == "nhl" and price_sources.get("prizepicks") and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"
+            and budget_s - (clock() - t0) > .5):
+        from . import nhl_full
+        nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
     return doc
 
 
@@ -1323,7 +1342,8 @@ def _fresh(doc, now):
 
 
 def _load_snapshot(root, sport, *, cache=True):
-    """Internal read before the age check. Expired data may only shorten the event lock.
+    """Internal read before the age check. Older rows may only shorten a lock.
+    Detached NHL history has its own checks and cannot supply a current row.
     Parsed once per file version (path, mtime, size)."""
     path = Path(root) / sport / SNAPSHOT_NAME
     try:
@@ -1496,6 +1516,7 @@ def board(root, sport, env=None, now=None):
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
+    public.pop("_nhl_full_pass", None)  # detached worker seals belong to the quote reader alone
     if bands:
         # The same inputs form part of the physical/esports board keys above.
         active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
