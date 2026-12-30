@@ -35,6 +35,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode, urlparse
 
@@ -1867,8 +1868,40 @@ def _exchange_time(value):
     return None
 
 
+def _exchange_live(lg, now):
+    """{ticker: this service's own newest reading of that Kalshi contract} (book_providers' reader of the Kalshi tab). The sports service
+    reads the same contracts far less often (Dec 30, 2026: its NFL prices were 9 hours old while this reader's were 5 minutes old), so
+    its contract rows left the board after 15 minutes. No request is made here. SCOUT_KALSHI_NEWEST_1230=0: the sports service's alone."""
+    if os.getenv("SCOUT_KALSHI_NEWEST_1230") == "0":
+        return {}
+    try:
+        import book_providers
+        return {o["subject_id"]: o for o in book_providers.offers("kalshi_props", lg, now.timestamp())}
+    except Exception:                               # noqa: BLE001 - the newer price is optional, the board is not
+        return {}
+
+
+def _exchange_newest(q, live, now):
+    """The same contract (exact ticker and line) with the newer of the two readings. Price, offered sides and that reading's own time
+    change together; identity, holds and availability stay the sports service's."""
+    o = live.get(q["r"][len("offer:kalshi:kalshi:"):].rsplit(":", 2)[0]) if live else None
+    if not o or o.get("line") != q["l"]:
+        return q
+    at, seen = o.get("observed_at"), _exchange_time(q["t"])
+    if not _nn(at) or not 0 < at <= now.timestamp() or (seen and seen.timestamp() >= at):
+        return q
+    ask, no = (v["price"] if (v := o.get(side) or {}).get("offered") is True else None for side in ("over", "under"))
+    if any(v is not None and not (_nn(v) and 0 < v < 1) for v in (ask, no)) or (ask is None and no is None):
+        return q
+    bid = None if no is None else round(1 - no, 4)
+    if bid is not None and ask is not None and bid >= ask:
+        return q                                    # a crossed pair is no price
+    return dict(q, k=[bid, None if ask is None else round(ask, 4)], o=[int(ask is not None), int(bid is not None)],
+                t=datetime.fromtimestamp(int(at), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
 def _exchange_row(lg, doc, m, q, now):
-    import market_column
+    """-> (row, the contract's quote, when the game or the contract ends it whatever the price's age), or None."""
     event, player, stat = m["e"], m["pid"], m["st"]
     if (not re.fullmatch(lg + r":espn:[1-9][0-9]*", event)
             or not re.fullmatch(lg + r":player:espn:[1-9][0-9]*", player)
@@ -1904,7 +1937,7 @@ def _exchange_row(lg, doc, m, q, now):
     seen, start = _exchange_time(q["t"]), _exchange_time(ev["start_utc"])
     if not seen or seen > now or not start:
         return None
-    end = min(start, seen + timedelta(seconds=market_column.FRESH_S))
+    end = start
     for item in (ev, m, q):
         if (item.get("active") is False or any(item.get(k) for k in ("halted", "expired", "closed", "suspended"))
                 or (item is not ev and item.get("status", "open") not in ("active", "open", "trading"))
@@ -1923,15 +1956,44 @@ def _exchange_row(lg, doc, m, q, now):
     price = {k: q[k] for k in ("r", "p", "v", "l", "o", "k", "t")}
     rec, _ = record_of(lg, doc, dict(m, mk=None), price, {})
     rec["exchange_only"] = True
-    rec["offer"]["expires_at"] = end.isoformat().replace("+00:00", "Z")
-    rec["offer"]["revision"] = "d-" + _hash(q["r"], q["l"], q["o"], q["k"])
     reason = "This exchange contract is shown for price comparison only."
     rec["scout"]["hold"] = {"label": "View only", "reason": reason, "short": "View only"}
     rec["scout"]["validation"] = {"kind": "research", "label": "View only", "detail": reason}
-    return rec
+    return rec, price, end
+
+
+def _exchange_priced(contracts, live, now):
+    """The rows members get: every contract at its newest reading, each only while that reading is under 15 minutes old."""
+    import market_column
+    out = []
+    for rec, q, stop in contracts:
+        q = _exchange_newest(q, live, now)
+        seen = _exchange_time(q["t"])
+        end = min(stop, seen + timedelta(seconds=market_column.FRESH_S))
+        if end <= now:
+            continue
+        o = dict(rec["offer"], seen_at=q["t"], over=_side_prices(q, 0), under=_side_prices(q, 1), expires_at=end.isoformat().replace("+00:00", "Z"),
+                 revision="d-" + _hash(q["r"], q["l"], q["o"], q["k"]))
+        out.append(dict(rec, offer=o))
+        if len(out) == EXCHANGE_ROW_LIMIT:
+            break
+    return out
+
+
+def _exchange_keep(contracts):
+    """The board's contracts for the next expiry, small: a full slate is about 0.2 MB."""
+    return zlib.compress(json.dumps([(r, q, e.timestamp()) for r, q, e in contracts], separators=(",", ":")).encode(), 1) if contracts else None
+
+
+def _exchange_kept(blob):
+    return [(r, q, datetime.fromtimestamp(e, timezone.utc)) for r, q, e in json.loads(zlib.decompress(blob))] if blob else []
 
 
 def _exchange_rows(lg, head, more, now):
+    return _exchange_priced(_exchange_contracts(lg, head, more, now), _exchange_live(lg, now), now)
+
+
+def _exchange_contracts(lg, head, more, now):
     """Only the service's own matched, open contracts on this build. A direct
     Kalshi record in q wins. Ambiguous tickers or market/line pairs are dropped."""
     rows, seen, duplicates = [], set(), set()
@@ -1963,7 +2025,7 @@ def _exchange_rows(lg, head, more, now):
                     continue  # A bad optional contract never breaks the pick'em board.
                 if rec:
                     rows.append((rid, line, rec))
-    return [rec for rid, line, rec in rows if rid not in duplicates and line not in duplicates][:EXCHANGE_ROW_LIMIT]
+    return [rec for rid, line, rec in rows if rid not in duplicates and line not in duplicates][:2 * EXCHANGE_ROW_LIMIT]
 
 
 def _exchange_due(rows):
@@ -1971,8 +2033,8 @@ def _exchange_due(rows):
 
 
 def _expire_exchanges(lg):
-    """Even a retained board or a 304 can cross a contract's expiry. Only re-read
-    our own optional JSON tail on expiry. No provider call or full board decode."""
+    """Even a retained board or a 304 can cross a contract's expiry. Only then are the contracts of
+    this board priced again from this service's own newest reading. No provider call or full board decode."""
     s, now = _SNAP[lg], time.time()
     due = s.get("exchange_due")
     if due is None:
@@ -1981,8 +2043,12 @@ def _expire_exchanges(lg):
     if enabled and now < due:
         return s
     prefix, key, tail = s["body"].rpartition(b',"exchange_rows":')
-    rows = ([r for r in json.loads(tail[:-1]) if _ts(r["offer"]["expires_at"]).timestamp() > now]
-            if enabled else [])
+    rows = []
+    if enabled and s.get("exchange_kept"):
+        at = datetime.fromtimestamp(now, timezone.utc)
+        rows = _exchange_priced(_exchange_kept(s["exchange_kept"]), _exchange_live(lg, at), at)
+    elif enabled:
+        rows = [r for r in json.loads(tail[:-1]) if _ts(r["offer"]["expires_at"]).timestamp() > now]
     body = prefix + (key + json.dumps(rows, separators=(",", ":")).encode() if rows else b"") + b"}"
     if _SNAP[lg] is s:
         _SNAP[lg] = dict(s, body=body, exchange_due=_exchange_due(rows), exchange_on=enabled, gen=s["gen"] + 1)
@@ -2113,7 +2179,10 @@ def _build(srv, lg):
     last = {}                                       # what follows the records
     if omitted:
         last["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
-    exchange_rows = _exchange_rows(lg, head, more if m_at == t_read else None, now) if exchanges else []
+    contracts = _exchange_contracts(lg, head, more if m_at == t_read else None, now) if exchanges else []
+    exchange_rows = _exchange_priced(contracts, _exchange_live(lg, now), now)
+    exchange_kept = _exchange_keep(contracts)
+    del contracts
     if exchange_rows:
         last["exchange_rows"] = exchange_rows       # always last, outside records, indexes, platform counts and selection
     # the body is put together from the records' own bytes: one encoding of each, not two
@@ -2127,7 +2196,7 @@ def _build(srv, lg):
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, publication_watch=audit, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      images=head.get("images") if isinstance(head.get("images"), dict) else {},
-                     exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows),
+                     exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows), exchange_kept=exchange_kept,
                      av_events=_av_events_of(head),
                      built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due, source_due=source_due,

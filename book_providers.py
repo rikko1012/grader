@@ -2063,6 +2063,8 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
             })
         except (TypeError, ValueError, KeyError, AttributeError):
             skip("unreadable market")
+    if doc.get("cursor") and len(markets) >= 1000:
+        skip("a further page not read")
     return offers, skipped
 
 
