@@ -431,6 +431,8 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
                          bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb, queue)
+        if nhl_prices and metrics and (seal_periods := metrics.pop("_nhl_pp_seal_periods", None)):
+            seal_periods()  # before any window, turn or fact cache write
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:

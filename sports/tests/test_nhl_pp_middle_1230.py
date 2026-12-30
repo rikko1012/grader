@@ -11,6 +11,7 @@ from sports.tests.test_nhl_pp_keep_1227 import clock  # noqa: F401
 from sports.tests.test_pp_nhl_period_research_1226 import NOW, offer, attach
 
 SWITCH = "SPORTS_NHL_PP_MIDDLE_1230"
+GROUPS = "SPORTS_NHL_PP_PERIOD_FRAMES_1230"
 AT = NOW + timedelta(seconds=82)
 
 
@@ -43,7 +44,8 @@ def board(db, clock, monkeypatch):
     saved = {path: path.read_bytes() for path in db.glob(".nhl-pp-*.bin")}
     original, lookup = mr._attach, keep.Kept.lookup
 
-    def replay(on=True, *, cut=1405.5, seconds=9, stale=None, pressure=True, limit=12*1024*1024, changed=False):
+    def replay(on=True, *, cut=1405.5, seconds=9, stale=None, pressure=True, limit=12*1024*1024,
+               changed=False, cost=.001, grouped=True):
         # Simulate an ordinary time stop inside the final 149 periods.
         # Both source stores and all offer / identity checks are real.
         clock[0] = 0.
@@ -59,11 +61,15 @@ def board(db, clock, monkeypatch):
                 clock[0] = 3.55
             if stale == "lock":
                 pending[-1]["source_lock"] = wire.iso(AT.timestamp()+60)
+            if stale == "excluded":
+                for row, key in zip(pending[-4:], ("schedule_difference", "participants", "late_roster_at", "prior_only")):
+                    assert row["_nhl_period_finish"]
+                    row["research_log"][key] = True
             return approved
 
         def checked(reader, row, proof, detail, warm):
             if pressure:
-                clock[0] += 1.45/cut if clock[0] < 3 else .001
+                clock[0] += 1.45/cut if clock[0] < 3 else cost
             result = lookup(reader, row, proof, detail, warm)
             if row.get("_nhl_period_finish"):
                 issued.append(row["offer"]["offer_id"])
@@ -77,6 +83,7 @@ def board(db, clock, monkeypatch):
             mp.setattr(mr, "_attach", delay)
             mp.setattr(keep.Kept, "lookup", checked)
             mp.setenv(SWITCH, str(int(on)))
+            mp.setenv(GROUPS, str(int(grouped)))
             result = attach(db, offers, now=AT, seconds=seconds, limit=limit)
         counts, block = result["counts"], result["research_prices"][wire.PP]
         assert len(block["other"]) == 1555 and len(price_options._encode(result)) <= limit
@@ -113,8 +120,54 @@ def test_only_verified_periods_finish_without_changing_any_ordinary_result_or_ex
             assert not wire.extra("nhl", seen, current, expires, wire.proof_life(fresh))
     # In a second real sample the worker only reached 13 periods. A
     # productive pass must still stop at the existing 400-turn maximum.
-    _, counts, issued = replay(cut=960.5)
+    _, counts, issued = replay(cut=960.5, grouped=False)
     assert counts["nhl_pp_1p_sent_logs"] == 13+400 and len(issued) == 400
+
+
+def test_the_open_skater_frame_can_finish_its_other_markets_before_cache_writes(board, monkeypatch, clock):
+    replay, _, _ = board
+    normal = replay(pressure=False)[0]
+    save = keep.Kept.save
+
+    def slow_cache(self, pending):
+        clock[0] += .8
+        return save(self, pending)
+
+    monkeypatch.setattr(keep.Kept, "save", slow_cache)
+    # Same relative cutoff as the 13/607 worker. Each late check still
+    # consumes time, even if the previous market decoded this skater.
+    old, m, _ = replay(False, cut=960.5, cost=.00055)
+    assert m["nhl_pp_1p_sent_logs"] == 13
+    _, m, _ = replay(cut=960.5, cost=.00055, grouped=False)
+    assert m["nhl_pp_1p_sent_logs"] == 413
+    complete, m, extra = replay(cut=960.5, cost=.00055)
+    assert clock[0] > 3.55 and len(extra) == 594 and m["nhl_pp_1p_sent_logs"] == 607
+    assert complete == normal and complete["other"][:948] == old["other"][:948]
+    # Sharing an already open frame cannot buy more wall time.
+    partial, m, _ = replay(cut=960.5, cost=.002)
+    assert 13 < m["nhl_pp_1p_sent_logs"] <= 13+225
+    assert all(not a[2] or a == b for a, b in zip(old["other"], partial["other"], strict=True))
+
+
+def test_the_last_turn_is_one_frame_one_provider_and_one_offer_per_stat():
+    reader = object.__new__(keep.Kept)
+    reader.periods_only = True
+    reader.late_left, reader.late_stop = 0, 3.45
+    reader.ready = {"a": (True, 12), "other": (True, 13)}
+    reader.open = 12, object()
+    reader.pinned = lambda: True, lambda: True
+    o = offer("goals")
+    reader.period_group = reader.open, o["event_id"], o["player_id"], {"shots_on_goal"}
+    row = dict(offer=o, price_ladder_only=True, _ladder_key="a")
+    assert reader.late_ready(row, 3.1)
+    assert not reader.late_ready(row, 3.45)
+    assert not reader.late_ready(dict(row, source_lock="closed"), 3.1)
+    assert not reader.late_ready(dict(row, _ladder_key="other"), 3.1)
+    for name, value in (("event_id", "other"), ("player_id", "other"), ("scope", "full_game"),
+                        ("stat", "shots_on_goal")):
+        assert not reader.late_ready(dict(row, offer=dict(o, **{name: value})), 3.1)
+    reader.open = 12, object()
+    assert not reader.late_ready(row, 3.1)
 
 
 def test_incomplete_pins_locks_terms_and_unproven_identities_never_gain_a_period(board, monkeypatch):
@@ -127,6 +180,8 @@ def test_incomplete_pins_locks_terms_and_unproven_identities_never_gain_a_period
     assert issued and current == base
     current, _, _ = replay(stale="lock")
     assert current["other"][-1][2][2:] == [wire.iso(AT.timestamp()+60), None]
+    current, _, _ = replay(stale="excluded")
+    assert all(not entry[2] for entry in current["other"][-4:])
     for name in ("SPORTS_NHL_PP_MIXED_1229", "SPORTS_NHL_PP_FINISH_1229", "SPORTS_NHL_PP_SEAL_1229",
                  wire.PROOF_SWITCH):
         with monkeypatch.context() as mp:

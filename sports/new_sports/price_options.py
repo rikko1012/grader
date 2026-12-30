@@ -484,9 +484,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             counts["nhl_pp_1p_logs"] = sum(bool(item[2] and item[2][3]) for item, _, _ in renewals)
         return finish()
     from . import member_research
+    excluded = ("schedule_difference", "participants", "late_roster_at", "prior_only")
     try:
         metrics = {}
         spare_periods = {}
+        sealed_periods = {}
         if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
             metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
         seal_until = deadline
@@ -520,6 +522,28 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 # their quotes. Only current, pinned 1P facts may finish.
                 # Leave the final 100 ms for the existing wire encoder.
                 metrics["_nhl_pp_finish_periods"] = seal_until - .1
+
+                def seal_periods():
+                    # The reader has applied every lock. Freeze only the
+                    # optional receipts, before its cache files are flushed.
+                    # No byte or quote receives a reservation here.
+                    checked = member._iso(now)
+                    for entry, row in zip(refs, bare):
+                        if not row.get("_nhl_period_finish") or row.get("source_lock") or entry[2] is not None:
+                            continue
+                        log = row.get("research_log")
+                        if not log or not row.get("_games_matched") or any(log.get(k) for k in excluded):
+                            continue
+                        if time.monotonic() >= seal_until:
+                            break
+                        stamp = wire.digest([sport, at, entry[0], checked, None, log])
+                        extra = [stamp, checked, None, log]
+                        size = _size(extra) - _size(None)
+                        if time.monotonic() >= seal_until:
+                            break
+                        sealed_periods[id(row)] = extra, size
+
+                metrics["_nhl_pp_seal_periods"] = seal_periods
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -599,7 +623,13 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and lock and wire.ts(lock) <= now.timestamp():
             entry[0] = None
             continue
-        if lock and row.get("_nhl_period_finish"):
+        if row.get("_nhl_period_finish"):
+            if not lock:
+                receipt = sealed_periods.get(id(row))
+                if receipt and receipt[0][3] is log and entry[2] is None and receipt[1] <= room:
+                    entry[2] = receipt[0]
+                    room -= receipt[1]
+                continue
             log = None  # an earlier sibling lock discovered after the turn wins
         spare = False
         if not log and not lock:
@@ -611,7 +641,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 break  # all remaining entries are optional compact periods
             log = spare_periods[id(row)]
             spare = True
-        if log and any(log.get(k) for k in ("schedule_difference", "participants", "late_roster_at", "prior_only")):
+        if log and any(log.get(k) for k in excluded):
             log = None
         if not log and not lock:
             continue
@@ -627,7 +657,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 size = _size(extra) - _size(entry[2])
         else:
             size = len(_encode(extra)) + 5
-        if spare or (row.get("_nhl_period_finish") and not lock):
+        if spare:
             sealed_at = time.monotonic()
             if sealed_at >= seal_until:
                 break

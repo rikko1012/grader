@@ -17,6 +17,8 @@ SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
 SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
 SPORTS_NHL_PP_MIXED_1229 ("1" by default). "0" disables only the bounded large-slate finish.
 SPORTS_NHL_PP_SEAL_1229 ("1" by default). "0" ends optional period sealing at the ordinary deadline.
+SPORTS_NHL_PP_MIDDLE_1230 ("1" by default). "0" disables the finish for mixed boards that fit only without price bytes.
+SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer a separate turn on those boards.
 """
 from functools import lru_cache
 import hashlib
@@ -136,6 +138,8 @@ def _same_list(added, games, values):
 class Kept(Facts):
     first_reads = True
     periods_only = False
+    period_group = None
+    group_periods = False
 
     def __init__(self, directory, history, at, stop=float("inf")):
         self.stop = stop                    # end of the comparison, on this pass's own clock
@@ -269,6 +273,8 @@ class Kept(Facts):
             if periods_only and (now < end or periods < 400 or not self.first):
                 return end
             self.periods_only = periods_only
+            self.group_periods = (periods_only and self.fast
+                                  and os.getenv("SPORTS_NHL_PP_PERIOD_FRAMES_1230", "1") == "1")
             self.late_left = 400
             self.late_stop = stop
         else:
@@ -279,10 +285,22 @@ class Kept(Facts):
         metrics["nhl_finish_ms"] = int(1000 * (stop - end))
         return stop
 
+    def _same_period_frame(self, row):
+        # A scheduling check only. Each market still proves its current
+        # price, official identity, role, stat and split values separately.
+        if not self.period_group:
+            return False
+        frame, event, player, stats = self.period_group
+        o = row["offer"]
+        return (self.open is frame and self.ready.get(row["_ladder_key"]) == (True, frame[0])
+                and (o["event_id"], o["player_id"]) == (event, player)
+                and o["stat"] not in stats and len(stats) < 4)
+
     def late_ready(self, row, tick):
-        return (self.late_left and tick < self.late_stop and row.get("_ladder_key") in self.ready
+        return (self.late_left is not None and tick < self.late_stop and row.get("_ladder_key") in self.ready
                 and (not self.periods_only or (row.get("price_ladder_only") and not row.get("source_lock")
                                               and row["offer"]["scope"] == "first_period"))
+                and (self.late_left or self._same_period_frame(row))
                 and self.pinned[0]() and self.pinned[1]())
 
     def lookup(self, row, proof, detail, warm):
@@ -293,16 +311,30 @@ class Kept(Facts):
                     or self.read_until is None or time.monotonic() >= self.read_until):
                 return
             return super().lookup(dict(row), proof, detail, False, preview=True)
+        grouped = False
         if self.late_left is not None and (tick := time.monotonic()) >= self.read_until:
             # [] is a definite miss. None would send this row to the cold
             # reader. Do not count an unpinned or unavailable row as a hit.
             if warm or not self.late_ready(row, tick):
                 return []
-            self.late_left -= 1
+            grouped = self.group_periods
+            same = grouped and self._same_period_frame(row)
+            if not same:
+                self.late_left -= 1
             row["_nhl_pp_late"] = True
             if self.periods_only:
                 row["_nhl_period_finish"] = True
         card = super().lookup(row, proof, detail, warm)
+        if grouped:
+            # A successful lookup owns one of 400 frame turns. Only the
+            # other three stats already decoded in that same turn can join.
+            if not card:
+                self.period_group = None
+            elif same:
+                self.period_group[3].add(row["offer"]["stat"])
+            else:
+                o = row["offer"]
+                self.period_group = self.open, o["event_id"], o["player_id"], {o["stat"]}
         if card is None and self.read_until is not None and time.monotonic() >= self.read_until:
             # None asks the caller to open a cold page. An empty game list
             # publishes nothing and leaves this line for its next normal turn.
