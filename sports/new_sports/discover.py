@@ -556,6 +556,37 @@ def _same_nhl_day(path, at, updated, stamp, pinned):
         return old, seen
 
 
+def _independent_nhl_day(ordinary, pages, at, events, backup, conflicts):
+    """Accept one other unchanged, pinned date only if neither schedule can identify a game or club on the other."""
+    if len(ordinary) != 1 or conflicts.keys() != backup.keys() or not events.keys().isdisjoint(backup):
+        return False
+    path, count = ordinary[0]
+    # _recent drops this pin on any byte change. Count before _latest so a duplicate cannot disappear.
+    if path not in pages or pages[path][0] != at or count != len(events) or count > 32:
+        return False
+    wall = datetime.now(timezone.utc)
+    if not 0 <= (wall - at).total_seconds() <= 60:
+        return False
+    clubs, aliases = set(), set()
+    for day in (events, backup):
+        for eid, (stamp, event) in day.items():
+            if (event is None or not eid.isascii() or not eid[8:].isdecimal() or eid[8] == "0"
+                    or instant(event["start"]) <= wall
+                    or (wall - stamp).total_seconds() > 21600):
+                return False
+            for team in event["teams"]:
+                tid = str(team["id"])
+                if (not tid.isascii() or not tid.isdecimal() or tid.startswith("0") or tid in clubs or not team["aliases"]
+                        or not all(isinstance(a, str) and key(a) for a in team["aliases"])):
+                    return False
+                names = team_keys(event, team)
+                if not aliases.isdisjoint(names):
+                    return False
+                clubs.add(tid)
+                aliases.update(names)
+    return True
+
+
 def pin_cfb(directory, at):
     if directory.name != 'cfb':
         return {}
@@ -665,6 +696,7 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     pages = cfb_pages if sport == "cfb" else nhl_pages if sport == "nhl" else None
     recovered = set() if pages and sport == "nhl" else None
     backup = {}
+    ordinary = []
     if pages:
         for missing in pages.keys() - set(paths):
             pages.pop(missing)
@@ -672,6 +704,8 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     for p in paths:
         data, stamp = _recent(p, "events", at, pages, conflicts, recovered)
         source_events = backup if recovered and p in recovered else events
+        if recovered is not None and source_events is events and data.get("events"):
+            ordinary.append((p, len(data["events"]) if set(data) == {"events", "observed_at"} else 0))
         for e in data.get("events", ()):
             if not isinstance(e, dict) or not str(e.get("id") or "").startswith(prefix):
                 continue
@@ -695,12 +729,18 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
                 pair = e["id"], stamp
                 # An ordinary copy at the same clock retains its original priority.
                 tails[pair] = book if tails.get(pair, book) == book else None
-    # Only recover the single blank slate. An ordinary calendar, a second
-    # replacement or conflicting observations always win over the pin.
+    # A timestamp-only rewrite can happen between the standard and alternative
+    # reads. Keep both dates in their original order with their original clocks.
+    paired = None
     if recovered is not None:
-        if (len(recovered) == 1 and not events and backup
-                and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())):
-            events = backup
+        if (len(recovered) == 1 and backup
+                and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())
+                and (not events or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts))):
+            if events:
+                paired = next(iter(recovered))
+                events = backup | events if paired < ordinary[0][0] else events | backup
+            else:
+                events = backup
         else:
             for path in recovered:
                 pages.pop(path, None)
@@ -729,4 +769,11 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
             except (ValueError, TypeError, KeyError, OverflowError):
                 valid = False
             _latest(players, (player["id"],tid), player if valid else None, stamp)
+    if paired and len(players) != len({pid for pid, _ in players}):
+        # The same official skater on two clubs cannot justify adding a date.
+        # Keep the ordinary result exactly as it would be without the pin.
+        pages.pop(paired, None)
+        live = [e for e in live if e["id"] not in backup]
+        ordinary_teams = {str(t["id"]) for e in live for t in e["teams"]}
+        players = {k: v for k, v in players.items() if k[1] in ordinary_teams}
     return live, [p for _, p in players.values() if p is not None]
