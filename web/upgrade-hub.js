@@ -2479,11 +2479,31 @@ export function mount(C) {
     const old=sports.filter(s=>!boardRequests.has(s)&&priceVisible(s)&&
       (force||mxRetry.get(s)?.due||mxBoardAt.get(s)!==R.boards[s]?.at||Date.now()-(H.mxAt[s]||0)>60000||
         !H.mx[s]&&!mxRetry.has(s)&&!mxBusy.has(s)));
-    if(old.length)loadMarketEdge(old);
+    if(old.length)loadMarketEdge(old,force);
   }
   /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
      dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
   const mxBusy=new Set(),mxNext=new Set(),mxQueued=new Set(),mxRetry=new Map();
+  // A search can narrow All while a cold read is waiting for its slot.
+  // Use only a full paint of this exact edition. A team/price filter, a
+  // first page or an open card can need data outside the matching rows.
+  const mxUnmatched=new Map(),mxDeferred=new Set();
+  function priceSearch(rows){
+    if(!MX)return;
+    mxUnmatched.clear();
+    if(H.q&&H.sport==='all'&&H.book==='all'&&!H.shown&&!H.research?.active()&&H.view!=='games'){
+      for(const s of visibleSports()){
+        const b=R.boards[s];
+        if(!b?.first&&!b?.comparisonRows?.length&&!b?.exchangeRows?.length&&!b?.novigRows?.length)
+          mxUnmatched.set(s,mxEdition(s));
+      }
+      for(const r of rows)mxUnmatched.delete(r.sport);
+    }
+    for(const s of mxDeferred)if(!mxUnmatched.has(s)&&priceVisible(s)&&!boardRequests.has(s)){
+      mxDeferred.delete(s);
+      edgeIfStale([s]);
+    }
+  }
   function priceVisible(s){
     // All includes unread and empty sports. Check again when a price slot
     // opens, keeping the first board, individual books and open cards eligible.
@@ -2537,7 +2557,7 @@ export function mount(C) {
     }
     if(due.length)loadMarketEdge(due);
   }
-  async function loadMarketEdge(sports){
+  async function loadMarketEdge(sports,force=false){
     if(!MX)return;
     const tasks=[];
     for(const s of sports){
@@ -2549,6 +2569,12 @@ export function mount(C) {
       tasks.push(readPrice(s,async()=>{
         mxQueued.delete(s);
         if(!priceVisible(s)||boardRequests.has(s))return false;
+        if(!force&&!wait&&!H.mx[s]&&!mxBoardAt.has(s)&&H.q&&H.sport==='all'&&H.book==='all'&&
+           !cardOpen()&&mxUnmatched.has(s)&&mxUnmatched.get(s)===mxEdition(s)){
+          mxDeferred.add(s);
+          return false;
+        }
+        mxDeferred.delete(s);
         if(wait){clearTimeout(wait.timer);wait.due=false;}
         const edition=mxEdition(s);
         if(!edition)return false;
@@ -3510,6 +3536,7 @@ export function mount(C) {
     let list=rows();
     /* board-first-1222: rows from the short first copy stay only while they are provably this tab's own first page; else as if it never came */
     if(H.shown&&onFirst()&&!firstProof(list)){R.first.drop(visibleSports());collectBoards();syncFields(true);list=rows();}
+    priceSearch(list);
     const grouped=new Map(), firsts=onFirst();
     boardShown={rows:list.length,slip:slipKeys(),hits:R.hits,complete:R.hitsComplete};             /* speed-1222: what this paint showed (load's first paint, refreshSlip) */
     /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
