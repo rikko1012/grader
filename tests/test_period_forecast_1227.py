@@ -371,22 +371,22 @@ def test_a_withdrawn_half_takes_the_first_quarter_with_it(monkeypatch):
     assert got == printed(plain)[0]
 
 
-@pytest.mark.parametrize("kind, line, payout", [("goblin", 4.5, 1.), ("demon", 14.5, 1.)])
-def test_an_alternate_without_a_number_loses_the_withdrawn_letter_too(monkeypatch, kind, line, payout):
-    """Its letter is the one of the standard line. Printed without a number, it must still go back with the prop."""
+@pytest.mark.parametrize("kind, line", [("goblin", 4.5), ("demon", 14.5)])
+def test_an_alternate_without_a_number_loses_the_withdrawn_letter_too(monkeypatch, kind, line):
+    """It names the letter of the prop's standard line. Printed without a number, it must still go back with the prop."""
     monkeypatch.setenv(FLAG, "1")
     monkeypatch.setitem(g.WEIGHTS, "nba", (.72, .11, .6))    # a new number whose letter differs from the recent games'
     monkeypatch.setattr(pf, "PROVEN", True)
-    alt = prop("first_half", avg=7., app="prizepicks", line=line)
+    alt = prop("first_half", app="prizepicks", line=line)
     alt["market"]["line_type"] = kind
     alt["offer"]["under"] = None
-    rows = [alt, prop("first_half", 11., 7., app="prizepicks", line=6.5), prop("full_game", avg=6., app="prizepicks", line=6.5)]
+    alt.update(price_ladder_only=True, inventory_until=4e9, history={})
+    rows = [prop("first_half", 11., 7., app="prizepicks", line=6.5), alt, prop("full_game", avg=6., app="prizepicks", line=6.5)]
     plain = [json.loads(json.dumps(r)) for r in rows]
     for r in plain:
         r["scout"].pop("period_forecast", None)
     kept, was = printed(rows[:2])[0], printed(plain)[0]
-    assert kept[0].get("projection") is None or "period_forecast" in kept[0]
-    assert kept[0] != was[0]                                 # the new number does speak on this line while it stands
+    assert kept[1]["projection"] is None and kept[1]["std"]["grade"] == kept[0]["grade"] != was[0]["grade"] == was[1]["std"]["grade"]
     assert printed(rows)[0] == was
 
 
