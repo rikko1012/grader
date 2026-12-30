@@ -348,3 +348,27 @@ def test_a_price_feed_alone_sends_no_reader_of_the_ready_board_away(site, monkey
     site.feed(125, change=dict(line=1.5))                           # a changed line is news, as before
     publish(126)
     assert league_ready._why_not("nhl", ready, C + 126) == "switch or hold changed"
+
+
+@pytest.mark.parametrize("t", [329, 330, 331])
+def test_no_view_shows_the_games_past_the_offers_own_end(site, t):
+    """The quote (feed at 30 s: open to 330) ends inside the proof's life. The board, its record, a kept card and the price state all stop."""
+    site.worker(site.doc(seen=20, checked=60))                      # proof to 360
+    site.feed(30)
+    assert periods(site.board(100)) == 4
+    snap = web._SNAP["nhl"]
+    keys = [k for k, x in snap["index"].items() if x["offer"]["scope"] == "first_period"]
+    assert all(x["rec"]["history_until"] <= C + 330 for k, x in snap["index"].items() if k in keys)
+    state = {k: web.price_state(snap, *k) for k in keys}
+    site.now = C + t
+    after = web._retire_periods(server)
+    for s in (snap, after):                                         # the same snapshot kept by a card, and the board's own
+        for k in keys:
+            status, card = web.line_doc(server, "nhl", *k, snap=s)
+            open_ = t < 330
+            assert (status == 200 and bool(card["history"]["series"])) == open_
+            if open_:
+                assert web.price_state(s, *k) == state[k]
+            else:
+                assert status == 404 and web.price_state(s, *k) != state[k]
+    assert snap["price_due"] <= C + 330 and league_ready._hard("nhl", snap) <= C + 330

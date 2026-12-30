@@ -56,8 +56,9 @@ def test_both_proofs(case):
     assert got["coverage"]["with_history"] == 2, (got["left"],[(x["row"],x["rec"]["history"]) for x in got["index"].values()])
 
 
-@pytest.mark.parametrize("units", ["0","1"])
-def test_only_history_changes_and_both_views_expire(case, monkeypatch, units):
+@pytest.mark.parametrize("units,proof", [("0","1"),("1","1"),("0","0")])
+def test_only_history_changes_and_both_views_expire(case, monkeypatch, units, proof):
+    monkeypatch.setenv("SCOUT_NHL_1P_PROOF_1230", proof)
     build, snap, clock, *_ = case
     monkeypatch.setenv("SCOUT_UNITS_ALL", units)
     original = build(on="0")
@@ -95,6 +96,9 @@ def test_only_history_changes_and_both_views_expire(case, monkeypatch, units):
     status, card = ws.line_doc(None, "nhl", *key, on)
     assert status == 200 and not card["history"]["series"]
     assert not card["record"]["history"]["l10"]
+    if proof == "0":
+        assert ws._retire_periods(None)["coverage"]["with_history"] == 0
+        return
     # The linked Underdog view ends at 180 s. The PrizePicks price's own proof stands to 300 s (nhl-blink-1230) and ends there.
     assert ws._retire_periods(None)["coverage"]["with_history"] == 1
     clock[0] = NOW.timestamp() + 299.9
