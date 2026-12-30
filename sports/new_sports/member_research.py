@@ -1427,9 +1427,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         archived_games.first += len(reserves)
         metrics["nhl_1p_attempted"] = metrics.get("nhl_1p_attempted", 0) + len(reserves)
         metrics[deferred] -= len(reserves)
+    warm_history = slate if middle_pages and slate and hasattr(history, "warm_nhl") else history
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
-        pending_hockey.finish_warm(history, path, events, players, as_of, memo, end, metrics)
+        pending_hockey.finish_warm(warm_history, path, events, players, as_of, memo, end, metrics)
     if archived_games and prepared is not None:
         try:
             archived_games.detach()
@@ -1475,7 +1476,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (position_candidates and time.monotonic() < position_stop - .1
             and process_time() - cpu_start < 10.9 and room > 512):
         from . import nhl_position
-        nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, history,
+        nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, warm_history,
                            path, split_db, as_of, position_stop, siblings)
     if (unlinked_forwards and time.monotonic() < position_stop - .1
             and process_time() - cpu_start < 10.9 and room > 512):

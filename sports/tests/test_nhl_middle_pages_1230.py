@@ -8,9 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from offer_contracts import new_sports_prices as wire
+from offer_contracts import nhl_position as role_wire
 from sports.new_sports import member, member_research as mr, nhl_board_pages, nhl_window, splits, store
+from sports.new_sports import nhl_pending, nhl_sources
+from sports.tests import test_nhl_position_1227 as roles
 from sports.tests.test_nhl_board_facts_1229 import seal
 from sports.tests.test_nhl_pending_form_1226 import ASOF, NOW, at, facts
+from sports.tests.test_nhl_pending_warm_1226 import _queue
 
 SWITCH = "SPORTS_NHL_MIDDLE_PAGES_1230"
 
@@ -184,3 +188,117 @@ def test_895_standard_offers_still_keep_the_existing_shorter_budget_above_400_hi
     n, _, m = build(board, 60)
     assert n == 414 and m["nhl_board_splits_hit"] == 211
     assert m["nhl_wait_limit_ms"] == 17_000 and "nhl_finish_limit_ms" not in m
+
+
+def save_pages(pid, *paths):
+    with store.history_batch(reuse_nhl=True) as read:
+        slate = nhl_board_pages.Slate(read, ASOF, time.monotonic()+10)
+        for path in paths:
+            assert slate.read(path, pid)
+    slate.finish({})
+
+
+def with_pending(board, queue, *extra):
+    root, raw, _ = board
+    rows, metrics = deepcopy(list(extra) + raw), {}
+    count = mr.attach(root, "nhl", rows, ASOF, 8_000_000, 30, metrics=metrics, pending_hockey=queue,
+                      form_deadline=time.monotonic()+30, nhl_handoff={})
+    assert count == 375
+    return metrics
+
+
+def test_skipping_a_duplicate_prime_preserves_the_original_position_reference_and_expiry(board, monkeypatch):
+    root, _, players = board
+    events, skaters, proof, base, detail = roles.fixture(root.parent, monkeypatch)
+    main, period = roles.build(root.parent, on="0")["rows"][:2]
+    monkeypatch.setattr(mr.discover, "load", lambda *a: (events, players+skaters))
+    save_pages(skaters[0]["id"], base, detail)
+
+    def run(enabled):
+        monkeypatch.setenv(SWITCH, str(enabled))
+        coverage(board, enabled+1)
+        # Force the successful 150 ms planning turn. A scheduler pause can
+        # otherwise test the ordinary bulk read twice on a busy test drive.
+        tick = time.monotonic()
+        monkeypatch.setattr(nhl_board_pages, "time", SimpleNamespace(monotonic=lambda: tick))
+        queue = nhl_pending.Pending(NOW)
+        queue.position_links = {main["row_id"]: proof}
+        metrics = with_pending(board, queue, main, period)
+        assert len(queue.position_forms) == 1, (queue.remaining, metrics)
+        (row, packet), = queue.position_forms
+        assert row == period
+        if enabled:
+            assert metrics["nhl_board_splits_prime_skipped"] == metrics["nhl_board_splits_hit"] == 1
+        return dict(row, nhl_position_form=packet)
+
+    ordinary = run(0)
+    assert run(1) == ordinary
+    games, stop = role_wire.checked(ordinary, main, NOW.timestamp())
+    assert games["games"] and stop == NOW.timestamp()+180
+    assert role_wire.checked(ordinary, main, stop-.01)
+    assert not role_wire.checked(ordinary, main, stop)
+
+
+def test_a_repriced_goal_without_a_sibling_uses_only_an_already_pinned_box(board, monkeypatch):
+    root, _, players = board
+    queue, events, skaters, boxes = _queue()
+    base = root / "history.db"
+    store.append(base, boxes)
+    monkeypatch.setattr(mr.discover, "load", lambda *a: (events, players+skaters))
+    # The generic window has evicted this skater. Only the regular board has his page.
+    monkeypatch.setattr(nhl_sources.Window, "flush", lambda *a: None)
+    save_pages(skaters[0]["id"], base)
+    monkeypatch.setenv(SWITCH, "0")
+    assert with_pending(board, queue)["nhl_pending_box_unseen"] == 1 and not queue.done
+    monkeypatch.setenv(SWITCH, "1")
+    queue = _queue()[0]
+    assert with_pending(board, queue)["nhl_pending_warm"] == 1
+    row, = queue.done
+    assert row["offer"]["sides"]["over"]["multiplier"] == 1.26
+    assert row["research_log"]["games"][0][3] == 1 and row["research_log"]["stat"] == "goals"
+    assert row["quote"]["missing_reason"] == "refresh_pending"
+    assert row["quote"]["expires_at"] == at(298)
+    assert not {"forecast", "join", "policy"} & row.keys() and "point" not in row["research_log"]
+    # A coverage write removes the exact stamp. No sibling requested this player's mark.
+    coverage(board, 1)
+    queue = _queue()[0]
+    assert with_pending(board, queue)["nhl_pending_box_unseen"] == 1 and not queue.done
+
+
+def test_optional_pinned_lookups_do_no_sql_and_reject_expired_corrected_or_closed_pages(tmp_path, monkeypatch):
+    root = tmp_path / "nhl"
+    _, _, skaters, boxes = _queue()
+    base, pid = root / "history.db", skaters[0]["id"]
+    store.append(base, boxes)
+    monkeypatch.setattr(nhl_sources.Window, "flush", lambda *a: None)
+    save_pages(pid, base)
+
+    def peek(seconds, *, plan=False):
+        when = at(seconds)
+        with store.history_batch(reuse_nhl=True) as read:
+            slate = nhl_board_pages.Slate(read, when, time.monotonic()+10)
+            page = slate.files[base] = slate._open(base)
+            if plan:
+                page.plan([pid], time.monotonic()+2)
+            calls = []
+            page.source.con.set_trace_callback(calls.append)
+            result = slate.warm_nhl(base, pid, as_of=when)
+            assert not slate.warm_nhl(base, pid, as_of=when, period=True)
+            assert not slate.warm_nhl(base, pid, as_of=at(seconds+1))
+            assert not slate.warm_nhl(base, "nhl:nhl:00001", as_of=when)
+            slate.left = 0
+            assert not slate.warm_nhl(base, pid, as_of=when)
+            assert not calls
+        slate.left = 1
+        assert not slate.warm_nhl(base, pid, as_of=when)
+        return result
+
+    assert peek(nhl_board_pages.LIFE-1)
+    assert not peek(nhl_board_pages.LIFE)
+    store.coverage(base, "coverage", ASOF, 1)
+    assert not peek(60)
+    assert peek(60, plan=True)
+    newer = deepcopy(boxes[0])
+    newer["stats"]["goals"] = 0
+    store.append(base, [newer])
+    assert not peek(60, plan=True)
