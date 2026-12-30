@@ -2031,8 +2031,9 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
         try:
             if not isinstance(m, dict) or m.get("status") not in ("active", "open"):
                 skip("not open"); continue
-            title = str(m.get("title") or "")
-            if ":" not in title:
+            # "Player: 25+". Kalshi has said the title goes away; the YES label says the same
+            title = next((t for t in (m.get("yes_sub_title"), m.get("title")) if isinstance(t, str) and ":" in t), None)
+            if title is None:
                 skip("no player title"); continue
             player = title.split(":", 1)[0].strip()
             if not norm(player):
@@ -2080,6 +2081,8 @@ def kalshi_props_offers(doc, sport, series_ticker, mapped, now):
             })
         except (TypeError, ValueError, KeyError, AttributeError):
             skip("unreadable market")
+    if doc.get("cursor") and len(markets) >= 1000:
+        skip("a further page not read")
     return offers, skipped
 
 
