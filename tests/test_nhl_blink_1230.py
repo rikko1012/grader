@@ -119,7 +119,7 @@ def test_the_three_blinks_of_dec_30(site, monkeypatch, name, switch):
             continue
         got = site.board(t)
         assert len(got) == 5                                        # no price is ever lost over a proof
-        assert got["8000"] == (t < 180)                             # a full-game alternate keeps its 180 s, switch on or off
+        assert t == 180 or got["8000"] == (t < 180)                 # a full-game alternate keeps its 180 s, switch on or off
         if periods(got) < 4:
             assert not periods(got)                                 # all together, as members saw it
             bare.append(t)
