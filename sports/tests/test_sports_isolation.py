@@ -24,6 +24,10 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # Exercise a real saved full-game receipt through the Underdog web adapter.
+    "tests/test_nhl_waiting_games_1231.py": {
+        "sports.new_sports.current_quotes", "sports.tests.test_nhl_position_1227.build",
+        "sports.tests.test_nhl_position_1227.fixture", "sports.tests.test_nhl_position_1227.seal"},
     # Run the named NHL research receipts through the actual web reader.
     "tests/test_nhl_named_games_1231.py": {
         "sports.new_sports.current_quotes", "sports.new_sports.forecast", "sports.new_sports.identity",

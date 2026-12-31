@@ -358,8 +358,14 @@ class Kept(Facts):
                     periods += hit
             if ready < 400 or ready * 4 < full * 3 or not periods:
                 return end
-            if periods_only and (now < end or periods < 400):
-                return end
+            if periods_only:
+                size = metrics.pop("_nhl_pp_small_periods", 0)
+                # Only finish a smaller slate after a real first-period
+                # hit and a verified majority. Do not loosen the original
+                # 400-ready gate on larger slates or start a cold queue.
+                small = 0 < size < 400 and self.first > 0 and size >= periods and periods * 4 >= size * 3
+                if now < end or (periods < 400 and not small):
+                    return end
             if periods_only and not self.first:
                 # A genuine cutoff can precede the first period. Require
                 # a productive prefix of current exact full-game hits in

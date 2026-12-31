@@ -579,12 +579,19 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 metrics["_nhl_pp_finish_mixed"] = True
                 if nhl_size_room is not None:
                     metrics["_nhl_pp_size_room"] = nhl_size_room
-            if (nhl_period_room and period_count >= 400 and len(bare) * 2048 <= wire.MAX_WIRE
+            # A medium slate can clear the full-game gate yet run out of
+            # time inside fewer than 400 first-period rows. Never take
+            # the worker's existing, longer ordinary spare turn from it.
+            small = (0 < period_count < 400 and not metrics.get("_nhl_pp_spare_until")
+                     and os.getenv("SPORTS_NHL_PP_SMALL_1231", "1") == "1")
+            if (nhl_period_room and (period_count >= 400 or small) and len(bare) * 2048 <= wire.MAX_WIRE
                     and room >= 400 * 2048 and life == wire.PROOF_LIFE
                     and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"
                     and os.getenv("SPORTS_NHL_PP_MIDDLE_1230", "1") == "1"
                     and (not roomy or os.getenv("SPORTS_NHL_PP_ROOMY_1230", "1") == "1")):
-                if nhl_goalie_room and os.getenv("SPORTS_NHL_PP_GOALIES_1230", "1") == "1":
+                if small:
+                    metrics["_nhl_pp_small_periods"] = period_count
+                elif nhl_goalie_room and os.getenv("SPORTS_NHL_PP_GOALIES_1230", "1") == "1":
                     metrics["_nhl_pp_want_goalies"] = True
 
                 def seal_periods():

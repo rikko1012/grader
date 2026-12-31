@@ -98,6 +98,32 @@ def board(db, clock, monkeypatch):
     return replay, offers, roster
 
 
+def test_317_period_slate_can_complete_the_last_118_verified_rows(board, clock, monkeypatch):
+    replay, offers, _ = board
+    # Same interruption as the 07:40:25 worker. Keep the ordinary
+    # first-period prefix at 199 successes, then run out of read time.
+    del offers[948 + 317:]
+    args = dict(roomy=True, cut=747 + 198.5, cost=.001)
+    complete, _, _ = replay(pressure=False, **args)
+    with monkeypatch.context() as mp:
+        mp.setenv("SPORTS_NHL_PP_SMALL_1231", "0")
+        before, prior, _ = replay(**args)
+    assert prior["nhl_pp_1p_time_deferred"] == 118
+    assert prior["nhl_pp_1p_sent_logs"] == 199
+    fresh, counts, issued = replay(**args)
+    assert len(issued) == 118
+    assert counts["nhl_pp_1p_sent_logs"] == 317
+    assert fresh == complete and clock[0] <= 3.55
+    assert all(a[:2] == b[:2] and (not a[2] or a[2] == b[2])
+               for a, b in zip(before["other"], fresh["other"], strict=True))
+    for stale in ("pin", "deadline", "seal"):
+        interrupted, _, _ = replay(stale=stale, **args)
+        assert interrupted == before
+    # A shortened slate with no verified period yet cannot use the
+    # larger slate's early-start path, even after 400 full-game hits.
+    assert not replay(roomy=True, cut=543.5)[2]
+
+
 def test_only_verified_periods_finish_without_changing_any_ordinary_result_or_expiry(board, clock):
     replay, offers, _ = board
     normal, _, _ = replay(pressure=False)
