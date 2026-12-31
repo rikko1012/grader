@@ -346,6 +346,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
   & .v3p-parlay-strip span,& .v3p-support-strip span {white-space:normal;text-wrap:balance}
   & :is(.li-study summary,.li-choices button,.v3s-log summary,.v3s-log th button,.v3s-jump select,.v3p-more3) {min-height:60px;min-width:60px}
   & .v3s-browse {grid-template-columns:60px minmax(0,1fr) 60px}
+  & .v3s-log :is(th,td) {padding-right:10px}   /* larger words, the same five columns on the screen */
   & .v3s-step label {position:relative}
   & .v3s-step label span {position:absolute;top:9px;pointer-events:none}
   & .v3s-step input {height:60px;width:68px;padding-top:17px;background:transparent!important}   /* the box draws its outline inside itself: the full-height field covered it */
@@ -357,6 +358,8 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
   &[data-v3tab=game] .v3p-g3__facts :is(dt,small) {font-size:15px}
   &:is([data-v3tab=game],[data-v3tab=stats]) > #hub-card-body {
     & .h-fx > summary {min-height:60px}
+    & details.h-fx {padding-top:4px}   /* the 60 px press holds the air that stood around a 32 px one */
+    & details.h-fx:not([open]) {padding-bottom:4px}
     & .h-fx :is(small,.h-fx-body,th,td,dt,dd,p,li,.h-fx-lab),
     & .h-sec-head small,& .h-stat-group :is(dt,dd,small,p,li) {font-size:15px}
   }
@@ -396,7 +399,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
     & > #hub-card-body .v3p-h2htable th.sc-num {white-space:normal}
     @media (max-width:450px) {
       & > #hub-card-body .v3p-h2htable :is(th,td) {padding-inline:2px;letter-spacing:-.015em}
-      & > #hub-card-body .v3p-h2htable :is(th,td):first-child {padding-left:0}
+      & > #hub-card-body .v3p-h2htable :is(th,td):first-child {padding-left:0;padding-right:7px}
       & > #hub-card-body .v3p-h2htable :is(th,td):last-child {padding-right:0}
     }
   }
