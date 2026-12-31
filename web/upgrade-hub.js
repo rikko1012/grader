@@ -6053,18 +6053,34 @@ export function mount(C) {
       /* the request is what the controls say at the tap: a setting changed while the boards load belongs to the next build */
       options=generationOptions(sports);const off=new Set(H.genMarketsOff), held=!narrow&&GENIE()?H.held:null;
       if(held&&options.mode){dropped=`Your typed words are not part of this build: ${heldSaid(held)}.`;H.held=null;window.dispatchEvent(new CustomEvent('grader:words-dropped',{detail:dropped}));}
-      await Promise.allSettled(sports.map(s=>C.loadBoard(s,true)));
-      H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
-      const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
-      if(options.mode==='around'&&!canAnchor(named))throw new Error(anchorUnavailable);
-      if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
+      /* a board read in the last ten seconds is not asked for again: the server checks every slip before it is shown, and a line that moved in
+         between still brings the boards back once (C.generateBatch) */
+      const justRead=b=>{const age=Date.now()-(b?.at||0);return !!b?.at&&!b.error&&!b.refreshFailed&&!b.early&&age>=0&&age<10000;};
+      const readBoards=async again=>{
+        await Promise.allSettled(sports.map(s=>C.loadBoard(s,again||!justRead(R.boards[s]))));
+        H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
+        const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
+        if(options.mode==='around'&&!canAnchor(named))throw new Error(anchorUnavailable);
+        if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
+      };
+      await readBoards(false);
       if(held&&!dropped)narrow=heldNarrow(sports);
-      const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
       const stats=chosenStats(sports,off);
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
       if(stats)options.stats=stats;
       await bmReady(options.mode);
-      const batch=narrow?.test?await narrowBatch(pool,options,narrow,text=>{status.textContent=text;}):await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
+      const build=async()=>{
+        const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r)), told=text=>{status.textContent=text;};
+        return narrow?.test?narrowBatch(pool,options,narrow,told):C.generateBatch(pool,options,told,await C.trackedProps());
+      };
+      let batch;
+      try{batch=await build();}catch(e){
+        if(e.status!==503||e.doc?.code!=='lines_changed')throw e;
+        /* the lines moved while it was built: the same build once more on the boards as they are now. Once only, each one is a build of its own */
+        status.textContent='Lines moved. Building again…';
+        await readBoards(true);
+        batch=await build();
+      }
       const say=dropped||narrow?.said;
       if(say&&batch.slips.length){batch.said=[say,batch.said].filter(Boolean).join(' ');batch.note=[say,batch.note].filter(Boolean).join(' ');}
       H.bmOther=batch.otherApp||'';

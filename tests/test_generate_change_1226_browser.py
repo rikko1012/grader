@@ -1,4 +1,4 @@
-"""A stale slate never causes a second build or masquerades as a dropped connection."""
+"""A stale slate is built once more by itself, never twice, and never masquerades as a dropped connection."""
 import pytest
 from tests.test_build_modes_browser import WIDE, done, fx, names, studio  # noqa: F401
 from tests.test_ui_v3_browser import PHONE
@@ -19,7 +19,7 @@ def test_changed_line_is_specific_and_leaves_new_press_available(browser, fx, mo
         text = done(p, submit.click)
         assert "Lines changed" in text and "Generate slips" in text
         assert "private-debug-label" not in text and submit.is_enabled()
-        assert requests == [True]
+        assert requests == [True, True]            # one repeat, never a third
         no_h_scroll(p)
     finally:
         c.close()
