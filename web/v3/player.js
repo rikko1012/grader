@@ -3871,7 +3871,7 @@
       drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder'); drop(box, 'v3p-cfb-prices');
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
-    if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
+    if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = last.whole = null; return; }      /* closed: the next card starts fresh */
     // WebKit clamps scrollTop while the chart is briefly detached during a
     // same-card repaint. Read the actual position before any layout work.
     var keepTop = L3 && doc && box.__v3pPainted === box.firstElementChild ? box.scrollTop : null;
@@ -3925,7 +3925,7 @@
        it) is laid out one frame after the player, the line and the pick are drawn: in one go the two were the longest stop of the tap */
     var late = L3 && cardsOn() && PHONE3 && PHONE3.matches && box.__v3pWhy !== id && !revealShortcut && (box.dataset.tab || 'overview') === 'overview' &&
       (box.querySelector(':scope > .v3p-tabs3') ? !!mw && last.card === mw.card && last.id !== id && box.__below > 150 && !(document.activeElement && document.activeElement.closest(LATER))
-        : LOW.matches && !stay && keepTop === null);
+        : LOW.matches && !last.whole && !stay && keepTop === null);      /* only a card opened from the board: the open card drawn anew (a price ran out) keeps its length, or the member would lose the place */
     var chart3 = null;
     if (L3) { chart3 = paint3(box, r, doc, st, id, head); if (!chart3) return; }     /* null: painted in full once its research is read (this same turn) */
     else if (L2) paint2(box, r, doc, st, id, head);
@@ -3964,7 +3964,7 @@
       if (Math.abs(box.scrollTop - want) > 2) box.scrollTop = want;
     }
     box.__v3pPainted = box.firstElementChild;
-    last.id = id; last.tab = tab; last.doc = doc;
+    last.id = id; last.tab = tab; last.doc = doc; last.whole = true;
     if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
     if (L3) letters(box, id);
     if (L3 && !late && part('slide')) setTimeout(function () { chartFit(box); }, 60);

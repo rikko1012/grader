@@ -212,6 +212,25 @@ def test_the_open_line_still_leaves_on_its_second(big):
     assert not p.errors, p.errors
 
 
+def test_only_a_card_opened_from_the_board_lays_out_its_lower_part_a_frame_later(big):
+    """the open card drawn anew keeps its length: with its lower part away for a frame the phone moved a scrolled member up"""
+    p = big()
+    p.evaluate("window.late = 0; new MutationObserver(l => l.forEach(m => { if (m.target.hasAttribute('data-v3late')) window.late++; })).observe(document.querySelector('#hub-detail'), {attributes: true, attributeFilter: ['data-v3late']})")
+    open_row(p, 2)
+    assert p.evaluate("late") == 1 and not p.locator("#hub-detail[data-v3late]").count()
+    assert p.locator("#hub-detail > .v3p-top2").is_visible()
+    p.evaluate("document.querySelector('#hub-detail').scrollTo(0, 500)")
+    p.wait_for_timeout(300)
+    top = p.evaluate("document.querySelector('#hub-detail').scrollTop")
+    assert top > 200, top
+    p.evaluate("(() => { document.querySelector('#hub-detail').__card = 'someone else'; })()")      # the hub writes the whole card again
+    read_again(p)
+    p.evaluate("document.querySelector('#hub-decision [data-hub=history-side][aria-pressed=true]')?.click()")
+    p.wait_for_timeout(600)
+    assert p.evaluate("late") == 1 and abs(p.evaluate("document.querySelector('#hub-detail').scrollTop") - top) <= 2
+    assert not p.errors, p.errors
+
+
 def test_the_desktop_board_beside_the_card_is_painted_at_once(big):
     p = big(1360)
     rows = p.evaluate(ROWS)
