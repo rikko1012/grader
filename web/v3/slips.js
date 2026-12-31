@@ -302,39 +302,24 @@
       }
     });
   }
-  function boardCounts() {
-    var strip = document.getElementById('hub-sports');
-    var btns = strip ? [].slice.call(strip.querySelectorAll('button[data-hub="sport"][data-id]')) : [];
-    var map = {}, hasSport = false;
-    btns.forEach(function (b) {
-      var id = b.getAttribute('data-id');
-      if (!id || id === 'all') return;
-      hasSport = true;
-      var sp = b.querySelector('span');
-      if (!sp || sp.classList.contains('h-n-wait')) { map[id] = null; return; }
-      var num = parseInt(sp.textContent.replace(/,/g, ''), 10);
-      map[id] = isFinite(num) ? num : 1;
-    });
-    return {ready: !!(strip && strip.getAttribute('aria-busy') !== 'true' && hasSport), map: map};
-  }
   function syncSportBar(sec) {
     var sp = document.getElementById('hub-generation-sports');
     var bar = sp && sp.querySelector('.sb-sport-bar');
-    var bc = boardCounts();
-    var visible = [], changed = false;
+    var visible = [], shown = 0, all = 0, changed = false;
     if (sp) {
       [].slice.call(sp.querySelectorAll(':scope > label')).forEach(function (lab) {
         var cb = lab.querySelector('input[type="checkbox"]');
         if (!cb) return;
         var n = lab.querySelector('.h-gen-n');
-        var zeroN = !!(n && n.getAttribute('data-zero') === 'true');
-        var noBoard = !n && bc.ready && bc.map[cb.value] !== null && !(bc.map[cb.value] > 0);
-        var hide = zeroN || noBoard;
+        /* put away only when it is known to have nothing here: its own count says 0, or the hub marked it (data-empty). A sport this page
+           has not read is not an empty one, and the board's own row of sports says nothing about it: Slips can be opened first. */
+        var hide = !!(n && n.getAttribute('data-zero') === 'true') || lab.getAttribute('data-empty') === 'true';
+        all++; if (!hide) shown++;
         if (lab.classList.contains('sb-sport-empty') !== hide) { lab.classList.toggle('sb-sport-empty', hide); changed = true; }
         if (!hide && !cb.disabled) visible.push(cb);
       });
       var noneEl = sp.querySelector('.sb-sport-none');
-      var showNone = visible.length === 0 && (bc.ready || !!sp.querySelector('.h-gen-n'));
+      var showNone = all > 0 && !shown;
       if (showNone && !noneEl) {
         noneEl = document.createElement('p');
         noneEl.className = 'sb-sport-none';
@@ -467,9 +452,7 @@
           var t = m.target;
           return !(t && t.nodeType === 1 && ((t.closest && t.closest('.sb-sport-bar')) || t.classList.contains('sb-sport-none') || m.attributeName === 'class'));
         })) syncSportBar(sec);
-      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero']});
-      var strip = document.getElementById('hub-sports');
-      if (strip) new MutationObserver(function () { syncSportBar(sec); }).observe(strip, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy']});
+      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero', 'data-empty']});
     }
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);

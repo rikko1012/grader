@@ -1817,7 +1817,7 @@ export function mount(C) {
           return;
         }
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        slateHints.set(sport,{books:d.books,at:began});
+        slateHints.set(sport,{books:d.books,at:began,warming:d.warming===true});
         observeWarmup(sport,d.warming===true);
         hintFailures.delete(sport);
         if(!d.warming)hintAttempts.delete(sport);
@@ -6233,8 +6233,32 @@ export function mount(C) {
   /* audit-ev-1210: the live audit saw the Source updates line leave NBA / NFL lines out of slips while these boxes still printed
      thousands of lines. Each box now counts what THIS request can use - the selected platform's open lines from a feed the server
      calls current (sourceDelays' own rule) - and the board's research inventory (every open pick'em line) apart, only when it differs. */
+  /* a sport's box is put away only when this app is known to have no open line there: by its own board, or, while that is not read, by the
+     light line check of the last two minutes. Not read yet, still starting or failed is not empty (data-empty, read by the page's own script). */
+  function genEmpty(s,plat){
+    const b=R.boards[s],h=slateHints.get(s);
+    if(b?.at&&!b.error&&!b.early){for(const r of b.recs.values())if(r.offer?.platform===plat&&!C.started(r)&&!unavailableReason(r))return false;return true;}
+    return !!h&&!h.warming&&Date.now()-h.at<120000&&!h.books.includes(plat);
+  }
+  /* Auto-build opened: which apps have lines in the sports this page has not read, by the board's own light check. Two at a time (readHint),
+     each sport at most once a minute, never repeated by a timer; an answer that does not come leaves the box as it is. */
+  const genHintAt=new Map();
+  function genHints(){
+    if(!isOpen()||document.hidden||H.section!=='studio'||H.studioTab!=='build')return;
+    for(const s of allowed()){
+      const b=R.boards[s],began=Date.now();
+      if(!b||b.busy||(b.at&&!b.error)||b.retryAt>began||hintBusy.has(s)||hintFailures.get(s)?.at>began||began-Math.max(slateHints.get(s)?.at||0,genHintAt.get(s)||0)<60000)continue;
+      hintBusy.add(s);genHintAt.set(s,began);
+      readHint(s,()=>!isOpen()||H.section!=='studio'||b.busy||(b.at&&!b.error)?null:api('sport-lines?sport='+encodeURIComponent(s)))
+        .then(d=>{if(d?.sport===s&&Array.isArray(d.books)&&!d.warming)slateHints.set(s,{books:d.books,at:began});}).catch(()=>{})
+        .finally(()=>{hintBusy.delete(s);slipsBoardCame();if(H.section==='board')refreshHints();});      /* back on the board before its turn came: the board's own check, with its own spacing */
+    }
+  }
   function paintGenCounts(){
     H.genOpen={};
+    const app=$('hub-generation-book')?.value;
+    document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{const x=lab.querySelector('input'),none=!!x&&genEmpty(x.value,app);
+      if(none!==lab.hasAttribute('data-empty')){if(none)lab.setAttribute('data-empty','true');else lab.removeAttribute('data-empty');}});
     if(!U9A())return;
     const plat=$('hub-generation-book')?.value,pl=C.PLATFORMS[plat]?.label||'',long=[],box=$('hub-generation-sports');
     document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{
@@ -7711,7 +7735,7 @@ export function mount(C) {
     $('u-hub').classList.toggle('h-studio-mode',name==='studio');document.documentElement.classList.toggle('sc-studio',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
-    if(name==='board'){paintBoard();queueMicrotask(()=>edgeIfStale());if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
+    if(name==='board'){paintBoard();queueMicrotask(()=>edgeIfStale());if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();genHints();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
       /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
       Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});
       const rich=allowed().filter(s=>['nba','nfl'].includes(s)),panel=$('hub-book-board');
@@ -7974,7 +7998,7 @@ export function mount(C) {
     'manage-alerts'(){togglePop(null);section('tools');H.alertsJump=Date.now();jumpAlerts(true);},
     section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
-    'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
+    'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build'){paintBatch();genHints();}if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
     'genie-board'(){askBoard(H.asking||A.offer);},
     'genie-option'(i){
       const x=A.options?.[Number(i)];if(!x)return;
