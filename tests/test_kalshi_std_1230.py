@@ -130,6 +130,15 @@ def test_a_prop_nobody_else_has_keeps_one_letter_on_tab_and_card(first, monkeypa
     assert any(was.values()) and all(v in (None, was[k]) for k, v in letters(tab).items())
 
 
+def test_a_ladder_only_kalshi_has_where_tab_and_card_picked_two_rungs(first):
+    """Live, Dec 31: the tab stood at 3.5 by our own chance, the card at 1.5 by the prices, and each kept its letter."""
+    other = [at(1, 20.5, player="p9", scout=own(.6, "B"))]
+    for asks in (((.50, .53), (.72, .31)), ((.72, .31), (.50, .53)), ((.40, .63), (.30, .73))):
+        ladder = [rung(7, 1.5, asks[0], own(.70, "A")), rung(8, 3.5, asks[1], own(.51, "Lean", "under", .5))]
+        tab, card = show(other, ladder, first)
+        assert letters(tab) == letters(card), asks
+
+
 def test_a_letter_only_goes_down_or_away_and_no_stake_or_chance_moves(first, monkeypatch):
     rank = lambda s: g.RANK.index(s) if s else 99
     for others in (APP, BOOK, [at(1, 9.5, scout=own(.6, "B"))], [at(1, 9.5, "underdog", scout=own(.6, "B")), at(2, 10.5, "fanduel", over=1.9, under=1.9)], []):
