@@ -35,20 +35,40 @@ _UID = itertools.count(1)                                    # a number of its o
 OFF_S, _OFF = 600.0, {}
 
 
+class _Flight:
+    """The end of one piece of work, for many who wait. threading.Event would do, but every waiter it wakes takes the Event's one lock
+    again before he goes on: the same queue as below. Here each has a lock of his own."""
+
+    def __init__(self):
+        self.over, self.waiting = False, []
+
+    def wait(self, seconds):
+        mine = threading.Lock()
+        mine.acquire()
+        self.waiting.append(mine)
+        if not self.over and seconds > 0:                    # over since: nobody may look at the list again
+            mine.acquire(timeout=seconds)
+
+    def end(self):
+        self.over = True
+        for one in self.waiting:
+            one.release()
+
+
 def alone(flights, name, work, end):
-    """work() by ONE of the readers who come for it together, the others wait for one event. A queue on a lock is handed over reader by
+    """work() by ONE of the readers who come for it together, the others wait for its end. A queue on a lock is handed over reader by
     reader, and beside a busy processor each of 700 hand-overs costs a turn: most of them waited longer than the page does. The caller asks
     again afterwards whether what it came for is there."""
-    mine = threading.Event()
+    mine = _Flight()
     other = flights.setdefault(name, mine)                   # one step, no lock
     if other is not mine:
-        other.wait(max(0.0, end - time.monotonic()))
+        other.wait(end - time.monotonic())
         return
     try:
         work()
     finally:
         del flights[name]
-        mine.set()
+        mine.end()
 
 
 def on(sport=None):

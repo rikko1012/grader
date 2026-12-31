@@ -604,33 +604,27 @@ def test_the_all_sports_first_page_never_keeps_the_copy_of_an_earlier_board(w, m
     assert two not in page()
 
 
-def test_700_readers_beside_a_busy_thread_all_get_the_corrected_board(w, monkeypatch):
-    """One reader makes the copy, the others wait for ONE event. As a queue on a lock most of them ran out of time here."""
-    w.answer()
-    e, own, stop, copies, got = ready._READY[w.sport], nowait._copy, [], [], []
+def _crowd(read, before=lambda: None):
+    """700 readers at one moment beside a thread that never stops: [(what each got, seconds)]."""
+    gate, stop, got = threading.Event(), [], []
 
-    def slow(*a):
-        copies.append(1)
-        time.sleep(.4)                                       # everybody is there before it is ready
-        return own(*a)
-    monkeypatch.setattr(nowait, "_copy", slow)
-    k, gate = key(w.rows[4]), threading.Event()
-
-    def read():
+    def one():
         gate.wait()
-        got.append(ready._deliver(w.srv, w.sport, e))
+        t = time.perf_counter()
+        x = read()
+        got.append((x, time.perf_counter() - t))
 
     def busy():
         while not stop:
             sum(range(2000))
     old = threading.stack_size(256 * 1024)
     try:
-        readers = [threading.Thread(target=read) for _ in range(700)]
+        readers = [threading.Thread(target=one) for _ in range(700)]
         for t in readers:
             t.start()
     finally:
         threading.stack_size(old)
-    w.withdraw(k)
+    before()
     other = threading.Thread(target=busy, daemon=True)
     other.start()
     gate.set()
@@ -638,8 +632,38 @@ def test_700_readers_beside_a_busy_thread_all_get_the_corrected_board(w, monkeyp
         t.join()
     stop.append(1)
     other.join()
+    return got
+
+
+def test_700_readers_beside_a_busy_thread_all_get_the_corrected_board(w, monkeypatch):
+    """One reader makes the copy, the others wait for its end. As a queue on a lock most of them ran out of time here."""
+    w.answer()
+    e, own, copies, k = ready._READY[w.sport], nowait._copy, [], key(w.rows[4])
+
+    def slow(*a):
+        copies.append(1)
+        time.sleep(.4)                                       # everybody is there before it is ready
+        return own(*a)
+    monkeypatch.setattr(nowait, "_copy", slow)
+    got = [x for x, _ in _crowd(lambda: ready._deliver(w.srv, w.sport, e), lambda: w.withdraw(k))]
     assert len(got) == 700 and None not in got and len({id(x) for x in got}) == 1 and len(copies) == 1
     assert k not in shown(got[0])
+
+
+def test_700_readers_of_a_carried_board_wait_once(w, tmp_path, monkeypatch):
+    w.answer()
+    live, snap = _carry(w, tmp_path, monkeypatch)
+    own, reads, k = nowait.Carried, [], key(w.rows[4])
+
+    def slow(*a):
+        reads.append(1)
+        time.sleep(.4)
+        return own(*a)
+    monkeypatch.setattr(nowait, "Carried", slow)
+    sports._SNAP[w.sport] = snap
+    got = _crowd(lambda: handoff.first(w.sport, time.time(), w.srv), lambda: w.withdraw(k))
+    assert len(got) == 700 and len({id(x) for x, _ in got}) == 1 and len(reads) == 1 and k not in shown(got[0][0])
+    assert max(s for _, s in got) < 5                        # 700 hand-overs of a lock took 20 to 37 s on a real board
 
 
 def test_a_price_that_was_over_before_the_build_began_does_not_come_back(w, monkeypatch):

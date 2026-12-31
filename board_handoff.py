@@ -333,8 +333,10 @@ def first(sport, now=None, srv=None):
     now = time.time() if now is None else now
     why = _why_not(sport, e, now)
     if why is None and e["body"] is None:
-        with _LOCK:                                      # one unpacking, however many readers came at once
-            if e["body"] is None:
+        import board_nowait
+
+        def unpack():                                    # one unpacking, however many readers came at once
+            if e["body"] is None and not e.get("damaged"):
                 try:
                     import brotli
                     body = brotli.decompress(e["br"])
@@ -342,7 +344,11 @@ def first(sport, now=None, srv=None):
                         raise ValueError("other bytes")
                     e["body"] = body
                 except Exception:                        # noqa: BLE001
-                    why = "damaged"
+                    e["damaged"] = True
+        board_nowait.alone(e.setdefault("flights", {}), "body", unpack, time.monotonic() + board_nowait.WAIT_S)
+        if e["body"] is None and not e.get("damaged"):
+            return None                                  # it took too long: this reader waits for the first own board
+        why = "damaged" if e["body"] is None else None
     if why:
         if _KEPT.pop(sport, None) is not None:
             _refuse(why)
