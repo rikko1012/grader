@@ -49,6 +49,12 @@ def test_member_scale(webkit, app, monkeypatch, width, height, theme):
         assert box.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
 
     picker = box.locator(".v3p-picker3 select")
+    picker.select_option("results")
+    box.locator("[data-split-chart] .v3p-c2__line em").first.wait_for()
+    check(".v3p-top2 .v3s-step label,.v3p-top2 .v3s-row>button,.v3p-top2 .v3p-c2__seg button")
+    check("[data-split-chart] .v3p-c2__line em,[data-split-chart] .v3p-c2__proj b")
+    assert box.locator(".v3s-step input").first.evaluate(
+        "e=>Math.min(e.offsetHeight,e.offsetWidth)*visualViewport.scale>=44")
     picker.select_option("role")
     box.locator(".v3s-facts small").first.wait_for()
     check(".v3s-facts small,.v3s-ranks small,.v3s-meter span")
@@ -65,4 +71,8 @@ def test_member_scale(webkit, app, monkeypatch, width, height, theme):
     picker.select_option("history")
     box.locator(".rt-prices.is-flat").wait_for()
     check(".rt-panel button,.rt-panel .rt-time span,.rt-panel .rt-read small,.rt-panel .rt-selected-value")
+    picker.select_option("evidence")
+    check(".v3p-evfull3 header p,.v3p-evfull3 .v3p-ev3__g h5,.h-lh-table summary")
+    picker.select_option("maps")
+    check(".v3p-m3 header p,.v3p-m3 .v3p-t3__st,.v3p-m3 summary")
     assert not p.errors

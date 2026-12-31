@@ -303,6 +303,17 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
     & .rf-metrics.rfo-summary .rfo-full {display:none}
     & .rf-metrics.rfo-summary.has-three {grid-template-columns:minmax(0,1fr) minmax(0,1.43fr) minmax(0,1fr)}
     @media (max-height:780px) {
+      /* Keep the first complete opponent, including projection and difference,
+         above the action bar on a short phone. Keep all touch targets intact. */
+      & .rf-panel:has(.rfo-heading) {
+        padding-block-start:8px;
+        & .rf-tabs {margin-block-end:8px}
+        & .rfo-heading {margin-block:8px}
+        & .rf-options.rfo-filters {margin-block:8px}
+        & .rf-metrics.rfo-summary {margin-block:8px}
+        & .rf-metrics.rfo-summary>div {padding-block:8px}
+        & .rf-opponent-log .rfo-match {padding-block:8px}
+      }
       /* Reclaim the space around the chart before shrinking any controls. */
       & .rt-panel .rt-apps {margin-block:3px}
       & .rt-panel .rt-controls {margin-top:6px;padding-block:2px}
@@ -313,4 +324,88 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
       & .rx-panel :is(p,small,th,td,td b,.rx-run,.rx-formteams strong,.rx-maphead span,.rx-maprow>b) {font-size:15px}
     }
   }
+}
+
+/* Installed iPhone Results. The 0.75 viewport maps 15px to 11.25pt. */
+html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p-l3[data-v3sport=cs2][data-v3tab=results] > .v3p-top2 {
+  & :is(.v3p-c2__ctx,.v3p-c2__seg button,.v3s-row>button,.v3s-step label,.v3s-readout,.v3s-chips button,
+         .v3p-c2__cap,.v3p-c2__detail,.v3p-c2__st,.v3p-c2__more,.v3p-c2__foot,.v3s-window,.v3s-jump,.v3s-log th button,.v3s-log td,
+         .v3p-parlay-strip small,.v3p-parlay-strip span,.v3p-support-strip small,.v3p-support-strip span,
+         .li-study small,.li-study p,.li-study dt,.li-facts dd,.li-byline,.li-choices button,.li-omit,.li-explain,
+         .mp-form small,.mp-windows strong,.mp-windows span,.mp-compare span,.mp-form p,
+         .v3p-ev3 header p,.v3p-ev3 h5,.v3p-ev3 li small,.v3p-tag3,.v3p-ev3__used,.v3p-more3,
+         .sc-meetings span,.sc-meetings p,.sc-meetings small) {font-size:15px}
+  & [data-split-chart] :is(.v3p-c2__axis span,.v3p-c2__bar b,.v3p-c2__bar small,
+                           .v3p-c2__line em,.v3p-c2__proj b,.v3p-c2__proj small,.v3s-slice,.v3s-slice strong) {font-size:15px}
+  & [data-split-chart] .v3s-slice {padding-inline:1px;max-width:100%}
+  /* Stack the line label to make room for the projected value on narrow plots. */
+  & [data-split-chart] .v3p-c2__line em {line-height:1.1;text-align:right;top:-19px;right:0;padding:0 1px 0 3px}
+  & [data-split-chart] .v3p-c2__line em::before {display:block}
+  & [data-split-chart] .v3p-c2__proj {right:calc(var(--split-line) - clamp(0px,35px - var(--split-proj),6px))}
+  & .v3p-parlay-strip span,& .v3p-support-strip span {white-space:normal;text-wrap:balance}
+  & :is(.li-study summary,.li-choices button,.v3s-log summary,.v3s-log th button,.v3s-jump select,.v3p-more3) {min-height:60px;min-width:60px}
+  & .v3s-browse {grid-template-columns:60px minmax(0,1fr) 60px}
+  & .v3s-step label {position:relative}
+  & .v3s-step label span {position:absolute;top:9px;pointer-events:none}
+  & .v3s-step input {height:60px;width:68px;padding-top:17px}
+}
+
+/* Installed CS2 cards render at 75% scale. Keep the five odds buckets and
+   the two stat columns, with room for their labels and disclosure targets. */
+html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p-l3[data-v3sport=cs2] {
+  &[data-v3tab=game] .v3p-g3__facts :is(dt,small) {font-size:15px}
+  &:is([data-v3tab=game],[data-v3tab=stats]) > #hub-card-body {
+    & .h-fx > summary {min-height:60px}
+    & .h-fx :is(small,.h-fx-body,th,td,dt,dd,p,li,.h-fx-lab),
+    & .h-sec-head small,& .h-stat-group :is(dt,dd,small,p,li) {font-size:15px}
+  }
+  &[data-v3tab=stats] > .v3p-res3 {
+    & :is(.sc-stat dt,.sc-stat dd i,.sc-statgrid__legend,.v3p-sum dt,.v3p-sum dd small,
+           .v3p-sum-note,.v3p-sum-how summary,.v3p-sum-how p) {font-size:15px}
+    & .sc-stat dd i {line-height:1.2}
+    & .v3p-sum-how summary {min-height:60px}
+  }
+  &[data-v3tab=odds] .v3s-odds {
+    & .v3s-buckets button :is(b,em,small),& .v3s-table :is(th,td,small,button) {font-size:15px}
+    & .v3s-table button {min-width:60px;min-height:60px}
+  }
+  /* Override the hub's fixed-size source notes and table headings. */
+  &:is([data-v3tab=game],[data-v3tab=stats]) > #hub-card-body .h-fx :is(.h-history-note,thead th),
+  &[data-v3tab=odds] .v3s-odds thead th {font-size:15px!important}
+}
+
+/* Installed CS2 cards render at 0.75 scale. Keep table notes and map
+   comparisons readable, including the details opened after a selection. */
+html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p-l3[data-v3sport=cs2] {
+  &[data-v3tab=evidence] > #hub-card-body :is(thead th,.h-history-note),
+  &[data-v3tab=maps] > :is(.v3p-maps,.v3p-tmh) thead th {font-size:15px!important}
+  &[data-v3tab=evidence] {
+    & > .v3p-evfull3 :is(header p,.v3p-ev3__used,.v3p-tag3,.v3p-ev3__g h5,li small),
+    & > #hub-card-body .h-why :is(.h-why-list span,.h-why-list small,.h-why-list b,.h-why-risk-head,
+                                  .h-why-key span,.h-insight-stats span,.h-insight-stats small,.h-insight-more p,
+                                  .h-insight-more b,.h-insight-more small),
+    & > #hub-card-body .h-gi :is(th,td,small,.h-gi-word,.h-gi-used,.h-gi-note),
+    & > #hub-card-body :is(.h-lh,.h-h2h) :is(.h-sec-head small,.h-legend span,
+                                             .h-mini-tiles em,.h-mini-tiles span,th,td,time,.v3p-h2hmaps) {font-size:15px}
+    & > #hub-card-body :is(.h-insight-more,.h-history-table) > summary {font-size:15px;min-height:60px}
+    & > #hub-card-body .h-gi-table tbody th {white-space:normal;overflow-wrap:anywhere;text-transform:none;letter-spacing:normal}
+    & > #hub-card-body .h-gi-table td.h-gi-num:first-of-type {white-space:normal}
+    & > #hub-card-body .h-lh-chart svg {overflow:visible}
+    & > #hub-card-body .h-lh-chart text {font:15px var(--c-body)}
+    & > #hub-card-body .v3p-h2htable th.sc-num {white-space:normal}
+    @media (max-width:450px) {
+      & > #hub-card-body .v3p-h2htable :is(th,td) {padding-inline:2px;letter-spacing:-.015em}
+      & > #hub-card-body .v3p-h2htable :is(th,td):first-child {padding-left:0}
+      & > #hub-card-body .v3p-h2htable :is(th,td):last-child {padding-right:0}
+    }
+  }
+  &[data-v3tab=maps] > .v3p-maps .v3p-m3 {
+    & :is(header p,.v3p-tag3,.v3p-note3,.v3p-miss,.v3p-t3__nm em,.v3p-t3__st,.v3p-t3__vt,.v3p-live3,
+          .v3p-ps3__tk,.v3p-ps3__m,.v3p-q3 p,.v3p-kv3 dt,small,th,td,.sc-src,.sc-scene__stat span,.sc-scene__stat i) {font-size:15px}
+    & summary,& .v3p-clear {font-size:15px;min-height:60px}
+    & .v3p-ps3__m.is-pace::before {margin-bottom:23px}
+    & .v3p-outpool ul {padding:0 14px 12px}
+  }
+  &[data-v3tab=maps] > .v3p-tmh :is(.sc-muted,.v3p-tmh-note,td,small,.v3p-tmh-stats span,.sc-src) {font-size:15px}
+  &[data-v3tab=maps] > .v3p-tmh td.sc-num small {white-space:nowrap}
 }
