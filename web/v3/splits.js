@@ -1386,6 +1386,16 @@
         + '<b>' + one(100*n/ranks.length) + '%</b><span aria-hidden="true"><i style="height:' + (100*n/max).toFixed(2)
         + '%"></i></span><small>#' + (i+1) + ' · ' + n + '</small></li>').join('') + '</ol>';
   }
+  const iceTime = minutes => { const s = Math.round(minutes * 60); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  /* What this card's own saved games and matchup rows hold about a football player's work, when the research rows do not have it. */
+  function cardWorkload(c, job, have) {
+    const s = c.doc?.sports_card, out = [], part = {targets: 'Avg targets', rush_att: 'Avg carries', pass_att: 'Avg pass attempts'}[s?.part];
+    const recent = (Array.isArray(s?.games) ? s.games : []).filter(g => g?.pl && num(g.p)).slice(0, 10).map(g => g.p);
+    if (part && recent.some(v => v > 0) && !have.some(([label]) => label === part)) out.push([part, one(avg(recent)), avg(recent), '', 'Last ' + recent.length + (recent.length === 1 ? ' game' : ' games')]);
+    const snaps = (Array.isArray(s?.engine?.rows) ? s.engine.rows : []).find(x => x?.key === 'snap_share_l3' && x.status !== 'proxy' && x.value > 0 && x.value <= 1);
+    if (snaps && job && job !== 'QB') out.push(['Snap share', one(snaps.value * 100), snaps.value, '%', 'Last 3 games']);
+    return out;
+  }
   function rolePanel(c) {
     const rows = c.rows, role = plain(c.research?.tonight?.role || c.r.player.role);
     const maps = roleMaps(c), shares = rows.map(g => g.share_pct).filter(validPct);
@@ -1399,10 +1409,18 @@
     const roles = [true, false].map(start => rows.filter(g => g.starter === start));
     const sports = {minutes: 'Avg minutes', usage_pct: 'Avg usage', offense_snaps: 'Avg offensive snaps',
       red_zone_targets: 'Avg red zone targets', red_zone_carries: 'Avg red zone carries', pass_att: 'Avg pass attempts'};
+    /* audit-cards-1231: a football player's job decides the measures. A workload that is 0 in every game is not part of it;
+       a 0 in one game stays in the log and in the average. Hockey counts ice time on the clock. */
+    const football = /^(nfl|cfb)$/.test(c.r.sport), job = /^(WR|TE|RB|HB|FB|QB)/.exec(role.toUpperCase())?.[1] || '';
+    if (football && /WR|TE|RB|HB|FB/.test(job)) sports.targets = 'Avg targets';
+    if (football && /RB|HB|FB|QB/.test(job)) sports.rush_att = 'Avg carries';
     for (const [key, label] of Object.entries(sports)) {
       const recorded = summary.map(g => g[key]).filter(num);
-      if (recorded.length) numbers.push([label, one(avg(recorded)), avg(recorded), key === 'usage_pct' ? '%' : '']);
+      if (!recorded.length || football && recorded.every(v => v === 0)) continue;
+      const mean = avg(recorded), clock = c.r.sport === 'nhl' && key === 'minutes';
+      numbers.push([clock ? 'Avg ice time' : label, clock ? iceTime(mean) : one(mean), mean, key === 'usage_pct' ? '%' : '']);
     }
+    if (football) numbers.push(...cardWorkload(c, job, numbers));
     const mapData = new Map();
     if (c.r.sport === 'cs2') for (const g of rows) {
       for (const d of g.map_details || []) {
@@ -1422,7 +1440,7 @@
       + (self ? fact('By team kills', (roster.filter(t => t.kills > self.kills).length + 1) + ' of ' + roster.length) : '')
       + (num(maps.share) ? fact('Kill share', one(maps.share) + '%', maps.n + ' ' + maps.unit(maps.n))
         : shares.length ? fact('Avg kill share', one(avg(shares)) + '%', shares.length + ' series') : '')
-      + numbers.filter(([, , v]) => num(v)).map(([name, text, , suffix]) => fact(name, text + (suffix || ''))).join('') + '</div>';
+      + numbers.filter(([, , v]) => num(v)).map(([name, text, , suffix, note]) => fact(name, text + (suffix || ''), note)).join('') + '</div>';
     html += rankChart(c,maps,finishes);
     function comparison(title, groups, labels) {
       if (!groups.some(group => group.length)) return '';
@@ -1476,7 +1494,7 @@
     ].filter(([,v]) => v);
     const site = [bool(w.indoor, 'Indoor venue', 'Outdoor venue'), plain(w.surface)].filter(Boolean).join(' · ');
     const forecast = localMoment(w.forecast_for), sky = plain(w.sky);
-    if (!fields.length && !sky && !site && !place.length) return '';
+    if (!fields.length && !sky) return '';      /* a venue alone is no weather */
     const when = [sky, forecast ? 'Forecast for ' + forecast : ''].filter(Boolean).join(' · ');
     const body = (fields.length ? '<div class="v3s-conditions">' + fields.map(([label, value, path]) =>
       '<div>' + icon(path) + '<small>' + esc(label) + '</small><b>' + esc(value) + '</b></div>').join('') + '</div>' : '')
@@ -1667,13 +1685,16 @@
     const price = soccerMarket(c), shots = soccerShots(c), possession = soccerPossession(c);
     if (!sides.size && !form.length && !price && !shots && !possession) return {};
     const intro = sides.size ? 'Only players listed by the source appear here.' : '';
-    let body = price;
+    let body = '';
     if (sides.size) body += '<div class="v3s-squads">' + [...sides].map(([team, rows]) => soccerTeam(team, rows)).join('') + '</div>';
     if (form.length) body += '<h5>Recent team form</h5><dl class="v3s-team-form">'
       + form.map(g => '<div><dt>' + esc(g.label) + '</dt><dd>' + esc(g.value) + '</dd></div>').join('') + '</dl>';
-    body += shots + possession + explore(c, ['stats.possession', 'stats.opponent_possession', 'stats.shots_on_target', 'stats.shots']);
-    const label = sides.size ? 'Lineups' : shots && !form.length && !price && !possession ? 'Shots' : 'Teams';
-    return {lineups: sportPanel(sides.size ? 'Match lineups' : 'Match details', intro, body, data), lineupsLabel: label};
+    body += shots + possession;
+    if (body) body += explore(c, ['stats.possession', 'stats.opponent_possession', 'stats.shots_on_target', 'stats.shots']);
+    const label = priced => sides.size ? 'Lineups' : shots && !form.length && !priced && !possession ? 'Shots' : 'Teams';
+    const make = text => text ? sportPanel(sides.size ? 'Match lineups' : 'Match details', intro, text, data) : '';
+    /* bare: the same tab without the match price, for a card whose Matchup tab already prints it (player.js paint3) */
+    return {lineups: make(price + body), lineupsLabel: label(!!price), lineupsBare: price ? make(body) : null, lineupsBareLabel: label(false)};
   }
   function panels(c) {
     if (!c.research) return {};

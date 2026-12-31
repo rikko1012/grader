@@ -5,9 +5,9 @@ const fs = require('node:fs'), path = require('node:path');
 const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n');
 /* from the declaration to the brace, bracket or semicolon that ends it; strings, templates, comments and regexes are stepped over */
 function cut(src, name) {
-  const at = src.search(new RegExp('^[ \\t]*(?:async )?(?:function ' + name.replace('$', '\\$') + '\\(|(?:const|let|var) ' + name.replace('$', '\\$') + ' ?=)', 'm'));
+  const at = src.search(new RegExp('^[ \\t]*(?:export )?(?:async )?(?:function ' + name.replace('$', '\\$') + '\\(|(?:const|let|var) ' + name.replace('$', '\\$') + ' ?=)', 'm'));
   if (at < 0) throw new Error('not found: ' + name);
-  const fn = /^[ \t]*(?:async )?function /.test(src.slice(at, at + 40));
+  const fn = /^[ \t]*(?:export )?(?:async )?function /.test(src.slice(at, at + 40));
   const stack = []; let i = src.indexOf(name, at) + name.length, last = '';
   for (; i < src.length; i++) {
     const c = src[i], top = stack[stack.length - 1];
@@ -30,7 +30,7 @@ function cut(src, name) {
   throw new Error('no end: ' + name);
 }
 function load(file, names, env = {}) {
-  const src = read(file), code = names.map(n => cut(src, n)).join('\n').replace(/^([ \t]*)(?:const|let) /gm, '$1var ');
+  const src = read(file), code = names.map(n => cut(src, n)).join('\n').replace(/^export /gm, '').replace(/^([ \t]*)(?:const|let) /gm, '$1var ');
   const scope = new Proxy(env, {has: (t, k) => typeof k === 'string' && !(k in globalThis && !(k in t)) && !names.includes(k),
     get: (t, k) => k === Symbol.unscopables ? undefined : k in t ? t[k] : () => ''});
   return new Function('__env', 'with(__env){return (function(){' + code + '\nreturn {' + names.join(',') + '};})();}')(scope);

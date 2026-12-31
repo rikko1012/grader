@@ -238,12 +238,15 @@
     return '<div class="pgs-choices" role="group" aria-label="Recent sample">' +
       [...options,ln].map(v => pick('span',v,v === ln ? 'All ' + ln : 'Last ' + v,n)).join('') + '</div>';
   }
+  const WORK = new Set(['targets','rush_att','pass_att','offense_snaps','red_zone_targets','red_zone_carries','pass_air_yds']);
   function breakdown(c, cohorts, measures, options) {
     if (cohorts.length < 2) return '';
     const lines = [];
     for (const m of measures) {
       const sets = cohorts.map(gs => gs.map(m.read).filter(num));
       if (sets.some(s => !s.length)) continue;
+      // Work a football player never does is not a change. A 0 in one sample only is.
+      if (/^(nfl|cfb)$/.test(c.r.sport) && WORK.has(m.key) && sets.every(s => s.every(v => v === 0))) continue;
       const vals = sets.map(s => s.reduce((a,b)=>a+b,0)/s.length);
       const part = sets.some((s,i) => s.length !== cohorts[i].length);
       const display = i => (m.key === 'minutes' && c.r.sport === 'nhl' ? m.fmt(vals[i]) : one(vals[i]) +
@@ -433,7 +436,7 @@
     const rows = src.filter(g=>g?.group === allowed && num(g.value) && text(g.label) && g.label.length < 96).slice(0,6);
     if (!rows.length) return '';
     return '<section class="pgs-section">' + heading(allowed,'') + '<dl class="pgs-facts">' +
-      rows.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
+      rows.map(g=>'<div><dt>'+esc(window.scoutCardUI?.measureName?.(g.label) || g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
   }
   function guide(c, prefs) {
     const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l);
@@ -489,7 +492,7 @@
     }
     const focus = compareMode ? (options.length ? compare(c,model,prefs) : '') + (teams.length ? teamCompare(c,model,prefs) : '') :
       rows.length ? trends(c,model,prefs) + (setMarket(c) && active(c) ? setScores(c,prefs) : '') : guide(c,prefs);
-    const note = text(c.doc.history?.research_note);
+    const said = text(c.doc.history?.research_note), note = V.researchNote ? V.researchNote(c.r, said) : said;
     if (rows.length && day(rows[0])) {
       const latest = text(rows[0].date).slice(0,10), before = Date.parse(c.r.event?.start_utc);
       const delay = before - Date.parse(latest);

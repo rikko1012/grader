@@ -568,7 +568,7 @@ def test_v3_soccer_and_tennis_cards(browser, env, expansion, monkeypatch, size, 
             assert p.locator("#hub-detail .v3p-map").count() == 0
             # ar-1130 finding D: the list on the card is named for what it is (was "Games on file", which read as the whole store)
             g = p.locator("#hub-detail .v3p-grid").inner_text()
-            assert ("Recent games shown" if sport == "soccer" else "Recent matches shown") in g and "Games on file" not in g, g
+            assert "Recent matches shown" in g and "Games on file" not in g, g
             card_shots(p, f"{sport}-{size['width']}-{theme}")
             tab(p, "stats")
             assert ("Minutes" if sport == "soccer" else "Double Faults") in p.locator("#hub-detail").inner_text()
