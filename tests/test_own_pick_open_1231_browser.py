@@ -509,7 +509,7 @@ CLOCK = """([s, left]) => { const b = __draft.R.boards[s]; b.at = Date.now() - 1
   for (const l of __draft.T.legs) { const c = b.recs.get(l.book + '|' + l.row_id).scout; if (!(c.units > 0 && c.stake_until)) throw Error('no clock'); c.stake_until = Date.now() / 1000 + left; } }"""
 
 
-@pytest.mark.parametrize("sport", ["nhl", "cfb"])
+@pytest.mark.parametrize("sport", ["nhl", "cbb"])
 def test_a_stake_whose_minutes_are_over_on_a_young_board_does_not_stop_the_members_pick(slate, page, sport):
     p = page(slate(sport, "prizepicks"), sport)
     add(p, sport, "prizepicks", NAMES[:2])

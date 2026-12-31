@@ -1091,7 +1091,7 @@
   /* et-1 (features.every_track; rollback SCOUT_EVERY_TRACK=0): a PrizePicks / Underdog line the every-line layer graded is a full slip
      leg: the server checks it (every_track.py) and answers with the board's grade, chance and stake. The member's own Add only -
      gaBlocked keeps every automated leg and alert to the tested grades. NBA / NFL letters of the model itself keep their own check. */
-  const layerLeg = (r) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 && !stakeExpired(r) || s.sizing?.manual === true || s.units === 0 && s.ga === "ga-1" && ["usual", "model", "model+books", "books", "payout", "share", "form"].includes(s.ap) && r.manual_track !== false && !r.price_ladder_only && ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(s.no_stake) && r.research_only === true && r.slip_ok === false && !s.std && !s.chance_withheld && !s.letter_held) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
+  const layerLeg = (r, late) => { const s = r && r.scout; return !!(R.me?.features?.every_track === true && s && (s.ga || r.sport === "soccer" && r.offer.platform === "underdog" && r.slip_ok === true && !s.chance_withheld && !!r.offer.over?.offered !== !!r.offer.under?.offered && r.offer[s.side]?.offered) && (s.units > 0 && !stakeExpired(r, late) || s.sizing?.manual === true || s.units === 0 && s.ga === "ga-1" && ["usual", "model", "model+books", "books", "payout", "share", "form"].includes(s.ap) && r.manual_track !== false && !r.price_ladder_only && ["missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(s.no_stake) && r.research_only === true && r.slip_ok === false && !s.std && !s.chance_withheld && !s.letter_held) && !s.hold && !r.extra && slipOffer(r) && (s.ap || !["nba", "nfl", "cs2", "lol", "dota"].includes(r.sport) || r.sport === "dota" && R.me.features.gen_board === true)); };
   /* A draft can outlive a row, and a provider can reuse a row ID and line.
      Never borrow a new side, a new price or another read for a saved pick.
      The board's offer revision includes its side availability and multipliers.
@@ -1113,7 +1113,9 @@
         || r.market?.stat !== l.stat || r.market?.period !== l.period || (l.side !== "over" && l.side !== "under") || l.id !== legId(r, l.side))
       return stop("moved", "Offer changed. Recheck this pick");
     if (o[l.side]?.offered !== true) return stop("side", cap(l.side) + " no longer offered");
-    if (o.closed || o.locked || o.suspended || o.promotional || e.started || e.locked || r.inventory_only || r.sleeper_listing_only)
+    // A line only the app's newest list has is no pick for Grader. The member's own one stays open while the board lets them add it.
+    const listed = r.inventory_only && (l.gen || !handProof(l) || !layerLeg(r, true));
+    if (o.closed || o.locked || o.suspended || o.promotional || e.started || e.locked || listed || r.sleeper_listing_only)
       return stop("retry", "Recheck this pick");
     const times = [e.lock_utc, e.start_utc, l.start_utc, o.expires_at].filter(t => t != null).map(t => Date.parse(t));
     if (r.inventory_until != null) times.push(Number(r.inventory_until) * 1000);
@@ -1294,11 +1296,12 @@
   const gaGuards = () => R.me?.features?.ga_guards === true;
   // Board and priced allocations can expire while the quote, grade and
   // personal tracking remain current. Use the service clock on every action.
-  function stakeExpired(r) {
+  // late === true asks without the stake's own minutes: they end Grader's stake, never the member's own pick (draftOpenPlan).
+  function stakeExpired(r, late) {
     const s = r?.scout;
     if (s?.stake_basis !== "board" && s?.stake_until == null) return false;
     const o = r.offer, now = serverNow();
-    return !!s.no_stake || !Number.isFinite(s.stake_until) || !(now < s.stake_until * 1000)
+    return !!s.no_stake || !Number.isFinite(s.stake_until) || (late !== true && !(now < s.stake_until * 1000))
       || !r.event?.start_utc || started(r) || !o || o.closed || o.suspended || o.locked || o.promotional
       || (o.expires_at != null && !(now < Date.parse(o.expires_at)));
   }
@@ -1318,9 +1321,9 @@
   // A verified Board allocation can be tracked personally. The separate
   // Auto-build check still requires model funding for these offers.
   const autoBlocked = (r) => adviceBlocked(r) || (R.me?.features?.selection_price === true && r?.scout?.stake_basis === "board" && r.scout.units_model === 0);
-  function addRefusal(rec, side) {
+  function addRefusal(rec, side, late) {
     if (rec.cs2_research_only) return rec.scout.hold.reason;
-    const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
+    const open = layerLeg(rec, late);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early || R.sharedEarly === rec.sport)
       return "Rechecking this line. Try again when the board reconnects.";
@@ -1802,7 +1805,8 @@
   async function swapLeg(id) {
     const l = T.legs.find((x) => x.id === id), c = T.check && T.check.legs[id];
     if (l) await loadBoard(l.sport, true);
-    const cur = l && c && c.current ? R.boards[l.sport].recs.get(offerKey(l.book, c.current.row_id)) : null;
+    const here = l && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));                       /* no answer of the server yet: the same line only */
+    const cur = l && c && c.current ? R.boards[l.sport].recs.get(offerKey(l.book, c.current.row_id)) : here && here.offer.revision === l.rev && here.offer.line === l.line ? here : null;
     if (!cur) { say("That offer has left the board."); return; }
     T.legs = T.legs.map((x) => (x.id === id ? chosenLeg(cur, l.side, !!handProof(x), l.added_at) : x));   /* the member's own pick stays theirs at the new line */
     slipChanged();
@@ -1911,19 +1915,26 @@
     let chosen = [...ends.keys()];
     const end = Math.min(...legs.map(l => bookLineEnd(l)));
     const fit = (l, now) => {
-      const info = draftInfo(l, now, true), r = info?.row;
-      return !manual(l) || !r || info.withheld || r.scout.letter_held || r.scout.personal_side || r.scout.no_stake === "model_hold" ||
-        addRefusal(r, l.side) ? null : info;
+      const info = draftInfo(l, now, true), r = info?.row, s = r?.scout;
+      if (!manual(l) || !r || s.letter_held || s.personal_side || s.no_stake === "model_hold" || addRefusal(r, l.side, true)) return null;
+      /* view_only on a line only the app's list has says no box score carries it; every other view-only row stays shut */
+      return info.withheld && !(r.inventory_only && r.view_only && !s.chance_withheld && !s.hold && !r.extra && s.offer_fact?.actionable !== false) ? null : info;
     };
     /* research_only alone is no reason here: it keeps a row from Grader's own picks. addRefusal says whether the member may hold it, and the
        server's check says whether it opens. What the row itself is stopped for, in its own words; "" for a clock, a price or a moved line */
     function refusal() {
+      const said = (l, why) => `Not opened: ${l.player}. ${/[.!?]$/.test(why) ? why : why + "."} No picks were sent.`;
       for (const l of legs) {
-        const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id));
-        if (!r || b.error || b.refreshFailed || b.early || r.offer.revision !== l.rev || r.offer.line !== l.line || !manual(l) || fit(l, serverNow())) continue;
-        const s = r.scout, own = addRefusal(r, l.side);
-        const why = r.price_ladder_only && s.stake_reason || r.view_only && s.hold?.reason || !(own && s.units > 0 && stakeExpired(r)) && own || s.hold?.reason || s.personal_side && s.stake_reason;
-        if (why) return `Not opened: ${l.player}. ${/[.!?]$/.test(why) ? why : why + "."} No picks were sent.`;
+        const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id)), feed = b?.feeds?.[l.book]?.state;
+        if (!b || b.error || b.refreshFailed || b.early || R.me?.member !== member || !handProof(l)) continue;
+        if (!r && b.at && (!feed || feed === "ok")) return said(l, "This line is no longer on the board.");
+        if (r && r.event.id === l.event_id && started(r)) return said(l, startWord(r));
+        if (!r || r.offer.revision !== l.rev || r.offer.line !== l.line || !manual(l) || fit(l, serverNow())) continue;
+        const o = r.offer, s = r.scout, own = addRefusal(r, l.side, true);
+        const why = (o.closed || o.locked || o.suspended) && "This line is locked." || r.price_ladder_only && s.stake_reason || r.view_only && s.hold?.reason ||
+          !(own && s.units > 0 && stakeExpired(r, true)) && own || s.hold?.reason || s.personal_side && s.stake_reason ||
+          s.letter_held && "The grade on this line is held." || s.chance_withheld && "Grader shows no chance on this line.";
+        if (why) return said(l, why);
       }
       return "";
     }
@@ -1949,9 +1960,12 @@
     /* just after a reload the board of a saved pick may still be on its way, and a stake the board gave ends within minutes: the next board
        renews it. null = every chosen pick can be judged now */
     function ready() {
-      const due = l => { const i = draftInfo(l, serverNow(), true); return i.state === "retry" || i.row?.scout.units > 0 && stakeExpired(i.row); };
-      const wait = [...new Set(chosen.filter(due).map(l => l.sport))];
-      return wait.length ? Promise.allSettled(wait.map(s => loadBoard(s))) : null;
+      const wait = new Map();                                     /* sport -> true: a board just read is asked again */
+      for (const l of chosen) {
+        const b = R.boards[l.sport], i = draftInfo(l, serverNow(), true), over = i.row?.scout.units > 0 && stakeExpired(i.row);
+        if (i.state === "retry" || over) wait.set(l.sport, wait.get(l.sport) || over || !!(b?.at && !b.recs?.has(offerKey(l.book, l.row_id))));
+      }
+      return wait.size ? Promise.allSettled([...wait].map(([s, again]) => loadBoard(s, again))) : null;
     }
     /* the boards are here: a saved pick the by-hand check would stop without a reason of its row goes to the strict one, which opens it or says why. A pick of this visit stays */
     function settle() { chosen = chosen.filter(l => handPicked.has(l) || fit(l, serverNow())); }
@@ -2477,6 +2491,9 @@
     const evText = leg2 ? "" : legEv && c && c.ok && legEv.index === position - 1 && Number(legEv.line) === Number(l.line) ? ` · <span class="u-leg-ev">Pick EV ${pct(legEv.ev)}</span>` : "";
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
+    // The forecast was saved again and the offer is the same: the server has nothing to say, so the way on is offered here. The member's click, never by itself.
+    const live = info?.state === "refused" && !l.gen && !(c && !c.ok) ? R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)) : null;
+    const reread = live && !addRefusal(live, l.side, true) ? `<div class="u-problems"><p>Grader read this line again. <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button></p></div>` : "";
     // A checked personal estimate is display-only. Keep the draft withheld for EV, links and automated picks.
     const personal = info?.row?.scout?.personal_side === l.side && !l.gen && c?.ok === true &&
       current?.row_id === l.row_id && current.rev === l.rev && current.line === l.line && l.read_rev && current.read_rev === l.read_rev &&
@@ -2502,7 +2519,7 @@
     return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"${stamp}${stake != null ? ` data-stake="${esc(stake)}"` : ""}><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name"${HUB && qol() ? ` role="button" tabindex="0" data-hub="slip-card" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}" aria-label="Open the card for ${esc(l.player)}"` : ""}>${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}${pay ? `<span class="u-pays"> · ${esc(pay)}</span>` : l.sport === "cs2" ? "" : term}</span>
       <span class="u-leg-meta">${read}${plain}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
-      <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}</div>`;
+      <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${noResult}${advHtml}${problems}${reread}</div>`;
   }
   /* an entry that only needs more picks is in progress, not refused: its size and two-team rules read as the next step, in
      neutral text; red stays for real conflicts. null = at least one problem is a real conflict (or a leg did not pass). */

@@ -1,5 +1,5 @@
 """Dec 31 2026: a member's own hockey or college football pick whose line Grader put on hold after it was added. The check refuses it, as
-it did, and its words never carry the chance the hold hides. Made-up players only."""
+it did, and its words name the hold, never the chance it hides. Made-up players only."""
 import pytest
 
 import self_audit
