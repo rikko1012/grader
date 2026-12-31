@@ -8,7 +8,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 JS = ROOT / "tests" / "test_sport_cards_1231.js"
-CASES = re.findall(r"^  (\w+)\(\) \{$", JS.read_text(encoding="utf-8"), re.M)
+CASES = re.findall(r"^  (?:async )?(\w+)\(\) \{$", JS.read_text(encoding="utf-8"), re.M)
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 

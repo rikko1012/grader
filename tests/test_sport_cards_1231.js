@@ -212,6 +212,31 @@ const cases = {
     assert.match(t, /\[Avg ice time=20:14\]/); assert.doesNotMatch(t, /Avg minutes/);
     assert.match(card('nba', 'G', [{minutes: 30}, {minutes: 0}]), /\[Avg minutes=15\.0\]/);
   },
+  measures() {
+    const {breakdown} = load(STUDY, ['WORK', 'breakdown'], {num, esc, one: v => v.toFixed(1), heading: () => '', pick: () => ''});
+    const m = (key, label) => ({key, label, read: g => g[key], fmt: v => String(v)});
+    const show = (sport, a, b) => breakdown({r: {sport}}, [a, b], [m('pass_att', 'Pass attempts'), m('targets', 'Targets'), m('rush_att', 'Carries')], []);
+    let t = show('nfl', [{pass_att: 0, targets: 8, rush_att: 0}], [{pass_att: 0, targets: 5, rush_att: 2}]);
+    assert.doesNotMatch(t, /Pass attempts/); assert.match(t, /Targets/); assert.match(t, /Carries/);      // 0 in one sample only stays
+    assert.match(show('nba', [{pass_att: 0}], [{pass_att: 0}]), /Pass attempts/);
+  },
+  async archive() {
+    let panel, tries = 0, error;
+    const s = {ctx: {r: {sport: 'nba', offer: {}}, header: {api: async () => { tries++; throw error; }}}, apps: [], summary: '', status: 'idle'};
+    const {requestArchive, nothing, archiveStatus} = load('web/v3/research-tape.js', ['requestArchive', 'nothing', 'archiveStatus'],
+      {enabled: () => true, current: () => panel, render: () => {}, sameOffer: () => false, button: (c, t) => '[' + t + ']'});
+    panel = {};
+    error = Object.assign(new Error('x'), {status: 404});
+    await requestArchive(panel, s);
+    assert.equal(s.status, 'gone'); assert.equal(nothing(s), true); assert.equal(archiveStatus(s, {items: []}), '');
+    s.apps = [1]; assert.equal(nothing(s), false);                      // the board's own readings stay on screen
+    for (const status of [503, undefined]) {
+      s.status = 'idle'; error = Object.assign(new Error('x'), {status});
+      await requestArchive(panel, s);
+      assert.equal(s.status, 'error'); assert.match(archiveStatus(s, {items: []}), /Retry/);
+    }
+    assert.equal(tries, 3);
+  },
   weather() {
     const {weatherPanel} = load('web/v3/splits.js', ['weatherPanel'], {num, esc, unique: a => [...new Set(a)], plain: v => typeof v === 'string' ? v.trim() : '', fmt: v => String(v), one: v => v.toFixed(1),
       validPct: v => num(v) && v >= 0 && v <= 100, sportPanel: (a, b, c) => a + b + c});
@@ -222,4 +247,4 @@ const cases = {
 };
 const name = process.argv[2];
 if (name === 'list') console.log(JSON.stringify(Object.keys(cases)));
-else { cases[name](); console.log('ok'); }
+else Promise.resolve(cases[name]()).then(() => console.log('ok'), e => { console.error(e); process.exit(1); });
