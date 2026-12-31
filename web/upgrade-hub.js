@@ -4358,6 +4358,19 @@ export function mount(C) {
     },Math.min(2147483600,delay));
     retryBoards.set(s,state);
   }
+  /* narrow-1231: a board with lines taken out (partial) is whole again on the server within a minute, this page would keep the blank picks
+     until its next timed read. So one more read after 45 to 60 s, spread so that open pages never ask together, and then none before a
+     whole board came: a board that stays partial is left to the ordinary timer. */
+  const partialReads=new Map();
+  function askPartial(s){
+    const b=R.boards[s], asked=partialReads.get(s);
+    if(b.refreshFailed||b.error||b.retry)return;
+    if(!b.partial){if(asked)clearTimeout(asked);partialReads.delete(s);return;}
+    if(asked!==undefined)return;
+    partialReads.set(s,setTimeout(()=>{
+      if(b.partial&&!b.busy&&isOpen()&&H.section==='board'&&!document.hidden&&visibleSports().includes(s))load(true,[s],false,true);
+    },45000+Math.random()*15000));
+  }
   function requestBoard(s,force){
     if(boardRequests.has(s))return boardRequests.get(s);
     const b=R.boards[s],hint=slateHints.get(s);
@@ -4367,6 +4380,7 @@ export function mount(C) {
       H.polledAt[s]=Date.now();
       observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'||(s==='dota'&&f?.history_pending)));
       retryBoard(s);
+      askPartial(s);
       setBoardBusy();
       if(H.section==='studio')slipsBoardCame();
       // Cold all-sports loads can finish seconds apart. Commit completed

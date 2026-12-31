@@ -59,7 +59,7 @@ class World:
 
     def index(self):
         return {key(r): {"rec": dump(r), "l": r["offer"]["line"], "o": [1, 1], "start": r["event"]["start_utc"], "started": False,
-                         "name": r["player"]["name"]} for r in self.rows}
+                         "name": r["player"]["name"], "st": r["market"]["stat"]} for r in self.rows}
 
     def primary(self, gen, listing=True):
         self.gen = gen
@@ -159,6 +159,14 @@ def of(w, k):
     return next(r["player"]["id"] for r in w.rows if key(r) == k)
 
 
+def split(w, k, rows):
+    """narrow-1231: (his rows of the stat of `k`, his other rows). Until then every row of the player was closed when one line left; a
+    grade borrows only inside one stat, so the others now have to stay exactly as they are."""
+    stat = next(r["market"]["stat"] for r in w.rows if key(r) == k)
+    his = {x: r for x, r in rows.items() if r["player"]["id"] == of(w, k)}
+    return ({x for x, r in his.items() if r["market"]["stat"] == stat}, {x for x, r in his.items() if r["market"]["stat"] != stat})
+
+
 def test_a_withdrawn_line_leaves_the_kept_board_at_once_and_nobody_waits(w):
     before = shown(w.answer())
     k = key(w.rows[4])
@@ -168,8 +176,9 @@ def test_a_withdrawn_line_leaves_the_kept_board_at_once_and_nobody_waits(w):
     after = shown(got)
     assert len(w.made) == 1                                  # no reader waited for a build
     assert set(after) == set(before) - {k}
-    mine = {x for x in after if after[x]["player"]["id"] == of(w, k)}
+    mine, others = split(w, k, after)                        # was: all his rows. Another stat of his is read from other lines
     assert mine and not picks({x: after[x] for x in mine})   # what may have been read from it is closed
+    assert others and others & picks(after) == others & picks(before)
     assert {x: after[x] for x in after if x not in mine} == {x: before[x] for x in after if x not in mine}
     assert json.loads(got["body"])["partial"] == 1 and brotli.decompress(got["br"]) == got["body"]
     assert w.answer() is got and len(w.packed) == 2          # one copy for everybody
@@ -252,17 +261,22 @@ def test_a_price_that_ends_while_the_board_is_made_is_not_shown(w, monkeypatch):
     assert key(r) not in picks(got)
 
 
-def test_a_new_price_panel_closes_only_what_was_read_from_it(w, monkeypatch):
-    own = grades._without_donor
+@pytest.mark.parametrize("what,closes", [("read again", False), ("another price", True), ("over sooner", True), ("gone", True), ("no panel", True),
+                                         ("two of them", True)])
+def test_a_new_price_panel_closes_only_what_was_read_from_it(w, what, closes):
+    """Was: any new panel closed every row of the 27 players it priced, about once a minute, also with the same prices in it."""
+    k = key(w.rows[4])
+    quote = ("s1", w.rows[4]["player"]["name"], None, ("AAA", "BBB"), w.now + 90000, w.rows[4]["offer"]["line"], 1.8, 2.0, w.now - 60, w.now + 900)
+    w.pan = (quote,)
     before = w.answer()
-    b = ready._READY[w.sport]["nowait"]
-    n = b.table.where[key(w.rows[4])][0]
-    b.table.priced.add(n)                                    # this row's grade came from the panel's price
-    w.pan = ("p", 2)
-    after = shown(w.answer())
-    mine = {x for x, r in after.items() if r["player"]["id"] == of(w, key(w.rows[4]))}
-    assert grades._without_donor is own and set(after) == set(shown(before)) and len(w.made) == 1
-    assert picks(shown(before)) - picks(after) == mine & picks(shown(before)) != set()
+    table = ready._READY[w.sport]["nowait"].table
+    table.priced[table.where[k][0]] = quote[1], quote[5]     # this row's grade came from the panel's price
+    w.pan = {"read again": (("s2", *quote[1:8], w.now, w.now + 960),), "another price": ((*quote[:6], 1.7, *quote[7:]),),
+             "over sooner": ((*quote[:9], w.now + 600),), "gone": (), "no panel": None, "two of them": (quote, ("s2", *quote[1:]))}[what]
+    after, was = shown(w.answer()), shown(before)
+    mine, others = split(w, k, after)
+    assert set(after) == set(was) and len(w.made) == 1 and k in picks(was)
+    assert picks(was) - picks(after) == (mine & picks(was) if closes else set())
 
 
 def test_a_changed_switch_and_an_old_board_are_still_refused_whole(w, monkeypatch):
@@ -491,7 +505,10 @@ def test_a_row_only_the_apps_list_has_follows_that_list(w, monkeypatch, what):
     after = shown(ready._deliver(w.srv, w.sport, e))
     assert (kx in after) == (what == "taken over")
     if what != "taken over":
-        assert not picks({k: r for k, r in after.items() if r["player"]["id"] == base["player"]["id"]})
+        mine, others = split(w, kb, after)
+        assert not mine & picks(after)
+        # Was: all his rows every time. Now only where the change says something about him: another start, out, or held.
+        assert bool(others & picks(after)) == (what not in ("start", "ruled out", "taken over, held"))
 
 
 def _group(line, mask, out=None):
@@ -546,7 +563,9 @@ def test_a_carried_board_follows_the_new_process_own_board(w, tmp_path, monkeypa
     sports._SNAP[w.sport] = dict(snap, index=index)
     after = shown(handoff.first(w.sport, time.time(), w.srv))
     assert set(before) - set(after) == {k}
-    assert not picks({x: r for x, r in after.items() if r["player"]["id"] == of(w, k)}) and held in picks(after)
+    mine, others = split(w, k, after)
+    assert not mine & picks(after) and held in picks(after)
+    assert bool(others & picks(after)) == (field == "o")     # a side that is not offered any more is one line's matter, a hold or a lock is his
 
 
 def test_a_carried_row_of_the_apps_own_list_follows_the_new_list(w, tmp_path, monkeypatch):
@@ -726,6 +745,115 @@ def test_switch_off_is_the_rule_of_before(w, monkeypatch):
     w.withdraw(k)
     got = w.answer()
     assert k not in shown(got) and len(w.made) == 2 and "partial" not in json.loads(got["body"])
+
+
+# ---- narrow-1231: what closes with a line that left, and what does not
+
+def _row(n, stat, who="Ann Lee", app="prizepicks", line=10.5, period="full_game", kind="standard", std=None, **scout):
+    s = {"side": "over", "grade": None if std else "B", "p_side": .6, "p_over": .6, "p_under": .4, "units": None if std else .5, "projection": 12.,
+         "hold": None, **({"std": {"line": std, "grade": "B"}} if std else {}), **scout}
+    side = {"offered": True, "payout": 1., "price": None}
+    return {"key": f"r{n}", "sport": "nfl", "event": {"id": "nfl:g", "status": "scheduled", "start_utc": "2027-01-01T00:00:00Z", "lock_utc": "2027-01-01T00:00:00Z"},
+            "player": {"key": who.lower(), "name": who, "team": "AAA"}, "market": {"stat": stat, "stat_label": stat, "period": period, "line_type": kind},
+            "offer": {"platform": app, "offer_id": f"o{n}", "line": line, "over": side, "under": side}, "scout": s, "state": {"kind": "ok"}}
+
+
+def _open(rows, left=(), now=None, tail=(), **more):
+    """(what is still on the board, what still has a pick) after these rows left. Row o0 stands for nobody: most of the board is untouched."""
+    at = datetime(2026, 12, 31, tzinfo=timezone.utc).timestamp()
+    rest = [_row(900 + i, "sacks", f"Other {chr(65 + i)}") for i in range(12)]
+    body = dump({"sport": "nfl", "records": [*rows, *rest], "novig_rows": list(tail), "feeds": {}})
+    b = nowait.Carried("nfl", at, body)
+    b.left([key(r) for r in left], **more)
+    doc, *_ = nowait._cut(b, body, at if now is None else at + now, 45.)
+    doc = json.loads(doc or body)
+    some = {r["key"]: r for r in (*doc["records"], *doc.get("novig_rows", ())) if not r["player"]["name"].startswith("Other")}
+    return set(some), {k for k, r in some.items() if r["scout"].get("side")}
+
+
+def test_a_line_that_left_closes_its_stat_the_pairs_and_the_stats_read_from_others():
+    rows = [_row(1, "rush_yds"), _row(2, "rush_yds", app="underdog", line=11.5), _row(3, "rush_yds", period="first_half"),
+            _row(4, "rush_rec_yds"), _row(5, "rec_yds"), _row(6, "longest_rush"), _row(7, "rush_rec_td", line=.5),
+            _row(8, "rec_yds", "Ann Lee + Bo Ray"), _row(9, "rec_yds", "Bo Ray"), _row(10, "rush_yds", "Bo Ray"),
+            _row(11, "longest_reception", listing_price="betrivers")]
+    listed, open_ = _open(rows, rows[:1])
+    assert listed == {f"r{n}" for n in range(2, 12)}         # the app still offers the others
+    assert open_ == {"r4", "r5", "r9", "r10"}                # a combined stat and its parts are props of their own (docs of board_nowait)
+    assert _open(rows, rows[3:4])[1] == {"r1", "r2", "r3", "r5", "r9", "r10"}         # and the other way round
+    assert _open(rows, rows[:1], whole=[key(rows[0])])[1] == {"r9", "r10"}            # a hold or an out status: all of him
+    assert _open(rows, stats=[("Ann Lee", "rush_yds")])[1] == {"r4", "r5", "r9", "r10"}           # not printed, the stat is known
+    assert _open(rows, stats=[("Ann Lee", None)])[1] == {"r9", "r10"}                 # not printed and the stat is not known: all of him
+
+
+def test_only_the_ended_standard_line_itself_closes_the_goblins_and_demons():
+    ends = lambda r, s: (r["offer"].update(expires_at=iso(datetime(2026, 12, 31, tzinfo=timezone.utc).timestamp() + s)), r)[1]
+    rows = [_row(1, "rec_yds"), _row(2, "rec_yds", line=7.5, kind="goblin", std=10.5), _row(3, "rec_yds", line=14.5, kind="demon", std=10.5),
+            _row(4, "rec_yds", app="underdog"), _row(5, "rec_yds", app="fanduel", line=12.5, std=10.5)]
+    price = _row(6, "rec_yds", app="novig")
+    everything = {f"r{n}" for n in range(1, 7)}
+    assert _open(rows, now=30, tail=[ends(price, 20)])[1] == everything - {"r6"}      # a price-only row at the very same number
+    price["offer"].pop("expires_at")
+    ends(rows[3], 20)
+    assert _open(rows, now=30, tail=[price])[1] == everything - {"r4"}                # the standard line is still PrizePicks'
+    ends(rows[1], 20)
+    assert _open(rows, now=30, tail=[price])[1] == everything - {"r4", "r2"}          # a goblin that ended is nobody's standard line
+    ends(rows[0], 20)
+    assert _open(rows, now=30, tail=[price])[1] == {"r6"}
+
+
+def test_a_line_that_was_not_printed_closes_its_stat_or_the_player(w):
+    for known in (True, False):
+        ready._READY.clear()
+        w.primary(w.gen + 1)
+        before, k = shown(w.answer()), key(w.rows[4])
+        b = ready._READY[w.sport]["nowait"]
+        b.ids["prizepicks", "hidden"] = b.ids[k]             # a board line another row stands for, or one nobody could take
+        b.stat_of["prizepicks", "hidden"] = w.rows[4]["market"]["stat"] if known else None
+        w.primary(w.gen + 1)                                 # the next board does not have it
+        after = shown(w.answer())
+        mine, others = split(w, k, after)
+        assert set(after) == set(before) and not mine & picks(after) and bool(others & picks(after)) == known
+
+
+def test_a_row_of_the_apps_list_leaves_when_a_newer_board_gives_the_offer_another_start(w, monkeypatch):
+    base, x = _apps_own(w)
+    w.primary(1)
+    _publish(w, x, key(base))
+    assert key(x) in picks(shown(w.answer()))
+    monkeypatch.setattr(ready, "_start", lambda *a, **kw: False)
+    e = ready._READY[w.sport]
+    base["offer"].update(line=x["offer"]["line"], seen_at=iso(time.time() + 1))
+    w.primary(2, listing=False)
+    assert key(x) in shown(ready._deliver(w.srv, w.sport, e))                         # the same number, sides, start and lock: it stays
+    base["event"].update(start_utc=iso(w.now + 30), lock_utc=iso(w.now + 30))
+    w.primary(3, listing=False)                              # was: the row stayed with the old start until the next build
+    assert key(x) not in shown(ready._deliver(w.srv, w.sport, e))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_the_page_asks_once_more_for_a_partial_board_and_not_in_a_loop():
+    src = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf8")
+    ask = src[src.index("  const partialReads=new Map();"):src.index("  function requestBoard(s,force){")]
+    code = """
+const assert=require('node:assert/strict');
+const H={section:'board'},R={boards:{nba:{}}},b=R.boards.nba,document={hidden:false},reads=[],timers=[];
+let shown=['nba'];
+const isOpen=()=>true,visibleSports=()=>shown,load=(...a)=>reads.push(a),clearTimeout=t=>{t.off=true;};
+const setTimeout=(run,ms)=>{const t={run,ms};timers.push(t);return t;}, fire=t=>{if(!t.off)t.run();};
+""" + ask + """
+askPartial('nba');assert.equal(timers.length,0);
+b.partial=true;askPartial('nba');askPartial('nba');
+assert.equal(timers.length,1);assert.ok(timers[0].ms>=45000&&timers[0].ms<60000);
+fire(timers[0]);assert.deepEqual(reads,[[true,['nba'],false,true]]);
+askPartial('nba');askPartial('nba');assert.equal(timers.length,1);              // still partial: the ordinary timer goes on alone
+b.refreshFailed=true;b.partial=false;askPartial('nba');b.partial=true;b.refreshFailed=false;askPartial('nba');assert.equal(timers.length,1);
+b.partial=false;askPartial('nba');b.partial=true;askPartial('nba');assert.equal(timers.length,2);
+b.partial=false;askPartial('nba');fire(timers[1]);assert.equal(reads.length,1); // whole before its time: nothing to ask for
+b.partial=true;askPartial('nba');document.hidden=true;fire(timers[2]);assert.equal(reads.length,1);
+document.hidden=false;b.partial=false;askPartial('nba');b.partial=true;askPartial('nba');shown=['nfl'];fire(timers[3]);assert.equal(reads.length,1);
+assert.ok(new Set(timers.map(t=>t.ms)).size>1);
+"""
+    subprocess.run(["node", "-e", code], check=True)
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")

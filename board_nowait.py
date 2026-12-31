@@ -5,10 +5,18 @@ unservable AND stopped the build that was to replace it. Readers waited 9 s and 
 Here the running build is left alone, and what changed since an answer was made is taken out of its finished bytes, before every delivery:
 
   removed   the row itself: withdrawn, moved, missing or changed in a newer publication, held by the self-audit, started, or ended.
-  closed    the other rows of that player, and every "A + B" row with him: a grade borrows only between rows of one player, so these may have
-            been read from the row that left. The app still offers them, so they stay listed, without letter, side, chance or stake
-            (grade_every._without_donor, the form a row has when a price behind its grade has ended). A row that merely ran out of time closes
-            nobody else: the grader gave its end to every row that was read from it. Only a pointer to it ("Standard line") leaves.
+  closed    the rows whose grade may have been read from the row that left. The app still offers them, so they stay listed, without
+            letter, side, chance or stake (grade_every._without_donor, the form a row has when a price behind its grade has ended):
+              - the same player and stat, every period and app: the grader borrows only inside grade_every.person / prop_key, and a period
+                from the same stat's full game (_parts, period_forecast);
+              - every "A + B" row with him (_both_players);
+              - the stats read from his OTHER stats (derived_forecast: longest rush, touchdowns) and the rows priced by the panel, which
+                need another line of his as proof of who he is (nfl_listing_prices.Matches). Combined stats (Pts+Rebs+Asts, Rush+Rec Yds)
+                are props of their own: nothing reads them from their parts, nor the parts from them;
+              - ALL his rows when what left says something about him, not about one line: a hold, an out status, another start or name, or
+                when the stat of the line that left is not known.
+            A row that merely ran out of time closes nobody else: the grader gave its end to every row that was read from it. Only the
+            goblins, demons and alternates that point to it ("Standard line 24.5") lose their pick, and only when it is that standard line.
 
 What was taken out of an answer never comes back into it: `gone` only grows, whatever a later publication says. The line returns with the
 next complete build, which reads the publications itself. An answer is refused whole, as before, when a switch or the forecast changed,
@@ -29,6 +37,7 @@ WAIT_S = 6.0             # a reader waits at most this long for the copy another
 MOST = 0.75              # more than this share of the rows cut: a member is better served by the next complete board
 ROWS = ("records", "exchange_rows", "novig_rows", "comparison_rows")
 TAIL = ROWS[2:]
+STANDARD = ("prizepicks", "underdog")                        # standard_line.Lines.at: whose number names the prop, before the books by name
 STATS = {"whole": 0, "cut": 0, "made": 0, "tables": 0, "refused": {}, "removed": 0, "closed": 0, "last_ms": None, "table_ms": None, "errors": 0}
 _COUNT = threading.Lock()
 _UID = itertools.count(1)                                    # a number of its own for every Board: "change 1" of two boards is not the same change
@@ -125,8 +134,8 @@ class Table:
                 raise ValueError("not a board")
             return i
         self.fields, self.key, self.span, self.end, self.who, self.prop, self.read = [], [], [], [], [], [], []
-        self.priced, self.where, self.up = set(), {}, {}
-        people, self.names = {}, []
+        self.priced, self.where, self.up = {}, {}, {}        # priced: {row: (name, line)} of the rows graded from the price panel
+        people, self.names, lines = {}, [], []
         i = past(past(0, "{") + 1, '"}')
         while text[i] != "}":
             a = i
@@ -154,7 +163,8 @@ class Table:
                     self.prop.append((who, m.get("stat"), m.get("period")))
                     self.read.append(reads.get(ge.prop_key(rec), math.inf) if reads else math.inf)
                     if s.get("listing_price"):
-                        self.priced.add(n)
+                        self.priced[n] = person[0], o.get("line")
+                    lines.append((ge._stat_key(rec, m), o.get("line"), s.get("std")))
                     if each is not None and name == "records":
                         each(key, rec)
                     i = past(j, ",]")
@@ -168,7 +178,24 @@ class Table:
         if text[i + 1:].strip():
             raise ValueError("not a board")
         self.names = [frozenset(self._find(x) for x in tokens) for tokens in self.names]
+        self.points = self._standards(lines)
         self.ends = sorted({x for x in (*self.end, *(reads or {}).values()) if x < math.inf})
+
+    def _standards(self, lines):
+        """{row: the row that IS the standard line it points to}. As in standard_line.Lines.at: PrizePicks' before Underdog's before a book's,
+        and one of the board itself before a price-only one."""
+        def prop(n, line):
+            return self.names[self.who[n]], lines[n][0], self.prop[n][2], line
+        to = {n: prop(n, std.get("line")) for n, (_, _, std) in enumerate(lines) if std and std.get("line") is not None}
+        wanted, best = set(to.values()), {}
+        for name, _, _, rows in self.fields:
+            for n in range(*rows) if rows and wanted else ():
+                if not lines[n][2] and (k := prop(n, lines[n][1])) in wanted:
+                    app = self.key[n][0]
+                    rank = name != "records", STANDARD.index(app) if app in STANDARD else 2, app, n
+                    if k not in best or rank < best[k]:
+                        best[k] = rank
+        return {n: best[k][3] for n, k in to.items() if k in best}
 
     def _find(self, x):
         up = self.up
@@ -255,18 +282,53 @@ def _lead(view, k):
     return data[4].get("start_utc"), data[4].get("lock_utc"), bool(data[7]), next((x[3:5] for x in data[-1] if x[0] == k[1]), None)
 
 
-def _overtaken(entry, app, index, view):
-    """Did a primary board read this offer after the app's list was, and on other terms? The next merge will leave the row out."""
+def _overtaken(entry, app, index, view, clocks):
+    """Did a primary board read this offer after the app's list was, and on other terms or for another start or lock? The next merge will
+    leave the row out."""
     import workspace_listings as wl
     x = index.get(entry[4])
-    if x is None or not x.get("started") and _facts(x)[:2] == entry[0]:
+    if x is None:
         return False
+    if not x.get("started") and _facts(x)[:2] == entry[0]:
+        first = _clock(x.get("start"), clocks)               # the index names a lock only where it is not the start
+        if (first, _clock(x["lock_utc"], clocks) if x.get("lock_utc") else first) == (entry[1], entry[1] if entry[2] is None else entry[2]):
+            return False
     seen = wl._seen(x["rec"]) if "rec" in x else None
     return bool(seen and seen[2] and seen[2] >= ((view.get("stats") or {}).get(app) or {}).get("read_at", view.get("at") or 0))
 
 
 def _terms(offer):
     return offer.get("line"), tuple(bool((offer.get(side) or {}).get("offered")) for side in ("over", "under"))
+
+
+def _quotes(sport, panel):
+    """{(player, line): [(what the quote says, when it ends)]} of a price panel's token (nfl_listing_prices._select). Another shape: nothing."""
+    from quote_identity import person
+    out = {}
+    try:
+        for _, player, team, teams, start, line, over, under, seen, expires in panel or ():
+            out.setdefault((person(sport, player), line), []).append(((player, team, teams, start, over, under), min(expires, seen + 1200)))
+    except (TypeError, ValueError, AttributeError):
+        return {}
+    return out
+
+
+def _lost_prices(sport, priced, was, now):
+    """Which rows of `priced` lost the panel quote they were graded from: gone, another price, no longer the only one, or over sooner. The
+    same price read again (and so good for longer) changes nothing: the row keeps the earlier end it was printed with."""
+    if not priced:
+        return set()
+    from quote_identity import person
+    old, new, lost = _quotes(sport, was), _quotes(sport, now), set()
+    for n, (name, line) in priced.items():
+        try:
+            (a, end), = old[person(sport, name), line]
+            (b, until), = new[person(sport, name), line]
+            if a != b or until < end:
+                lost.add(n)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            lost.add(n)
+    return lost
 
 
 class Board:
@@ -277,18 +339,25 @@ class Board:
         self.first, self.tail_until = math.inf, None         # the first clock of the answer; the price-only rows' own
         self.clocks, self.reads = (), {}                     # [(end, never a second later)] of the whole answer; {prop: end of what its grade was read from}
         self.look_at = self.table = self.copy = None
-        self.gone, self.names, self.repriced, self.no_tail = frozenset(), frozenset(), False, False   # replaced, never changed in place
+        self.gone, self.names, self.no_tail = frozenset(), frozenset(), False      # replaced, never changed in place
+        self.whole = self.stats = self.unpriced = frozenset()                      # offers whose player closes whole; (player, stat); rows
         self.uid, self.flights = next(_UID), {}
         self.serial = self.clean = 0                         # clean: the change at which the answer itself was found to hold until `first`
         self.dead = None                                     # why nothing of this answer can be sent any more
 
-    def left(self, keys=(), names=()):
-        """These offers left. `names`: their players, whose other rows are closed also where the row itself was not printed."""
-        new = {(str(a), str(b)) for a, b in keys} - self.gone
-        calls = {n for n in names if n} - self.names
-        if new or calls:
+    def left(self, keys=(), names=(), stats=(), whole=()):
+        """These offers left: his rows of that stat are closed. `whole`: the ones among them that close all his rows. For rows that were not
+        printed: `stats` = (player, stat), without a stat = the whole player; `names` = players who close whole."""
+        def text(some):
+            return {(str(a), str(b)) for a, b in some}
+        new, his = text(keys) - self.gone, text(whole) - self.whole
+        calls = {n for n in (*names, *(n for n, stat in stats if not stat)) if n} - self.names
+        some = {(n, stat) for n, stat in stats if n and stat} - self.stats
+        if new or his or calls or some:
             self.gone |= new
+            self.whole |= his
             self.names |= calls
+            self.stats |= some
             self.changed()
 
     def changed(self):
@@ -321,6 +390,7 @@ class Major(Board):
         self.list_at = view.get("at") or 0
         self.read_at = {app: x.get("read_at") or 0 for app, x in (view.get("stats") or {}).items()}
         self.ids = {k: _facts(x) for k, x in index.items()}
+        self.stat_of = {k: x.get("st") for k, x in index.items()}
         # Lines an app took down before this board was made: listed again since then, by the app or by the board itself?
         self.back = {k: _since(index[k], view, k) for k in list(_GONE.get(sport) or ()) if k in index}
         self.listed = _listed(view)                          # the lines only the app's list has
@@ -339,12 +409,16 @@ class Major(Board):
     def _compare(self, snap, view, same):
         import self_audit
         import workspace_listings as wl
-        now, index, keys = time.time(), snap.get("index") or {}, set()       # after the lists were taken: never older than they are
+        now, index = time.time(), snap.get("index") or {}    # after the lists were taken: never older than they are
+        keys, whole, clocks = set(), set(), {}               # whole: what left says something about the player, not about one line
         if (snap.get("gen") or 0) > self.gen and id(index) != self.index:
             for k, was in self.ids.items():
                 x = index.get(k)
-                if x is None or _facts(x) != was:
+                new = x and _facts(x)
+                if new != was:
                     keys.add(k)
+                    if new and new[2:] != was[2:]:
+                        whole.add(k)
         if view and wl.enabled() and now - view.get("at", 0) < wl.NOW_S:
             _took_down(self.sport, view, snap, now)
             omit = view.get("omit") or ()
@@ -355,15 +429,24 @@ class Major(Board):
                 for k, was in self.listed.items():
                     base = was[4]
                     if k in rows:
-                        if rows[k] != was or _overtaken(was, k[0], index, view):
+                        if rows[k] != was or _overtaken(was, k[0], index, view, clocks):
                             keys.add(k)
+                            if rows[k][1:4] != was[1:4]:     # start, lock, ruled out
+                                whole.add(k)
                         continue
                     # Not in the list's own rows any more: only as the primary board's row of the same offer, on the same terms.
                     x = index.get(base)
                     if (x is None or base in omit or _held(x) or _facts(x)[:2] != was[0]
                             or _down(down.get(base), was[0], self.read_at.get(k[0], 0))):
                         keys.add(k)
-                keys |= {k for k, was in self.leads.items() if _lead(view, k) != was}
+                        if x is not None and _held(x):
+                            whole.add(k)
+                for k, was in self.leads.items():
+                    lead = _lead(view, k)
+                    if lead != was:
+                        keys.add(k)
+                        if isinstance(lead, tuple) and isinstance(was, tuple) and lead[:3] != was[:3]:
+                            whole.add(k)
         elif view is None:                                   # the last merge found no such row at all
             keys |= {*self.listed, *self.leads}
         for k, entry in list((_GONE.get(self.sport) or {}).items()):
@@ -372,11 +455,17 @@ class Major(Board):
             if was is not None and k not in self.omitted and k not in self.gone and _down(entry, was[:2], self.back.get(k, 0)):
                 keys.add(k)
         if same[-1] != self.audit:
-            keys |= {k for k in self_audit.holds_of(self.sport) if k not in self.held}
-        self.left(keys, {self.ids[k][-1] for k in keys if k in self.ids})
-        if same[2][-1] != self.panel and not self.repriced:
-            self.repriced = True
-            self.changed()
+            held = {k for k in self_audit.holds_of(self.sport) if k not in self.held}
+            keys |= held
+            whole |= held
+        printed, mine = self.table.where if self.table else {}, [k for k in keys if k in self.ids]
+        self.left(keys, {self.ids[k][-1] for k in mine if k in whole},
+                  {(self.ids[k][-1], self.stat_of[k]) for k in mine if k not in printed}, whole)
+        if same[2][-1] != self.panel and self.table:
+            lost = _lost_prices(self.sport, self.table.priced, self.panel, same[2][-1]) - self.unpriced
+            if lost:
+                self.unpriced |= lost
+                self.changed()
 
 
 # sport -> {(app, id): (when its app's list was read, the terms the app showed then)} of primary rows an app took down or moved.
@@ -481,38 +570,48 @@ class Carried(Board):
         return self.looked(publications, self._compare)
 
     def _other(self, k, was, x, clocks):
-        """Is this row of the new primary board another offer than the printed one, or held for another reason?"""
+        """Is this row of the new primary board another offer than the printed one (1), or held for another reason or on another start (2)?"""
         (line, _), start, lock, _, _, side = was
         first = _clock(x.get("start"), clocks)
-        if x.get("started") or x.get("l") != line or first != start or (_clock(x.get("lock_utc"), clocks) if x.get("lock_utc") else first) != lock:
-            return True
+        if x.get("started") or first != start or (_clock(x.get("lock_utc"), clocks) if x.get("lock_utc") else first) != lock:
+            return 2
         state = _state(_facts(x))
         if self.odd is not None:
-            return state != self.odd.get(k, _PLAIN)
-        return bool(side) and (bool(_held(x)) or side != "?" and not dict(zip(("over", "under"), state[0])).get(side))
+            printed = self.odd.get(k, _PLAIN)
+            return 2 if state[1:] != printed[1:] else int(x.get("l") != line or state != printed)
+        if side and _held(x):
+            return 2
+        return int(x.get("l") != line or bool(side) and side != "?" and not dict(zip(("over", "under"), state[0])).get(side))
 
     def _compare(self, snap, view):
         import workspace_listings as wl
-        index, keys, clocks, rows = snap.get("index") or {}, set(), {}, {}
+        index, keys, whole, clocks, rows = snap.get("index") or {}, set(), set(), {}, {}
         if view and wl.enabled():
             _took_down(self.sport, view, snap, time.time())
             rows = _listed(view)
         for k, was in self.ids.items():
             if k[1].startswith("i-"):
                 if view and k in rows:
-                    if rows[k][:4] != was[:4] or _overtaken(rows[k], k[0], index, view):
+                    if rows[k][:4] != was[:4] or _overtaken(rows[k], k[0], index, view, clocks):
                         keys.add(k)
+                        if rows[k][1:4] != was[1:4]:
+                            whole.add(k)
                 elif view:
                     lead = _lead(view, k)
                     if lead is None or isinstance(lead, tuple) and not _same_lead(lead, was, clocks):
                         keys.add(k)
+                        if lead and (_clock(lead[0], clocks), _clock(lead[1], clocks), lead[2]) != was[1:4]:
+                            whole.add(k)
             elif index:
                 x = index.get(k)
-                if x is None and k[0] in ("prizepicks", "underdog") or x is not None and self._other(k, was, x, clocks):
+                other = k[0] in ("prizepicks", "underdog") if x is None else self._other(k, was, x, clocks)
+                if other:
                     keys.add(k)
+                    if x is not None and other == 2:
+                        whole.add(k)
         keys |= {k for k, entry in list((_GONE.get(self.sport) or {}).items())
                  if k in self.ids and _down(entry, self.ids[k][0], self.ids[k][4])}
-        self.left(keys)
+        self.left(keys, whole=whole)
 
 
 def _same_lead(lead, was, clocks):
@@ -599,6 +698,12 @@ def _shut(rec):
     return ge._without_donor(rec)
 
 
+def _derived():
+    """The stats a row can be read into from the same player's OTHER stats."""
+    from history_point import longest_forecast, td_forecast
+    return {*longest_forecast.NEEDS, td_forecast.STAT}
+
+
 def _cut(b, body, now, grace):
     """-> (document or None = the answer holds as it is, when its next part ends, rows removed, rows closed), or None = refuse it."""
     t = b.table
@@ -612,21 +717,31 @@ def _cut(b, body, now, grace):
         if now >= stop:
             return _refuse("a proof ended" if hard else "price or list ended")
         stops = min(stops, stop)
-    out, seeds, pointed = bytearray(len(t.key)), set(), set()
+    out, seeds, props = bytearray(len(t.key)), set(), set()  # seeds: players who close whole. props: (player, stat)
     for name in b.names:
         seeds |= t.called(name)
+    for name, stat in b.stats:
+        props |= {(x, stat) for x in t.called(name)}
     for key in b.gone:
         for n in t.where.get(key, ()):
             out[n] = 1
-            seeds |= t.names[t.who[n]]
-    if b.repriced:                                           # the panel changed: the offer stays, what was read from its price does not
-        for n in t.priced:
-            seeds |= t.names[t.who[n]]
+            if key in b.whole:
+                seeds |= t.names[t.who[n]]
+            else:
+                props |= {(x, t.prop[n][1]) for x in t.names[t.who[n]]}
+    some_left = {x for x, _ in props}                        # taken before the panel's: another price is no line that left
+    for n in b.unpriced:                                     # the offer stays, what was read from the panel's price does not
+        props |= {(x, t.prop[n][1]) for x in t.names[t.who[n]]}
     for n, end in enumerate(t.end):
         if end <= soon:
             out[n] = 1
-            pointed.add(t.prop[n])
-    hit = [not seeds.isdisjoint(x) for x in t.names]
+    hit, near = [not seeds.isdisjoint(x) for x in t.names], [not some_left.isdisjoint(x) for x in t.names]
+    derived = _derived()
+
+    def shut_by(n):
+        who, stat = t.who[n], t.prop[n][1]
+        return (hit[who] or near[who] and (len(t.names[who]) > 1 or stat in derived or n in t.priced)
+                or any((x, stat) in props for x in t.names[who]))
     removed = closed = 0
     until, parts = math.inf, [b'{"partial":1']
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
@@ -640,11 +755,9 @@ def _cut(b, body, now, grace):
             continue
         some, run = [], None                                 # untouched neighbours are copied as one piece
         for n in range(*rows):
-            new, shut = None, hit[t.who[n]] or t.read[n] <= soon
-            if not out[n] and (shut or t.prop[n] in pointed):
-                rec = json.loads(body[t.span[n][0]:t.span[n][1]])
-                if shut or (rec.get("scout") or {}).get("std"):
-                    new = _shut(rec)
+            new, std = None, t.points.get(n)
+            if not out[n] and (shut_by(n) or t.read[n] <= soon or std is not None and t.end[std] <= soon):
+                new = _shut(json.loads(body[t.span[n][0]:t.span[n][1]]))
             if out[n] or new is not None:
                 if run is not None:
                     some.append(body[run[0]:run[1]])
