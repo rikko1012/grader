@@ -77,5 +77,11 @@ def test_the_file_carries_the_sums_only_when_they_fit(tmp_path, monkeypatch):
         return final.read_bytes()
     off, on = written("0"), written("1")
     assert json.loads(on) == dict(json.loads(off), period_sums={key: [60, 31, 14]})
+    days = json.loads(off).pop("game_days")                    # the games' own days come last and take only what is left (PC-08)
+    pack = len(b',"game_days":' + json.dumps(days, separators=(",", ":")).encode())
+    monkeypatch.setattr(research, "WIRE_LIMIT", len(on) - pack - 1)
+    tight, plain = json.loads(written("1")), json.loads(off)
+    assert "period_sums" not in tight
+    assert dict(tight, game_days=0) == dict(plain, game_days=0)
     monkeypatch.setattr(research, "WIRE_LIMIT", len(on) - 1)
-    assert written("1") == off
+    assert json.loads(written("1")) == {k: v for k, v in json.loads(on).items() if k != "game_days"}
