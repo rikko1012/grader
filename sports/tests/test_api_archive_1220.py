@@ -115,6 +115,7 @@ def test_over_the_cap_keeps_the_newest_and_says_so(con, monkeypatch):
     assert doc["complete"] is False
     pp = next(s for s in doc["series"] if s["platform"] == "prizepicks")
     assert pp["points"][-1]["line"] == 22.5 and pp["opened"] is None      # the newest move is kept; no open time claimed
+    assert pp["points"][0]["kind"] == "seen"
 
 
 # ---------------------------------------------------------------------- speed-02: the rows are chosen from index entries alone
@@ -159,6 +160,18 @@ def test_the_rows_are_chosen_without_opening_another_game(mem):
         reads = [x for x in plan if x.startswith(("SEARCH", "SCAN"))]
         assert len(reads) == 4 and all("COVERING INDEX" in x and x.startswith("SEARCH") for x in reads), plan
         assert not any("TEMP B-TREE" in x for x in plan)
+    # read() really goes that way: both kinds choose with _PICK, every payload is fetched by row id, all in one transaction
+    assert AR._indexed(mem) is True
+    ran = []
+    mem.set_trace_callback(lambda sql: ran.append((sql, mem.in_transaction)))
+    AR.read(mem, *KEY)
+    mem.set_trace_callback(None)
+    reads = [(sql, inside) for sql, inside in ran if " FROM records" in sql]
+    picks = [sql for sql, _ in reads if sql.startswith(AR._PICK.split(" WHERE ")[0])]
+    assert len(picks) == 2 and "'offer'" in picks[0] and "'forecast'" in picks[1]
+    rest = [sql for sql, _ in reads if sql not in picks]
+    assert rest and all("payload FROM records WHERE rid IN (" in sql for sql in rest)
+    assert all(inside for _, inside in reads) and not mem.in_transaction
     # every payload that is read belongs to this game, player and stat
     seen, get = [], store._unpack
     store_unpack = lambda blob: seen.append(get(blob)) or seen[-1]          # noqa: E731
@@ -208,6 +221,31 @@ def test_out_of_time_answers_with_the_newest_rows_and_says_part(con, monkeypatch
     assert all(s["opened"] is None for s in doc["series"])                  # part of the history: no open time is claimed
     pp = next(s for s in doc["series"] if s["platform"] == "prizepicks")
     assert pp["points"][-1]["line"] == 22.5
+    # nor by the first point: the oldest reading that was reached is "seen", never "open"
+    assert all(s["points"][0]["kind"] == "seen" for s in doc["series"])
+    assert not any(p["kind"] == "open" for s in doc["series"] for p in s["points"])
+
+
+@pytest.mark.parametrize("batch", [1, 3, 400])
+def test_a_history_read_to_its_end_is_whole_however_slow(mem, monkeypatch, batch):
+    """The clock is past the limit after the first batch: a read with no row left is not a part (and an alternate-only prop is
+    not an error)."""
+    store.put(mem, h.offer(oid="pp:1", line=20.5, observed_at=_t(0)))
+    if batch != 1:
+        for m, line in ((30, 21.5), (90, 22.5)):
+            store.put(mem, h.offer(oid="pp:1", line=line, observed_at=_t(m)))
+    mem.commit()
+    a = ("nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    monkeypatch.setattr(AR, "BATCH", batch)
+    clock = iter(range(0, 10_000, 10))
+    monkeypatch.setattr(AR, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    doc = AR.read(mem, *a)
+    assert doc["complete"] is True and doc["series"][0]["opened"] == {"at": _t(0), "line": 20.5}
+    assert doc["series"][0]["points"][0]["kind"] == "open"
+    mem.execute("DELETE FROM records")
+    store.put(mem, _book("fd:alt", 30.5, 5, 3.1, 1.3, variant="alternate"))
+    mem.commit()
+    assert AR.read(mem, *a) == {"series": [], "forecasts": [], "complete": True}
 
 
 def test_out_of_time_with_nothing_to_show_is_an_error(con, monkeypatch):
@@ -221,6 +259,12 @@ def test_out_of_time_with_nothing_to_show_is_an_error(con, monkeypatch):
     assert AR.read(con, *a)["complete"] is True
     clock = iter(range(0, 10_000, 10))
     monkeypatch.setattr(AR, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    with pytest.raises(web.Busy):
+        AR.read(con, *a)
+    assert not con.in_transaction
+    # the newest row of all is a main line's removal: still nothing to show, still an error
+    store.put(con, _book("fd:gone", 21.5, 300, 1.9, 1.9, availability="removed"))
+    con.commit()
     with pytest.raises(web.Busy):
         AR.read(con, *a)
     assert not con.in_transaction

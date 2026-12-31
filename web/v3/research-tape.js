@@ -15,6 +15,7 @@
   const stamp = t => date.format(t) + ' · ' + hour.format(t);
   const pct = v => (v * 100).toFixed(1) + '%';
   const quote = v => num(v) ? String(+v.toFixed(4)) : '—';
+  const moves = n => n + (n === 1 ? ' move' : ' moves');
   const sideName = side => side === 'over' ? 'Over' : side === 'under' ? 'Under' : '';
   const letter = v => /^(?:[ABCDF][+-]?|Lean)$/i.test(str(v)) ? str(v) : '';
   const lineType = k => str(k) || 'standard';
@@ -151,6 +152,8 @@
       const app = normalizeApp(raw, apps.length, now);
       if (!app || known.has(app.key)) continue;
       known.add(app.key);
+      // The server read only the newest part: the moves before it are not counted.
+      app.partial = archive?.complete === false && !app.opening;
       apps.push(app);
     }
     const selected = apps.find(a => a.key === ref);
@@ -251,7 +254,7 @@
       const diff = open && num(latest?.line) ? latest.line - open.line : 0;
       return '<div class="rt-c' + (a.index % 10) + '"><div><strong>' + e(a.name) + '</strong><small>' + e(start) + '</small></div>'
         + '<div><b>' + e(text) + (diff ? ' (' + (diff > 0 ? '+' : '') + quote(diff) + ')' : '') + '</b><small>'
-        + (a.detailed ? a.changes + (a.changes === 1 ? ' move' : ' moves')
+        + (a.partial ? 'Partial record' + (a.changes ? ' · ' + moves(a.changes) : '') : a.detailed ? moves(a.changes)
           : a.events.length > 1 ? open ? 'Open / last only' : 'Partial record' : 'One reading') + '</small></div></div>';
     }).join('') + '</div>';
   }

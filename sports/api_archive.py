@@ -11,7 +11,8 @@ at most OFFER_ROWS offer revisions and FC_ROWS forecasts, at most MAX_POINTS poi
 speed-02 (2026-12-31): the rows of this game are chosen from the entries of records_player + records_event alone (_PICK), so a
 player's other games are never opened; then only those rows are read, newest first, BATCH at a time in page order. A read that
 is still going after OFFERS_S / READ_S stops there and answers with the newest rows it has and "complete": false (as at a row
-cap) - before, it ran into the request budget and every member got an error.
+cap) - before, it ran into the request budget and every member got an error. A part has no opening: each series starts with
+kind "seen" (the oldest reading that was reached), "opened" is null and "moves" counts the part only.
 
 -> {"league", "event_id", "player_id", "stat", "scope", "as_of",
     "series": [{"platform", "kind": "app"|"book"|"exchange", "variant", "points": [{"at", "line", "kind", "over", "under"}],
@@ -144,11 +145,11 @@ def _newest(con, kind, pid, stat, ev, cap, late, until):
         return None if n < cap else "cap"
     ids = con.execute(_PICK, {"kind": kind, "pid": pid, "stat": stat, "ev": ev})
     while n < cap:
+        part = [r[0] for r in ids.fetchmany(BATCH)]
+        if not part:                                    # asked before the clock: a history read to its end is whole, however slow
+            return None
         if n and time.monotonic() > until:              # never before the first rows: no time = an error, not "nothing there"
             return "time"
-        part = [r[0] for r in ids.fetchmany(BATCH)]
-        if not part:
-            return None
         got = {r[0]: tuple(r)[1:] for r in con.execute(
             f"SELECT rid, known_at, source_key, late, payload FROM records WHERE rid IN ({','.join('?' * len(part))}){only}", sorted(part))}
         for rid in part:
@@ -197,18 +198,20 @@ def _read(con, league, event_id, player_id, stat, scope, t0):
         o = board_read.record(d)
         groups.setdefault((o.platform, v), []).append((known, key, o))
     ended = _drain(_newest(con, "offer", player_id, stat, event_id, OFFER_ROWS, True, t0 + OFFERS_S), offer)
-    if ended == "time" and not groups:                  # only lines that are not shown were reached: an error, never an empty history
-        raise web.Busy("line history not read in time")
     complete = ended is None
     series = []
     for (platform, variant), revs in sorted(groups.items()):
         pts = series_of(revs[::-1])
         if not pts:
             continue
+        if not complete:                                # the oldest reading reached is not the opening: older ones were not read
+            pts[0]["kind"] = "seen"
         # the first stored sighting is the open time only when every revision was read
         opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None) if complete else None
         series.append({"platform": platform, "kind": _kind(platform), "variant": variant, "opened": opened,
                        "moves": sum(1 for p in pts if p["kind"] == "move"), "points": downsample(pts)})
+    if ended == "time" and not series:                  # nothing that is shown was reached: an error, never an empty history
+        raise web.Busy("line history not read in time")
     fc = []
     ended = _drain(_newest(con, "forecast", player_id, stat, event_id, FC_ROWS, False, t0 + READ_S),
                    lambda row: fc.append(store._unpack(row[3])))

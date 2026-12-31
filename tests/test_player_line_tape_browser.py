@@ -52,6 +52,12 @@ TAPE = r"""
         {at:at(32),line:line-.5,kind:'open',over:{bid:.6,ask:.64,format:'exchange_yes_no'}}]});
       answer.apps[0].points[2].over={multiplier:1.09};
     }
+    if (mode==='cut') {                       // the server read only the newest part: no opening is known (sports/api_archive.py)
+      answer.complete=false;
+      answer.chance_available=false;
+      answer.apps=[first,second].map(a=>({...a,full_series:true,opened:null,
+        points:a.points.slice(1).map((x,i)=>i?x:{...x,kind:'seen'})}));
+    }
     if (mode==='bad-price') first.points.push({at:'invalid',line:666,kind:'open'},{at:at(400),line:777,kind:'move'});
     if (['empty','summary','no-history'].includes(mode)) {
       local.splice(0);
@@ -270,6 +276,29 @@ def test_sportsbook_prices_and_verified_chance(browser,env,monkeypatch,sport,mod
         assert all(x in log for x in ['Over -110','Under +105','Over 1.91 decimal','Price changed','bid 0.6 / ask 0.64'])
         panel.get_by_role('button',name='Sportsbook A').click()
         assert 'Over -110' not in panel.inner_text()
+        check_fit(p,panel)
+    finally:
+        c.close()
+
+
+def test_a_part_of_the_history_names_no_opening_and_no_full_count(browser,env,monkeypatch):
+    c,p,panel=open_tape(browser,env,monkeypatch,mode='cut',sport='nfl')
+    try:
+        panel.get_by_text('Only part of the archive is available for this offer.').wait_for()
+        rows=panel.locator('.rt-openings>div')
+        assert rows.count()==2
+        for text in rows.all_inner_texts():
+            assert 'Opening unknown' in text and 'Partial record' in text and '(' not in text
+        assert 'Partial record · 2 moves' in rows.nth(1).inner_text()
+        cursor=panel.get_by_role('slider')
+        cursor.press('Home')
+        assert 'Recorded at' in cursor.get_attribute('aria-valuetext')
+        assert 'Opened' not in panel.evaluate('el=>el.outerHTML')
+        check_fit(p,panel)
+        shot(p,'line-part-nfl')
+        panel.locator('[data-rt=list]').click()
+        assert 'Recorded at' in panel.locator('.rt-log').inner_text()
+        assert 'Opened' not in panel.evaluate('el=>el.outerHTML')
         check_fit(p,panel)
     finally:
         c.close()
