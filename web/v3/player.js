@@ -3913,12 +3913,9 @@
       tapAt = 0;
     }
     if (head.__v3pStep === 2) {
-      // A deadline can fall between frames. Keep the source note in sync
-      // with the live stake without waiting for charts or disturbing focus.
-      var decision = box.querySelector('#hub-decision');
-      if (decision && decision.querySelector(':scope > .v3p-cmp3 [data-size-source]')) {
-        addIn(decision, 'v3p-cmp3', cmp3Html(r, doc, st), decision.querySelector(':scope > .h-dec-act'), false);
-      }
+      /* smooth-1231: the pick is drawn whole in the first of the two steps. It stood half done until the second, and all under it jumped
+         when the rest came. This also keeps the source note in step with the live stake when a deadline falls between the two. */
+      try { paintLine(box, r, doc, st); } catch (e) { /* the hub's own strip stays as it is */ }
       return;
     }
     /* smooth-1231: a phone's new card, or its next prop, is built whole, but what stands far below the screen (the chart and all under
@@ -4436,7 +4433,7 @@
   /* "folding" (waits for the owner's yes): once the big chance has left the screen, Back, link and star stay on top in one row with the
      player, the line, the letter and the chance that the card prints. The row lies over the card (a sibling of it), so it takes no room
      at the top and moves nothing. Phones only: a wide window keeps the whole column in sight. */
-  var FOLD_H = 52, PHONE3 = window.matchMedia ? window.matchMedia('(max-width:1023px)') : null, LOW = window.matchMedia ? window.matchMedia('(max-height:1079px)') : {};      /* LOW: the screen ends above the chart of every card */
+  var FOLD_H = 52, PHONE3 = window.matchMedia ? window.matchMedia('(max-width:1023px)') : null, LOW = window.matchMedia ? window.matchMedia('(max-width:600px) and (max-height:1079px)') : {};      /* LOW: a phone's width, where the screen ends above the chart of the card */
   function foldRow(box, head) {
     var bar = box.parentElement.querySelector(':scope > .v3p-foldbar'), dec = box.querySelector(':scope > #hub-decision');
     var btn = function (c) { var b = head.querySelector(':scope > ' + c); return b ? b.outerHTML : ''; }, h3 = head.querySelector('h3');

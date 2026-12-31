@@ -35,7 +35,7 @@ html[data-upgrade].hub-open .h-entry,html[data-upgrade].hub-open #u-tray-btn{dis
 .scout-hub *{box-sizing:border-box}
 .scout-hub button,.scout-hub select,.scout-hub input,.h-save button,.h-save input{font:inherit;border-radius:6px;border:1px solid #36404d;color:#e5eaf2;background:#191e25;min-height:40px;padding:8px 11px;cursor:pointer}
 .scout-hub input{cursor:text}
-.scout-hub button:hover,.scout-hub a:hover{color:#fff;background:#242d39}
+@media (hover:hover){.scout-hub button:hover,.scout-hub a:hover{color:#fff;background:#242d39}}
 .scout-hub button:disabled{opacity:.4;cursor:not-allowed}
 .scout-hub button:focus-visible,.scout-hub a:focus-visible,.scout-hub input:focus-visible,.scout-hub select:focus-visible{outline:2px solid #77adff;outline-offset:3px}
 .scout-hub button[aria-pressed=true]{background:#203450;border-color:#518ade;color:#c6dcff}

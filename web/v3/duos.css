@@ -30,6 +30,8 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
 #hub-detail .v3p-duo .d-between strong {font:650 15px/1.3 var(--d-font);color:var(--c-text)}
 #hub-detail .v3p-duo h4 {font:760 21px/1.25 var(--d-head);letter-spacing:-.036em;color:var(--c-text);margin:0;padding:0;text-transform:none}
 #hub-detail .v3p-duo .d-loading,#hub-detail .v3p-duo .d-empty {text-align:center;border:1px solid var(--d-line);background:var(--d-bg);padding:24px 18px;border-radius:16px}
+/* the page keeps its length while the comparison is read: a scrolled member was thrown half a screen up */
+#hub-detail .v3p-duo[aria-busy=true] {min-height:100dvh}
 #hub-detail .v3p-duo .d-loading {display:grid;place-items:center;min-height:240px;background:linear-gradient(110deg,var(--d-bg) 10%,var(--d-line),var(--d-bg) 90%);background-size:200% 100%;animation:d-wait 1.6s ease-in-out infinite alternate}
 @keyframes d-wait {to {background-position:100%}}
 #hub-detail .v3p-duo .d-link {color:var(--da);font-size:13px}
