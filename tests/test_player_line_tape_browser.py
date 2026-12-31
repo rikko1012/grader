@@ -342,6 +342,29 @@ def test_archive_guard_conditions(browser,env,monkeypatch,mode):
         c.close()
 
 
+def test_short_phone_reserves_room_for_selected_price(browser, env, monkeypatch):
+    c, p, panel = open_tape(browser, env, monkeypatch, mode="solo", size={"width": 320, "height": 568})
+    try:
+        trace = panel.locator('.rt-prices.is-flat')
+        assert 30 <= trace.bounding_box()['height'] <= 44
+        assert trace.locator('.rt-dot').count() == 1
+        assert panel.locator('.rt-read').bounding_box()['height'] >= 44
+        check_fit(p, panel)
+        p.set_viewport_size({"width": 390, "height": 844})
+        assert trace.bounding_box()['height'] >= 80
+    finally:
+        c.close()
+
+
+def test_short_phone_keeps_full_height_for_line_moves(browser, env, monkeypatch):
+    c, p, panel = open_tape(browser, env, monkeypatch, size={"width": 320, "height": 568})
+    try:
+        assert panel.locator('.rt-prices:not(.is-flat)').bounding_box()['height'] >= 140
+        check_fit(p, panel)
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize('width,zoom',[(320,1),(375,1.25),(390,1.5)])
 def test_compact_and_magnified_tape(browser,env,monkeypatch,width,zoom):
     size={"width":width,"height":740}

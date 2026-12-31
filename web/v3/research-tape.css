@@ -107,6 +107,13 @@
 #u-hub #hub-detail .rt-panel .rt-chart{--rt-axis-width:54px;padding-inline:var(--rt-axis-width) 8px}
 #u-hub #hub-detail .rt-panel .rt-axis{text-indent:calc(-1 * var(--rt-axis-width));font-size:12px;color:var(--c-muted);font-weight:500}
 #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:84px}
+/* A constant price needs one axis tick. Leave the selected read above Add
+   on short phones, while preserving the volume of a moving chart. */
+@media (max-height:780px) {
+  @container rt (max-width:410px) {
+    #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:38px}
+  }
+}
 #u-hub #hub-detail .rt-panel .rt-prices:not(.is-flat){background:linear-gradient(180deg,color-mix(in srgb,var(--c-blue) 3%,transparent),transparent)}
 #u-hub #hub-detail .rt-panel .rt-plot .rt-caption{margin:12px 0 10px calc(-1 * var(--rt-axis-width));padding:6px 0;position:relative;z-index:3;background:var(--c-raise);pointer-events:none}
 #u-hub #hub-detail .rt-panel .rt-caption>span:first-child{font-weight:500}
