@@ -33,6 +33,9 @@
     let site='draftkings',doc=null,rules=null,until=Infinity,players=[],byId=new Map(),lock=new Set(),omit=new Set(),captain='',accepted=new Set();
     let chosen='',sortBy='points',pos='',q='',which='',transferring=false,prompt=false,fdTime='',msg='',limit=30,shown=[];
     let proof='',autoSolve=false,market=null,marketUntil=Infinity,practice=null;
+    let dates=[],datesOpen=false,dateRevision=0;
+    const approvals=new Set();
+    function clearDates(){dates=[];datesOpen=false;dateRevision++;approvals.clear();}
     let worker=null,request=0,job=0,lineup=null,prior=null,blockedGames=new Set(),games=[],building=false,roster=false,form='all',loaded=null;
     const fp=()=>doc?.slate,brand=()=>brands[site],available=()=>rules&&slateOpen();
     const sport=()=>S.sport,formatted=t=>when(t,S.settings.zone);
@@ -46,13 +49,13 @@
       stop();proof='';autoSolve=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
     }
     function release(full=false){
-      cancelImport();practice=null;
+      cancelImport();clearDates();practice=null;
       reset();market=null;marketUntil=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
       if(full){slates.clear();site='draftkings';}
     }
     function cancelImport(){request++;transferring=false;}
     function chooseDoc(id){
-      reset();practice=null;doc=slates.get(id)||null;
+      reset();clearDates();practice=null;doc=slates.get(id)||null;
       if(doc&&(doc.slate.site!==site||doc.slate.sport!==sport()))doc=null;
       prompt=!doc;loaded=null;prepare();
     }
@@ -66,6 +69,7 @@
       if(marketUntil<=t)marketUntil=Infinity;
       if(until<=t){
         stop();proof='';autoSolve=false;lineup=prior=null;lock.clear();omit.clear();accepted.clear();captain='';until=Infinity;
+        clearDates();
         if(doc)msg='This contest has locked. Choose a later salary file.';
       }
     }
@@ -113,7 +117,16 @@
       until=doc?(D.parse(fp().start)||0):Infinity;
       let profiles,rosters;
       if(doc){
-        const match=D.match(S.data,doc.players,fp());
+        const match=D.match(S.data,doc.players,fp(),approvals);
+        const current=match.dates||[];
+        // Expiry, a different event or a different start always needs a
+        // fresh confirmation. An old click cannot approve a changed list.
+        if(current.length!==dates.length||current.some((x,i)=>x.proof!==dates[i].proof)){
+          datesOpen=false;dateRevision++;
+        }
+        dates=current;
+        approvals.clear();
+        for(const g of dates)if(g.confirmed)approvals.add(g.proof);
         profiles=match.matched;
         games=fp().games.map(g=>({...g,label:compact(g),start:match.starts.get(g.id)}));
         rosters=doc.players;
@@ -269,9 +282,54 @@
         '<label class="pgd-btn pgd-upload">'+icon('upload')+(transferring?'Reading salaries…':'Choose CSV')+'<input data-field="file" type="file" accept=".csv,text/csv" aria-label="Choose salary CSV" '+(transferring?'disabled':'')+'></label></div>'+
         '<p class="pgd-note">Salary list only. Prop Grader reads the file once without saving it on the server. Your last five slates stay in this tab until you remove them or close it.</p></section>';
     }
+    function dateReview(){
+      if(!dates.length||!slateOpen())return '';
+      const count=dates.length-approvals.size,all=!count,stamp=String(dateRevision);
+      const disabled=!available()||S.loading||transferring||loaded!==S.data||!(S.data?.expires>now());
+      const heading=all?'Later kickoffs confirmed':count+' later kickoff'+(count===1?'':'s')+' to review';
+      let list='';
+      if(datesOpen){
+        const byTime=new Map();
+        for(const [i,g] of dates.entries()){
+          if(!byTime.has(g.start))byTime.set(g.start,[]);
+          const label=g.id.replace('@',' @ ');
+          byTime.get(g.start).push(button('kickoff',(g.confirmed?icon('check',14):'')+e(label),
+            label+' at '+when(g.start,'local')+' device time',stamp+'|'+i,g.confirmed?'is-on':'',
+            'aria-pressed="'+g.confirmed+'"'+(disabled?' disabled':'')));
+        }
+        const rows=Array.from(byTime,([start,items])=>'<div class="pgd-source-toggles"><strong>'+
+          e(when(start,'local'))+'</strong>'+items.join('')+'</div>').join('');
+        list='<div id="pgd-kickoffs"><p class="pgd-note">Check these dates against your FanDuel contest. Times use your device’s time zone. Select games or confirm the full list.</p>'+
+          '<div class="pgd-date-grid">'+rows+'</div>'+
+          button('kickoffs-all',all?'Clear confirmed dates':'Confirm listed dates','',stamp,'pgd-primary',disabled?'disabled':'')+'</div>';
+      }
+      return '<section class="pgd-card pgd-dates">'+button('kickoffs',icon('games')+'<b>'+e(heading)+'</b><span>'+
+        approvals.size+' / '+dates.length+'</span>'+icon('down'),'Review later game dates',stamp,'pgd-date-head',
+        'aria-expanded="'+datesOpen+'"')+list+'</section>';
+    }
+    function reviewDate(k,key){
+      const [version,n]=key.split('|');
+      if(version!==String(dateRevision)||!dates.length||!slateOpen())return;
+      if(k==='kickoffs'){datesOpen=!datesOpen;return;}
+      if(!datesOpen||!available()||S.loading||transferring||loaded!==S.data||!(S.data?.expires>now()))return;
+      const single=k==='kickoff',item=dates[Number(n)];
+      if(single&&!item)return;
+      const select=single?!item.confirmed:approvals.size!==dates.length;
+      for(const d of single?[item]:dates){
+        if(select)approvals.add(d.proof);
+        else approvals.delete(d.proof);
+      }
+      stop();proof='';lineup=prior=null;msg='';autoSolve=false;dateRevision++;
+      if(!single)datesOpen=false;
+      prepare();
+    }
     function top(){
       const current=perSport(),type=fp()?.format;
-      const slatesList=[['','Board projections'],...current.map(([k,a])=>[k,(a.slate.format==='showdown'?compact(a.slate.games[0]):'Classic · '+a.slate.games.length+' games')+' · '+formatted(D.parse(a.slate.start))])];
+      const slatesList=[['','Board projections'],...current.map(([k,a])=>{
+        const label=a.slate.format==='showdown'?compact(a.slate.games[0]):'Classic · '+a.slate.games.length+' games';
+        const time=formatted(D.parse(a.slate.start));
+        return [k,current.length===1&&a.slate.format==='classic'?'Lock · '+time:label+' · '+time];
+      })];
       const siteTabs='<div class="pgd-seg pgd-sites" role="group" aria-label="Scoring site">'+sides.map(k=>toggle('site',logo(k,brands[k])+brands[k],site===k,brands[k],k)).join('')+'</div>';
       const eligibleCount=players.filter(p=>p.basis==='projection'&&!p.unavailable).length;
       const head='<div class="pgd-controls pgd-dfs-head'+(doc?' pgd-imported':'')+'">'+siteTabs+(current.length?select('slate',slatesList,current.find(([,v])=>doc===v)?.[0]||'','Contest','pgd-contest'):'')+
@@ -280,7 +338,7 @@
         '<div class="pgd-dfs-overview'+(doc?' is-slate':'')+'"><div><h2>'+e(sportLabel(sport()))+' '+e(doc?(type==='showdown'?'single game':'Classic'):'fantasy points')+'</h2><p>'+
         (doc?e(formatted(D.parse(fp().start)))+' · '+games.length+' game'+(games.length===1?'':'s')+' · '+num(players.length,0)+' players':'Full-game projections scored with '+e(brand())+' rules')+'</p></div>'+
         '<div>'+mini('Projected',num(eligibleCount,0),'is-accent')+(rules?mini('Salary cap',money(rules.cap)):mini('Games',num(games.length,0)))+'</div></div>'+
-        (msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
+        dateReview()+(msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
     }
     function poolFilters(){
       const positions=[...new Set(players.flatMap(p=>p.positions))].filter(Boolean).sort();
@@ -418,8 +476,11 @@
     }
     function eventSelection(){
       if(!doc||!rules||games.length<2)return '';
-      return '<details class="pgd-why pgd-pool-games"><summary>Games in lineup · '+(games.length-blockedGames.size)+' of '+games.length+icon('down')+'</summary>'+
-        '<div class="pgd-source-toggles">'+games.map(g=>toggle('game',e(g.label),!blockedGames.has(g.id),g.label,g.id)).join('')+'</div><p class="pgd-note">Exclude a game here to keep it out of the lineup. The player list filters only change what you see.</p></details>';
+      const inTime=games.filter(g=>g.start>now());
+      return '<details class="pgd-why pgd-pool-games"><summary>Games in lineup · '+inTime.filter(g=>!blockedGames.has(g.id)).length+' of '+games.length+icon('down')+'</summary>'+
+        '<div class="pgd-source-toggles">'+inTime.map(g=>toggle('game',e(g.label),!blockedGames.has(g.id),g.label,g.id)).join('')+'</div><p class="pgd-note">'+
+        (inTime.length<games.length?'Only upcoming games with confirmed times can be included. ':'')+
+        'Exclude a game here to keep it out of the lineup. The player list filters only change what you see.</p></details>';
     }
     function view(){
       if(loaded!==S.data)prepare();
@@ -514,6 +575,7 @@
       else if(k==='practice-clear'&&doc){reset();practice=null;prepare();}
       else if(k==='forget'&&doc){cancelImport();const item=perSport().find(([,v])=>v===doc);if(item)slates.delete(item[0]);chooseDoc('');}
       else if(k==='import'){if(prompt)cancelImport();prompt=!prompt;msg='';}
+      else if(k==='kickoffs'||k==='kickoff'||k==='kickoffs-all')reviewDate(k,key);
       else if(k==='clear')clean();
       else if(k==='more-players')limit+=30;
       else if(k==='solve')return run();
@@ -522,6 +584,7 @@
       else if(k==='save-csv')return saveCsv();
       else if(k==='reset-lineup'){reset();roster=true;}
       else if(k==='game'){
+        if(!games.some(g=>g.id===key&&g.start>now()))return;
         dirty();if(blockedGames.has(key))blockedGames.delete(key);
         else{blockedGames.add(key);for(const id of lock)if(find(id)?.game===key){lock.delete(id);if(captain===id)captain='';}}
         roster=true;

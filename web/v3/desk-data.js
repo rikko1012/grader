@@ -420,11 +420,11 @@
     }
     return forMatch?{roster,schedule}:roster;
   }
-  function match(data,pool,slate){
+  function match(data,pool,slate,confirmed){
     if(data.sport!==slate.sport)throw Error('Sport changed');
-    const s=data.sport,matched=new Map(),starts=new Map();
+    const s=data.sport,matched=new Map(),starts=new Map(),dates=[];
     if(!['nba','nfl','cbb','cfb','nhl'].includes(s)||!finite(data.now)||
-      (slate.start!=null&&!(parse(slate.start)>data.now)))return {matched,starts};
+      (slate.start!=null&&!(parse(slate.start)>data.now)))return {matched,starts,dates};
     const {roster,schedule}=profiles(data,true),games=new Map(slate.games.map(g=>[g.id,g]));
     const byIdentity=new Map(roster.map(a=>[id([a.start,identity(s,a)]),a]));
     const counts=new Map(),ids=new Map();
@@ -437,19 +437,29 @@
       counts.set(key,(counts.get(key)||0)+1);
       ids.set(p.id,(ids.get(p.id)||0)+1);
     }
+    // A Players List without individual start times cannot establish a
+    // Thursday-to-Monday slate from its first lock alone. Offer exact later
+    // fixtures for confirmation only within one NFL week, with a verified
+    // player at the first lock and on each proposed game. Never date a
+    // missing price, use a name-only identity, or extend the slate lock.
+    const first=parse(slate.start),day=86400000,possible=new Map(),firstGames=new Set();
+    const review=s==='nfl'&&slate.site==='fanduel'&&slate.format==='classic'&&ok(slate.id)&&finite(first);
     for(const g of games.values()){
       const times=schedule.get(gameKey(g.home,g.away)),time=parse(g.start);
       let stamp=finite(time)?time:null;
       // FanDuel files can omit individual tips. Require the supplied
       // lock date and one unique fixture in its slate window.
       if(g.start==null&&times?.size===1){
-        const [only]=times.values(),lock=parse(slate.start);
-        if(finite(lock)&&lock<=only&&only-lock<24*3600*1000)stamp=only;
+        const [[event,only]]=times;
+        if(finite(first)&&first<=only&&only-first<day)stamp=only;
+        else if(review&&finite(only)&&only-first>=day&&only-first<7*day){
+          possible.set(g.id,{event,start:only,players:[]});
+        }
       }
       if(stamp!=null)starts.set(g.id,stamp);
     }
     for(const p of pool){
-      const game=games.get(p.game),stamp=starts.get(p.game),key=identity(s,p);
+      const game=games.get(p.game),next=possible.get(p.game),stamp=next?next.start:starts.get(p.game),key=identity(s,p);
       if(p.out||!game||!ok(p.id)||ids.get(p.id)!==1||!(stamp>data.now)||gameKey(p.team,p.opponent)!==gameKey(game.home,game.away)||counts.get(id([p.game,key]))!==1)continue;
       const chosen=byIdentity.get(id([stamp,key]));
       if(!chosen||exact(chosen.name)!==exact(p.name))continue;
@@ -458,9 +468,29 @@
         if((s==='nfl'||s==='cfb')&&!p.positions.includes(slot))continue;
         if(s==='nhl'&&p.positions.includes('G')!==(chosen.role==='G'))continue;
       }
+      if(next){
+        if(next.event===chosen.event)next.players.push([p.id,chosen]);
+        continue;
+      }
+      if(review&&stamp===first)firstGames.add(id([p.game,chosen.event]));
       matched.set(p.id,chosen);
     }
-    return {matched,starts};
+    if(firstGames.size&&possible.size){
+      const anchors=[...firstGames].sort();
+      for(const [gid,entry] of possible){
+        if(!entry.players.length)continue;
+        const game=games.get(gid);
+        const key=id([slate.id,first,anchors,gid,game.home,game.away,entry.event,entry.start]);
+        const yes=confirmed instanceof Set&&confirmed.has(key);
+        dates.push({id:gid,start:entry.start,proof:key,confirmed:yes});
+        if(yes){
+          starts.set(gid,entry.start);
+          for(const [pid,profile] of entry.players)matched.set(pid,profile);
+        }
+      }
+      dates.sort((a,b)=>a.start-b.start||alphabet(a.id,b.id));
+    }
+    return {matched,starts,dates};
   }
   const api={build,profiles,match,fold,parse};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;

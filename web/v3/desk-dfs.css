@@ -146,3 +146,18 @@
 @container market (max-width:640px){
   #v3-tool-section .pgd .has-doc .pgd-pool-data .pgd-cell small{min-height:2lh}
 }
+
+/* Optional NFL date review stays next to the imported contest. */
+#v3-tool-section .pgd .pgd-dates{padding:0 14px;margin:10px 0}
+#v3-tool-section .pgd .pgd-date-head{display:flex;gap:9px;justify-content:flex-start;width:100%;min-height:48px;padding:6px 0;background:none;border:0;color:var(--d-a);white-space:normal;text-align:left}
+#v3-tool-section .pgd .pgd-date-head b{min-width:0;line-height:1.25;font-size:max(14px,var(--d-label))}
+#v3-tool-section .pgd .pgd-date-head span{margin-left:auto;white-space:nowrap;color:var(--d-muted);font-variant-numeric:tabular-nums}
+#v3-tool-section .pgd .pgd-date-head[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+#v3-tool-section .pgd .pgd-date-grid{display:grid;gap:16px 24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));margin:14px 0}
+#v3-tool-section .pgd .pgd-date-grid .pgd-source-toggles{margin:0;align-content:flex-start}
+#v3-tool-section .pgd .pgd-date-grid .pgd-btn{min-height:44px;min-width:118px;font-variant-numeric:tabular-nums}
+#v3-tool-section .pgd .pgd-dates .pgd-primary{margin-bottom:14px;min-height:44px}
+@media(max-width:600px){
+  #v3-tool-section .pgd .pgd-date-grid .pgd-btn{flex:1 1 42%}
+  #v3-tool-section .pgd .pgd-dates .pgd-primary{width:100%}
+}
