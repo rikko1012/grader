@@ -557,3 +557,24 @@ def test_a_kept_card_ends_with_the_mark(cs2, monkeypatch):
     assert "personal_0u" not in cs2.board()[rid]
     after = card_ready.signature("cs2", "underdog", rid)
     assert before and after and before[0] != after[0]
+
+
+def test_best_prices_tells_which_legs_are_0u(cs2, monkeypatch):
+    """the Edge list says it on each leg of a marked line, and every other leg of the answer stays as it was"""
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+
+    def read():
+        seen = cs2.board()
+        doc = get(cs2, "pickem-ev?app=underdog")[1]
+        return {(k, r["scout"]["side"]) for k, r in seen.items() if r.get("personal_0u")}, doc["rows"] + doc["model_only"]
+    marked, on = read()
+    cs = [r for r in on if r["sport"] == "cs2"]
+    own = {(r["key"].split("|")[2], r["side"]) for r in cs if r.get("personal_0u") is True}
+    assert len(marked) == 20 and own == marked and {s for _, s in own} == {"over", "under"} and len(cs) == 60
+    assert not any("personal_0u" in r for r in on if (r["key"].split("|")[2], r["side"]) not in own)
+    monkeypatch.setenv(SWITCH, "0")
+    off = read()[1]
+    assert not any("personal_0u" in r for r in off)
+    for r in on:
+        r.pop("personal_0u", None)
+    assert [r for r in on if r["sport"] == "cs2"] == [r for r in off if r["sport"] == "cs2"]

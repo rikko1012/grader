@@ -181,3 +181,76 @@ def test_card_button_and_dock_name_the_side_shown(cs2, env):  # noqa: F811
     sync_api.expect(add).to_have_text("Add Under 32.5 at 0U")
     sync_api.expect(dock).to_have_attribute("aria-label", f"Add 0U: {NAME} Under 32.5, own slip only")
     assert not p.errors, p.errors
+
+
+EV_PLAIN = '<button class="ev-add" data-ev="add" data-id="{id}" data-side="{side}" aria-label="Add {name} {word} {line} to slip">+ Slip</button>'
+
+
+def ev_list(p):
+    """Edge > Best prices on Underdog, with the legs that have no book price"""
+    p.locator('#hub-ev-section [data-ev=app][data-id=underdog]').evaluate("b=>b.click()")
+    p.wait_for_function("document.querySelector('#hub-ev-section [data-ev=app][data-id=underdog]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('#hub-ev-section [data-ev=model]')")
+    p.locator("#hub-ev-section [data-ev=model]").evaluate("b=>b.click()")
+    p.locator("#hub-ev-section .ev-add").first.wait_for()
+
+
+def ev_add(p, x, side="over"):
+    return p.locator(f'#hub-ev-section .ev-add[data-id="cs2|underdog|{x["id"]}"][data-side={side}]')
+
+
+@pytest.mark.parametrize("width,height,ua,theme", [(1280, 900, DESKTOP, "light"), (390, 844, SAFARI, "dark"), (320, 568, SAFARI, "light"), (320, 568, APP, "dark"), (390, 844, APP, "light")],
+                         ids=["1280", "390", "320", "app320", "app390"])
+def test_best_prices_says_add_0u_as_the_first_page(cs2, env, monkeypatch, width, height, ua, theme):  # noqa: F811
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+    p = cs2("/#/ev", width, height, ua, theme, wait=False)
+    p.locator("#hub-ev-section [data-ev=app]").first.wait_for(timeout=30000)
+    ev_list(p)
+    own = ev_add(p, env.of(MIXED))
+    own.evaluate("b=>b.scrollIntoView({block:'center'})")
+    picture(p, f"ev-{'app' if ua == APP else ''}{width}")
+    sync_api.expect(own).to_have_accessible_name(f"Add 0U: {NAME} Over 32.5 on Underdog, own slip only")
+    sync_api.expect(ev_add(p, env.of(MIXED, 1), "under")).to_have_accessible_name(f"Add 0U: Made{MIXED + 1} Under 32.5 on Underdog, own slip only")
+    box = own.evaluate(SEEN, ".ev-row")
+    assert box["text"] == "Add 0U" and box["font"] * box["z"] >= 11 and box["inside"] and box["fits"] and box["icon"] == "none" and min(box["w"], box["h"]) * box["z"] >= 44, box
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    for i, side in enumerate(("over", "under")):                                   # a staked row keeps its button as it was
+        x = env.of(MIXED, i, "hs")
+        assert ev_add(p, x, side).evaluate("b=>b.outerHTML") == EV_PLAIN.format(id="cs2|underdog|" + x["id"], side=side, name=x["nick"], word=side.title(), line="13.5")
+    plain = ev_add(p, env.of(MIXED, stat="hs")).evaluate(SEEN, ".ev-row")
+    assert (plain["font"], plain["w"], plain["h"]) == (0, 44, 44) if width < 720 else plain["text"] == "+ Slip", plain
+    if ua == DESKTOP:
+        own.click()
+    else:
+        tap(p, own)
+    p.wait_for_function("window.GraderDistinct.legs().length === 1")
+    assert legs(p) == [[env.of(MIXED)["id"], "over", 32.5]] and not p.errors, p.errors
+
+
+def test_best_prices_never_adds_at_0u_from_a_plain_button(cs2, env, monkeypatch):  # noqa: F811
+    """the list was read before the pick went to 0U: its plain button asks for a new read, and that one says Add 0U"""
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+    old = {"on": True}
+
+    def before(page):
+        def answer(route):
+            got = route.fetch()
+            doc = got.json()
+            for r in doc.get("model_only") or []:
+                if old["on"]:
+                    r.pop("personal_0u", None)
+            route.fulfill(response=got, json=doc)
+        page.route("**/api/upgrade/pickem-ev?*", answer)
+    p = cs2("/#/ev", 390, 844, SAFARI, wait=False, setup=before)
+    p.locator("#hub-ev-section [data-ev=app]").first.wait_for(timeout=30000)
+    ev_list(p)
+    own = ev_add(p, env.of(MIXED))
+    sync_api.expect(own).to_have_text("+ Slip")
+    own.evaluate("b=>b.click()")
+    p.wait_for_function("document.body.innerText.includes('This pick is now at 0U, for your own slip only. Refresh prices to add it.')")
+    assert legs(p) == []
+    old["on"] = False
+    p.locator("#hub-ev-section [data-ev=refresh]").first.evaluate("b=>b.click()")
+    sync_api.expect(own).to_have_text("Add 0U")
+    own.evaluate("b=>b.click()")
+    p.wait_for_function("window.GraderDistinct.legs().length === 1")
+    assert not p.errors, p.errors
