@@ -370,6 +370,69 @@ def test_a_regrade_inside_the_kept_board_copy_is_asked_again(cs2):
     assert p and p[0]["retry"] is True
 
 
+def keep_the_board_copy(fx, monkeypatch, *rows):
+    """The slip's legs, and the board copy they came from kept for the whole test. The app's own list is read live."""
+    picked = legs(fx, *rows)
+    snap = api.snapshot(server)
+    monkeypatch.setattr(api, "snapshot", lambda srv: dict(snap, at=datetime.now(timezone.utc).timestamp()))
+    return picked, snap["index"]
+
+
+def refused(fx, a, b, code, retry=False):
+    doc = check(fx, [a, b])[1]
+    got = doc["legs"][a["id"]]
+    assert got["ok"] is False and problems(doc, a) == [code] and bool(got["problems"][0].get("retry")) is retry, got
+    assert doc["legs"][b["id"]]["ok"] and doc["entries"]["underdog"]["trackable"] is False
+    st, doc = track(fx, [a, b])
+    assert st == 409 and problems(doc, a) == [code] and not get(fx, "mine")[1]["receipts"]
+
+
+@pytest.mark.parametrize("i, gone", [(0, dict(under_available=False, lower=None)), (1, dict(over_available=False, higher=None))])
+def test_the_other_side_gone_from_the_app_under_a_kept_board_copy_refuses(cs2, monkeypatch, i, gone):
+    x = cs2.of(MIXED, i)
+    (a, b), index = keep_the_board_copy(cs2, monkeypatch, x, cs2.of(SECOND))
+    assert a["side"] == ("over", "under")[i] and check(cs2, [a, b])[1]["legs"][a["id"]]["ok"]
+    x.update(gone)
+    assert all(api._offered(index["underdog", x["id"]], k) for k in ("over", "under"))      # the copy still says both
+    refused(cs2, a, b, "personal_side")
+
+
+def test_an_unread_app_list_refuses_and_asks_again(cs2, monkeypatch):
+    """The whole list: the ordinary check says so. The answer for the other side alone: the personal check does."""
+    (a, b), _ = keep_the_board_copy(cs2, monkeypatch, cs2.of(MIXED), cs2.of(SECOND, 1, "hs"))
+    cs2.feed_ok["underdog"] = False
+    doc = check(cs2, [a, b])[1]
+    assert problems(doc, a) == ["retry"] and doc["legs"][a["id"]]["problems"][0]["retry"] is True
+    assert track(cs2, [a, b])[0] == 409 and not get(cs2, "mine")[1]["receipts"]
+    cs2.feed_ok["underdog"] = True
+    read = server.comparison.line_check
+
+    def broken(*args, **kw):
+        if kw.get("side") == "Less" and kw.get("line", args[4] if len(args) > 4 else None) == a["line"]:
+            raise OSError("made up")
+        return read(*args, **kw)
+    monkeypatch.setattr(server.comparison, "line_check", broken)
+    refused(cs2, a, b, "personal_updating", retry=True)
+
+
+def test_both_sides_on_the_app_is_saved_with_one_read_of_its_list(cs2, monkeypatch):
+    (a, b), _ = keep_the_board_copy(cs2, monkeypatch, cs2.of(MIXED), cs2.of(SECOND, 1))
+    reads, feed = [], server._slip_feed
+    monkeypatch.setattr(server, "_slip_feed", lambda book: reads.append(book) or feed(book))
+    doc = check(cs2, [a, b])[1]
+    assert doc["legs"][a["id"]]["ok"] and doc["legs"][b["id"]]["ok"] and reads == ["underdog"]
+    assert track(cs2, [a, b])[0] == 200 and len(get(cs2, "mine")[1]["receipts"]) == 2
+
+
+def test_a_row_without_the_board_hold_is_asked_for_its_own_side_only(cs2, monkeypatch):
+    x = cs2.of(SECOND, 1, "hs")
+    (a, b), _ = keep_the_board_copy(cs2, monkeypatch, x, cs2.of(MIXED, 1, "hs"))
+    before = check(cs2, [a, b])[1]["legs"][a["id"]]
+    x.update(over_available=False, higher=None)
+    assert a["side"] == "under" and before["ok"] and check(cs2, [a, b])[1]["legs"][a["id"]] == before
+    assert track(cs2, [a, b])[0] == 200
+
+
 def test_the_page_cannot_claim_the_mark(cs2):
     a, b = legs(cs2, cs2.of(SAME), cs2.of(MIXED))
     st, doc = track(cs2, [dict(a, personal_0u=True, shown_units=0, shown_grade="B"), b])

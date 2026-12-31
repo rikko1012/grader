@@ -272,7 +272,19 @@ def held(leg, snap):
     return bool(x and x.get("exposure_hold"))
 
 
-def gate(srv, leg, res, snap, now):
+def _app_now(srv, x, feeds, now):
+    """None while the app's own newest list has both sides of this line open, else the problem. The board copy can be a few seconds older,
+    and the ordinary check reads the member's own side only. feeds: the lists this request has read already."""
+    import workspace_api as api
+    for side in ("over", "under"):
+        c = srv.slip_leg_check(api._feed_leg(x, side), feeds, now=now)
+        if c:
+            again = c.get("code") in ("retry", "regrade")
+            return api._pr(2, "personal_updating", UPDATING, retry=True) if again else api._pr(2, "personal_side", NOT_NOW)
+    return None
+
+
+def gate(srv, leg, res, snap, now, feeds):
     """The sport's own answer for a member's own CS2 pick, with the holds of the board on top. A row with no board hold is not touched."""
     if not on() or not isinstance(res.get("current"), dict):
         return res
@@ -288,6 +300,8 @@ def gate(srv, leg, res, snap, now):
         problem = api._pr(2, "personal_" + reason, _text(reason, risks.get(_event(x))))
     elif api.offer_rev(x) != leg.get("rev") or api.read_rev(x) != leg.get("read_rev"):
         problem = api._pr(2, "personal_updating", UPDATING, retry=True)
+    elif not res["problems"]:                               # refused already: one outage, one sentence, and no list is read twice
+        problem = _app_now(srv, x, feeds, now)
     rec = None if problem else _member(x)
     if rec is None:
         problem = problem or api._pr(2, "personal_not_standard", NOT_NOW)

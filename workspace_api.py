@@ -1347,7 +1347,7 @@ def _check_sport(srv, l, snap, feeds, now, allowed, *, automated=False, generate
         return {"ok": False, "problems": [_pr(2, "not_gradable", every_track.NOT_NOW)], "current": None}
     if not automated and l["sport"] in every_track.ESPORTS:
         got = every_track.esport(srv, l, _own_check(srv, l, snap, feeds, now))
-        return cs2_personal.gate(srv, l, got, snap, now) if l["sport"] == "cs2" else got
+        return cs2_personal.gate(srv, l, got, snap, now, feeds) if l["sport"] == "cs2" else got
     if automated and generated and l["sport"] in sq.SPORTS and gen_sports.board_on():
         got = every_track.board_pick(srv, l, snap, feeds, now)            # gen-2: a letter only the board shows; None = the sport's own
         if got is not None:
