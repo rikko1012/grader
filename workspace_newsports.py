@@ -338,6 +338,16 @@ def _past_club(sport, opponent):
     return _NHL_SHORT.get(value, value) if sport == "nhl" else value
 
 
+def met(item, eid, sport):
+    """{"opponent", "home"} of one shown game of a forecast row, from the box stored for that player and game. {} = not stored."""
+    try:
+        opp, home = item["teams"][eid]
+    except (KeyError, TypeError, ValueError):
+        return {}
+    club = _past_club(sport, opp)
+    return {**({"opponent": club} if club else {}), **({"home": home} if type(home) is bool else {})}
+
+
 def _past_games(row, sport):
     """Only the exact market in the verified snapshot. Never read a chance from a game log."""
     log = row.get("_nhl_reference") if sport == "nhl" and "_nhl_reference" in row else row.get("research_log")
@@ -1604,6 +1614,10 @@ def _build(srv, sport):
     price_due = _clock_records(index, built)
     body = _board_bytes(sport, records, feeds, coverage)
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
+    teams = doc.get("game_teams") if isinstance(doc.get("game_teams"), dict) else {}
+    for x in index.values():
+        if "forecast" in x["row"] and (own := teams.get((x["row"].get("identity") or {}).get("player_id"))):
+            x["teams"] = own
     spent.equal([x["rec"] for x in index.values()])
     spent.equal([x["row"] for x in index.values()])
     for x in index.values():
@@ -1878,6 +1892,7 @@ def line_doc(srv, sport, book, rid, snap=None):
              for g in (h.get("games") or [])[:20] if _num(g.get("value"))]
     for game, raw in zip(games, (g for g in (h.get("games") or [])[:20] if _num(g.get("value")))):
         game.update({k: raw[k] for k in ("volume", "unit", "splits") if k in raw})
+        game.update(met(x, raw.get("event_id"), sport))
     unit = "series" if sport in ESPORTS else "games"
     # The projection on the card can come from the workload read, over its own games; the chance keeps the base forecast's.
     layer, base = r["scout"].get("workload_games"), f.get("sample") or 0

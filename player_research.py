@@ -634,7 +634,8 @@ def _logs(x, sport, now):
     if "forecast" not in raw:
         games = adapter._past_games(raw, sport)
         return [dict(g, event_id=data[0], start=data[1]) for g, data in zip(games, (raw.get("research_log") or {}).get("games") or [])]
-    return [dict(g, date=game_day(g.get("start"), sport)) for g in (raw.get("history") or {}).get("games", [])[:20]
+    return [dict(g, date=game_day(g.get("start"), sport), **adapter.met(x, g.get("event_id"), sport))
+            for g in (raw.get("history") or {}).get("games", [])[:20]
             if num(g.get("value"))]
 
 

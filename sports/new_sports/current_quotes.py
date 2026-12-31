@@ -378,6 +378,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
+    doc.pop("game_teams", None)
     doc.pop("research_prices", None)
     doc.pop("nhl_named_games", None)  # Always give existing offers, prices and logs first claim.
     doc.pop("_nhl_full_pass", None)  # never propagate the worker's private proofs into a new generation
@@ -494,6 +495,8 @@ def current(root, sport, env, now=None):
         if sport in ("wnba","cbb","cfb","nhl","mlb") and captures and base and result and base.get("research_boxes") and research_on:
             from offer_contracts import research_maps
             research_maps.attach(result, base["research_boxes"], m.MAX_BYTES, m._canon, field="research_boxes")
+        if captures and base and result and research_on and base.get("game_teams") and m._size(result) + m._size(base["game_teams"]) + 128 <= m.MAX_BYTES:
+            result["game_teams"] = base["game_teams"]          # whom he played: past games, no clock of their own
         if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
             from . import price_options
             price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)

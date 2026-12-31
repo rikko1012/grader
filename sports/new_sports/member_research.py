@@ -438,7 +438,7 @@ def _nhl_repeats(rows):
 
 def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
            form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, nhl_handoff=None, cfb_pages=None,
-           pending_cbb=None, college_proofs=None, nhl_pages=None):
+           pending_cbb=None, college_proofs=None, nhl_pages=None, game_teams=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     prepared = []
     queue = []
@@ -1450,6 +1450,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             games = [[g["event_id"], g["start"], g.get("opponent"), g["value"]] for g in card["games"]]
             if not games or any(g[0] == eid for g in games):
                 continue
+            if game_teams is not None and not maps and not shift:
+                # The games are already in hand: whom he played, and where, for this player's forecast cards too.
+                named = game_teams.setdefault(pid, {})
+                for g in card["games"][:20]:
+                    if g.get("opponent"):
+                        named.setdefault(g["event_id"], [str(g["opponent"]), (g.get("context") or {}).get("home")])
             logs = map_logs if maps else box_logs if o["scope"] == "full_game" else None
             if (not cbb_late and logs is not None and not extra and not detail and not final and not shift and row.get("row_id")
                     and o.get("revision") and len(logs) < 96):

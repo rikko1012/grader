@@ -705,6 +705,42 @@ def add_weather(doc, data, max_bytes, *, measure=None):
             doc["research_weather"] = data
 
 
+GAME_TEAMS_BYTES = 262_144
+
+
+def add_game_teams(doc, path, sport, known, as_of, max_bytes, seconds, *, measure=None):
+    """{player: {game: [opponent, home]}} of the games a forecast card shows (PC-07). The receipt keeps only a game's id, start and value;
+    the stored final box of that very player and game says whom he played and where. `known`: what the research pass just read. The rest
+    is looked up by its full key for a moment at most. A game without that box is left out. Display only: no receipt, chance or row changes."""
+    want = {}
+    for row in sorted(doc["rows"], key=lambda r: not (r.get("policy") or {}).get("letter")):
+        if "forecast" in row and row["offer"].get("scope") == "full_game":
+            games = want.setdefault(row["identity"]["player_id"], {})
+            games.update((g["event_id"], None) for g in (row.get("history") or {}).get("games") or () if g.get("event_id"))
+    missing = [(p, e) for p, games in want.items() for e in games if e not in known.get(p, {})]
+    if missing and seconds > 0:
+        stop = time.monotonic() + seconds
+        from . import source_archive
+        with source_archive.history_snapshot(path) as con:       # None = a store in segments: only what the research pass read
+            for p, e in missing if con is not None else ():
+                if time.monotonic() >= stop:
+                    break
+                got = con.execute("SELECT payload FROM observations WHERE sport=? AND player=? AND event=? AND scope='full_game' "
+                                  "AND observed<=? ORDER BY observed DESC LIMIT 1", (sport, p, e, as_of)).fetchone()
+                box = json.loads(got[0]) if got else {}
+                if box.get("opponent"):
+                    known.setdefault(p, {})[e] = [str(box["opponent"]), (box.get("context") or {}).get("home")]
+    out = {}
+    for p, games in want.items():
+        got = {e: [known[p][e][0], known[p][e][1] if type(known[p][e][1]) is bool else None] for e in games if e in known.get(p, {})}
+        if got:
+            out[p] = got
+    if out:
+        size = _size(out)
+        if size <= GAME_TEAMS_BYTES and size + 128 + (measure or _size)(doc) <= max_bytes:
+            doc["game_teams"] = out
+
+
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
           form_deadline=None, nhl_proofs=None, cbb_proofs=None, college_proofs=None):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
@@ -1046,6 +1082,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
     cfb_calendar, map_logs, box_logs = [], {}, {}
+    game_teams = {} if sport in ("wnba", "cbb", "cfb", "nhl", "mlb") and env.get("SCOUT_RESEARCH_1220") != "0" else None
     # This dict never leaves a single build. Only the two research calls can share it.
     research_scope = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
@@ -1072,7 +1109,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"cfb_calendar":cfb_calendar} if sport == "cfb" and
-                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}))
+                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}),
+                                       **({"game_teams":game_teams} if game_teams is not None and rows else {}))
             if n:
                 counts["research_logs"] = n
             if sport in ("cod","valorant"):
@@ -1127,6 +1165,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 research_maps.attach(doc, data, max_bytes, _canon, measure=measure)
         except Exception:
             measure = _size
+    if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
+        try:
+            add_game_teams(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4, measure=measure)
+        except Exception as exc:  # Optional: the games keep their dates and values.
+            counts["game_teams_unavailable"] = type(exc).__name__
     if gaps and budget_s - (clock() - t0) > .25:
         # The receipt and current game log must still be the same player in the same fixture.
         # Allocate these optional details last so no offer or research log is displaced.

@@ -105,3 +105,13 @@ def test_mw1_card_detail_lists_the_matchup_and_hand_split(monkeypatch):
     rec["scout"]["workload_games"] = 40
     ctx = {c["label"]: c["value"] for c in wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]["context"]["rows"]}
     assert ctx["Forecast sample"] == "40 completed games" and "Chance sample" not in ctx
+
+    # PC-07: a forecast card's games carry the opponent and home / away of the stored box, and nothing where there is none
+    item = wn._SNAP["mlb"]["index"][("prizepicks", row["row_id"])]
+    item["row"]["history"] = {"games": [{"event_id": f"mlb:mlb:{i}", "start": f"2027-06-1{i}T23:00:00+00:00", "value": i} for i in (3, 2, 1)]}
+    before = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]
+    item["teams"] = {"mlb:mlb:3": ["139", True], "mlb:mlb:2": ["999999", None]}
+    after = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]
+    assert [(g["opponent"], g.get("home")) for g in after["history"]["series"]] == [("TB", True), ("", None), ("", None)]
+    assert after["record"] == before["record"] and after["forecast"] == before["forecast"]
+    assert [(g["date"], g["value"]) for g in after["history"]["series"]] == [(g["date"], g["value"]) for g in before["history"]["series"]]
