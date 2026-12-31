@@ -160,21 +160,25 @@
      (price?select('odds','Prior win chance',[['',compact?'Team odds':'Any price'],['fav','Favorites'],['dog','Underdogs'],['even','40–60%']],o.odds):'');
    const filtered=rows.filter(x=>(!o.role||o.role===x.role)&&(!o.spot||String(x.spot)===o.spot)&&
       (!o.odds||prob(x.win_p)&&(o.odds==='fav'?x.win_p>.5:o.odds==='dog'?x.win_p<.5:x.win_p>=.4&&x.win_p<=.6)));
-   // A saved opposing line belongs to that appearance. Never apply the open
-   // player's line to unpriced games. Wait for a stable sample before filtering.
-   const mixed=compact&&d.archive_pending!==true&&rows.some(x=>n(x.line))&&rows.some(x=>!n(x.line));
+   // Only the opponent's own verified line belongs here. The initial checks
+   // run before filtering, so new rows cannot be inserted under a reader's
+   // finger. After that, make every verified result usable even on a slow disk.
+   const archive=s.cache?.get('similar');
+   const pending=compact&&d.archive_pending===true;
+   const checking=pending&&!archive?.exhausted;
+   const mixed=compact&&!checking&&rows.some(x=>n(x.line))&&rows.some(x=>!n(x.line));
    const linesOnly=mixed&&o.lines===true;
    const selected=linesOnly?filtered.filter(x=>n(x.line)):filtered;
-   const title='<h4>'+(mixed?'<span class="rfo-full">Players who faced </span><span class="rfo-short">Against </span>':'Players who faced ')+e(r.player.opponent)+'</h4>'+
+   const title='<h4>'+(mixed||checking?'<span class="rfo-full">Players who faced </span><span class="rfo-short">Against </span>':'Players who faced ')+e(r.player.opponent)+'</h4>'+
      note(stat(r)+' · '+(r.market.period_label||r.market.period)+(n(d.days)?' · Last '+d.days+' days':'')+(d.trimmed?' · Latest results shown':''));
-   const toggle=mixed?button('lines','With lines','','aria-pressed="'+linesOnly+'" aria-label="With lines only"'):'';
-   const header=(compact?'<div class="rfo-heading'+(mixed?' has-lines':'')+'"><div>'+title+'</div>'+toggle+'</div>':title)+
+   const toggle=mixed?button('lines','With lines','','aria-pressed="'+linesOnly+'" aria-label="With lines only"'):
+     checking?'<span role="status" class="rfo-check">Checking lines…</span>':'';
+   const header=(compact?'<div class="rfo-heading'+(mixed||checking?' has-lines':'')+'"><div>'+title+'</div>'+toggle+'</div>':title)+
      (options?'<div class="rf-options'+(compact?' rfo-filters':'')+'">'+options+'</div>':'');
    if(!selected.length)return header+note(linesOnly&&filtered.length?'No saved lines match these filters.':'No appearances match these filters.')+button('reset','Clear filters');
    const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
    const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
-   const archive=s.cache?.get('similar');
-   const recheck=r.sport==='cs2'&&d.archive_pending===true&&archive?.exhausted?
+   const recheck=pending&&archive?.exhausted?
      button('archive',archive.checking?'Checking saved lines…':'Check saved lines','',archive.checking?'disabled':''):'';
    const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
    const ties=priced.length-under-over;

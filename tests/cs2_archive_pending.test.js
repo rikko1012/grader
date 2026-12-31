@@ -39,11 +39,13 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   const panel=page.locator('[data-rf-panel]');
   await start(false);
   assert.deepEqual(await schedule(),[]);
+  assert.equal(await panel.locator('.rfo-check').count(),0);
   await start('true');
   assert.deepEqual(await schedule(),[]);
   await start();
   await page.evaluate(()=>{build();build();});
   assert.deepEqual(await schedule(),[1500]);
+  assert.equal(await panel.getByRole('status').innerText(),'Checking lines…');
   const y=await page.evaluate(()=>{
     const el=document.querySelector('.rf-panel');
     el.querySelector('[data-rf=more]').click();
@@ -58,6 +60,7 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   assert.doesNotMatch(await panel.innerText(),/Loading|Fallback/);
   await page.evaluate(()=>answer(reply(29)));
   assert.equal(await panel.locator('table').count(),1);
+  assert.equal(await panel.locator('.rfo-check').count(),0);
   assert.equal(await panel.locator('table.rf-opponent-log tbody tr').count(),30);
   assert.match(await panel.innerText(),/29 saved lines/);
   assert.ok(await page.evaluate(y=>document.activeElement===region&&row.isConnected&&Math.abs(row.getBoundingClientRect().top-y)<=1,y));
@@ -94,11 +97,24 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   // Exhaustion leaves an explicit check, never an extra automatic request.
   await page.evaluate(()=>{build();build();});
   assert.deepEqual(await schedule(),[]);
+  assert.equal(await panel.locator('.rfo-check').count(),0);
+  const priced=panel.getByRole('button',{name:'With lines only'});
+  // This fixture takes control of the page clock. Hit the visible center
+  // directly without using that same clock for an actionability wait.
+  await priced.evaluate(b=>b.scrollIntoView({block:'center'}));
+  const box=await priced.boundingBox();
+  assert.ok(box&&box.width>0&&box.height>0,JSON.stringify(box));
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  assert.equal(await priced.getAttribute('aria-pressed'),'true');
+  assert.match(await panel.locator('.rfo-summary').innerText(),/Avg. of 17/);
+  assert.deepEqual(await schedule(),[]);
   assert.match(await panel.locator('.rfo-notes').innerText(),/17 saved projections/);
   await panel.locator('[data-rf=archive]').click();
   assert.deepEqual(await schedule(),[0]);
   await page.evaluate(()=>{jobs.shift().fn();answer(reply(29));});
   assert.equal(await panel.locator('[data-rf=archive]').count(),0);
+  assert.equal(await priced.getAttribute('aria-pressed'),'true');
+  assert.match(await panel.locator('.rfo-summary').innerText(),/Avg. of 29/);
   assert.match(await panel.innerText(),/29 saved lines/);
   assert.match(await panel.locator('.rfo-summary').innerText(),/1 push\b/);
   assert.match(await panel.locator('.rfo-notes').innerText(),/29 saved projections/);

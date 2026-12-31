@@ -659,6 +659,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=matchup]:has(.r
 #u-hub #hub-detail .rfo-heading{display:flex;align-items:center;gap:8px;justify-content:space-between;margin:14px 0 10px}
 #u-hub #hub-detail .rfo-heading h4{margin:0;text-wrap:balance}
 #u-hub #hub-detail .rfo-heading p{margin:3px 0 0}
+#u-hub #hub-detail .rfo-heading .rfo-check{max-width:37%;text-align:right;color:var(--sc-muted);font-size:13px;line-height:1.35}
 #u-hub #hub-detail .rfo-heading button{display:inline-flex;flex-shrink:0;align-items:center;gap:6px;min-height:44px;padding-inline:9px;background:var(--sc-s2);font-weight:600}
 #u-hub #hub-detail .rfo-heading button::before{content:"";box-sizing:border-box;width:14px;height:14px;border:1px solid var(--sc-muted);border-radius:4px}
 #u-hub #hub-detail .rfo-heading button[aria-pressed=true]{background:color-mix(in srgb,var(--pg-left) 13%,var(--sc-bg));color:var(--pg-left);border-color:var(--pg-left)}
