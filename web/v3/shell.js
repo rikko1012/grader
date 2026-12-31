@@ -48,6 +48,8 @@
     arb: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7h12l-3-3M16.5 13h-12l3 3"/></svg>',
     books: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M3 8h14M7 12h2.5"/></svg>',
     moneyline: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14"/><path d="M5.5 13.5V9M10 13.5V5.5M14.5 13.5v-6"/></svg>',
+    markets: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5v2.5m0 6V17M10 2v2.5m0 6v3M15 7v2.5m0 5V17"/><rect x="3.5" y="7.5" width="3" height="6" rx=".8"/><rect x="8.5" y="4.5" width="3" height="6" rx=".8"/><rect x="13.5" y="9.5" width="3" height="5" rx=".8"/></svg>',
+    dfs: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="5" r="2.25"/><circle cx="5" cy="14.5" r="2.25"/><circle cx="15" cy="14.5" r="2.25"/><path d="M10 7.25V10M5 12.25V10h10v2.25"/></svg>',
     grader: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><path d="M7 12.5l2-5.5 2 5.5M7.7 10.8h2.6M13 8v4M11 10h4"/></svg>',
     classic: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2"/><path d="M3 8h14M8 8v8.5"/></svg>',
     alerts: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 13.5V9a4.5 4.5 0 019 0v4.5l1.5 1.5H4z"/><path d="M8.5 17h3"/></svg>',
@@ -82,9 +84,10 @@
   var EDGE_KEY = 'scout-v3-edge';
   /* the More sheet without a hub: plain links to the hub's sections. With a hub the sheet is
      built from the hub's own More list and sidebar instead, so it holds every item the hub has (flags included). */
+  var deskLinks = root.hasAttribute('data-tools-new') ? [['markets', 'Market Desk', '/#/tools?v3=markets', 0], ['dfs', 'DFS lineups', '/#/tools?v3=dfs', 0]] : [];
   var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/#/tools?v3=moneylines', 1]]],
-    ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 1],
-      ['board', 'Match research', '/#/tools?v3=matches', 1]]]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
+    ['Research', deskLinks.concat([['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/#/tools?v3=grader', 1],
+      ['board', 'Match research', '/#/tools?v3=matches', 1]])]].concat(document.documentElement.hasAttribute('data-no-classic') ? [] : [['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]]);
   /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
   var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']]
     .concat(NO_RECORD ? [['chat', 'Member reviews', '/reviews', 1]] : []);       /* their only way in was the Public Record */
@@ -225,7 +228,8 @@
     }
     if (act === 'studio-open' || act === 'studio-tab') return ['slips', 'studio-' + id];
     if (act === 'view') return ['research', 'view-' + id];
-    if (/[?&]v3=(?:sheets|compare|grader|slate|matches)$/.test(href)) return ['research', href.slice(href.lastIndexOf('=') + 1)];
+    var tool = /[?&]v3=(markets|dfs|sheets|compare|grader|slate|matches)(?:&|$)/.exec(href);
+    if (tool) return ['research', tool[1]];
     if (/#one$/.test(href)) return ['research', 'grader'];
     if (/#matches$/.test(href)) return ['research', 'matches'];
     if (act === 'close') return ['scout', 'classic'];
@@ -305,7 +309,7 @@
      nav; phone: the bottom bar), so nothing is listed twice on one screen. */
   var GROUPS = [['edge', 'Edge'], ['slips', 'Slips'], ['community', 'Community'], ['research', 'Research'], ['scout', 'Grader']];
   var MORE_ICON = {ev: 'ev', arb: 'arb', books: 'books', moneylines: 'moneyline', moves: 'moves', differ: 'differ', tools: 'tools', alerts: 'alerts', 'view-games': 'games', sheets: 'tools', compare: 'differ',
-    'studio-build': 'slip', 'studio-tracked': 'picks', grader: 'grader', matches: 'board', slate: 'picks', record: 'record', classic: 'classic', community: 'chat'};
+    'studio-build': 'slip', 'studio-tracked': 'picks', markets: 'markets', dfs: 'dfs', grader: 'grader', matches: 'board', slate: 'picks', record: 'record', classic: 'classic', community: 'chat'};
   var MORE_TEXT = {tools: 'All tools'};
   function desk() { return matchMedia('(min-width:1024px)').matches; }
   function inBar(key) {

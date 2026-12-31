@@ -1,7 +1,7 @@
 /* SCOUT_TOOLS_NEW, see ui_v3.py */
 (function () {
   'use strict';
-  var V = window.ScoutV3, D = document, W = window, N = 'nba-tools', C = 'cs2-tools', FILE = {sheets: N, compare: N, player: N, grader: C, slate: C, matches: C}, asked = {}, hub, sec, now, card, pop;
+  var V = window.ScoutV3, D = document, W = window, N = 'nba-tools', C = 'cs2-tools', FILE = {markets: "market-desk", dfs: "market-desk", sheets: N, compare: N, player: N, grader: C, slate: C, matches: C}, asked = {}, hub, sec, now, card, pop;
   if (!V) return;
   var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
@@ -13,6 +13,7 @@
     hub.classList.toggle('v3t-on', !!k);
     sec.hidden = !k;
     if (k && !T[k]) { V.state(sec, 'loading', {rows: 6}); get(FILE[k]); }
+    if (T.leaveDesk && !/^(markets|dfs)$/.test(k)) T.leaveDesk();
     if (T.leave && (!k || k !== now)) T.leave(now);
     now = k;
     if (!k && card && pop && !D.getElementById('hub-board-section').hidden) W.GraderBoard.open(card, 'stats');

@@ -973,7 +973,7 @@
     module.exports = {noVig, marketWidth, split, cents, windowOf, bookWindows, middleNet, valueAt, blend, defaults, evaluate, validField};
   }
   if (root) {
-    root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
+    root.ScoutPricing = {mount, openMiddles, openValue, marketWidth, noVig, split, cents};
     // The host may have painted its first wait before this file arrived, and paints again only with an answer.
     const tools = root.document?.querySelector('#hub-market-tools');
     if (tools && !tools.dataset.pgState && tools.querySelector('[data-hub="refresh-markets"]')?.disabled) { tools.dataset.pgState = 'loading'; asked = Date.now(); }

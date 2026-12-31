@@ -1,0 +1,562 @@
+/* Salary files and lineups exist only in this signed-in tab. */
+(function(w){
+  'use strict';
+  const {e,icon,num,short,sign,pct,money,finite,sportLabel,ago,when,button,toggle,select,field,input,search,empty,mini,tabs,face,logo}=w.PGDeskUI;
+  const D=w.PGDeskData,Score=w.PGDfsScore,Rules=w.PGDfsRules;
+  const brands={draftkings:'DraftKings',fanduel:'FanDuel'},sides=['draftkings','fanduel'];
+  const describe={projection:'Projected stats',partial:'Partial',average:'CSV average',none:'No estimate'};
+  const label=a=>a?.positions?.join('/')||a?.role||'Position unlisted';
+  const full=(s,r)=>r?.positions?.length?r.positions:String(r?.role||'').split(/[-/]/).filter(Boolean);
+  const byName=(a,b)=>a.name.localeCompare(b.name,'en');
+  const pts=(n,d=1)=>finite(n)?num(n,d):'N/A';
+  const headline=name=>'<h3>'+e(name)+'</h3>';
+  const stamp=x=>'<span class="pgd-pill">'+e(x)+'</span>';
+  function compact(g){return g.away+' @ '+g.home;}
+  const norm=s=>String(s||'').toLowerCase().trim();
+  const playerKey=r=>[r.event,r.id].join('|');
+  const matchStatus=r=>!!r?.out||/^(o|out|injured reserve|ir|inactive|doubtful|suspended|susp|na|il|d|pup)$/i.test(r?.status||'');
+  // A quoted CSV cell alone does not prevent spreadsheet formula execution.
+  // Never treat text as numbers. Only values computed by the scorer are numeric.
+  function csvCell(value){
+    if(typeof value==='number'){
+      if(!Number.isFinite(value))throw Error('Invalid lineup total');
+      return String(Math.round(value*100000)/100000);
+    }
+    const s=String(value??'').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu,' ').trim();
+    const prefix=/^[=+@-]/.test(s.normalize('NFKC').trimStart())?"'":'';
+    return '"'+prefix+s.replace(/"/g,'""')+'"';
+  }
+  w.PGDeskDFS=function(C){
+    const {S,now,active,notify,draw}=C;
+    const slates=new Map();
+    let site='draftkings',doc=null,rules=null,until=Infinity,players=[],byId=new Map(),lock=new Set(),omit=new Set(),captain='',accepted=new Set();
+    let chosen='',sortBy='points',pos='',q='',which='',transferring=false,prompt=false,fdTime='',msg='',limit=30,shown=[];
+    let proof='',autoSolve=false,market=null,marketUntil=Infinity,practice=null;
+    let worker=null,request=0,job=0,lineup=null,prior=null,blockedGames=new Set(),games=[],building=false,roster=false,form='all',loaded=null;
+    const fp=()=>doc?.slate,brand=()=>brands[site],available=()=>rules&&slateOpen();
+    const sport=()=>S.sport,formatted=t=>when(t,S.settings.zone);
+    const find=id=>byId.get(id);
+    const clean=()=>{limit=30;pos=which=q='';form='all';sortBy='points';};
+    function stop(){
+      if(worker){worker.terminate();worker=null;}
+      job++;building=false;
+    }
+    function reset(){
+      stop();proof='';autoSolve=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
+    }
+    function release(full=false){
+      cancelImport();practice=null;
+      reset();market=null;marketUntil=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
+      if(full){slates.clear();site='draftkings';}
+    }
+    function cancelImport(){request++;transferring=false;}
+    function chooseDoc(id){
+      reset();practice=null;doc=slates.get(id)||null;
+      if(doc&&(doc.slate.site!==site||doc.slate.sport!==sport()))doc=null;
+      prompt=!doc;loaded=null;prepare();
+    }
+    function perSport(){return Array.from(slates.entries()).filter(([,v])=>v.slate.sport===sport()&&v.slate.site===site);}
+    function activate(){
+      if(S.panel!=='dfs'){stop();if(transferring)cancelImport();return;}
+      if(!doc&&loaded==null&&perSport().length)doc=perSport().slice(-1)[0][1];
+      if(loaded!==S.data)prepare();
+    }
+    function expire(t){
+      if(marketUntil<=t)marketUntil=Infinity;
+      if(until<=t){
+        stop();proof='';autoSolve=false;lineup=prior=null;lock.clear();omit.clear();accepted.clear();captain='';until=Infinity;
+        if(doc)msg='This contest has locked. Choose a later salary file.';
+      }
+    }
+    const slateOpen=()=>!!doc&&D.parse(fp().start)>now();
+    function hasAverage(p){return !!(p&&['average','partial'].includes(p.basis)&&finite(p.score.average));}
+    function avgAccepted(p){return hasAverage(p)&&accepted.has(p.id);}
+    function inputPoints(p){return avgAccepted(p)?p.score.average:p.points;}
+    function coverage(p){
+      const c=p.score.coverage;
+      return c?.total?c.count+'/'+c.total:'';
+    }
+    function grade(p){
+      return p.basis==='partial'?'Partial':p.score.coverage?.complete?'Full':'Core';
+    }
+    function used(p){
+      return avgAccepted(p)?'CSV avg':grade(p)+' '+coverage(p);
+    }
+    function approvable(p){
+      return !!(available()&&hasAverage(p)&&!p.unavailable&&!blockedGames.has(p.game)&&!omit.has(p.id)&&
+        p.start>now()&&active()&&loaded===S.data&&S.data.expires>now()&&!S.loading&&!transferring);
+    }
+    function ready(a){
+      return !!(a&&!a.unavailable&&a.start>now()&&!blockedGames.has(a.game)&&!omit.has(a.id)&&
+        ((a.basis==='projection'&&a.score.coverage?.core)||avgAccepted(a))&&finite(inputPoints(a)));
+    }
+    function objective(a){
+      if(!a)return '';
+      return JSON.stringify([a.id,a.team,a.game,a.positions,a.salary,a.captain_salary,a.points,a.basis,a.status,a.start,a.unavailable,
+        a.score.average,a.score.coverage,a.score.missing,a.score.parts.map(p=>[p.stat,p.mean,p.source,p.weight])]);
+    }
+    // An unselected substitute can change the optimum just as a starter can.
+    // Ignore clock-only refreshes so they cannot starve the solver.
+    const signature=pool=>JSON.stringify([fp()?.id,site,captain,[...lock].sort(),pool.map(objective).sort()]);
+    function reconcile(fresh){
+      if(S.panel!=='dfs'){loaded=null;return;}
+      if(!doc&&loaded===null&&perSport().length)doc=perSport().slice(-1)[0][1];
+      prepare();
+    }
+    function prepare(){
+      if(!S.data||S.panel!=='dfs')return;
+      const old=byId;
+      loaded=S.data;
+      market=w.PGDfsMarket?.build(S.data,S.cfg);marketUntil=Infinity;
+      rules=doc?(Rules.forSlate(fp())||practice):null;
+      until=doc?(D.parse(fp().start)||0):Infinity;
+      let profiles,rosters;
+      if(doc){
+        const match=D.match(S.data,doc.players,fp());
+        profiles=match.matched;
+        games=fp().games.map(g=>({...g,label:compact(g),start:match.starts.get(g.id)}));
+        rosters=doc.players;
+      }else{
+        const source=D.profiles(S.data);
+        profiles=new Map(source.map(p=>[playerKey(p),p]));
+        games=Array.from(S.data.games.values());
+        rosters=source.filter(p=>Object.keys(p.stats).length).map(p=>({...p,id:playerKey(p),game:p.event,positions:full(sport(),p)}));
+      }
+      const starts=new Map(games.map(g=>[g.id,g.start]));
+      players=rosters.map(a=>{
+        const profile=profiles.get(a.id);
+        const stats=profile?.stats||{},score=Score.score(sport(),site,a,stats);
+        const start=starts.get(a.game);
+        const unavailable=matchStatus(a)||!!profile?.out;
+        const p={...a,pid:profile?.pid,profile,start,score,points:score.points,basis:score.type,unavailable,
+          text:norm([a.name,a.team,a.opponent,...a.positions].join(' '))};
+        if(accepted.has(p.id)&&(!hasAverage(p)||p.unavailable||!old.has(p.id)||objective(old.get(p.id))!==objective(p)))accepted.delete(p.id);
+        return p;
+      });
+      byId=new Map(players.map(x=>[x.id,x]));
+      const oldLocks=lock.size;
+      for(const id of lock)if(!ready(find(id)))lock.delete(id);
+      if(captain&&!ready(find(captain)))captain='';
+      if((lineup||building)&&proof!==signature(eligible())){
+        const lostLock=oldLocks!==lock.size;
+        stop();proof='';lineup=prior=null;
+        msg='Player inputs changed. Rebuild to use the current numbers.';
+        // Never silently undo a user constraint to force a new solution.
+        if(autoSolve&&!lostLock&&slateOpen()&&active()&&!document.hidden){
+          const ticket=job;
+          queueMicrotask(()=>{if(ticket===job&&autoSolve&&S.panel==='dfs'&&active()&&!document.hidden)run(true);});
+        }
+      }
+      if(!find(chosen))chosen='';
+      if(doc&&!slateOpen())expire(now());
+    }
+    function custom(values){
+      if(!doc||!slateOpen()||Rules.forSlate(fp()))return;
+      try{
+        const config=w.PGDfsCustom.forSlate(fp(),values);
+        reset();practice=config;prepare();roster=true;
+      }catch(err){
+        msg=err.message||'Review the practice roster settings.';
+      }
+      draw();
+    }
+    function practiceForm(){
+      if(!doc||!slateOpen())return '';
+      if(practice)return '<div class="pgd-line pgd-practice"><b>Practice · '+practice.slots.length+' slots</b>'+
+        button('practice-clear','Clear practice rules','','','pgd-text')+'</div>';
+      if(rules)return '';
+      const form=w.PGDfsCustom?.form(fp());
+      return form?'<details class="pgd-why" data-slate="'+e(fp().id)+'"><summary>Set your own practice rules '+icon('down')+'</summary>'+form+'</details>':'';
+    }
+    function eligible(){
+      return players.filter(ready);
+    }
+    function gaps(pool){
+      if(!rules)return [];
+      const missing=new Set(),represented=new Set(pool.map(p=>p.team));
+      const positions=slot=>slot.positions;
+      for(const slot of rules.slots){
+        const list=positions(slot);
+        const needed=rules.slots.filter(x=>x.name===slot.name).length;
+        if(pool.filter(a=>!list.length||a.positions.some(p=>list.includes(p))).length<needed)missing.add(slot.name);
+      }
+      if(rules.minGames>new Set(pool.map(p=>p.game)).size)missing.add('another game');
+      if(rules.minTeams>represented.size)missing.add('another team');
+      if(rules.minSkaterTeams>new Set(pool.filter(p=>!p.positions.includes('G')).map(p=>p.team)).size)missing.add('more skater teams');
+      return [...missing];
+    }
+    function help(pool){
+      const missing=gaps(pool);
+      return missing.length?'Missing eligible players for '+missing.join(', ')+'.':'';
+    }
+    function dirty(){
+      stop();if(lineup)prior=lineup;
+      lineup=null;msg='';
+    }
+    async function upload(file){
+      if(!file||transferring)return;
+      const sportId=sport(),target=site,req=++request,limit=target==='draftkings'?524288:1000000;
+      const start=target==='fanduel'?Date.parse(fdTime):null;
+      if(target==='fanduel'&&!(start>now())){msg='Choose the FanDuel slate lock in your device time before importing.';draw();return;}
+      if(!/\.csv$/i.test(file.name)||!file.size||file.size>limit){msg='Choose a salary CSV under '+(target==='draftkings'?'512 KB':'1 MB')+'.';draw();return;}
+      transferring=true;msg='';draw();
+      const valid=()=>req===request&&active()&&S.panel==='dfs'&&sportId===sport()&&target===site;
+      try{
+        const csv=await file.text();
+        if(!valid())return;
+        if(csv.includes('\ufffd')||!csv.includes(',')||csv.includes('\u0000'))throw Error('encoding');
+        const body={csv,site:target};
+        if(start)body.start=new Date(start).toISOString();
+        const value=await w.GraderBoard.deskRules(sportId,body);
+        if(!valid())return;
+        if(value.slate?.sport!==sportId||value.slate?.site!==target||!(D.parse(value.slate.start)>now())||!Array.isArray(value.players)||!value.players.length)throw Error('slate');
+        const key=target+'|'+sportId+'|'+value.slate.id;
+        slates.delete(key);
+        if(slates.size>=5)slates.delete(slates.keys().next().value);
+        slates.set(key,value);
+        chooseDoc(key);prompt=false;
+        if(!rules)msg=w.PGDfsCustom?.form(fp())?'Salaries imported. Use your contest rules to build a practice lineup.':'Salaries imported. Player research is available for this format.';
+        notify('Imported '+value.players.length+' players from '+brand()+'.');
+      }catch(err){
+        if(!valid())return;
+        msg=[400,413,415,422].includes(err.status)&&typeof err.doc?.error==='string'?err.doc.error:
+          err.message==='encoding'?'Choose a UTF-8 salary CSV.':'Check the sport, contest file and start time, then try again.';
+      }finally{if(req===request){transferring=false;if(valid())draw();}}
+    }
+    function run(automatic=false){
+      if(!available()||building||!slateOpen()||!(S.data?.expires>now())){msg='Choose an upcoming supported contest first.';draw();return;}
+      const pool=eligible();msg=help(pool);
+      if(msg){draw();return;}
+      stop();
+      proof=signature(pool);
+      const seq=++job;
+      const jobInput={seq,...rules,players:pool.map(p=>({id:p.id,team:p.team,game:p.game,positions:p.positions,salary:p.salary,captain_salary:p.captain_salary,points:inputPoints(p)})),
+        captain:captain||undefined,lock:Array.from(lock),maxMs:1900};
+      const finish=result=>{
+        if(!active()||job!==seq||S.panel!=='dfs')return;
+        stop();
+        if(!(until>now())||!(S.data?.expires>now())||!slateOpen()||proof!==signature(eligible())){
+          msg='Inputs changed during the build. Check current lines and try again.';lineup=null;
+        }else if(!result.ok)msg=result.error||'No eligible lineup fits the current cap and locks.';
+        else if(result.ids?.length!==rules.slots.length||new Set(result.ids).size!==rules.slots.length||result.ids.some(id=>!ready(find(id)))||
+            result.salary>rules.cap||!finite(result.points)||!finite(result.salary))msg='A lineup slot changed. Rebuild to check the cap again.';
+        else{
+          if(lineup)prior=lineup;
+          lineup=result;msg='';
+          if(automatic)notify('Lineup updated with the latest player projections.');
+          else{
+            roster=true;
+            if(document.querySelector('.pgd-dfs-layout')?.clientWidth<900&&!S.panelOpen)C.showDrawer('lineup','');
+          }
+        }
+        draw();
+      };
+      const fallback=()=>{if(seq!==job)return;setTimeout(()=>{if(job===seq)finish(w.solveDfsLineup({...jobInput,maxMs:100}));},0);};
+      building=true;msg='';draw();
+      try{
+        worker=new Worker('/v3/dfs-solver.js');
+        worker.onmessage=ev=>{if(ev.data?.seq===seq)finish(ev.data);};
+        worker.onerror=ev=>{ev.preventDefault();if(job===seq){worker?.terminate();worker=null;fallback();}};
+        worker.postMessage(jobInput);
+        setTimeout(()=>{if(job===seq&&building)finish({error:'The builder timed out. Try again with a smaller player pool.'});},4300);
+      }catch{fallback();}
+    }
+    function importForm(){
+      return '<section class="pgd-card pgd-import"><div class="pgd-line"><h3>Import '+e(brand())+' salaries</h3>'+button('import',icon('close'),'Close import','','pgd-icon')+'</div>'+
+        '<p class="pgd-note">'+(site==='draftkings'?'Choose the contest’s DKSalaries.csv for Classic or Showdown. Keep both Captain and utility rows.':'Choose the Players List CSV for a contest. Enter the first game lock in device time. Exact game starts are matched to the board.')+'</p>'+
+        '<div class="pgd-upload-row">'+(site==='fanduel'?field('First lock · device time',input('fdTime',fdTime,'First lock in device time','type="datetime-local"')):'')+
+        '<label class="pgd-btn pgd-upload">'+icon('upload')+(transferring?'Reading salaries…':'Choose CSV')+'<input data-field="file" type="file" accept=".csv,text/csv" aria-label="Choose salary CSV" '+(transferring?'disabled':'')+'></label></div>'+
+        '<p class="pgd-note">Salary list only. Prop Grader reads the file once without saving it on the server. Your last five slates stay in this tab until you remove them or close it.</p></section>';
+    }
+    function top(){
+      const current=perSport(),type=fp()?.format;
+      const slatesList=[['','Board projections'],...current.map(([k,a])=>[k,(a.slate.format==='showdown'?compact(a.slate.games[0]):'Classic · '+a.slate.games.length+' games')+' · '+formatted(D.parse(a.slate.start))])];
+      const siteTabs='<div class="pgd-seg pgd-sites" role="group" aria-label="Scoring site">'+sides.map(k=>toggle('site',logo(k,brands[k])+brands[k],site===k,brands[k],k)).join('')+'</div>';
+      const eligibleCount=players.filter(p=>p.basis==='projection'&&!p.unavailable).length;
+      const head='<div class="pgd-controls pgd-dfs-head'+(doc?' pgd-imported':'')+'">'+siteTabs+(current.length?select('slate',slatesList,current.find(([,v])=>doc===v)?.[0]||'','Contest','pgd-contest'):'')+
+        button('import',icon('upload')+(doc?'<span>Import salaries</span>':'Import salaries'),'Import salary CSV','','pgd-soft')+(doc?button('forget',icon('close'),'Remove this slate','','pgd-icon'):'')+'</div>';
+      return head+(prompt?importForm():'')+
+        '<div class="pgd-dfs-overview'+(doc?' is-slate':'')+'"><div><h2>'+e(sportLabel(sport()))+' '+e(doc?(type==='showdown'?'single game':'Classic'):'fantasy points')+'</h2><p>'+
+        (doc?e(formatted(D.parse(fp().start)))+' · '+games.length+' game'+(games.length===1?'':'s')+' · '+num(players.length,0)+' players':'Full-game projections scored with '+e(brand())+' rules')+'</p></div>'+
+        '<div>'+mini('Projected',num(eligibleCount,0),'is-accent')+(rules?mini('Salary cap',money(rules.cap)):mini('Games',num(games.length,0)))+'</div></div>'+
+        (msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
+    }
+    function poolFilters(){
+      const positions=[...new Set(players.flatMap(p=>p.positions))].filter(Boolean).sort();
+      const gOpts=[['','All games'],...games.map(g=>[g.id,g.label])];
+      return '<div class="pgd-pool-filter">'+search('find',q,'Find a player or team')+select('position',[['','All positions'],...positions.map(k=>[k,k])],pos,'Position')+
+        select('gameOnly',gOpts,which,'Matchup')+select('basis',[['all','All sources'],['projection','Projected stats'],['partial','Partial'],...(doc?[['average','CSV averages'],['eligible','Eligible only'],['locked','Locked'],['omitted','Excluded']]:[])],form,'Fantasy source')+
+        select('order',[['points','Points'],...(doc?[['value','Points / $1k'],['salary','Salary']]:[]),['name','A to Z']],sortBy,'Order players')+'</div>';
+    }
+
+    function status(p){
+      if(p.unavailable)return 'Out';
+      if(doc&&!p.start)return 'Check game time';
+      if(p.start&&p.start<=now())return 'Locked game';
+      if(blockedGames.has(p.game))return 'Game excluded';
+      if(avgAccepted(p))return p.basis==='partial'?'CSV avg '+coverage(p):'Using CSV avg';
+      if(p.basis==='partial'||p.basis==='projection')return used(p);
+      return describe[p.basis];
+    }
+    function focusHeader(p,size=38){
+      return '<span class="pgd-person">'+face(sport(),p,size)+'<span><b>'+e(p.name)+'</b><small>'+e([label(p),p.team,p.opponent?'vs '+p.opponent:''].filter(Boolean).join(' · '))+'</small></span></span>';
+    }
+    function poolRows(){
+      const words=norm(q).split(/\s+/);
+      const pool=players.filter(p=>(doc||p.basis!=='none')&&(!pos||p.positions.includes(pos))&&
+        (!which||p.game===which)&&words.every(k=>p.text.includes(k))&&
+        (form==='all'||form===p.basis||form==='eligible'&&ready(p)||form==='locked'&&lock.has(p.id)||form==='omitted'&&omit.has(p.id)));
+      const order=p=>p.unavailable?5:p.basis==='projection'?0:avgAccepted(p)?1:p.basis==='partial'?2:p.basis==='average'?3:4;
+      const score=p=>inputPoints(p)??-10000;
+      pool.sort((a,b)=>{
+        if(sortBy==='name')return byName(a,b);
+        if(sortBy==='salary')return b.salary-a.salary||byName(a,b);
+        return order(a)-order(b)||(sortBy==='value'?(score(b)/b.salary-score(a)/a.salary):score(b)-score(a))||byName(a,b);
+      });
+      shown=pool.slice(0,limit);
+      if(!doc&&!pool.length&&players.length&&players.every(p=>p.basis==='none'))return empty('More stats needed','These players have lines, but too few full-game stats to calculate fantasy points.',button('import','Import salaries','','','pgd-soft'));
+      if(!pool.length)return empty(players.length?'No players match':'No current stat projections',players.length?'Try another position or change your filters.':'Import contest salaries for player research or choose another sport.',button(players.length?'clear':'import',players.length?'Reset filters':'Import salaries','','','pgd-soft'));
+      if(!chosen||!find(chosen))chosen=pool[0].id;
+      const orderById=(p,i)=>'<div class="pgd-pool-player'+(chosen===p.id?' is-selected':'')+(omit.has(p.id)||p.unavailable?' is-out':'')+'">'+
+        button('athlete',focusHeader(p)+
+          '<span class="pgd-cell pgd-dfs-points"><b>'+pts(inputPoints(p))+'</b><small>'+e(status(p))+'</small></span>'+
+          (doc?'<span class="pgd-cell"><b>'+money(p.salary)+'</b><small>'+(finite(inputPoints(p))?pts(1000*inputPoints(p)/p.salary,2)+' / $1k':'')+'</small></span>':
+            '<span class="pgd-cell"><b>'+e(coverage(p))+'</b><small>stats</small></span>')+
+          icon('go',14),'View '+p.name+' scoring',i,'pgd-pool-data')+
+          (doc?'<div class="pgd-pin-actions">'+(rules?button('lock',icon('lock',16),lock.has(p.id)?'Unlock '+p.name:'Lock '+p.name,p.id,'pgd-icon'+(lock.has(p.id)?' is-on':''),'aria-pressed="'+lock.has(p.id)+'" '+(ready(p)?'':'disabled')):'')+
+            toggle('omit',icon('omit',16),omit.has(p.id),(omit.has(p.id)?'Restore ':'Exclude ')+p.name,p.id,'pgd-icon pgd-omit')+'</div>':'')+'</div>';
+      return '<div class="pgd-pool-bar"><b>'+num(pool.length,0)+' players</b><span>'+e(doc?'Points · Salary':'Projected components')+'</span></div>'+
+        '<div class="pgd-card pgd-pool'+(doc?' has-doc':'')+'">'+shown.map(orderById).join('')+
+        (pool.length>limit?button('more-players','Show '+Math.min(30,pool.length-limit)+' more '+icon('down'),'More players','','pgd-text pgd-full'):'')+'</div>';
+    }
+    function marketRead(p){
+      const rows=p.profile&&market?.forPlayer(p.profile,now());
+      if(!rows?.length)return '';
+      const content=rows.map(r=>{
+        marketUntil=Math.min(marketUntil,r.until);
+        const m=r.median,marker=finite(m.lo)&&finite(m.hi)?(m.lo===m.hi?short(m.lo):short(m.lo)+' to '+short(m.hi)):null;
+        const bound=marker||(finite(m.lo)?'at least '+short(m.lo):finite(m.hi)?'at most '+short(m.hi):'');
+        const data=r.anchors.map(a=>{
+          const delta=r.comparison?.line===a.line?r.comparison.delta:null;
+          const sources=a.sources.map(s=>'<div class="pgd-line"><span>'+logo(s.book,s.label)+' '+e(s.label)+'</span>'+
+            '<span>'+e(ago(now(),s.seen))+'</span><b>'+pct(s.over)+'</b></div>').join('');
+          return '<div class="pgd-ladder-price"><div class="pgd-line"><b>Over '+short(a.line)+'</b><small>'+a.n+(a.n===1?' source':' sources')+'</small><b>'+pct(a.over)+'</b></div>'+
+            '<div class="pgd-track"><i style="width:'+Number((a.over*100).toFixed(2))+'%"></i></div>'+sources+
+            (a.conditional?'<small>Pushes excluded</small>':'')+
+            (finite(delta)?'<small>Grader '+pct(r.comparison.modelOver)+' · '+sign(delta*100)+' pts vs market</small>':'')+'</div>';
+        }).join('');
+        return '<details class="pgd-price-source"><summary><b>'+e(r.label)+'</b><span>Over '+short(r.nearest.line)+'</span><b>'+pct(r.nearest.over)+'</b>'+icon('down',13)+'</summary>'+
+          (bound?'<p class="pgd-note">Market median · '+bound+'</p>':'')+
+          (r.coherent?'':'<p class="pgd-note">These prices disagree across lines. No range calculated.</p>')+data+'</details>';
+      }).join('');
+      return '<section class="pgd-independent"><div class="pgd-line"><h3>What the books imply</h3><small>Over</small></div>'+
+        '<p class="pgd-note">Tap a stat for the market prices. Each independent source has one vote after removing the margin. Fantasy points use the player projections above.</p>'+content+'</section>';
+    }
+    function breakdown(p){
+      if(!p)return empty('Select a player','Open a row to see where the fantasy points come from.');
+      const parts=p.score.parts,all=parts.reduce((s,a)=>s+Math.abs(a.points),0)||1;
+      const canUse=approvable(p),c=p.score.coverage;
+      const top='<div class="pgd-line">'+focusHeader(p,46)+(doc?stamp(money(p.salary)):'')+'</div>'+
+        '<div class="pgd-hero"><div><strong>'+pts(p.points)+'</strong><span>'+(p.basis==='partial'?'Partial points':'Fantasy points')+'<small>'+e(brand())+'</small></span></div>'+stamp(p.basis==='partial'&&avgAccepted(p)?'Partial '+coverage(p):status(p))+'</div>';
+      const scale='<div class="pgd-mix" aria-hidden="true">'+parts.map((a,i)=>'<i class="pgd-part-'+(a.points<0?'loss':i%5)+'" style="flex:'+Math.abs(a.points)/all+'"></i>').join('')+'</div>';
+      const note=p.basis==='average'?'The contest file supplies this average. It has no matchup adjustment.':
+        p.basis==='partial'?c.count+' of '+c.total+' stats available. This subtotal lacks key stats and cannot enter a lineup.':
+        p.basis==='none'?'There are too few matched stats to calculate a fantasy score.':
+        c.count+' of '+c.total+' stats covered. '+(c.complete?'Each stat uses its contest weight.':'Core stats are included. Unavailable stats are omitted, so player totals can cover different stats.');
+      const sourceWarning=p.status?'<p class="pgd-warn">Contest status · '+e(p.status)+'</p>':'';
+      const list=parts.map((a,i)=>{
+        const model=p.profile?.stats[a.stat];
+        const title=a.probability?'Probability':'Projection';
+        const range=model&&finite(model.lo)&&finite(model.hi)&&!a.probability?'<small>Model range '+short(model.lo)+' to '+short(model.hi)+'</small>':'';
+        return '<div class="pgd-component"><span class="pgd-swatch pgd-part-'+(a.points<0?'loss':i%5)+'"></span>'+
+          '<div><b>'+e(a.label)+'</b><small>'+e(a.source||brand())+(finite(a.line)?' · Line '+short(a.line):'')+'</small>'+range+'</div>'+
+          '<span title="'+title+' × fantasy weight">'+(a.probability?pct(a.mean):pts(a.mean,2))+' × '+short(a.weight)+'</span><strong>'+pts(a.points,2)+'</strong></div>';
+      }).join('');
+      const formula='<p class="pgd-note">'+e(note)+'</p>'+sourceWarning+scale+list+
+        (p.score.missing.length?'<details class="pgd-why"><summary>'+p.score.missing.length+' missing inputs'+icon('down')+'</summary><p>'+e(p.score.missing.join(', '))+'</p></details>':'');
+      const accept=canUse?'<div class="pgd-fallback"><p>'+(avgAccepted(p)?'Lineup uses ':'Use ')+pts(p.score.average,2)+
+        ' CSV points'+(p.basis==='partial'?' instead of the '+pts(p.points,2)+' subtotal':'')+'. This average has no matchup adjustment.</p>'+
+        toggle('approve',avgAccepted(p)?'Remove CSV average':'I checked availability. Use CSV average',avgAccepted(p),'',p.id,'pgd-full')+'</div>':'';
+      const pin=available()&&ready(p)?'<div class="pgd-pin-row">'+toggle('lock',icon('lock')+(lock.has(p.id)?'Locked':'Lock'),lock.has(p.id),'',p.id,'pgd-soft')+
+        (fp().format==='showdown'?toggle('captain','1.5× '+rules.slots[0].name,captain===p.id,'',p.id,'pgd-soft'):'')+
+        button('omit','Exclude','Exclude this player',p.id)+'</div>':'';
+      const bonus=p.score.rangeKind==='components'?'<p class="pgd-note">If all components reach their individual low or high numbers together, the total spans '+pts(p.score.low)+' to '+pts(p.score.high)+' points. This is a scenario range.</p>':'';
+      return top+pin+accept+formula+marketRead(p)+bonus+(doc&&rules?button('lineup','See lineup '+icon('go',15),'See lineup','','pgd-full pgd-soft'):'');
+    }
+    function rosterBody(){
+      if(!rules)return empty('Roster rules unavailable','You can still inspect individual scores and salaries.');
+      const pool=eligible(),rosterSet=lineup?.ids.map(find)||[];
+      const projections=rosterSet.filter(avgAccepted).length;
+      const left=rules.cap-(lineup?.salary??0);
+      const mode=fp().format==='showdown';
+      const header='<div class="pgd-line"><h2>'+(S.panelOpen?e(sportLabel(sport())+' '+(mode?'Showdown':'Classic')):'Lineup')+'</h2>'+stamp(rules.custom?'Custom practice':brand())+'</div><div class="pgd-breakdown">'+
+        mini('Points',lineup?pts(lineup.points,2):'Open','is-accent')+mini('Used',money(lineup?.salary||0))+mini('Left',money(left))+'</div>'+
+        '<div class="pgd-track pgd-used"><i style="width:'+Math.min(100,(lineup?.salary||0)*100/rules.cap)+'%"></i></div>';
+      const slots=rules.slots.map((slot,i)=>{
+        const p=rosterSet[i],salary=p&&(i===0&&mode?p.captain_salary??Math.round(p.salary*1.5):p.salary);
+        const part='<span class="pgd-slot-name">'+e(slot.name)+'</span>';
+        if(!p)return '<div class="pgd-slot">'+part+'<span>Open</span><small>'+e(slot.positions.join('/'))+'</small></div>';
+        return button('slot',part+'<span><strong>'+e(p.name)+'</strong><small>'+e(p.team)+' · '+money(salary)+' · '+used(p)+'</small></span>'+
+          (lock.has(p.id)?icon('lock',14):'')+'<b>'+pts(inputPoints(p)*(slot.multiplier||1))+'</b>','Inspect '+p.name+' · '+used(p),p.id,'pgd-slot');
+      }).join('');
+      const warning=help(pool);
+      const old=prior&&lineup?'<p class="pgd-note">Previous '+pts(prior.points,2)+' · '+sign(lineup.points-prior.points,2)+' points · '+
+        lineup.ids.filter(id=>!prior.ids.includes(id)).length+' new players</p>':'';
+      const first=mode?'<span>Captain scores 1.5×</span>':'';
+      const controls='<div class="pgd-line"><b>'+pool.length+' eligible</b><span>'+lock.size+' locked · '+omit.size+' excluded</span></div>'+
+        (lock.size?'<div class="pgd-locks">'+[...lock].map(id=>button('lock',e(find(id)?.name)+(id===captain?' 1.5×':'')+icon('close',13),'Unlock '+find(id)?.name,id,'pgd-soft')).join('')+'</div>':'')+
+        (warning?'<p class="pgd-warn">'+e(warning)+'</p>':'')+first+
+        button('solve',building?'Building…':lineup?'Rebuild lineup':'Build lineup','Build lineup','','pgd-primary pgd-full',building||!slateOpen()?'disabled':'')+
+        (slateOpen()?'<div class="pgd-auto">'+toggle('auto-solve',icon(autoSolve?'check':'refresh',15)+'Rebuild when projections change',autoSolve,'Rebuild when projections change','','pgd-full')+
+          (autoSolve?'<p class="pgd-note">Applies after your first build while this tab is open. Board checks follow Desk settings.</p>':'')+'</div>':'')+
+        '<div class="pgd-line'+(lineup?' pgd-locks':'')+'">'+button('reset-lineup',lineup?'Clear':'Clear choices','Clear choices','','pgd-text')+
+        (lineup?button('copy',icon('copy',15)+'Copy','Copy lineup','','pgd-soft')+
+          button('save-csv','Save CSV','Save CSV for research','','pgd-soft'):'')+'</div>';
+      return header+(S.panelOpen&&msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+controls+old+(lineup?'<p class="pgd-note">'+(lineup.optimal?'Highest eligible total under current inputs.':'Best total found before the time limit.')+(projections?' Includes '+projections+' approved CSV average'+(projections===1?'':'s')+'.':'')+'</p>':'')+slots+
+        '<p class="pgd-note">Core totals omit uncovered stats. Partial scores are excluded. Approved CSV averages replace the whole player score. Check starters before lock. This builder does not submit entries.</p>';
+    }
+    function eventSelection(){
+      if(!doc||!rules||games.length<2)return '';
+      return '<details class="pgd-why pgd-pool-games"><summary>Games in lineup · '+(games.length-blockedGames.size)+' of '+games.length+icon('down')+'</summary>'+
+        '<div class="pgd-source-toggles">'+games.map(g=>toggle('game',e(g.label),!blockedGames.has(g.id),g.label,g.id)).join('')+'</div><p class="pgd-note">Exclude a game here to keep it out of the lineup. The player list filters only change what you see.</p></details>';
+    }
+    function view(){
+      if(loaded!==S.data)prepare();
+      marketUntil=Infinity;
+      const rows=poolRows(),p=find(chosen);
+      const menu=doc&&rules?'<div class="pgd-dfs-tools">'+tabs('right-pane',[['profile','Breakdown'],['lineup','Lineup']],roster?'lineup':'profile','View')+
+        button('lineup',icon('dfs')+(lineup?'Lineup · '+pts(lineup.points):'Lineup · '+lock.size+' locked'),'View lineup','','pgd-show-lineup pgd-soft')+'</div>':'';
+      const layout='<section class="pgd-results">'+eventSelection()+poolFilters()+rows+'</section>';
+      const right=roster&&rules?rosterBody():breakdown(p);
+      const details='<aside class="pgd-card pgd-focus" data-scroll="dfs">'+(S.panelOpen?'<div class="pgd-sheet-top"><strong>'+e(roster?'Lineup':'Player detail')+'</strong>'+button('hide',icon('close'),'Close details','','pgd-icon')+'</div>':menu)+right+'</aside>';
+      return top()+'<div class="pgd-dfs-layout pgd-main">'+layout+
+        (S.panelOpen?'<div class="pgd-overlay" role="dialog" aria-modal="true" aria-label="Fantasy research"><button type="button" class="pgd-backdrop" data-desk="hide" aria-label="Dismiss" tabindex="-1"></button>'+details+'</div>':details)+
+        (doc&&rules?'<div class="pgd-floating">'+button('lineup',icon('dfs')+'Lineup'+(lineup?' · '+pts(lineup.points):' · '+lock.size+' locked'),'Open your lineup','','pgd-soft')+
+          button('solve',building?'Building…':lineup?'Rebuild':'Build lineup','','','pgd-primary',building||!slateOpen()?'disabled':'')+'</div>':'')+'</div>';
+    }
+
+    function fieldAction(k,v,el){
+      if(k==='file')return upload(el.files?.[0]);
+      if(k==='slate'){cancelImport();chooseDoc(v);}
+      else if(k==='fdTime'){
+        if(transferring&&fdTime!==v){cancelImport();fdTime=v;draw();}
+        else fdTime=v;
+        return;
+      }
+      else if(k==='find'){if(q===v)return;q=v;}
+      else if(k==='position')pos=v;
+      else if(k==='gameOnly')which=v;
+      else if(k==='basis')form=v;
+      else if(k==='order')sortBy=v;
+      else return;
+      limit=30;draw();
+    }
+    function currentResult(){
+      if(!active()||S.panel!=='dfs'||!lineup||!rules||!slateOpen()||loaded!==S.data||
+         S.loading||building||transferring||proof!==signature(eligible())||
+         lineup.ids.length!==rules.slots.length||!lineup.ids.every(id=>ready(find(id))))return false;
+      // The check of a large salary pool itself takes time.
+      const t=now();
+      return t<until&&t<S.data.expires;
+    }
+    function saveCsv(){
+      if(!currentResult()){notify('Check the current lineup before saving.');return;}
+      const rows=[['Slot','Player','Provider ID','Team','Position','Salary','Projected fantasy points',
+        'Basis','Player source','Site','Sport','Purpose']];
+      for(const [i,id] of lineup.ids.entries()){
+        const p=find(id),slot=rules.slots[i],special=i===0&&fp().format==='showdown';
+        const basis=avgAccepted(p)?'Approved CSV average':used(p)+' stats';
+        const sources=avgAccepted(p)?brand():[...new Set(p.score.parts.map(a=>a.source))].join(' / ');
+        rows.push([slot.name,p.name,special?p.captain_id:p.id,p.team,label(p),
+          special?p.captain_salary:p.salary,inputPoints(p)*(slot.multiplier||1),basis,sources,brand(),
+          sportLabel(sport()),rules.custom?'Custom practice':'Research']);
+      }
+      try{
+        const body='\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
+        const name='prop-grader-'+sport()+'-'+site+'-'+(rules.custom?'practice':'research')+'.csv';
+        const data=new Blob([body],{type:'text/csv;charset=utf-8'});
+        if(!(now()<Math.min(until,S.data.expires))){notify('Lineup expired. Check the latest inputs.');return;}
+        if(document.documentElement.hasAttribute('data-pg-iphone')){
+          // Some iPhone WebViews cannot share CSV via Web Share. The native
+          // download delegate accepts local text/csv blobs on the same tap.
+          // Never retry after opening the share sheet, including on cancel.
+          let files;
+          try{
+            const candidate=[new File([data],name,{type:'text/csv'})];
+            if(typeof navigator.share==='function'&&navigator.canShare?.({files:candidate}))files=candidate;
+          }catch{}
+          if(files){
+            navigator.share({files}).catch(err=>{
+              if(err?.name!=='AbortError'&&active())notify('Could not save the file. Try Copy instead.');
+            });
+            return;
+          }
+        }
+        const a=document.createElement('a');
+        if(!('download' in a))throw Error('Downloads unavailable');
+        const url=URL.createObjectURL(data);
+        try{a.href=url;a.download=name;a.hidden=true;document.body.appendChild(a);a.click();}
+        finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+      }catch{notify('CSV saving is unavailable here. Try Copy instead.');}
+    }
+    function copy(){
+      if(!currentResult()){notify('Check the current lineup before copying.');return;}
+      const lines=[(rules.custom?'Custom practice · ':'')+brand()+' · '+sportLabel(sport())+' · '+formatted(D.parse(fp().start)),...lineup.ids.map((id,i)=>{
+        const p=find(id);return rules.slots[i].name+'  '+p.name+' ('+p.team+') · '+used(p);
+      }),money(lineup.salary)+' · '+pts(lineup.points,2)+' estimated points'];
+      if(!navigator.clipboard?.writeText){notify('Copy is unavailable in this browser.');return;}
+      try{navigator.clipboard.writeText(lines.join('\n')).then(()=>notify('Lineup copied.'),()=>notify('Clipboard access is unavailable.'));}
+      catch{notify('Clipboard access is unavailable.');}
+    }
+    function act(k,key,el){
+      if(k==='site'&&sides.includes(key)&&key!==site){release();site=key;activate();}
+      else if(k==='practice-clear'&&doc){reset();practice=null;prepare();}
+      else if(k==='forget'&&doc){cancelImport();const item=perSport().find(([,v])=>v===doc);if(item)slates.delete(item[0]);chooseDoc('');}
+      else if(k==='import'){if(prompt)cancelImport();prompt=!prompt;msg='';}
+      else if(k==='clear')clean();
+      else if(k==='more-players')limit+=30;
+      else if(k==='solve')return run();
+      else if(k==='auto-solve'&&available())autoSolve=!autoSolve;
+      else if(k==='copy')return copy();
+      else if(k==='save-csv')return saveCsv();
+      else if(k==='reset-lineup'){reset();roster=true;}
+      else if(k==='game'){
+        dirty();if(blockedGames.has(key))blockedGames.delete(key);
+        else{blockedGames.add(key);for(const id of lock)if(find(id)?.game===key){lock.delete(id);if(captain===id)captain='';}}
+        roster=true;
+      }else if(k==='right-pane'){roster=key==='lineup';}
+      else if(k==='athlete'||k==='slot'||k==='lineup'){
+        if(k!=='lineup'){
+          const p=k==='slot'?find(key):shown[Number(key)];
+          if(!p)return;chosen=p.id;roster=false;
+        }else roster=true;
+        if(document.querySelector('.pgd-dfs-layout')?.clientWidth<900&&!S.panelOpen)return C.showDrawer(k,key);
+        draw();const box=document.querySelector('.pgd-focus');if(box)box.scrollTop=0;return;
+      }else if(['lock','omit','captain','approve'].includes(k)){
+        const p=find(key);if(!p||!doc||!slateOpen())return;
+        if(k==='approve'){
+          if(!approvable(p))return;
+          dirty();
+          if(accepted.has(key)){accepted.delete(key);lock.delete(key);if(captain===key)captain='';}
+          else accepted.add(key);
+        }
+        if(k==='omit'){
+          dirty();
+          if(omit.has(key))omit.delete(key);
+          else{omit.add(key);lock.delete(key);if(captain===key)captain='';}
+        }
+        if(k==='lock'||k==='captain'){
+          if(!ready(p)||!rules)return;
+          if(k==='captain'&&fp()?.format!=='showdown')return;
+          if(!lock.has(key)&&lock.size>=rules.slots.length){notify('All slots are locked. Unlock a player first.');return;}
+          dirty();
+          if(k==='captain'){captain=captain===key?'':key;if(captain)lock.add(key);}
+          else if(lock.has(key)){lock.delete(key);if(captain===key)captain='';}
+          else lock.add(key);
+        }
+      }else return;
+      draw();
+    }
+    return {view,custom,activate,reconcile,release,expire,expiry:()=>S.panel==='dfs'?Math.min(until,marketUntil):Infinity,field:fieldAction,act};
+  };
+})(window);

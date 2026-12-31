@@ -9227,6 +9227,10 @@ class Handler(BaseHTTPRequestHandler):
         # Saved lineup batches contain up to twelve slips. All other routes keep
         # their existing small-body limit; state still authenticates before read.
         post_limit = 128 * 1024 if u.path in (WORKSPACE_API + "state", UPGRADE_API + "state") else POST_MAX
+        desk_upload = u.path in (WORKSPACE_API + "desk", UPGRADE_API + "desk")
+        if desk_upload:
+            import workspace_desk
+            post_limit = workspace_desk.MAX_BYTES
         if u.path in (WORKSPACE_API + "generate-view", UPGRADE_API + "generate-view"):
             # Exact live offer references only. Enforce the cap before reading a byte.
             import research_pool
@@ -9239,6 +9243,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._workspace_api("POST", u.path, {k: v[0] for k, v in parse_qs(u.query).items()}, n)
         if u.path.startswith(UPGRADE_API) and self._upgrade_on({k: v[0] for k, v in parse_qs(u.query).items()}):
             return self._workspace_api("POST", u.path, {k: v[0] for k, v in parse_qs(u.query).items()}, n, prefix=UPGRADE_API)
+        if desk_upload:
+            # Neither prefix authorized this upload. Leave its body unread,
+            # including on the generic form path used by the smaller routes.
+            self.close_connection = True
+            return self.send(403, {"error": "forbidden"}, headers=workspace_desk.HEADERS)
         if u.path == "/api/slip_log":
             # closeout2 copyval: the page's Copy slip waits for THIS answer and writes the clipboard only on {"ok": true}
             # (owner: validate first - a refused, failed or timed-out check leaves the clipboard untouched). One call

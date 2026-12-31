@@ -41,6 +41,10 @@ BUNDLES = {
     # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
     "cs2-tools.css": ("tools-base.css", "cs2-tools.css"),
     "cs2-tools.js": ("cs2-tools.js",),
+    "market-desk.css": ("tools-base.css", "desk.css", "desk-dfs.css"),
+    "market-desk.js": ("market-calc.js", "desk-pickem.js", "dfs-score.js", "dfs-rules.js", "dfs-custom.js", "dfs-solver.js",
+                       "desk-data.js", "dfs-market.js", "desk-games.js", "desk-watch.js", "desk-ui.js", "desk-gaps.js", "desk-differences.js", "desk-markets.js", "desk-dfs.js", "desk.js"),
+    "dfs-solver.js": ("dfs-solver.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
 }
@@ -65,7 +69,7 @@ def _art_names():
 
 
 PHOTO = PHOTO | _art_names()
-ROUTE = re.compile(r"^/v3/(?:(member|record|landing|nba-tools|cs2-tools)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
+ROUTE = re.compile(r"^/v3/(?:(member|record|landing|nba-tools|cs2-tools|market-desk|dfs-solver)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 
 _LOCK = threading.Lock()
@@ -128,6 +132,8 @@ def route(path):
             return _file(V3.parent / "iphone" / "PGWDisplay-ExtraBold.woff2"), CTYPE[".woff2"], ("v3", "font", name)
         return _file(V3 / "font" / (name + ".woff2")), CTYPE[".woff2"], ("v3", "font", name)
     name = f"{m.group(1)}.{m.group(2)}"
+    if name not in BUNDLES:
+        return None
     return bundle(name), CTYPE["." + m.group(2)], ("v3", name)
 
 

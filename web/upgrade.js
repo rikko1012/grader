@@ -160,7 +160,7 @@
       // The cookie still authenticates the request. Send only the opaque
       // account handle on the same-origin reads and writes that need it.
       const distinct = /^(?:pick-events|my-review|slip-explain|genie-slip)(?:\?|$)/.test(path);
-      const expected = (teamClock || distinct || /^(?:state|mine|track|card-track|community-slips)(?:\?|$)/.test(path)) && R.me?.member;
+      const expected = (teamClock || distinct || /^(?:state|mine|track|card-track|community-slips|desk|desk-prices)(?:\?|$)/.test(path)) && R.me?.member;
       if (expected) {
         headers["X-Upgrade-Member"] = expected;
         opt.redirect = "error";

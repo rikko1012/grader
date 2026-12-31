@@ -6843,6 +6843,15 @@ _DEMO_PRIVATE_POST = frozenset({"state", "track", "card-track", "recheck", "book
 _DEMO_RESTRICTED_GET = frozenset({"notify", "notify-device", "alert-delivery", "onetime-drafts"})
 
 
+def _discard_rejected_body(h, name, n):
+    # A salary export can be much larger than ordinary API writes. Leave
+    # rejected files completely unread and do not reuse that connection.
+    if name == "desk":
+        h.close_connection = True
+    else:
+        h.rfile.read(n)
+
+
 def handle(h, srv, method, path, q, n=0, prefix=None):
     """Every workspace API route, under /preview/workspace/api/ or /api/upgrade/. The caller has already passed that prefix's gate."""
     name = path[len(prefix or srv.WORKSPACE_API):]
@@ -6908,6 +6917,16 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         import archive_api
         fn = archive_api.get_archive if archive_api.on() else None
     # [/arch-1]
+    if fn is None and method == "GET" and name == "desk-prices" and _v3_request(h):
+        import ui_v3
+        if ui_v3.tools_new_on():
+            import workspace_desk_prices
+            fn = workspace_desk_prices.get_prices
+    if fn is None and method in ("GET", "POST") and name == "desk" and _v3_request(h):
+        import ui_v3
+        if ui_v3.tools_new_on():
+            import workspace_desk
+            fn = workspace_desk.get_desk if method == "GET" else workspace_desk.post_desk
     if fn is None and method == "GET" and name == "team-odds" and _v3_request(h):
         import team_odds
         fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer
@@ -6927,7 +6946,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None:
         if method == "GET":
             return h.send(404, {"error": "not found"})
-        h.rfile.read(n)
+        _discard_rejected_body(h, name, n)
         return h.send(403, {"error": "forbidden"})
     if smoke_ns.active() and method == "POST" and fn in (post_alert_delivery, post_report_problem, post_genie, post_genie_ask):
         h.rfile.read(n)                              # smoke-test namespace: never an alert subscription, a report or a genie charge
@@ -6936,16 +6955,16 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     member, scratch, who = identity(h, q)
     if not member:
         if method == "POST":
-            h.rfile.read(n)
+            _discard_rejected_body(h, name, n)
         return h.send(401, {"error": "members_only"})
     # An older browser tab may still have a draft after another tab signed
     # into a different account. The signed-in session alone grants access.
     # This optional consistency check can only refuse a mismatched request.
-    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip", "community-slips", "team-odds"):
+    if name in ("state", "mine", "track", "card-track", "pick-events", "my-review", "slip-explain", "genie-slip", "community-slips", "team-odds", "desk", "desk-prices"):
         expected = getattr(h, "headers", {}).get("X-Upgrade-Member")
         if expected is not None and expected != member:
             if method == "POST":
-                h.rfile.read(n)
+                _discard_rejected_body(h, name, n)
             return h.send(409, {"error": "account_changed"}, headers={"Cache-Control": "private, no-store"})
     if _demo(h):
         private = {"Cache-Control": "private, no-store"}
@@ -6953,7 +6972,7 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(200, {"ask": False}, headers=private)
         if (method == "POST" and name not in _DEMO_PRIVATE_POST) or name in _DEMO_RESTRICTED_GET:
             if method == "POST" and n:
-                h.rfile.read(n)
+                _discard_rejected_body(h, name, n)
             if method == "POST" and name == "tour-step":
                 return h.send(200, {"recorded": False}, headers=private)
             return h.send(403, {"error": "read_only", "message": "Demo access is limited to private research."}, headers=private)
