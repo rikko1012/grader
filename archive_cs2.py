@@ -621,6 +621,7 @@ def build_index(export, reader, *, market=None):
             by_id.pairs.get((str(key[0]), key[2]), {}).pop(int(key[1][5:]), None)
     for calls in by_id.values():
         calls.sort(key=lambda c: (c.start, c.logged_at), reverse=True)
+    by_id.log_size(market)
     return by_id
 
 
@@ -860,17 +861,21 @@ def _player_calls(index, pid, stat, scope, book):
     partial = False
     for mid, rows in waiting.items():
         game = games.get(mid, (None, None))[1]
+        unresolved = None
         for row in rows:
             r, push, m = json.loads(row)
             call = _call(r, push, m, game=game, at=index.at) if game else None
             if not call:
-                # A second book for a direct unit could still invalidate
-                # that unit. Don't report an exhaustive record until checked.
-                direct_unit = units.get(m["slug"])
-                partial |= m["book"] == book or bool(direct_unit and direct_unit.book == book)
+                partial |= m["book"] == book
+                unresolved = m["slug"]
                 continue
             key = call["match"]
             units[key] = None if key in units else _compact(call)
+        # A different book could invalidate the surviving call, even if
+        # its unresolved row came before the proof for this match.
+        if unresolved is not None:
+            survivor = units.get(unresolved)
+            partial |= bool(survivor and survivor.book == book)
     out = sorted((c for c in units.values() if c), key=lambda c: (c.start, c.logged_at), reverse=True)
     return out, partial, generation
 

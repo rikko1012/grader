@@ -1,10 +1,12 @@
 """Recheck native schedule-only calls against existing completed player-card batches."""
 import json
+import logging
 import os
 
 # Only the two Maps 1-2 indexes can hold pending rows. Count the ASCII
 # payload and a conservative allowance for the list, keys and indexes.
 PAIR_BYTES = 8 * 1024 * 1024
+_log = logging.getLogger(__name__)
 
 
 class Index(dict):
@@ -15,6 +17,16 @@ class Index(dict):
         self.pairs = {}
         self.at = at
         self.room = PAIR_BYTES
+
+    def log_size(self, market):
+        # Once per build, never per member read. Do not log players, events,
+        # or payloads. Count after dropping conflicting pregame calls.
+        if market is not None and market[1] != "12":
+            return
+        rows = sum(len(calls) for events in self.pairs.values() for calls in events.values())
+        _log.log(logging.WARNING if self.room < 0 else logging.INFO,
+                 "cs2_pair_index market=%s rows=%d room_bytes=%d overflow=%s",
+                 market[0] if market else "all", rows, max(0, self.room), self.room < 0)
 
     def defer(self, r, push, m, event):
         if self.room < 0 or os.getenv("SCOUT_CS2_PAIR_CALLS", "1") != "1":

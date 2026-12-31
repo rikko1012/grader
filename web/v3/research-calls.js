@@ -194,9 +194,10 @@
       + button('calls','Calls · ' + calls.length,'aria-pressed="' + !personal + '"')
       + button('picks','My picks · ' + mine.length,'aria-pressed="' + !!personal + '"') + '</div>';
     html += '</header>';
-    if (s.pending || s.reading) html += '<p role="status" class="rc-note">' +
+    // A background score check must not push the selected row down or
+    // replace its sort control and the member's focus with a loading label.
+    if ((!rows.length && s.pending) || s.reading) html += '<p role="status" class="rc-note">' +
       (s.loadingCalls ? 'Checking past calls for this line…' : 'Checking saved records…') + '</p>';
-    if (s.queued && !s.pending) html += '<div class="rc-retry"><p role="status">Still checking past calls…</p>' + button('retry','Check now') + '</div>';
     if (s.error) html += '<div class="rc-retry"><p>Past calls are unavailable.</p>' + button('retry','Retry') + '</div>';
     if (rows.length) {
       html += (personal ? '<p class="rc-note">Private · The lines you tracked in your loaded picks.</p>' : summary(s)) + table(s,rows,mine,personal);
@@ -215,6 +216,8 @@
         html += '<div class="rc-retry"><p>No calls verified yet for this line.</p>' + button('retry','Check again') + '</div>';
       else html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
     }
+    if (s.queued && !s.pending) html += '<div class="rc-retry"><p role="status">Still checking past calls…</p>' + button('retry','Check now') + '</div>';
+    if (s.recheckFailed && !s.pending) html += '<div class="rc-retry"><p role="status">Showing the last verified calls.</p>' + button('retry','Retry') + '</div>';
     if (panel.__rcHtml === html) return;
     panel.__rcHtml = html;
     panel.innerHTML = html;
@@ -372,7 +375,7 @@
     s.queued = false; s.pending = true; s.error = false; s.loadingCalls = follow;
     const {r,header} = s.ctx;
     render(current(s),s);
-    let reply, progressing = false, waiting = false;
+    let reply, progressing = false, waiting = false, denied = false;
     const query = new URLSearchParams({tab:'calls',sport:r.sport,book:r.offer.platform,id:r.offer.offer_id});
     if (r.sport === 'cs2') query.set('defer','1');
     // Only an explicit pending response may schedule another read. A changed
@@ -394,12 +397,25 @@
           render(current(s),s);
         }
       }
-    } catch (_) { reply = null; }
+    } catch (error) { reply = null; denied = [401,403].includes(error?.status); }
     finally { s.pending = false; s.loadingCalls = false; }
     const panel = current(s);
     if (!panel) return;
     if (progressing && s.round < spacedChecks.length) scheduleCheck(s);
-    const archive = reply?.available === false ? {rows:[]} : verify(s.ctx,reply);
+    // current(s) checked the member, offer revision, market, side and
+    // active tab again after awaiting the request. Keep only this card's
+    // verified rows on a failed or unfinished check. A valid final result
+    // (including an empty one) replaces them, as does a loss of access.
+    const verified = verify(s.ctx,reply);
+    const keep = s.incomplete && s.archive?.rows.length && !denied
+      && (!verified || reply?.pending === true || reply?.available === false);
+    s.recheckFailed = !!keep && !s.queued;
+    if (keep) {
+      s.error = false;
+      render(panel,s);
+      return;
+    }
+    const archive = reply?.available === false ? {rows:[]} : verified;
     s.archive = archive; s.error = !archive && !s.queued; s.read = true;
     s.incomplete = r.sport === 'cs2' && !!archive?.partial && reply?.complete === false;
     s.waitForScores = s.incomplete && waiting && !s.recheckedScores;

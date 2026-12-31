@@ -17,6 +17,29 @@ def archive(row):
     return dict(sport="cs2", tab="calls", version="arch-1", player={"id": row["player_id"]}, calls=[call])
 
 
+def score_packet(p):
+    row = p.locator("#hub-detail .h-card-head").first.evaluate("el => el.__v3Card.row")
+    return dict(identity=dict(sport="cs2", book=row["offer"]["platform"], id=row["offer"]["offer_id"],
+                              revision=row["offer"]["revision"], stat=row["market"]["stat"],
+                              period=row["market"]["period"], player=row["player"]["key"],
+                              event_id=row["event"]["id"], history_until=row.get("history_until")),
+                source="HLTV", details={"source": "HLTV"})
+
+
+def shorten_calls_wait(p):
+    # Complete the short retry intervals then control only the long pause.
+    p.evaluate("""() => {
+        const timer = window.setTimeout.bind(window);
+        window.setTimeout = (fn,ms,...args) => {
+            if (ms===18000) {
+                window.delayedCalls=fn;
+                return timer(fn,60000,...args);
+            }
+            return timer(fn,[3000,4000,6000,8000,10000,12000].includes(ms)?80:ms,...args);
+        };
+    }""")
+
+
 @pytest.mark.parametrize("mode", ["arrive", "reverse", "leave", "complete", "partial", "error", "mismatch", "hidden"])
 def test_only_partial_calls_can_recheck_once_when_the_same_scores_arrive(phone, env, monkeypatch, mode):
     monkeypatch.setenv("SCOUT_ARCHIVE_1220", "1")
@@ -62,12 +85,7 @@ def test_only_partial_calls_can_recheck_once_when_the_same_scores_arrive(phone, 
         picker.select_option("results")
     if mode == "hidden":
         p.evaluate("() => { Object.defineProperty(document, 'hidden', {value:true, configurable:true}) }")
-    row = p.locator("#hub-detail .h-card-head").first.evaluate("el => el.__v3Card.row")
-    data = dict(identity=dict(sport="cs2", book=row["offer"]["platform"], id=row["offer"]["offer_id"],
-                              revision=row["offer"]["revision"], stat=row["market"]["stat"],
-                              period=row["market"]["period"], player=row["player"]["key"],
-                              event_id=row["event"]["id"], history_until=row.get("history_until")),
-                source="HLTV", details={"source": "HLTV"})
+    data = score_packet(p)
     if mode == "mismatch":
         data["identity"]["id"] = "another"
     scores[0].fulfill(json=data, status=503 if mode == "error" else 200)
@@ -86,6 +104,105 @@ def test_only_partial_calls_can_recheck_once_when_the_same_scores_arrive(phone, 
     assert picker.input_value() == ("results" if mode == "leave" else "history")
     assert len(requested) == (2 if mode in ("arrive", "reverse", "partial", "hidden") else 1)
     assert requested[-1] == requested[0] and len(scores) == 1
+
+
+@pytest.mark.parametrize("view,outcome", [
+    ("calls", "503"), ("calls", "pending"), ("picks", "503"), ("picks", "pending"),
+    ("calls", "wrong-player"), ("picks", "empty"),
+])
+def test_score_recheck_keeps_partial_history(phone, env, monkeypatch, view, outcome):
+    monkeypatch.setenv("SCOUT_ARCHIVE_1220", "1")
+    monkeypatch.setenv("SCOUT_WB_CALLS", "1")
+    packets, picks, asked, scores = {}, [], [], []
+    # Use the real /mine join even if a different vargo offer leads the board.
+    for pick_id, row in enumerate((r for r in env.rows if r["nick"] == "vargo"), 70001):
+        packets[row["id"]] = payload = archive(row)
+        call = payload["calls"][0]
+        call["pick_id"] = pick_id
+        picks.append(dict(id=f"saved-{pick_id}", pick_id=pick_id, sport="cs2", platform=call["book"],
+                          player_id=call["player_id"], nick=row["nick"], line_type=call["line_type"],
+                          prop=call["stat"], scope=call["scope"], side=call["call"]["side"], line=call["line"],
+                          tracked_at=call["logged_at"], start_utc=call["start"], match_slug=call["match"],
+                          opponent="Tracked opponent", final=call["actual"], status="hit"))
+
+    def handle(route):
+        q = parse_qs(urlsplit(route.request.url).query)
+        if q.get("tab") != ["calls"]:
+            return route.fulfill(json={"available": False})
+        asked.append(q)
+        reply = packets[q["id"][0]]
+        if len(asked) == 1:
+            return route.fulfill(json=dict(reply, complete=False))
+        if outcome == "pending" and len(asked) <= 8:
+            return route.fulfill(status=202, json=dict(sport="cs2", tab="calls", pending=True))
+        if len(asked) == 2:
+            if outcome == "503":
+                return route.fulfill(status=503, json={"error": "unavailable"})
+            if outcome == "wrong-player":
+                return route.fulfill(json=dict(reply, complete=True, player={"id": 99999}, calls=[]))
+            if outcome == "empty":
+                return route.fulfill(json=dict(reply, complete=True, calls=[]))
+        original = reply["calls"][0]
+        extra = dict(original, match="hltv-7000124", opponent="Recovered opponent", pick_id=80001,
+                     start="2023-01-10T18:00:00Z", logged_at="2023-01-10T17:45:00Z")
+        route.fulfill(json=dict(reply, complete=True, calls=[original, extra]))
+
+    def setup(page):
+        page.route("**/api/upgrade/archive?*", handle)
+        page.route("**/api/upgrade/player-research?*", lambda route: scores.append(route))
+        page.route("**/api/upgrade/mine", lambda route: route.fulfill(json=dict(
+            member=route.request.headers["x-upgrade-member"], receipts=picks, slips=[], rev=1)))
+
+    p = phone("/#/board?sport=cs2", w=375, h=812, setup=setup)
+    panel = p.locator("#hub-detail .rc-panel")
+    picker = p.locator("#hub-detail .v3p-picker3 select")
+    p.locator('#hub-rows tr[data-record^="cs2|"]').filter(has_text="vargo").first.locator(".h-player").first.click()
+    picker.select_option("history")
+    hint = "Only part of this archive is available."
+    panel.get_by_text(hint, exact=False).wait_for()
+    mine = panel.get_by_role("button", name="My picks · 1")
+    mine.wait_for()
+    if view == "picks":
+        mine.click()
+
+    def check_view(partial):
+        assert picker.input_value() == "history"
+        assert panel.locator(f'[data-rc-action="{view}"]').get_attribute("aria-pressed") == "true"
+        assert panel.evaluate("el => el.__rc.incomplete") is partial
+        text = panel.inner_text()
+        assert "Past calls are unavailable" not in text and "37 · Hit" in text
+        if view == "picks":
+            assert "My past picks" in text and "vs Tracked opponent" in text
+            assert "vs Against vargo" not in text and "vs Recovered opponent" not in text
+        else:
+            assert "vs Against vargo" in text and "You · Over 35.5 · Hit" in text
+            assert (hint in text) is partial
+
+    check_view(True)
+    assert len(asked) == len(scores) == 1
+    if outcome == "pending":
+        shorten_calls_wait(p)
+    scores[0].fulfill(json=score_packet(p))
+    if outcome == "empty":
+        panel.get_by_text("No verified calls", exact=False).wait_for()
+        assert not panel.locator("table, .rc-mode, .rc-retry").count()
+        assert not panel.evaluate("el => el.__rc.incomplete")
+        assert picker.input_value() == "history" and asked == [asked[0]] * 2
+    else:
+        retry = panel.get_by_role("button", name="Check now" if outcome == "pending" else "Retry", exact=True)
+        retry.wait_for()
+        count = 8 if outcome == "pending" else 2
+        assert asked == [asked[0]] * count
+        check_view(True)
+        retry.click()
+        panel.get_by_role("button", name="Calls · 2").wait_for()
+        check_view(False)
+        assert not panel.locator(".rc-retry").count()
+        if view == "picks":
+            panel.get_by_role("button", name="Calls · 2").click()
+        assert "vs Recovered opponent" in panel.inner_text()
+        assert asked == [asked[0]] * (count + 1)
+    assert len(scores) == 1 and not p.errors, p.errors
 
 
 @pytest.mark.parametrize("mode", ["complete", "leave", "close", "switch", "late", "long", "manual", "abandon"])
@@ -121,17 +238,7 @@ def test_calls_pending_on_history(phone, env, monkeypatch, mode):
         panel.wait_for()
 
     if mode in ("long", "manual", "abandon"):
-        # Complete the short retry intervals then control only the long pause.
-        p.evaluate("""() => {
-            const timer = window.setTimeout.bind(window);
-            window.setTimeout = (fn,ms,...args) => {
-                if (ms===18000) {
-                    window.delayedCalls=fn;
-                    return timer(fn,60000,...args);
-                }
-                return timer(fn,[3000,4000,6000,8000,10000,12000].includes(ms)?80:ms,...args);
-            };
-        }""")
+        shorten_calls_wait(p)
     history("vargo")
     if mode in ("long", "manual", "abandon"):
         check = panel.get_by_role("button", name="Check now")

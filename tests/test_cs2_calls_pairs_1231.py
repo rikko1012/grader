@@ -197,22 +197,28 @@ def test_new_failed_or_evicted_batch_cannot_fall_back_to_old_duplicate(pair, req
     assert ready(request_calls)["total"] == 6
 
 
-@pytest.mark.parametrize("other_receipt", ["direct", "pair"])
-def test_unit_collision_precedes_book_selection(pair, request_calls, other_receipt):
-    srv, ids, _, put = pair
+def _other_book(srv, other_receipt):
     record = A._load_export(srv)
     with sqlite3.connect(srv.picklog.DB) as db:
         pk, fs = _seed(db, f"hltv-{MID}", PID, "SkaterX", "hs", "12", "prizepicks", 15.5,
                        [("More", .63)], t0=START-timedelta(hours=6))
         db.execute("UPDATE picks SET status='settled',actual=17, result=(SELECT result FROM picks WHERE match_slug='hltv-8100001') WHERE id=?", (pk,))
         db.execute("UPDATE picks SET result=json_set(result,'$.hltv_match',?) WHERE id=?", (MID,pk))
-        if other_receipt == "pair":
+        if other_receipt != "direct":
             _receipt(db, book="prizepicks")
+        if other_receipt == "unresolved":
+            db.execute("UPDATE picks SET actual_maps='[\"de_ancient\",\"de_mirage\"]' WHERE id=?", (pk,))
     db.close()
     record["rows"].append(dict(record["rows"][0], book="prizepicks", forecast_id=fs[0][0]))
     with sqlite3.connect(learning.DB_PATH) as db:
         db.execute("UPDATE meta SET v=? WHERE k='p1_units'", (json.dumps(record),))
     db.close()
+
+
+@pytest.mark.parametrize("other_receipt", ["direct", "pair"])
+def test_unit_collision_precedes_book_selection(pair, request_calls, other_receipt):
+    srv, ids, _, put = pair
+    _other_book(srv, other_receipt)
     if other_receipt == "direct":
         before = ready(request_calls, book="prizepicks")
         assert before["total"] == 1 and before["complete"] is False
@@ -220,6 +226,35 @@ def test_unit_collision_precedes_book_selection(pair, request_calls, other_recei
     put(_game())
     assert [r["forecast_id"] for r in ready(request_calls)["calls"]] == ids[1:]
     assert ready(request_calls, book="prizepicks")["calls"] == []
+
+
+@pytest.mark.parametrize("first", ["prizepicks", "underdog"])
+def test_unresolved_other_book_keeps_a_proven_pair_partial_in_either_order(pair, request_calls, first):
+    srv, ids, _, put = pair
+    _other_book(srv, "unresolved")
+    put(_game())
+    index = A.p1_index(srv, market=("hs", "12"))["by_id"]
+    rows = index.pairs[str(PID), "hs"][MID]
+    rows.sort(key=lambda row: json.loads(row)[2]["book"] != first)
+    assert len(rows) == 2 and json.loads(rows[0])[2]["book"] == first
+    doc = ready(request_calls)
+    assert [r["forecast_id"] for r in doc["calls"]] == ids
+    assert doc.get("complete") is False and doc["summary"] is None
+    other = ready(request_calls, book="prizepicks")
+    assert other["total"] == 0 and other["complete"] is False
+
+
+def test_unresolved_other_book_does_not_hide_an_unrelated_summary(pair, request_calls):
+    srv, ids, _, put = pair
+    _other_book(srv, "unresolved")
+    with sqlite3.connect(srv.picklog.DB) as db:
+        db.execute("UPDATE picks SET test=1 WHERE match_slug=? AND book='underdog'", (f"hltv-{MID}",))
+    db.close()
+    put(_game())
+    doc = ready(request_calls)
+    assert [r["forecast_id"] for r in doc["calls"]] == ids[1:]
+    assert doc.get("complete", True) and doc["summary"]["calls"] == 5
+    assert ready(request_calls, book="prizepicks")["complete"] is False
 
 
 @pytest.mark.parametrize("book,push", [("prizepicks", False), ("prizepicks", True), ("underdog", True)])
