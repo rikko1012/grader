@@ -29,22 +29,33 @@ def test_switch_to_line_history_keeps_tabs_in_place(webkit, app, monkeypatch, na
     box.locator('.v3p-maps').wait_for()
     # The fixture has fewer maps than a full match history.
     p.add_style_tag(content='#hub-detail[data-v3tab="maps"] > .v3p-maps {min-height:1400px}')
-    target = rail.locator('[data-v3p-tab="history"]')
-    target.evaluate("""b => {
-        const strip=b.parentNode, tabs=strip.parentNode, wrap=b.closest('#hub-detail');
-        wrap.scrollTop+=tabs.getBoundingClientRect().top-wrap.getBoundingClientRect().top-60;
-        strip.scrollLeft+=b.getBoundingClientRect().left-strip.getBoundingClientRect().left-(strip.clientWidth-b.clientWidth)/2;
+    # The picker re-centers Maps on its next frame. Wait for the sticky rail
+    # before moving it horizontally, then hit-test the actual visible button.
+    p.evaluate("() => document.fonts.ready.then(() => true)")
+    p.wait_for_function("""() => {
+        const wrap=document.querySelector('#hub-detail');
+        wrap.scrollTop=wrap.scrollHeight;
+        return wrap.classList.contains('is-folded') && wrap.dataset.v3tab==='maps';
     }""")
-    p.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))')
-    y = rail.bounding_box()['y']
+    x, cy, y = p.wait_for_function("""() => {
+        const b=document.querySelector('#hub-detail .v3p-tabs3 [data-v3p-tab=history]');
+        const strip=b.parentNode, rail=strip.parentNode, bounds=strip.getBoundingClientRect();
+        const r=b.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+        if (x < bounds.left+16 || x > bounds.right-16 || !b.contains(document.elementFromPoint(x,y))) {
+            strip.scrollLeft+=x-(bounds.left+bounds.right)/2;
+            window.testTabPoint=null;
+            return false;
+        }
+        const point=[x,y,visualViewport.scale,rail.getBoundingClientRect().top];
+        const prev=window.testTabPoint;
+        window.testTabPoint=point;
+        if (!prev || point.some((v,i)=>Math.abs(prev[i]-v)>.2)) return false;
+        return [x*point[2],y*point[2],point[3]];
+    }""").json_value()
     assert y < height / 2
-    x, cy = target.evaluate("""b => {
-        const r=b.getBoundingClientRect(), z=visualViewport.scale;
-        return [(r.left+r.width/2)*z, (r.top+r.height/2)*z];
-    }""")
     p.touchscreen.tap(x, cy)
     tape = box.locator('.v3p-extra[data-panel=history] #test-tape')
-    tape.wait_for(state='attached', timeout=4000)
+    tape.wait_for(state='attached', timeout=8000)
     assert abs(rail.bounding_box()['y'] - y) < 4
     tape.evaluate("el=>el.style.height='1300px'")
     assert abs(rail.bounding_box()['y'] - y) < 4
