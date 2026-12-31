@@ -230,6 +230,9 @@ def _changed(leg, now):
     return leg.get("shown_units") is not None and abs(leg["shown_units"] - (now["units"] or 0)) > 1e-9
 
 
+HELD = "This line is on hold."
+
+
 def _now_text(now, side):
     word = _wa().SIDE_WORD[side]
     lead = f"{now['grade']} {word}" if now["grade"] else word
@@ -276,7 +279,8 @@ def check(srv, leg, now):
         problems.append(_pr(1, "side", f"{wa.SIDE_WORD[side]} is not offered on {label}."))
     view = shown(rec, side)
     if view["p"] is None or _changed(leg, view):
-        problems.append(_pr(2, "display_mismatch", _now_text(view, side), swap=True))
+        import self_audit                                     # a held line: the numbers read here can still be the ones the hold hides
+        problems.append(_pr(2, "display_mismatch", HELD if self_audit.held_record(sport, got["rec"]) else _now_text(view, side), swap=True))
     return _answer(rec, leg, got, view, problems)
 
 

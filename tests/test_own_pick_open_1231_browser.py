@@ -11,7 +11,9 @@ import league_ready
 import pplink
 import server
 import workspace_api
-from tests.test_every_track_1223_browser import env, find  # noqa: F401
+import workspace_listings as wl
+from tests import test_every_track_1223 as T
+from tests.test_every_track_1223_browser import env, find, key_of  # noqa: F401
 from tests.test_every_track_sports_1223 import every  # noqa: F401
 from tests.test_gen_board_letters_1224 import OWN
 from tests.test_gen_sports_1223 import CLUBS, NAMES
@@ -105,7 +107,7 @@ def page(browser, monkeypatch):  # noqa: F811
         def expose(route):                                       # the draft itself, for a row that changes after it was added
             r = route.fetch()
             assert r.text().count(MARK) == 1
-            route.fulfill(response=r, body=r.text().replace(MARK, MARK + "window.__draft={T,R,chosenLeg,draftOpenPlan,openChecked};"))
+            route.fulfill(response=r, body=r.text().replace(MARK, MARK + "window.__draft={T,R,chosenLeg,draftOpenPlan,openChecked,draftInfo};"))
         c.route("**/upgrade/upgrade.js*", expose)
         p.checks = []
 
@@ -342,3 +344,198 @@ def test_a_stake_whose_minutes_are_over_is_read_again_before_open(slate, page):
     asked, answer = press(p)
     assert asked["automated"] is False
     opened(p, answer, "prizepicks")
+
+
+# ------------------------------------------------------------------------------------------ lines only the app's newest list has (inventory_only)
+def nfl_list(fx):
+    """a first quarter line of each club that only PrizePicks' newest list has"""
+    start = int(datetime.fromisoformat(fx.sports.boards["nfl"][0]["events"]["nfl:espn:1"]["start_utc"].replace("Z", "+00:00")).timestamp())
+    rows = [T.item("9101", start, stat="pass_yds", line=60.5, who="Sam Field", club="KC", opp="BUF"),
+            T.item("9102", start, stat="receptions", line=1.5, who="Dee Route", club="BUF", opp="KC")]
+    for r, pos in zip(rows, ("QB", "WR")):
+        r[7] = pos
+    day = datetime.now(timezone.utc)
+    games = [[[(day - timedelta(days=7 * i + 3)).strftime("%Y-%m-%d"), "DEN" if i % 2 else "LV", v] for i, v in enumerate(vs)] for vs in ((71, 80, 55, 90, 66, 75), (2, 3, 1, 2, 4, 2))]
+    src = {"books": [dict(v=1, league="nfl", at=day.timestamp() - 5, rows=rows, book="prizepicks")],
+           "research": dict(v=1, at=int(day.timestamp() - 5), league="nfl", series={wl._binding("nfl", r): [i, g, None] for r, i, g in zip(rows, ("401", "402"), games)})}
+    route = fx.sports.route
+    fx.sports.route = lambda path, q: src if path == "/api/sports/board" and q.get("part") == "inventory" and q.get("league") == "nfl" else route(path, q)
+
+
+@pytest.fixture
+def listed(env, monkeypatch):  # noqa: F811
+    T.setup(env, monkeypatch)
+    nfl_list(env)
+    monkeypatch.setattr(server, "PP_OPEN_LINK", True)
+    monkeypatch.setattr("league_ready._feeds_due", lambda srv: False)
+    for k in ("SCOUT_DRAFT_TERMS", "SCOUT_GEN_ALL_SPORTS", "SCOUT_WORKSPACE_V2", "SCOUT_SELECTION_PRICE"):
+        monkeypatch.setenv(k, "1")
+    grade_every.reset()
+    workspace_api.reset()
+    yield env
+    grade_every.reset()
+
+
+def listed_pair(fx, which):
+    """the line only the list has, and the pick beside it"""
+    if which == "nfl":
+        rows = [r for r in T.board(fx, "nfl") if r.get("inventory_only")]
+        assert sorted(r["player"]["name"] for r in rows) == ["Dee Route", "Sam Field"], rows
+        return "nfl", sorted(rows, key=lambda r: r["offer"]["offer_id"])
+    r = T.pick(fx, "points", "prizepicks", period="q1") if which == "q1" else T.pick(fx, "steals", "prizepicks") if which == "steals" else \
+        next(x for x in T.board(fx) if " + " in x["player"]["name"])
+    assert r["inventory_only"] is True and bool(r.get("view_only")) is (which == "two players"), r
+    return "nba", [r, T.mate_of(fx, T.wire(r))[0]]
+
+
+def add_rows(p, rows):
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+    for i, r in enumerate(rows):
+        find(p, r["player"]["name"])
+        row = p.locator(f'#hub-rows tr[data-record="{key_of(r)}"]')
+        p.wait_for_timeout(800)
+        if not row.count():                                      # it sits under the player's main line
+            for b in p.locator("#hub-rows [aria-expanded=false][data-hub]").all():
+                if b.get_attribute("data-hub") in ("ladder", "player-props"):
+                    b.click()
+        row.first.locator('[data-hub="add"]').first.click()
+        p.wait_for_function("n => window.GraderDistinct.legs().length === n", arg=i + 1, timeout=10000)
+
+
+@pytest.mark.parametrize("which", ["q1", "steals", "two players", "nfl"])
+def test_a_line_only_the_apps_newest_list_has_opens(listed, page, which):
+    """added with the plus, but the slip had no Open button at all: 0 of 1 entry ready, Recheck this pick, for good"""
+    sport, rows = listed_pair(listed, which)
+    p = page(listed, sport)
+    add_rows(p, rows)
+    for turn in ("same visit", "after a reload"):
+        slip(p)
+        asked, answer = press(p)
+        assert asked["automated"] is False and all(x["ok"] for x in answer["legs"].values()), (turn, asked, answer["legs"])
+        links = opened(p, answer, "prizepicks")
+        assert len(links) == 1 and re.fullmatch(r"https://app\.prizepicks\.com/board\?projections=\d+-[ou]-[\d.]+,\d+-[ou]-[\d.]+", links[0])
+        for r in rows:
+            assert f"-{r['scout']['side'][0]}-{r['offer']['line']:g}" in links[0], (links, r["scout"]["side"])
+        if turn == "same visit":
+            again(p)
+
+
+def test_a_listed_line_stays_shut_for_every_other_pick(listed, page):
+    """without the member's own seal, chosen by Grader, held, or past the end of the app's list: as before"""
+    p = page(listed, "nba")
+    add_rows(p, listed_pair(listed, "q1")[1])
+    slip(p)
+    got = p.evaluate("""() => { const {T, R, draftInfo} = __draft, l = T.legs[0], m = R.boards.nba.recs, k = l.book + '|' + l.row_id, was = m.get(k), out = {own: draftInfo(l).state};
+      out.gen = draftInfo({...l, gen: {source: 'batch'}}).state;
+      const bare = {...l}; delete bare.hand; out.bare = draftInfo(bare).state;
+      const change = f => { const r = JSON.parse(JSON.stringify(was)); f(r); m.set(k, r); const s = draftInfo(l).state; m.set(k, was); return s; };
+      out.over = change(r => r.inventory_until = Date.now() / 1000 - 1);
+      out.held = change(r => r.scout.hold = {reason: 'Held for a check.'});
+      out.letter = change(r => r.scout.letter_held = true);
+      return out; }""")
+    assert got == {"own": "unchanged", "gen": "retry", "bare": "retry", "over": "retry", "held": "retry", "letter": "retry"}
+
+
+# ------------------------------------------------------------------------------------------------------- the forecast behind a pick is saved again
+def nhl_rows():
+    return [offer("nhl", str(91001 + i), stat="points", line=.5, team=a, team_name=a.title(), opponent=b, teams=[a, b], match=f"{a} @ {b}", player=NAMES[i])
+            for i, (a, b) in enumerate(CLUBS[:4])]
+
+
+def test_a_forecast_saved_again_with_the_same_line_offers_the_current_one(slate, page, ns, monkeypatch):  # noqa: F811
+    """the slip said Forecast changed. Recheck this pick, the server saw nothing wrong, and nothing on the page could end it"""
+    p = page(slate("nhl", "prizepicks"), "nhl")
+    legs = add(p, "nhl", "prizepicks", NAMES[:2])
+    slip(p)
+    old = p.evaluate("__draft.T.legs.map(l => l.read_rev)")
+    publish(ns, monkeypatch, "nhl", nhl_rows(), p_over=.7)
+    p.evaluate("async () => { const b = __draft.R.boards.nhl; b.at = 0; b.etag = null; await GraderBoard.load('nhl'); }")
+    p.wait_for_function("() => __draft.T.legs.every(l => __draft.draftInfo(l).state === 'refused')", timeout=10000)
+    offers = p.locator("#hub-studio-body [data-u=swap]")
+    p.wait_for_timeout(600)
+    for left in (2, 1):
+        assert offers.count() == left, p.locator("#hub-studio-body").inner_text()[:900]
+        offers.first.click()
+        p.wait_for_function("n => __draft.T.legs.filter(l => __draft.draftInfo(l).state === 'refused').length === n", arg=left - 1, timeout=10000)
+        p.wait_for_timeout(300)
+    now = p.evaluate("__draft.T.legs.map(l => [l.id, l.line, !!l.hand && !l.gen, l.read_rev])")
+    assert [x[:3] for x in now] == [[x["id"], x["line"], True] for x in legs] and all(a != b[3] for a, b in zip(old, now))
+    for turn in range(2):
+        asked, answer = press(p)
+        assert asked["automated"] is False
+        opened(p, answer, "prizepicks")
+        if not turn:
+            again(p)
+            slip(p)
+
+
+def test_a_line_that_cannot_be_held_gets_no_current_offer(slate, page):
+    p = page(slate("nhl", "prizepicks"), "nhl")
+    add(p, "nhl", "prizepicks", NAMES[:2])
+    slip(p)
+    p.evaluate("""() => { const {T, R} = __draft, [a, b] = T.legs.map(l => R.boards.nhl.recs.get(l.book + '|' + l.row_id));
+      a.scout.read_rev = 'another'; a.scout.hold = {reason: 'Held for a check.'}; b.scout.read_rev = 'another'; T.legs[1].gen = {source: 'batch'}; GraderDistinct.legs(); }""")
+    p.evaluate("location.hash = '/board?sport=nhl'")
+    p.wait_for_timeout(300)
+    p.evaluate("location.hash = '/slips?tab=slip'")
+    p.wait_for_function("() => document.querySelector('#hub-studio-body').innerText.includes('Forecast changed')", timeout=10000)
+    assert not p.locator("#hub-studio-body [data-u=swap]").count()
+
+
+# --------------------------------------------------------------------------------------------------------------- the words, and the stake's own clock
+WORDS = {"e.lock_utc = e.start_utc = new Date(Date.now() - 60000).toISOString()": "Match started at ", "r.offer.locked = true": "This line is locked.",
+         "s.letter_held = true": "The grade on this line is held.", "s.chance_withheld = true": "Grader shows no chance on this line.",
+         "m.delete(k)": "This line is no longer on the board."}
+
+
+@pytest.mark.parametrize("sport", ["nhl", "soccer"])
+def test_each_stop_names_the_player_and_the_reason(slate, page, sport):
+    p = page(slate(sport, "prizepicks"), sport)
+    who = PLAYERS.get(sport, NAMES[:2])
+    add(p, sport, "prizepicks", who)
+    slip(p)
+    for turn in range(2):
+        for change, why in WORDS.items():
+            if sport == "soccer" and "chance_withheld" in change:
+                why = "This line is available for research only."             # soccer's own words for it, as on its card
+            p.evaluate("""([s, js]) => { const {T, R} = __draft, l = T.legs[0], b = R.boards[s], m = b.recs, k = l.book + '|' + l.row_id, was = m.get(k); window.__put = () => m.set(k, was);
+              b.at = Date.now(); const r = JSON.parse(JSON.stringify(was)); m.set(k, r); Function('r', 's', 'e', 'm', 'k', js)(r, r.scout, r.event, m, k); }""", [sport, change])
+            stopped(p, f"Not opened: {who[0]}. {why}")
+            p.evaluate("window.__put()")
+        if not turn:
+            again(p)
+            slip(p)
+
+
+CLOCK = """([s, left]) => { const b = __draft.R.boards[s]; b.at = Date.now() - 10000;
+  for (const l of __draft.T.legs) { const c = b.recs.get(l.book + '|' + l.row_id).scout; if (!(c.units > 0 && c.stake_until)) throw Error('no clock'); c.stake_until = Date.now() / 1000 + left; } }"""
+
+
+@pytest.mark.parametrize("sport", ["nhl", "cbb"])
+def test_a_stake_whose_minutes_are_over_on_a_young_board_does_not_stop_the_members_pick(slate, page, sport):
+    p = page(slate(sport, "prizepicks"), sport)
+    add(p, sport, "prizepicks", NAMES[:2])
+    for turn in range(2):
+        slip(p)
+        p.evaluate(CLOCK, [sport, -2])
+        asked, answer = press(p)
+        assert asked["automated"] is False, turn
+        opened(p, answer, "prizepicks")
+        if not turn:
+            again(p)
+
+
+def test_the_open_links_outlive_the_stake_but_not_the_start(slate, page):
+    """Underdog opens each market on its own: the member comes back for the next link"""
+    p = page(slate("nhl", "underdog"), "nhl")
+    add(p, "nhl", "underdog", NAMES[:2])
+    slip(p)
+    press(p)
+    p.wait_for_selector(DIALOG, timeout=10000)
+    p.evaluate(CLOCK, ["nhl", -1])
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_timeout(300)
+    assert p.locator(DIALOG).count(), p.evaluate(SAID)
+    p.evaluate("() => { const {T, R} = __draft, l = T.legs[0]; R.boards.nhl.recs.get(l.book + '|' + l.row_id).event.started = true; document.dispatchEvent(new Event('visibilitychange')); }")
+    p.wait_for_timeout(300)
+    assert not p.locator(DIALOG).count()
