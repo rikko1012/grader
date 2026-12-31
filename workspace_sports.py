@@ -211,6 +211,26 @@ def _hold(path, query):
     return _BOARD_BREAK.get(key, _BREAK) if all(isinstance(v, str) for v in key) else _BREAK
 
 
+def _prop(query):
+    return tuple(str((query or {}).get(k) or "") for k in ("event", "player", "stat", "scope"))
+
+
+def _failed(path, query):
+    """A read timed out or got a 5xx: its endpoint waits BREAK_S. speed-02: one slow line history (/api/sports/archive) pauses
+    that prop alone; when a second, different prop fails with no answer in between, the service is the slow part and the
+    league's histories pause together. One remembered prop per league, so a crowd on many props never grows this."""
+    hold, until = _hold(path, query), time.time() + BREAK_S
+    if path == "/api/sports/archive" and hold is not _BREAK and hold.get("streak") in (None, _prop(query)):
+        hold.update(streak=_prop(query), prop=_prop(query), prop_until=until)
+    else:
+        hold["until"] = until
+
+
+def _waiting(path, query):
+    hold, now = _hold(path, query), time.time()
+    return now < hold["until"] or (now < hold.get("prop_until", 0.0) and hold.get("prop") == _prop(query))
+
+
 SLOW_HOLD_S = 30                        # two slow answers in a row: no second try for this long (never double the load on a slow service)
 _INTERNAL = {"down_until": 0.0, "slow_until": 0.0, "slow": 0, "fallbacks": 0, "ok": 0, "public": 0, "last_ok_at": None, "last_error": None, "last_error_at": None}
 _BOARD_READS = frozenset(("/api/sports/board", "/api/sports/expansion/board", "/api/sports/newsports/board"))
@@ -259,6 +279,7 @@ def reset():
     _TOKEN.update(token=None, exp=0.0, base=None)
     _BREAK["until"] = 0.0
     for hold in _BOARD_BREAK.values():
+        hold.clear()
         hold["until"] = 0.0
     _INTERNAL.update(down_until=0.0, slow_until=0.0, slow=0, fallbacks=0, ok=0, public=0, last_ok_at=None, last_error=None, last_error_at=None)
     _RECOVERY.update(after=0.0, busy=False, blocked=False, epoch=0)
@@ -482,6 +503,8 @@ def _service(srv, path, query, etag, timeout):
                 raise Down("response over the cap")
             if r.headers.get("Content-Encoding") == "gzip":
                 raw = gzip.decompress(raw)
+            if path == "/api/sports/archive":
+                _hold(path, query).pop("streak", None)            # it answers: the failures were not in a row
             return 200, raw, r.headers.get("ETag")
     except urllib.error.HTTPError as e:
         if e.code == 304:
@@ -489,16 +512,16 @@ def _service(srv, path, query, etag, timeout):
         if e.code in (401, 403):                # a token refused now: the next read mints a new one
             _TOKEN.update(token=None, exp=0.0)
         if e.code >= 500:
-            _hold(path, query)["until"] = time.time() + BREAK_S
+            _failed(path, query)
         return e.code, e.read(65536), None
     except (urllib.error.URLError, OSError, ValueError, EOFError) as e:
-        _hold(path, query)["until"] = time.time() + BREAK_S
+        _failed(path, query)
         raise Down(type(e).__name__) from None
 
 
 def call(srv, path, query=None, etag=None, timeout=CALL_TIMEOUT):
     """One GET on the sports API. -> the parsed answer, or _NOT_MODIFIED with an etag. Anything but a 200 raises Down, naming it."""
-    if time.time() < _hold(path, query)["until"]:
+    if _waiting(path, query):
         raise Down("waiting after a failure")
     try:
         st, body, _, hdrs = _hook(srv, path, query)

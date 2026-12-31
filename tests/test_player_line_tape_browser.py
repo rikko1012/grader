@@ -53,7 +53,7 @@ TAPE = r"""
       answer.apps[0].points[2].over={multiplier:1.09};
     }
     if (mode==='bad-price') first.points.push({at:'invalid',line:666,kind:'open'},{at:at(400),line:777,kind:'move'});
-    if (mode==='empty'||mode==='summary') {
+    if (['empty','summary','no-history'].includes(mode)) {
       local.splice(0);
       r.offer.moved_from=mode==='summary'?line-2:null;
       r.offer.seen_at=at(220);
@@ -92,6 +92,7 @@ TAPE = r"""
       }
       if (mode==='error'&&window.archiveRequests===1)throw Error('local fixture unavailable');
       if (mode==='empty'||mode==='summary')return {available:false};
+      if (mode==='no-history')return {sport:r.sport,tab:'line',available:false,reason:'Line history is not available for this line.'};
       return JSON.parse(JSON.stringify(answer));
     };
 """
@@ -274,7 +275,7 @@ def test_sportsbook_prices_and_verified_chance(browser,env,monkeypatch,sport,mod
         c.close()
 
 
-@pytest.mark.parametrize('mode',['mismatch','wrong-line','wrong-event','wrong-player','wrong-time','held','solo','bad-price','empty','summary','usual'])
+@pytest.mark.parametrize('mode',['mismatch','wrong-line','wrong-event','wrong-player','wrong-time','held','solo','bad-price','empty','no-history','summary','usual'])
 def test_archive_guard_conditions(browser,env,monkeypatch,mode):
     c,p,panel=open_tape(browser,env,monkeypatch,mode=mode)
     try:
@@ -289,6 +290,10 @@ def test_archive_guard_conditions(browser,env,monkeypatch,mode):
             assert '666' not in panel.inner_text() and '777' not in panel.inner_text()
         elif mode=='empty':
             assert 'No earlier line readings' in panel.inner_text()
+        elif mode=='no-history':                       # speed-01: the server's own reason, never "there is none", nothing to retry
+            assert 'Line history is not available for this line.' in panel.inner_text()
+            assert 'No earlier' not in panel.inner_text() and not panel.locator('[data-rt=retry]').count()
+            assert p.evaluate('archiveRequests')==1
         elif mode=='summary':
             assert 'Opened 36.5' in panel.inner_text() and 'Last 38.5' in panel.inner_text()
             assert not panel.locator('.rt-plot').count()

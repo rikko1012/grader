@@ -81,7 +81,12 @@ def test_slow_archive_never_trips_the_player_board_slip_or_other_league(monkeypa
     monkeypatch.setattr(ws, "_open_routed", fail)
     with pytest.raises(ws.Down):
         ws._service(None, path, q, None, 1)
-    assert first["until"] > 0 and all(h["until"] == 0 for h in holds)
+    other_prop = {**q, "player": "nba:player:made:2"}
+    assert first["until"] == 0 and ws._waiting(path, q) and not ws._waiting(path, other_prop)        # speed-02: that prop alone
+    with pytest.raises(ws.Down):
+        ws._service(None, path, other_prop, None, 1)
+    assert first["until"] > 0 and all(h["until"] == 0 for h in holds)                                # two in a row: the league
+    ws.reset()
 
 
 def test_background_readers_share_one_nonblocking_slot_and_defer_to_members(monkeypatch):

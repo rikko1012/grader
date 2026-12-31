@@ -12,6 +12,7 @@ and no trail is shown - never a number members were not shown). tab=calls / tab=
 One shared single flight per row (archive_api._serve over srv.shared) over one sports-service read per prop (cached there too);
 a failed read is a 503 with Retry-After, never data. Never a grade input."""
 import json
+import threading
 import time
 
 import archive_cs2 as A
@@ -22,6 +23,12 @@ import archive_cs2 as A
 # a price or payout change at the old line). No time window alone ever orders two moves.
 READ_GAP_S = {}
 NO_CALLS = "The Grader's past NBA / NFL calls are not listed player by player."
+# an "i-" id is a line only the app's newest list has (workspace_listings): it is on no full board, and its history is not looked up
+NO_HISTORY = "Line history is not available for this line."
+# at most this many history reads on the sports service at once (it has one CPU and SPORTS_DB_POOL = 4 store connections, which
+# the slip checks need too): a crowd on many different cards waits here, SLOT_WAIT_S at most, then gets the 503 with its Retry
+READS = threading.BoundedSemaphore(2)
+SLOT_WAIT_S = 3.0
 NO_ODDS = "No series or exact-score price history is stored for NBA / NFL games; tonight's team odds are on the card."
 
 
@@ -33,6 +40,12 @@ def _row(srv, lg, q):
         return None
     snap = ws.snapshot(srv, lg)
     return None if snap is None else snap["index"].get((book, rid))
+
+
+def _newest_list_only(q):
+    import workspace_api as wa
+    book, rid = q.get("book"), q.get("id")
+    return book in wa.BOOKS and isinstance(rid, str) and rid.startswith("i-") and bool(wa._ID_RE.match(rid))
 
 
 def _label(platform, variant):
@@ -76,11 +89,15 @@ def build(srv, lg, x, now=None):
     import workspace_sports as ws
     now = time.time() if now is None else now
     rec = json.loads(x["rec"])
+    if not READS.acquire(timeout=SLOT_WAIT_S):
+        return 503, {"error": "archive_unavailable"}
     try:
         doc, _ = ws.call(srv, "/api/sports/archive", {"league": lg, "event": x["e"], "player": x["pid"], "stat": x["st"],
                                                        "scope": x.get("scope") or "full_game"})
     except ws.Down:
         return 503, {"error": "archive_unavailable"}
+    finally:
+        READS.release()
     fcs = doc.get("forecasts") or []
     ok = verify(rec, x, fcs)
     model = (rec.get("scout") or {}).get("model_version")
@@ -126,8 +143,10 @@ def build(srv, lg, x, now=None):
 
 def handle(h, srv, q, lg, tab, serve, ttl):
     x = _row(srv, lg, q)
-    if x is None:
+    if x is None and not _newest_list_only(q):
         return h.send(404, {"error": "not found"})
+    if x is None and tab == "line":
+        return h.send(200, {"sport": lg, "tab": tab, "available": False, "reason": NO_HISTORY})
     if tab != "line":
         return h.send(200, {"sport": lg, "tab": tab, "available": False, "reason": NO_CALLS if tab == "calls" else NO_ODDS})
     return serve(h, srv, ("arch_sp_line", lg, q.get("book"), q.get("id"), x.get("rev"), x.get("read_rev")),

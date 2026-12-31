@@ -106,3 +106,112 @@ def test_first_to_move_needs_a_reading_at_the_old_line(monkeypatch):
     f = doc["first_to_move"]
     assert f["platform"] == "fanduel" and f["toward"] == "over" and f["followed"][0]["platform"] == "prizepicks"
     assert f["followed"][0]["lag_s"] == 1200
+
+
+# ----------------------------------------------------------------------------- speed-01: lines only the newest app list has
+class _Sent(list):
+    def send(self, st, body, headers=None):
+        self.append((st, body))
+
+
+@pytest.fixture
+def board(monkeypatch):
+    monkeypatch.setattr(ws, "snapshot", lambda srv, lg: {"index": {}})
+    monkeypatch.setattr(ws, "call", lambda *a, **k: pytest.fail("no history read for this id"))
+
+
+@pytest.mark.parametrize("rid", ["i-" + "a1" * 12, "i-v-" + "b2" * 12])
+@pytest.mark.parametrize("tab,reason", [("line", S.NO_HISTORY), ("calls", S.NO_CALLS)])
+def test_a_newest_list_line_says_its_history_is_not_available(board, rid, tab, reason):
+    h = _Sent()
+    S.handle(h, None, {"book": "prizepicks", "id": rid}, "nfl", tab, None, {"line": 60})
+    assert h == [(200, {"sport": "nfl", "tab": tab, "available": False, "reason": reason})]
+    assert "No earlier" not in reason                               # not looked up is not "there is none"
+
+
+@pytest.mark.parametrize("book,rid", [("prizepicks", "s-" + "a1" * 12), ("prizepicks", "i-bad id"), ("prizepicks", None),
+                                      ("nobook", "i-" + "a1" * 12), (None, "i-" + "a1" * 12), ("prizepicks", "i-" + "a" * 200)])
+def test_an_unknown_or_malformed_id_is_still_not_found(board, book, rid):
+    h = _Sent()
+    S.handle(h, None, {"book": book, "id": rid}, "nfl", "line", None, {"line": 60})
+    assert h == [(404, {"error": "not found"})]
+
+
+# ----------------------------------------------------------------------------- speed-02: one slow history and a slow service
+@pytest.fixture
+def service(monkeypatch):
+    """The sports service behind workspace_sports.call: bad = the players whose history times out."""
+    import io
+    import threading
+    import time
+    from types import SimpleNamespace
+    ws.reset()
+    s = SimpleNamespace(bad=set(), all_bad=False, reads=[], now=0, most=0, took=0.0, lock=threading.Lock())
+    monkeypatch.setattr(ws, "_token", lambda srv: ("t", "https://example.invalid"))
+    monkeypatch.setattr(ws, "_hook", lambda srv, path, query: (404, b'{"error":"not_here"}', None, {}))
+
+    def opened(base, path_q, head, timeout):
+        from urllib.parse import parse_qs, urlsplit
+        pid = parse_qs(urlsplit(path_q).query)["player"][0]
+        with s.lock:
+            s.reads.append(pid)
+            s.now += 1
+            s.most = max(s.most, s.now)
+        try:
+            time.sleep(s.took)
+            if s.all_bad or pid in s.bad:
+                raise TimeoutError
+            r = io.BytesIO(json.dumps(DOC).encode())
+            r.headers = {}
+            return r
+        finally:
+            with s.lock:
+                s.now -= 1
+    monkeypatch.setattr(ws, "_open_routed", opened)
+    yield s
+    ws.reset()
+
+
+def _open(pid):
+    return S.build(None, "nfl", {**_x(_rec()), "pid": pid})[0]
+
+
+def test_one_slow_history_never_blocks_other_players(service):
+    service.bad = {"slow"}
+    for i in range(4):
+        assert _open("slow") == 503
+        assert _open(f"p{i}") == 200                                # before: 503 for every NFL player for 3 s
+    assert service.reads.count("slow") == 1                         # its own pause stands: no read again within BREAK_S
+
+
+def test_two_different_slow_histories_in_a_row_pause_the_league(service):
+    service.bad = {"a", "b"}
+    assert (_open("a"), _open("ok1"), _open("b"), _open("ok2")) == (503, 200, 503, 200)     # an answer in between: not in a row
+    service.bad = {"c", "d"}
+    assert (_open("c"), _open("d"), _open("ok3")) == (503, 503, 503)
+    assert "ok3" not in service.reads
+    assert ws._BREAK["until"] == 0.0 and not ws._waiting("/api/sports/archive", {"league": "nba", "player": "ok3"})
+    ws._hold("/api/sports/archive", {"league": "nfl"})["until"] = 0.0
+    assert _open("ok3") == 200                                      # the pause is over: it is asked again
+
+
+@pytest.mark.parametrize("down", [True, False])
+def test_a_crowd_on_different_cards_never_piles_up_on_the_sports_service(service, down):
+    """120 members on 120 different cards at once: at most two history reads run there, and a service that answers nobody gets
+    a handful of reads, not one per member."""
+    from concurrent.futures import ThreadPoolExecutor
+    service.all_bad, service.took = down, 0.05 if down else 0.01
+    with ThreadPoolExecutor(120) as pool:
+        got = list(pool.map(_open, [f"p{i}" for i in range(120)]))
+    assert service.most <= 2
+    if down:
+        assert set(got) == {503} and len(service.reads) <= 4
+    else:
+        assert set(got) == {200} and len(service.reads) == 120
+
+
+def test_no_free_place_is_a_retry_and_never_a_pause(service, monkeypatch):
+    monkeypatch.setattr(S, "SLOT_WAIT_S", 0.01)
+    with S.READS, S.READS:
+        assert _open("p1") == 503
+    assert not service.reads and _open("p1") == 200

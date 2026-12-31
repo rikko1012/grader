@@ -449,7 +449,7 @@
   function archiveStatus(s, d) {
     if (s.status === 'pending') return '<p class="rt-note" role="status">Loading earlier records…</p>';
     if (s.status === 'error') return '<div class="rt-error"><span>Earlier changes are unavailable.</span>' + button('retry','Retry') + '</div>';
-    if (!d.items.length && !s.summary && s.status !== 'idle') return '<p class="rt-note">No earlier line readings for this offer.</p>';
+    if (!d.items.length && !s.summary && s.status !== 'idle') return '<p class="rt-note">' + e(s.reason || 'No earlier line readings for this offer.') + '</p>';
     if (s.archive?.trimmed_for_size || s.archive?.complete === false) return '<p class="rt-note">Only part of the archive is available for this offer.</p>';
     return '';
   }
@@ -497,6 +497,7 @@
     try { reply = await header.api('archive?' + query); } catch (_) {}
     const node = current(s);
     if (!node || !enabled(s.ctx)) { s.status = 'idle'; return; }
+    s.reason = reply?.available === false && typeof reply.reason === 'string' ? reply.reason : '';
     if (reply?.available === false) s.status = 'empty';
     else if (!sameOffer(s.ctx.r, reply)) s.status = 'error';
     else {
