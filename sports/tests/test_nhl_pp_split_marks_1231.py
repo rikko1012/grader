@@ -88,5 +88,7 @@ def test_missing_split_row_cannot_ride_an_unchanged_box_mark(committed):
     current, counts, _, groups = trial(cold=0)
     assert current == old and counts["nhl_pp_fact_hits"] == 636
     assert counts["nhl_pp_1p_fact_hits"] == 508
-    assert len(groups[0]) == len(groups[1]) == 16
-    assert all(len(group) == 1 for group in groups[2:])
+    # Only the skater without a row is refused. The others keep their one shared
+    # check each, instead of 112 more single checks after his group.
+    assert [len(group) for group in groups] == [16] * 8 and "nhl:nhl:4021" in groups[1]
+    assert len({pid for group in groups for pid in group}) == 128
