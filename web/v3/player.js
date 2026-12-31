@@ -1596,7 +1596,7 @@
       var own = hub && !on && hub.hasAttribute('data-own-0u');
       var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
       if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small>' + dockPick(r, st) + '</div>' + dockSlip()
-        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="Add to own slip only, stake 0U"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>Added' : own ? 'Add 0U' : 'Add') + '</span></button>';
+        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="' + esc('Add 0U: ' + r.player.name + ' ' + hub.textContent.trim().replace(/^Add | at 0U$/g, '') + ', own slip only') + '"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>Added' : own ? 'Add 0U' : 'Add') + '</span></button>';
       return '<div class="sc-dock__ctx">' + who + (note && note.textContent.trim() ? '<small class="v3p-dock-why">' + esc(note.textContent.trim()) + '</small>' : '') + '</div>' + slip;
     }
     return '<div class="sc-dock__ctx">' + who + (sub ? '<small data-v3p-combo>' + esc(sub) + '</small>' : '') + '</div>' + slip;

@@ -40,6 +40,7 @@
 #u-hub #v3-tool-section .c2-btn.is-text{padding:0 4px;border:0;background:none;color:var(--l);font-size:13px;font-weight:500}
 #u-hub #v3-tool-section .c2-btn[aria-pressed=true]{border-color:var(--l)}
 #u-hub #v3-tool-section .c2-form>.c2-btn.is-main{min-height:48px;font-size:15px}
+html[data-app-feel][data-fe-fit] #u-hub #v3-tool-section .c2-btn[data-own-0u]{min-height:60px;font-size:15px}
 #u-hub #v3-tool-section .c2-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 #u-hub #v3-tool-section .c2-sub{color:var(--so);font-size:13px;line-height:19px}
 #u-hub #v3-tool-section .c2-part .c2-sub{margin-top:8px}

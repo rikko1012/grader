@@ -1130,9 +1130,13 @@ html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] 
   background:color-mix(in srgb,var(--sc-good) 24%,transparent)!important;
 }
 @media (min-width:1101px) {
-  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:is(.h-add-info,.h-add-alt,.selected):not(.is-on) {
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows tr[data-record] .h-c-add button:is(.h-add-info,.h-add-alt,.selected,[data-own-0u]):not(.is-on) {
     color:color-mix(in srgb,var(--sc-good) 70%,var(--sc-text))!important;
   }
+  /* cs2-personal-1231: a pick at 0U says "Add 0U" in the plus's own cell; no column grows and every other row keeps its icon */
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows .h-add[data-own-0u]:not(.h-add-info){width:auto;min-width:32px;padding:0 3px!important;font:650 11px/1 var(--sc-font)!important}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table #hub-rows .h-add[data-own-0u]:not(.h-add-info)::before{content:none}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-table:not([data-ask=row]) #hub-rows .h-add[data-own-0u]:not(.h-add-info){margin-inline:-6px -2px}
 }
 @media (min-width:1101px) {
   html[data-ui-v3] #u-hub #hub-board-section #hub-table > thead th {
