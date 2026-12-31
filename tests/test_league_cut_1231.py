@@ -553,13 +553,37 @@ def test_memory_the_copy_is_counted_and_one_is_kept(evening, monkeypatch):
 
 
 def test_more_publications_than_the_notes_hold_are_refused(evening):
-    e = evening
+    e, done = evening, threading.Event()
     opened(e)
+    e.grade = lambda: done.wait(30)
     for p in range(13):
         e.lines.pop(("prizepicks", p % 12, stats("nhl")[p // 12]))
         e.publish()
-    slow(e)
-    assert e.read() == STARTING
+        if p == 11:
+            assert e.read()[1]["partial"] == 1
+    try:
+        assert e.read() == STARTING
+    finally:
+        done.set()
+
+
+def test_price_rows_follow_their_player_and_their_own_clock(evening):
+    """The rows of the other books stand behind the lines. They leave with a change of their player, and all of them when the first ends."""
+    import league_cut
+    e = evening
+    e.lines["prizepicks", 9, "points"] = dict(name="Tim St\u00fctzle", over=.7)
+    whole = opened(e)
+    kept, now = lr._READY["nhl"], time.time()
+    of = {n: next(r for r in whole["records"] if r["player"]["name"] == n) for n in ("Player N1 Last1", "Player N2 Last2", "Tim St\u00fctzle")}
+    price = [dict(r, offer=dict(r["offer"], platform="novig", offer_id=f"q{i}")) for i, r in enumerate(of.values())]
+    body = lr._text(server, kept)[:-1] + b',"novig_rows":' + json.dumps(price, separators=(",", ":")).encode() + b"}"
+    changed = frozenset({key(of["Player N1 Last1"])}), frozenset({league_cut._who(of["Player N1 Last1"])})
+    out, until, removed, closed = league_cut._cut("nhl", body, dict(kept, tail_until=now + 60), changed, {}, now)
+    doc = json.loads(out)
+    assert doc["novig_rows"] == price[1:] and removed == 1 and closed == 7 and until <= now + 60
+    assert b"St\\u00fctzle" in out and speaks(next(r for r in doc["records"] if key(r) == key(of["Tim St\u00fctzle"])))
+    out, *_ = league_cut._cut("nhl", body, dict(kept, tail_until=now + 3), changed, {}, now)
+    assert "novig_rows" not in json.loads(out) and len(json.loads(out)["records"]) == 95
 
 
 def test_switched_off_everything_is_as_before(evening, monkeypatch):
