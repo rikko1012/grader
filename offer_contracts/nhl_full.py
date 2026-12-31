@@ -7,6 +7,8 @@ from . import new_sports_prices as wire, nhl_period
 
 SWITCH = "SCOUT_NHL_FULL_GAMES_1230"
 FIELD = "nhl_full_games"
+BOTH_SWITCH = "SCOUT_NHL_FULL_BOTH_1231"
+BOTH_FIELD = "nhl_full_games_v2"
 LIFE = 300
 BAD = (KeyError, TypeError, AttributeError, ValueError, OverflowError, OSError, IndexError)
 LABELS = {**nhl_period.LABELS, "power_play_points": "Power Play Points", "plus_minus": "Plus/Minus",
@@ -18,9 +20,13 @@ def enabled():
     return os.getenv(SWITCH, "1") == "1"
 
 
-def seal(receipt, compact, choices, evidence, games):
+def both_enabled():
+    return enabled() and os.getenv(BOTH_SWITCH, "1") == "1"
+
+
+def seal(receipt, compact, choices, evidence, games, *, both=False):
     # The observation clock lives on the current price. Bind every other price term, including other ladder rungs.
-    return wire.digest(["nhl.pp.full.1", receipt, compact, choices, evidence, games])
+    return wire.digest(["nhl.pp.full.2" if both else "nhl.pp.full.1", receipt, compact, choices, evidence, games])
 
 
 def end(receipt, evidence):
@@ -35,10 +41,11 @@ def _game_time(game, start, opponent):
         return when
 
 
-def eligible(o, log, cutoff, *, game_time=_game_time):
+def eligible(o, log, cutoff, *, game_time=_game_time, both=False):
     if (o["sport"] != "nhl" or o["platform"] != wire.PP or o["scope"] != "full_game"
             or o["stat"] not in LABELS or o["label"] != LABELS[o["stat"]] or o["role"] not in nhl_period.ROLES
-            or o["variant"] not in ("goblin", "demon") or wire.mask(o) != 1
+            or o["variant"] not in ("goblin", "demon") or wire.mask(o) != (3 if both else 1)
+            or (both and set(o["sides"]) != {"over", "under"})
             or not nhl_period.NUMBER.fullmatch(o["offer_id"])
             or (log["stat"], log["scope"]) != (o["stat"], o["scope"])
             or set(log) != (FIELDS | {"verified_splits"} if o["stat"] == "power_play_points" else FIELDS)
@@ -59,7 +66,7 @@ def eligible(o, log, cutoff, *, game_time=_game_time):
     return True
 
 
-def read(row, options, packet, now):
+def read(row, options, packet, now, *, both=False):
     """The quote has already passed wire.extra. Only add a bounded, display-only game log."""
     try:
         receipt, renewed, entries = packet
@@ -68,16 +75,17 @@ def read(row, options, packet, now):
         evidence, stamp, games = entries[o["offer_id"]]
         at, first, seen = wire.ts(checked), wire.ts(original), wire.ts(o["observed_at"])
         until = min(end(receipt, evidence), wire.ts(o["start"]))
-        if (not enabled() or set(row) != {"offer", "row_id", "no_forecast", "quote", "price_ladder_only"}
+        if (not enabled() or (both and not both_enabled())
+                or set(row) != {"offer", "row_id", "no_forecast", "quote", "price_ladder_only"}
                 or row["price_ladder_only"] is not True or row["no_forecast"] != "stat_not_graded"
                 or not re.fullmatch("[0-9a-f]{64}", origin) or renewed != o["observed_at"]
                 or q["fresh"] is not True or q["observed_at"] != renewed or q["evaluated_at"] != renewed
                 or not first <= at < first + wire.LIFE or not first <= seen < first + wire.LIFE
                 or not wire.ts(source) <= at or not at + wire.ANALYSIS_LIFE < now < until
                 or not seen <= now < wire.ts(q["expires_at"]) <= min(seen + wire.LIFE, wire.ts(o["start"]))
-                or not eligible(o, games, min(at, first))
+                or not eligible(o, games, min(at, first), both=both)
                 or not nhl_period._valid(o, games["event_id"], games["player_id"], evidence, at)
-                or stamp != seal(receipt, wire.pack(o), options[1], evidence, games)):
+                or stamp != seal(receipt, wire.pack(o), options[1], evidence, games, both=both)):
             return
         return dict(row, research_log=dict(games, nhl_full=stamp), period_until=until,
                     link={k: games[k] for k in ("event_id", "player_id")})

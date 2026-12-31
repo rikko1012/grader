@@ -1043,6 +1043,7 @@ def _price_rows(doc, sport, index, now):
         room = workspace_ladders.MAX_BOARD
         prior = {}
         pending = []
+        two_sided = []
         if sport == "nhl":
             import workspace_nhl_return
             from offer_contracts import nhl_full
@@ -1070,16 +1071,20 @@ def _price_rows(doc, sport, index, now):
                 break
             covered.add(key(o))
             index[app, rid] = {"row": row, "rec": rec, "offer": o, "price_data": opts}
-            if sport == "nhl" and nhl_full.FIELD in block and o["scope"] == "full_game" and not row.get("research_log"):
-                pending.append((index[app, rid], size))
+            if sport == "nhl" and o["scope"] == "full_game" and not row.get("research_log"):
+                if nhl_full.BOTH_FIELD in block and prices.mask(o) == 3:
+                    two_sided.append((index[app, rid], size, True))
+                elif nhl_full.FIELD in block:
+                    pending.append((index[app, rid], size, False))
             yield rec, _tab_deadline(row)
         # A detached log is last, after every accepted price and first period. Keep the
         # original public identity too: the alternate can't acquire a model by matching it.
-        for entry, before in pending:
+        for entry, before, both in pending + two_sided:
             if room <= 0:
                 break
             options = entry["price_data"]
-            recovered = nhl_full.read(entry["row"], options, block[nhl_full.FIELD], now)
+            packet = block[nhl_full.BOTH_FIELD if both else nhl_full.FIELD]
+            recovered = nhl_full.read(entry["row"], options, packet, now, both=both)
             if recovered:
                 try:
                     games = _past_games(recovered, sport)
@@ -1524,7 +1529,7 @@ def _price_flags(sport):
     if sport == "nhl":
         from offer_contracts import nhl_full
         from workspace_nhl_games import enabled
-        return base + (nhl_full.enabled(), enabled())
+        return base + (nhl_full.enabled(), nhl_full.both_enabled(), enabled())  # linked games are read from the last slot
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
 
 
