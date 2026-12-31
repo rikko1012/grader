@@ -4566,7 +4566,7 @@ export function mount(C) {
     shareOff();H.cardRecs?.delete(e.id);
     if(H.detail!==e.id){H.pendingShare=null;H.cardLive=true;return;}   /* on another line by now: drawn once more, its Add is open again */
     if(left||!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
-    H.pendingShare=null;H.cardLive=true;placeRow(r);
+    H.pendingShare=null;H.cardLive=true;placeRow(r);paintBoard();   /* the card is open: on a phone the board under it is owed */
   }
   function placeRow(r) {
     Object.assign(H,{sport:allowed().includes(r.sport)?r.sport:'all',book:'all',stat:'all',game:'all',q:'',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,view:'list'});
@@ -4577,10 +4577,6 @@ export function mount(C) {
     if(NEXT){const gs=boardGroups(rows()),pl=byPlayer(gs),us=pl?groupPlayers(gs):gs,k=pl?boardPlayerKey(r):linePropKey(r);
       H.page=Math.max(0,Math.floor(us.findIndex(u=>u.key===k)/(pl?PAGE_PLAYERS:PAGE_PROPS)));openLadders.add(linePropKey(r));}
     openPlayers.add(boardPlayerKey(r));
-    /* smooth-1231: a link (an alert, a shared card) moves the board to this line's sport, page and open ladder. Opening the card only
-       marks rows that are drawn, so the moved board is painted here, once (under an open card on a
-       phone it is owed, as ever). Ordinary taps change none of this and paint nothing. */
-    paintBoard();
   }
   function openPending() {
     if(H.pendingShare&&isOpen())return openShared();
@@ -4594,6 +4590,9 @@ export function mount(C) {
     const r=rec(id);
     if(!r||unavailableReason(r)||C.started(r)){C.say('This offer is no longer on the board. Refresh to see current lines.');return;}
     H.expanded=H.detail=null;placeRow(r);
+    /* smooth-1231: a link moves the board to this line's sport, page and open ladder. Opening the card only marks rows that are
+       drawn, so the moved board is painted here, once, also under a card that is still open: Back returns to this row. */
+    paintBoard(true);
     openCard(id).then(()=>{document.querySelector(`#hub-rows tr[data-record="${CSS.escape(id)}"]`)?.scrollIntoView({block:'center'});});
   }
   function pollHits() {
