@@ -139,7 +139,7 @@ def shift(p, ms):
 
 
 def test_a_sport_put_away_does_not_come_back_by_itself_and_is_asked_again_on_the_next_visit(tab, site):  # noqa: F811
-    p, lol = tab(), [[]]
+    p, lol, held = tab(), [[]], []
     asked = light(p, lambda s: lol[0] if s == "lol" else ["prizepicks", "underdog"])
     p.route(re.compile(r"/api/upgrade/board\?(.*&)?sport=lol"), lambda r: r.fulfill(status=503, content_type="application/json", body='{"error":"board_unavailable"}'))
     builder(p, site)
@@ -150,8 +150,22 @@ def test_a_sport_put_away_does_not_come_back_by_itself_and_is_asked_again_on_the
     change(p, slips=4)
     p.wait_for_timeout(700)
     assert see() == first and asked.count("lol") == n            # a tap on a setting changes no sport and asks for nothing
+    slow = lambda r: held.append(r)      # noqa: E731
+    p.route("**/api/upgrade/sport-lines?sport=lol*", slow)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")      # back from another app: still away while it is asked again ...
+    for _ in range(50):
+        if held:
+            break
+        p.wait_for_timeout(100)
+    p.wait_for_timeout(500)
+    assert len(held) == 1 and see() == first
+    held[0].fulfill(json={"sport": "lol", "books": []})
+    p.wait_for_timeout(500)
+    assert see() == first                                        # ... and when it still has none
+    p.unroute("**/api/upgrade/sport-lines?sport=lol*", slow)
+    shift(p, 130000)
     lol[0] = ["prizepicks"]
-    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")      # back from another app
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     p.wait_for_function(f"({SHOWN}).includes('lol')", timeout=10000)
     p.wait_for_timeout(700)
     assert asked.count("lol") == n + 1 and "lol" in p.evaluate(SHOWN)

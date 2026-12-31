@@ -6250,20 +6250,21 @@ export function mount(C) {
   /* a sport's box is put away only when this app is known to have no open line there: by its own board, or, while that is not read, by the
      light line check. Not read yet, still starting or failed is not empty (data-empty, read by the page's own script), and neither is a read
      board whose feed for this app is starting, late or failed: its lines are not current, which is not the same as none. The line check counts
-     when it was at most two minutes old as Auto-build came on screen (genSince): a box does not come back by itself while the page is open. */
+     when it was at most two minutes old as Auto-build came on screen (genSince), and an older one until the answer to the new check is here: a box
+     does not come back by itself while the page is open. */
   const feedUnknown=(b,plat)=>!!b.refreshFailed||!['ok','empty'].includes(b.feeds?.[plat]?.state||'ok');
   let genSince=0;
   function genEmpty(s,plat){
     const b=R.boards[s],h=slateHints.get(s);
     if(b?.at&&!b.error&&!b.early){for(const r of b.recs.values())if(r.offer?.platform===plat&&!C.started(r)&&!unavailableReason(r))return false;return !feedUnknown(b,plat);}
-    return !!h&&!h.warming&&genSince-h.at<120000&&!h.books.includes(plat);
+    return !!h&&!h.warming&&(genSince-h.at<120000||hintBusy.has(s))&&!h.books.includes(plat);
   }
   /* Auto-build opened, or back in view: which apps have lines in the sports this page has not read, by the board's own light check. Two at a time (readHint),
      each sport at most once a minute, never repeated by a timer; an answer that does not come leaves the box as it is. */
   const genHintAt=new Map();
   function genHints(){
     if(!isOpen()||document.hidden||H.section!=='studio'||H.studioTab!=='build')return;
-    genSince=Date.now();generationSummary();
+    genSince=Date.now();
     for(const s of allowed()){
       const b=R.boards[s],began=Date.now();
       if(!b||b.busy||(b.at&&!b.error)||b.retryAt>began||hintBusy.has(s)||hintFailures.get(s)?.at>began||began-Math.max(slateHints.get(s)?.at||0,genHintAt.get(s)||0)<60000)continue;
@@ -6272,6 +6273,7 @@ export function mount(C) {
         .then(d=>{if(d?.sport===s&&Array.isArray(d.books)&&!d.warming)slateHints.set(s,{books:d.books,at:began});}).catch(()=>{})
         .finally(()=>{hintBusy.delete(s);slipsBoardCame();if(H.section==='board')refreshHints();});      /* back on the board before its turn came: the board's own check, with its own spacing */
     }
+    generationSummary();
   }
   document.addEventListener('visibilitychange',genHints);
   function paintGenCounts(){
