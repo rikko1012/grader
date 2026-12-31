@@ -68,11 +68,13 @@ def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site, re
     assert not p.locator(".sb-qs-jump-n").inner_text().startswith("0 ")
     for text in p.locator(".gb-chip").all_inner_texts():
         assert re.search(r"CS2|LoL|NBA|NFL|Dota|Soccer|Tennis", text), text                       # an example names its sport
-    most = max(asked.count(s) for s in asked)
-    assert most <= (2 if read == "one board" else 1), asked                                       # each sport once; the board had asked, without an answer
+    again_and_again = lambda: [p.locator(f"[role=tab][data-hub=studio-tab][data-id={t}]").click() for t in ("slip", "build", "slip", "build")]      # noqa: E731
+    if read == "one board":                                                                       # the board had asked and got no answer: Auto-build may ask once itself
+        again_and_again()
+        p.wait_for_timeout(700)
     n = len(asked)
-    for t in ("slip", "build", "slip", "build"):
-        p.locator(f"[role=tab][data-hub=studio-tab][data-id={t}]").click()
+    assert max(asked.count(s) for s in asked) <= (2 if read == "one board" else 1), asked
+    again_and_again()
     p.wait_for_timeout(700)
     assert len(asked) == n, asked                                                                 # a tap does not ask again within the minute
 
@@ -439,7 +441,7 @@ def test_a_phone_clock_ten_minutes_ahead_takes_no_open_pick_off_the_slip(tab, si
     p.add_init_script("""(() => { const Real = Date, ahead = 600000; window.Date = class extends Real { constructor(...a) { a.length ? super(...a) : super(Real.now() + ahead); } static now() { return Real.now() + ahead; } }; })()""")
     p.goto(site.url + "/#/slips?tab=slip")
     p.reload()
-    p.wait_for_function("!!window.ScoutV3 && !!window.scoutNow && !document.getElementById('hub-studio-section').hidden", timeout=30000)
+    p.wait_for_function("!!window.ScoutV3 && !!window.scoutNow && document.getElementById('hub-studio-section')?.hidden === false", timeout=30000)
     p.wait_for_timeout(2500)
     assert p.evaluate("Date.now() - scoutNow()") > 500000                                        # the page keeps the server's time
     assert p.locator("#hub-studio-body .u-leg").count() == (1 if stays else 0)
