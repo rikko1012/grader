@@ -4439,11 +4439,11 @@ export function mount(C) {
     if(cardOpen()&&H.detail===e.id)closeCard(false);
   }
   function shareLanded() {
-    const e=H.shareEarly, b=R.boards[e.s.sport], r=b.recs.get(e.row);
+    const e=H.shareEarly, b=R.boards[e.s.sport], r=b.recs.get(e.row), left=H.pendingShare!==e.s;     /* left: another sport was chosen since */
     if(!b.at||b.error||b.refreshFailed||b.early)return;
     shareOff();H.cardRecs?.delete(e.id);
     if(H.detail!==e.id){H.pendingShare=null;return;}            /* on another line of this card by now */
-    if(!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
+    if(left||!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
     H.pendingShare=null;H.cardLive=true;placeRow(r);
   }
   function placeRow(r) {

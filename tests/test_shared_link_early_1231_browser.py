@@ -219,6 +219,22 @@ def test_a_closed_card_stays_closed(chrome, members, shared):  # noqa: F811
         s.close()
 
 
+def test_a_member_who_went_to_another_sport_is_left_there(chrome, members, shared):  # noqa: F811
+    old, rec = shared
+    s = site(chrome, members, "sharesport", old, viewport={"width": 1440, "height": 900})
+    try:
+        p = s.open(link(rec), rows=False)
+        p.wait_for_function(OPEN, timeout=15000)
+        settled(p)
+        other = p.evaluate("()=>{const b=[...document.querySelectorAll('#hub-sports [data-id]')].find(b=>b.dataset.id!=='cs2'&&b.dataset.id!=='all');b.click();return b.dataset.id}")
+        s.release()
+        p.wait_for_timeout(4000)
+        assert p.evaluate("(document.querySelector('#hub-sports [aria-selected=true],#hub-sports [aria-pressed=true],#hub-sports [aria-current]')||{}).dataset?.id") in (other, None)
+        assert other in p.evaluate("location.hash") and not said(p) and not s.errs, (p.evaluate("location.hash"), said(p), s.errs)
+    finally:
+        s.close()
+
+
 def test_the_card_goes_when_the_copy_is_over_or_access_is(chrome, members, shared):  # noqa: F811
     old, rec = shared
     s = site(chrome, members, "shareend", old)
