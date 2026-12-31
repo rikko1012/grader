@@ -19,6 +19,21 @@
     return null;
   }
 
+  // Keep an actual quote for the breakdown. Never interpolate, select the
+  // highest probability or use a conflicting threshold from the same forecast.
+  function bonusLine(main, cutoff) {
+    if (!Array.isArray(main.bonusLines) || !probability(main.over) || !probability(main.push)) return null;
+    let result = null;
+    for (const line of main.bonusLines) {
+      const p = atLeast(line, cutoff);
+      if (p === null) continue;
+      if ((cutoff > main.line ? p > main.over + .0002 : p + .0002 < main.over + main.push) ||
+          (result && Math.abs(result.p - p) > .0002)) return null;
+      if (!result) result = {line, p};
+    }
+    return result;
+  }
+
   function score(sport, site, player, stats) {
     const dk = site === 'draftkings';
     if ((!dk && site !== 'fanduel') || !['nba', 'cbb', 'nfl', 'cfb', 'nhl'].includes(sport)
@@ -70,6 +85,10 @@
       if (p === null && raw) {
         p = atLeast(raw, cutoff);
         v = raw;
+        if (p === null && !binary) {
+          const other = bonusLine(raw, cutoff);
+          if (other) { p = other.p; v = other.line; }
+        }
       }
       if (p === null) {
         missing.push(label);

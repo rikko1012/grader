@@ -298,6 +298,22 @@
     if(a.held!==b.held)return a.held?1:-1;
     return b.seen-a.seen||Math.abs(a.mean-a.line)-Math.abs(b.mean-b.line)||alphabet(a.source,b.source);
   }
+  // Keep the selected projection on its own line. A separate posted threshold
+  // can describe a scoring bonus only inside the exact same forecast.
+  const bonusStats={
+    nfl:new Set(['pass_yds','rush_yds','rec_yds']),
+    cfb:new Set(['pass_yds','rush_yds','rec_yds']),
+    nhl:new Set(['shots_on_goal','goals','saves','points','blocked_shots'])
+  };
+  function attachBonusLines(profile){
+    for(const [stat,lines] of profile.byStat){
+      const main=profile.stats[stat];
+      if(!main?.forecastAt||lines.length<2)continue;
+      const same=lines.filter(x=>x!==main&&x.forecastAt===main.forecastAt&&x.model===main.model&&
+        x.mean===main.mean&&x.lo===main.lo&&x.hi===main.hi);
+      if(same.length)main.bonusLines=same.sort(bestStat);
+    }
+  }
   function profiles(data,forMatch=false){
     const map=new Map(),s=data.sport;
     const exact=n=>String(n||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g,'');
@@ -337,6 +353,13 @@
         const st={mean:q.mean,line:g.line,held:q.held,standard:q.variant==='standard',source:q.label,seen:q.seen,model:q.model,until,key:q.id};
         if(one(q.pOver)&&one(q.push)){st.over=q.pOver*(1-q.push);st.push=q.push;}
         if(Array.isArray(range)&&range.length===2&&range.every(finite)&&range[0]<=range[1]){st.lo=range[0];st.hi=range[1];}
+        if(bonusStats[s]?.has(g.stat)&&one(st.over)&&one(st.push)&&q.over&&!q.promo&&!q.ambiguousStandard&&
+          !r.promo&&!r.discounted&&!r.offer?.promo&&!r.offer?.discounted&&!r.offer?.boosted&&!r.market?.promo&&
+          ['standard','main','alternate','ladder_rung'].includes(q.variant)&&ok(q.model)&&
+          finite(st.lo)&&finite(st.hi)&&st.lo<=st.mean&&st.mean<=st.hi){
+          const at=parse(r.scout.forecast_at);
+          if(at>0&&at<=data.now)st.forecastAt=at;
+        }
         const old=item.stats[g.stat];
         if(!old||bestStat(st,old)<0)item.stats[g.stat]=st;
         if(!item.byStat.has(g.stat))item.byStat.set(g.stat,[]);
@@ -390,7 +413,10 @@
       const a=choose(candidates);
       if(!a)continue;
       const times=schedule.get(gameKey(a.team,a.opponent));
-      if(times.get(a.event)===a.start&&Array.from(times.values()).filter(t=>t===a.start).length===1)roster.push(a);
+      if(times.get(a.event)===a.start&&Array.from(times.values()).filter(t=>t===a.start).length===1){
+        if(bonusStats[s])attachBonusLines(a);
+        roster.push(a);
+      }
     }
     return forMatch?{roster,schedule}:roster;
   }
