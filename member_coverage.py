@@ -18,6 +18,7 @@ from datetime import datetime
 from itertools import zip_longest
 
 import primary_offer_parity
+import publication_watch
 
 SPORTS = {"nba": "NBA", "nfl": "NFL", "nhl": "NHL", "cbb": "CBB", "cfb": "CFB",
           "soccer": "Soccer", "tennis": "Tennis", "mlb": "MLB", "wnba": "WNBA",
@@ -31,6 +32,8 @@ CHUNK = 64 * 1024
 MAX_ROW = 512 * 1024
 MAX_ROWS = 60000
 MAX_GROUPS = 512
+MAX_REASONS = 12
+LOST_KEEP, LOST_ROWS, LOST_S = 8, 12, 86400     # the named losses of a sport: so many events, so many rows each, for a day
 _MAX_SOURCES = 48
 _LIST = re.compile(br'"(records|novig_rows|comparison_rows)"\s*:\s*\[')
 _CACHED = {}
@@ -459,12 +462,54 @@ def _evidence(rows, market):
     return members, result
 
 
+SOLD = 1.5                      # above "no stake", below "no pick": it may keep a side and a letter, at 0U and on no slip
+
+
+def _sold_against(row):
+    """grade_every's own rule: one side is sold and our projection favours the other. SCOUT_WATCH_SOLD_AGAINST=0 or no grader = no exception."""
+    check = getattr(sys.modules.get("grade_every"), "_sold_against", None)
+    return bool(check and os.getenv("SCOUT_WATCH_SOLD_AGAINST", "1") != "0" and check(row))
+
+
+def _shown_at_zero(row):
+    """What such a line may look like to a member: the one side that is sold, 0U, no slip. Anything else is a pick nobody can take."""
+    s, o = _obj(row.get("scout")), _obj(row.get("offer"))
+    sold = [side for side in ("over", "under") if _obj(o.get(side)).get("offered") is True]
+    return (sold == [s.get("side")] and all(_number(s.get(k)) and s[k] == 0 for k in ("units", "units_model"))
+            and row.get("slip_ok") is False and not s.get("featured"))
+
+
+def names_on():
+    """SCOUT_COVERAGE_NAMES=0: the report says how many lines lost data, but not in which market, on which app and why."""
+    return os.getenv("SCOUT_COVERAGE_NAMES", "1") != "0"
+
+
+def _places(rows, reasons):
+    """{part of _evidence's fingerprint: {place in it: reason}}, for the lines that lack something. No identity."""
+    parts, out = Counter(), {}
+    for value in sorted(rows):
+        ident = value >> 5
+        part = str(ident >> 125)
+        if ident in reasons:
+            out.setdefault(part, {})[parts[part]] = reasons[ident]
+        parts[part] += 1
+    return out
+
+
+def _name(named, key, signal, mask, size, reasons):
+    """Add the lines behind one mask of _moved or _provider_losses (one hex digit a line) to the named losses."""
+    if named is not None and mask:
+        for place, digit in enumerate(format(mask, f"0{size}x")):
+            if digit != "0":
+                named[key, signal, _obj(reasons).get(place) or "no reason on the line"] += 1
+
+
 def _restriction(row):
     """Compare restrictions using the raw offer, even if a renderer dropped them."""
     s = _obj(row.get("scout"))
     fact = _obj(s.get("offer_fact"))
     if fact.get("actionable") is False:
-        return 2
+        return SOLD if _sold_against(row) else 2
     if (fact.get("stake") or fact.get("chance_withheld") or s.get("pe") is False or s.get("pb")
             or s.get("no_stake") in ("model_zero", "push_basis", "no_edge", "price_old")):
         return 1
@@ -514,7 +559,7 @@ def _offer_errors(sport, row, before, issued_at=None):
             str(_obj(row.get("market")).get("line_type") or "").lower() == "goblin"):
         yield "soccer_goblin"
     rule = max(before, _restriction(row))
-    if rule == 2 and (s.get("grade") or row.get("slip_ok") is True):
+    if (rule == 2 or rule == SOLD and not _shown_at_zero(row)) and (s.get("grade") or row.get("slip_ok") is True):
         yield "unavailable_pick"
     if (_number(s.get("units")) and s["units"] > 0) or s.get("featured"):
         if rule > 0 or s.get("no_stake") or _invalid_exchange_stake(offer, row, issued_at):
@@ -558,6 +603,7 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
             if rule:
                 rules[key] = rule
     seen, evidence = set(), defaultdict(list)
+    names, whys, gaps = names_on(), defaultdict(dict), defaultdict(Counter)
     # NBA/NFL extra listings are appended after publication_watch reads the
     # primary snapshot. They never enter the eligible forecast population.
     listed = sport in ("nba", "nfl")
@@ -597,9 +643,16 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         for k in _offer_errors(sport, row, rules.get(key, 0), issued_at):
             group[k] += 1
             book[k] += 1
+        rows = [(kind, x, len(x)) for kind, x in (("why", flags), ("form_why", forms)) if x is not None] if names else ()
         for k in _findings(sport, row, key, signature, start, flags, forms, issued_at):
             group[k] += 1
             book[k] += 1
+        reason = publication_watch.why(row) if names else ""
+        if reason:
+            gaps[name][reason] += 1
+            for kind, x, size in rows:
+                if len(x) > size:                       # this row was added to that list: the reason goes with its place there
+                    whys[name, kind][x[-1] >> 5] = reason
     for name, values in evidence.items():
         if values:
             groups[name]["membership"], groups[name]["flags"] = _evidence(values, groups[name])
@@ -607,6 +660,10 @@ def measure(sport, original, body, *, empty=None, index=None, warming=(), envelo
         if values:
             members, flags = _evidence(values, {})
             groups[name]["provider_forms"] = {"n": len(values), "members": members, "flags": flags}
+    for (name, kind), reasons in whys.items():
+        groups[name][kind] = _places(evidence[name] if kind == "why" else provider[name], reasons)
+    for name, reasons in gaps.items():
+        groups[name]["gaps"] = dict(reasons.most_common(MAX_REASONS))
     for book in books.values():
         totals.update(book)
     if same:
@@ -1034,7 +1091,6 @@ def _scan_order(now, grader):
 
 def collect(now):
     global _LAST
-    import publication_watch
     grader = sys.modules.get("grade_every")
     report = {}
     for sport in _scan_order(now, grader):
@@ -1053,7 +1109,9 @@ def collect(now):
 
 
 def status():
-    return _LAST
+    """For the owner's record. The reasons line by line stay here: note_losses() has counted them by market."""
+    return {**_LAST, "sports": {sport: {**d, "markets": {k: {x: v for x, v in m.items() if x not in ("why", "form_why")} for k, m in d["markets"].items()}}
+                                if d.get("markets") else d for sport, d in _LAST["sports"].items()}} if _LAST.get("sports") else _LAST
 
 
 HARD = (*primary_offer_parity.LOSSES, "before_missing", "missing", "unexpected", "mismatched", "bad_source",
@@ -1116,7 +1174,7 @@ def _breaks(item, mem, now):
     return list(withdrawn), degraded
 
 
-def _forecast_breaks(item, mem, now):
+def _forecast_breaks(item, mem, now, named=None):
     """A historical sample can survive the loss of a forecast or payout. Keep no row identities."""
     prior, current, lost = _obj(mem.get("forecasts")), {}, Counter()
     for key, metrics in _obj(item.get("markets")).items():
@@ -1136,6 +1194,8 @@ def _forecast_breaks(item, mem, now):
                     continue
                 checked[signal] = True
                 lost[signal] += 1
+                if named is not None:
+                    named[key, signal, "the whole market"] += metrics["tracked"]
         current[key] = checked
     mem["forecasts"] = current
     return lost
@@ -1145,7 +1205,7 @@ _SIGNALS = (("history", "tracked"), ("projections", "eligible_projected"),
             ("decisions", "eligible_decisions"), ("letters", "eligible_letters"))
 
 
-def _moved(before, group, market, same, payout_flags):
+def _moved(before, group, market, same, payout_flags, named=None, market_key=""):
     """A gain on one future offer cannot cover a loss on another one."""
     high, watch = Counter(), Counter()
     prior = _obj(before.get("flags"))
@@ -1182,11 +1242,12 @@ def _moved(before, group, market, same, payout_flags):
         one = int("1" * size, 16)
         for bit, (name, _) in enumerate(_SIGNALS):
             high[name] += (confirmed & (one << bit)).bit_count()
+            _name(named, market_key, name, confirmed & (one << bit), size, _obj(market.get("why")).get(key))
             watch[name] += (review & (one << bit)).bit_count()
     return high, watch, reclassified
 
 
-def _sample_losses(item, mem, now):
+def _sample_losses(item, mem, now, named=None):
     """Count partial losses against a bounded high-water mark for each future market.
 
     Same names and offers in a different order are the same population. After
@@ -1206,7 +1267,7 @@ def _sample_losses(item, mem, now):
         same = before.get("n") == n and before.get("members") == group["members"]
         departed = max(0, before.get("n", 0) - n)
         legacy = _obj(market.get("payout_flags")) if not mem.get("projection_basis") else {}
-        moved, possible, adjusted = _moved(before, group, market, same, legacy)
+        moved, possible, adjusted = _moved(before, group, market, same, legacy, named, key)
         if legacy and (not same or not before.get("flags")):
             # A rotated population can support only an aggregate review.
             adjusted = sum(int(value, 16).bit_count() for value in legacy.values())
@@ -1218,6 +1279,8 @@ def _sample_losses(item, mem, now):
             drop = max(group[name] - have, moved[name])
             if drop:
                 lost[name] += drop
+                if named is not None and drop > moved[name]:
+                    named[key, name, "counted, line not known"] += drop - moved[name]
                 # The watch separately requires confirmation five minutes later.
                 # A letter can legitimately become a model Lean. It still has
                 # a decision, so the letter change alone stays review-only.
@@ -1236,7 +1299,7 @@ def _sample_losses(item, mem, now):
     return lost, review, severe
 
 
-def _provider_losses(item, mem, now):
+def _provider_losses(item, mem, now, named=None):
     """Keep view-only losses visible even if the linked sample itself shrinks."""
     previous, current = _obj(mem.get("provider_forms")), {}
     lost, review, severe = 0, 0, False
@@ -1268,6 +1331,7 @@ def _provider_losses(item, mem, now):
             confirmed = past & gap if same else 0
             possible = (past | (past >> 2)) & gap & ~confirmed
             missing += confirmed.bit_count()
+            _name(named, key, "linked history", confirmed, size, _obj(market.get("form_why")).get(part))
             review += possible.bit_count()
             if confirmed or possible:
                 bits = present | confirmed | possible << 2
@@ -1277,6 +1341,50 @@ def _provider_losses(item, mem, now):
     if previous or current:
         mem["provider_forms"] = current
     return lost, review, severe
+
+
+def _remember(mem, now, source, first, last, built, rows):
+    """The day's record of named losses. One event is one entry for as long as it goes on: every line group it ever had, at its largest."""
+    log = [e for e in mem.get("lost_lines") or () if isinstance(e, dict) and _number(e.get("last")) and 0 <= now - e["last"] < LOST_S]
+    if rows:
+        same = next((e for e in log if e.get("source") == source and
+                     (e.get("first") == first if first else last - e["last"] <= SHIFT_S)), None)
+        if same is None:
+            same = {"source": source, "first": first or last, "board_at": built, "rows": []}
+            log.append(same)
+        largest = {tuple(r[:-1]): r[-1] for r in same["rows"]}
+        for r in rows:
+            largest[tuple(r[:-1])] = max(r[-1], largest.get(tuple(r[:-1]), 0))
+        same.update(last=last, rows=[[*k, n] for k, n in sorted(largest.items(), key=lambda x: (-x[1], x[0]))][:LOST_ROWS])
+    if log:
+        mem["lost_lines"] = sorted(log, key=lambda e: e["last"])[-LOST_KEEP:]
+    else:
+        mem.pop("lost_lines", None)
+
+
+def _named(item, named, degraded):
+    """[app, market, period, what was lost, why, lines], the largest first."""
+    markets = _obj(item.get("markets"))
+    for key, market in markets.items():
+        for k in HARD:
+            if market.get(k):
+                named[key, k, "checked line by line"] += market[k]
+    for key in degraded:                                # every line of the market: only where the losses above did not name them
+        if not any(k == key and "history" in what for k, what, _ in named):
+            for reason, n in _obj(_obj(markets.get(key)).get("gaps")).items():
+                named[key, "history", reason] += n
+    order = sorted(named.items(), key=lambda x: (-x[1], x[0]))
+    return [[*(key.split("|") + ["", ""])[:3], what.replace("_", " "), reason, n] for (key, what, reason), n in order]
+
+
+def note_losses(item, mem, now):
+    """The gaps publication_watch saw on its own, often shorter than one look, beside the ones assess() found."""
+    if not names_on():
+        mem.pop("lost_lines", None)
+        return
+    signal = _obj(_obj(item).get("publication"))
+    for first, last, built, rows in signal.get("lost_lines") or ():
+        _remember(mem, now, "publication", first, last, built, rows)
 
 
 def assess(sport, data, mem, now, up):
@@ -1318,22 +1426,26 @@ def assess(sport, data, mem, now, up):
     mem["observed"] = clocks
     empty = not n["listed"]
     linked_lost = linked_review = 0
+    named = Counter() if names_on() else None
     if empty:
         # A failed or unconfirmed empty publication is not a new population.
         # Preserve all comparison evidence until the empty check below succeeds.
         removed, degraded, missing, lost, review, severe = (), (), {}, {}, {}, False
     else:
         removed, degraded = _breaks(item, mem, now)
-        missing = _forecast_breaks(item, mem, now)
-        lost, review, severe = _sample_losses(item, mem, now)
+        missing = _forecast_breaks(item, mem, now, named)
+        lost, review, severe = _sample_losses(item, mem, now, named)
         if sport in ("soccer", "tennis", "nba", "nfl", "nhl", "cfb"):
-            linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now)
+            linked_lost, linked_review, link_alarm = _provider_losses(item, mem, now, named)
             # A single expired athlete link can affect one or two future
             # offers in each of many different periods and stat markets.
             severe |= link_alarm or (sport in ("nba", "nfl") and linked_lost >= 5)
         # Both tables now contain only the new definition. Unverified reads
         # and unconfirmed empty boards never finish this migration.
         mem["projection_basis"] = "athlete"
+        if named is not None:
+            old = [k for k in mem.get("lost_history") or () if k in mem["markets"] and not mem["markets"][k][1]]
+            _remember(mem, now, "board", None, now, at, _named(item, named, sorted({*degraded, *old})))
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a main projection"
     # These counters partition raw gaps only. They never repair forecast,
     # bookmaker, grade, wager or player-history alerts.

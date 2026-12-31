@@ -1713,6 +1713,8 @@ def _lag_attention(lag, now):
             or sp["overdue_held"] > sp["rule_pending"] or sp["overdue_unheld"] > sp["needs_attention"]):
         return incomplete("inconsistent")
     lag.update({k: sp[k] for k in counts if k != "total"})
+    if type(sp.get("held_member")) is int and 0 <= sp["held_member"] <= sp["rule_pending"]:
+        lag["held_member"] = sp["held_member"]       # members' own picks among the rule holds: the watch asks whether anybody waits
     lag.update(open_after_8h=sp["total"], oldest_start=sp["oldest_start"], split_status="complete")
     return sp["needs_attention"]
 

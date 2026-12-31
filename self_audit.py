@@ -36,6 +36,7 @@ busy -> try again in DEFER_S; state unreadable -> try again, and after UNKNOWN_M
 service's own snapshots, it starts no sports job) and say so in the record.
 """
 import collections
+import hashlib
 import json
 import math
 import os
@@ -566,7 +567,7 @@ def _scrub_doc(v, keys):
 # ---------------------------------------------------------------------------------------------- state
 _LOCK = threading.Lock()
 _STATE = {"holds": {}, "gen": 0, "loaded": False, "last_run_at": None, "last": None, "history": [], "running": False,
-          "deferred": 0, "next_at": None, "thread": None}
+          "deferred": 0, "next_at": None, "thread": None, "rounds": {}}
 _CACHE = {}                                            # ("board", sport) / ("card", sport, book, rid) -> (in object, gen, out)
 
 
@@ -579,6 +580,15 @@ def every_s():
         return max(600.0, float(os.environ.get("SCOUT_SELF_AUDIT_EVERY_S") or 10800))
     except ValueError:
         return 10800.0
+
+
+ROUND_RUNS = 4                  # every card is read within so many runs, or the owner is told (site_watch.read_audit)
+ROUND_KEEP = 5000               # cards remembered for a league (a full board has about 400 to check)
+
+
+def rounds_on():
+    """SCOUT_AUDIT_ROUNDS=0: every run starts with the same cards, and those past its limits are never read."""
+    return os.environ.get("SCOUT_AUDIT_ROUNDS", "1").strip() != "0"
 
 
 def first_s():
@@ -624,13 +634,25 @@ def _load():
             _STATE["last_run_at"] = doc.get("last_run_at")
             _STATE["last"] = doc.get("last")
             _STATE["history"] = list(doc.get("history") or [])[-HISTORY_KEEP:]
+            _STATE["rounds"] = _load_rounds(doc.get("rounds"))
             _STATE["gen"] += 1
+
+
+def _load_rounds(doc):
+    """The place in the round survives a restart. Anything unreadable in it is read again."""
+    out = {}
+    for sport, r in (doc if isinstance(doc, dict) else {}).items():
+        if sport in CW_LEAGUES and isinstance(r, dict) and type(r.get("runs")) is int and r["runs"] >= 0:
+            read, leaks = (r.get(k) if isinstance(r.get(k), dict) else {} for k in ("read", "leaks"))
+            out[sport] = {"runs": r["runs"], "read": {k: t for k, t in read.items() if _num(t)},
+                          "leaks": {k: [x for x in v if x in LEAKS] for k, v in leaks.items() if isinstance(v, list)}}
+    return out
 
 
 def _save():
     with _LOCK:
         doc = {"version": VERSION, "saved_at": _iso(time.time()), "last_run_at": _STATE["last_run_at"], "last": _STATE["last"],
-               "history": _STATE["history"][-HISTORY_KEEP:],
+               "history": _STATE["history"][-HISTORY_KEEP:], "rounds": _STATE["rounds"],
                "holds": {sp: list(v.values()) for sp, v in _STATE["holds"].items()}}
     p = path()
     try:
@@ -681,7 +703,7 @@ def held_record(sport, rec):
 def reset():
     with _LOCK:
         _STATE.update(holds={}, gen=_STATE["gen"] + 1, loaded=False, last_run_at=None, last=None, history=[], running=False,
-                      deferred=0, next_at=None)
+                      deferred=0, next_at=None, rounds={})
         _CACHE.clear()
 
 
@@ -1039,9 +1061,45 @@ def _line_read_check(g, targets, snap, read, out):
     return None
 
 
-def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
+LEAKS = ("ladder_leak", "outside_validated_population")
+
+
+def _card_id(*what):
+    return hashlib.blake2b(repr(what).encode("utf8", "surrogatepass"), digest_size=8).hexdigest()
+
+
+def _keep_round(targets, track, done, leaks, out, now):
+    """What this run read goes into the round. out["left"] = targets no run of the round has read: failed, or out of its time."""
+    left, due, kept = 0, 0, {}
+    for g in targets:
+        why = g.get("why") or ()
+        if g.get("done") and not why:
+            done[g["id"]] = now
+            continue
+        if why or g.get("missed"):
+            done.pop(g["id"], None)                    # read first at the next run
+        if not why:
+            why = leaks.get(g["prop_id"]) or ()        # it leaked, and was not read clean since: it still does
+            for reason in why:
+                out[reason] += 1
+        if why:
+            kept[g["prop_id"]] = list(why)
+        open_ = not g.get("done") and not g.get("nothing") and g["id"] not in done
+        left, due = left + open_, due + (open_ and g["due"])
+    out["left"] = left
+    track["read"] = dict(sorted(done.items(), key=lambda x: x[1])[-ROUND_KEEP:])
+    track["leaks"] = kept
+    if not due:                                        # one that fails only now was read in this round: it is due in the next one
+        track["runs"] = 0
+
+
+def card_checks(sport, snap, records, reader, *, limit=300, budget=90, track=None, now=None):
     """One representative per prop. Read pre-audit cards against their pinned snapshot.
-    Never infer a clean card from a timeout, missing file or quota. No member-facing mutation."""
+    Never infer a clean card from a timeout, missing file or quota. No member-facing mutation.
+
+    track: this league's round, kept from run to run and changed here: {"runs": since the last full one, "read": {card: when}, "leaks":
+    {prop: reasons}}. The run starts with the cards that leaked, goes on with those the round has not reached and reads the others again
+    with what is left of its time, the oldest first."""
     props = {}
     index = snap.get("index") or {}
     for r in records:
@@ -1068,6 +1126,14 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
         g["tier"] = min(g["tier"], tier)
         g["hot"] = g.get("hot", False) or hot
     targets = sorted((g for g in props.values() if g["tier"] < 5), key=lambda g: g["tier"])
+    done, leaks = {}, {}
+    if track is not None:
+        done = {k: t for k, t in track["read"].items() if 0 <= now - t < ROUND_RUNS * every_s()}
+        leaks = track["leaks"]
+        for g in targets:                              # a prop that is held or printed another way than before is a new card to read
+            g.update(prop_id=_card_id(g["prop"]), id=_card_id(g["prop"], g["tier"], g["hot"]))
+            g["due"] = g["id"] not in done or g["prop_id"] in leaks
+        targets.sort(key=lambda g: (g["prop_id"] not in leaks, done.get(g["id"], 0)))
     deadline = time.monotonic() + budget
     out = {"targets": len(targets), "read": 0, "failed": 0, "unread": 0, "ladder_leak": 0,
            "outside_validated_population": 0, "examples": [], "no_ladder": 0, "attempts": 0,
@@ -1096,6 +1162,7 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
                     (line not in g["free"] and (line in g["hidden"] or (sport == "nfl" and g["role"])))):
                 why.append("ladder_leak")
                 break
+        g["why"] = why
         for reason in why:
             out[reason] += 1
             if len(out["examples"]) < 30:
@@ -1117,31 +1184,9 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
                 out["misses"]["hot_no_forecast"] = out["misses"].get("hot_no_forecast", 0) + 1
             else:
                 out["no_ladder"] += 1
+                g["nothing"] = True
             continue
         pending.append((g, options))
-    for attempt in range(3):
-        for g, options in pending:
-            if attempt >= len(options) or g.get("done"):
-                continue
-            if time.monotonic() >= deadline or not enabled() or out["attempts"] >= limit:
-                break
-            out["attempts"] += 1
-            try:
-                miss = inspect_card(options[attempt], g)
-            except Exception:
-                miss = "read_error"
-            if miss:
-                out["misses"][miss] = out["misses"].get(miss, 0) + 1
-                if not attempt:
-                    out["failed"] += 1
-            else:
-                g["done"] = True
-                out["read"] += 1
-                if attempt:
-                    out["recovered"] += 1
-                    out["failed"] -= 1
-            if PAUSE_S:
-                time.sleep(0.1)
     # Native checks and retries keep their full priority. Never add to the
     # existing card/time budgets, or count a partly checked group as read.
     class NoBudget(Exception):
@@ -1157,26 +1202,62 @@ def card_checks(sport, snap, records, reader, *, limit=300, budget=90):
             if PAUSE_S:
                 time.sleep(0.1)
 
-    for g, hot in borrowed:
-        try:
-            if out["attempts"] + min(3, len(hot) + 1) > limit:
-                raise NoBudget
-            miss = _line_read_check(g, hot, snap, read_link, out)
-            if time.monotonic() >= deadline or not enabled():
-                raise NoBudget
-        except NoBudget:
-            miss = "line_read_budget"
-        except Exception:
-            miss = "line_read_error"
-        if miss:
-            out["misses"][miss] = out["misses"].get(miss, 0) + 1
-            if miss != "line_read_budget":
-                out["failed"] += 1
-        else:
-            out["read"] += 1
-            out["line_read_checked"] += 1
+    phases = [(False, pending, borrowed)]
+    if track is not None:                              # what this round has read comes after everything it has not, second tries included
+        phases = [(old, *([x for x in group if x[0]["due"] is not old] for group in (pending, borrowed))) for old in (False, True)]
+    for old, pending, borrowed in phases:
+        tries = [(n, *x) for n in range(3) for x in pending]
+        if old:                                        # read before in this round: a miss gets its other tries before the next card
+            tries = [(n, *x) for x in pending for n in range(3)]
+        for attempt, g, options in tries:
+            if attempt >= len(options) or g.get("done"):
+                continue
+            if time.monotonic() >= deadline or not enabled() or out["attempts"] >= limit:
+                break
+            out["attempts"] += 1
+            try:
+                miss = inspect_card(options[attempt], g)
+            except Exception:
+                miss = "read_error"
+            g["missed"] = bool(miss)
+            if miss:
+                out["misses"][miss] = out["misses"].get(miss, 0) + 1
+                if not attempt:
+                    out["failed"] += 1
+            else:
+                g["done"] = True
+                out["read"] += 1
+                if attempt:
+                    out["recovered"] += 1
+                    out["failed"] -= 1
+            if PAUSE_S:
+                time.sleep(0.1)
+        for g, hot in borrowed:
+            leaked = out["ladder_leak"], out["outside_validated_population"]
+            try:
+                if out["attempts"] + min(3, len(hot) + 1) > limit:
+                    raise NoBudget
+                miss = _line_read_check(g, hot, snap, read_link, out)
+                if time.monotonic() >= deadline or not enabled():
+                    raise NoBudget
+            except NoBudget:
+                miss = "line_read_budget"
+            except Exception:
+                miss = "line_read_error"
+            g["why"] = [k for k, n in zip(LEAKS, leaked) if out[k] > n]
+            if miss:
+                out["misses"][miss] = out["misses"].get(miss, 0) + 1
+                if miss != "line_read_budget":
+                    out["failed"] += 1
+                    g["missed"] = True
+            else:
+                g["done"] = True
+                out["read"] += 1
+                out["line_read_checked"] += 1
     out["unread"] = len(targets) - out["read"] - out["no_ladder"]
     out["skipped"] = out["unread"] - out["failed"]
+    if track is not None:
+        _keep_round(targets, track, done, leaks, out, now)
     return out
 
 
@@ -1267,6 +1348,8 @@ def run_once(srv, now=None, snapshots=None, *, ops=None):
     health = service_checks(ops, now) if snapshots is None else []
     cards = {}
     try:
+        if not rounds_on():
+            _STATE["rounds"] = {}
         for sport in SPORTS:
             try:
                 if snapshots is not None:
@@ -1275,12 +1358,15 @@ def run_once(srv, now=None, snapshots=None, *, ops=None):
                     snap, off = snapshot_of(srv, sport)
                 if off:
                     per[sport] = {"state": "off"}
+                    _STATE["rounds"].pop(sport, None)
                     continue
                 if not snap or not snap.get("index"):
                     reason = empty_board_reason(sport, snap, now)
                     empty = reason == "empty_board_fresh_feeds"
                     if not empty:
                         unread.append(sport)
+                    else:
+                        _STATE["rounds"].pop(sport, None)   # no line, no card to read
                     per[sport] = {"state": "empty" if empty else "unread", "reason": reason,
                                   "kept_holds": len(holds_of(sport))}
                     continue
@@ -1288,11 +1374,15 @@ def run_once(srv, now=None, snapshots=None, *, ops=None):
                 res = audit_records(sport, records_of(sport, snap), board_at if isinstance(board_at, str) else None,
                                     kept=holds_of(sport))
                 if sport in CW_LEAGUES and snapshots is None:
+                    track = None
+                    if rounds_on():
+                        track = _STATE["rounds"].setdefault(sport, {"runs": 0, "read": {}, "leaks": {}})
+                        track["runs"] += 1
                     try:
                         from functools import partial
                         import workspace_sports
                         cards[sport] = card_checks(sport, snap, records_of(sport, snap),
-                                                   partial(workspace_sports.line_doc, srv, sport))
+                                                   partial(workspace_sports.line_doc, srv, sport), track=track, now=now)
                     except Exception:
                         health.append(sport + "_cards_unread")
                 if sport == "dota":
@@ -1342,7 +1432,7 @@ def run_once(srv, now=None, snapshots=None, *, ops=None):
         entry = {"at": _iso(now), "version": VERSION, "seconds": round(time.monotonic() - t0, 1), "unread": unread,
                  "held": sum(len(v) for v in _STATE["holds"].values()), "new_holds": new_keys[:60],
                  "clean": not unread and not health and not any(_STATE["holds"].values())
-                          and not any(c["unread"] or c["ladder_leak"] or c["outside_validated_population"] for c in cards.values())
+                          and not any(c.get("left", c["unread"]) or c["failed"] or c["ladder_leak"] or c["outside_validated_population"] for c in cards.values())
                           and not per.get("dota", {}).get("counts", {}).get("dota_fail"),
                  "health": health, "cards": cards,
                  "not_checked": ["NBA / NFL period-listing rows", "external outages and Render restart history"],
@@ -1435,4 +1525,5 @@ def status():
                                           else _STATE.get("started_at") or time.time()) > 2 * every_s(),
                 "holds": {sp: sorted(v.values(), key=lambda r: (r.get("player") or "", str(r.get("stat"))))
                           for sp, v in _STATE["holds"].items()},
-                "held": sum(len(v) for v in _STATE["holds"].values()), "last": _STATE["last"], "history": _STATE["history"]}
+                "held": sum(len(v) for v in _STATE["holds"].values()), "last": _STATE["last"], "history": _STATE["history"],
+                "rounds": {sp: r["runs"] for sp, r in dict(_STATE["rounds"]).items()} if rounds_on() else {}, "round_runs": ROUND_RUNS}

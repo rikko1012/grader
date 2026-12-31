@@ -116,6 +116,7 @@ NO_LINES_S = 36 * H             # games listed and not one line for them: a nigh
 TOGETHER_S = 30 * M             # two lists that went within this long went for one reason
 STAYS_S = 4 * H                 # a game that began stays in the sports report this long, with its offers, which get older
 HELD_MANY = 25                  # lines the extreme-chance check holds back at once (0 to 3 in every run so far)
+LATER_S = DAY                   # one line left out for its later start time at every read for this long is a fault after all
 OLD_MORE = 10                   # more picks that never settled than a week ago (about one match)
 
 KEEP_LOG = 60                   # entries kept in the record (the owner's page shows them)
@@ -551,10 +552,17 @@ def read_checks(doc, mem, now, up_s):
         if split:
             # The split describes all open rows past eight hours. A deliberate rule hold is not a missing result.
             note += f", {int(need)} need attention, {int(held)} waiting on rules"
-            mem["lag_attention"] = bool(need)
             unheld = _num(lag.get("unresolved_unheld")) or 0
-            wrong = need >= OLD_MORE or (need > 0 and unheld > 0)
-            out["old_picks"] = Seen("wrong" if wrong else "look" if need else "good", None, note, still=bool(need))
+            wrong, still, look = need >= OLD_MORE or (need > 0 and unheld > 0), bool(need), bool(need)
+            own, board, waits = (_num(lag.get(k)) for k in ("attention_member", "attention_board", "held_member"))
+            if (_on("SCOUT_WATCH_OLD_BOARD", None) and None not in (own, board, waits) and own >= 0 and board >= 0 and own + board == need
+                    and 0 <= waits <= held):
+                # A few lines of our own board concern nobody. A member's own pick does, also one that waits for a rule on forfeits.
+                still = need >= OLD_MORE or own + waits > 0
+                wrong, look = wrong and still, need + waits > 0
+                note += f", {int(own + waits)} of them members' own picks"
+            mem["lag_attention"] = still
+            out["old_picks"] = Seen("wrong" if wrong else "look" if look else "good", None, note, still=still)
         else:
             # The bounded split can time out. Retain the legacy weekly alarm and show all unclassified rows.
             note += f", {more} more than a week ago" if more else ""
@@ -662,6 +670,9 @@ def read_audit(doc, now, mem=None):
         return Seen("wrong", seen.age_s, f"Could not read {name(twice)} at the last two runs")
     if held >= HELD_MANY:
         return Seen("wrong", seen.age_s, seen.note)
+    late = {lg for lg, n in _d(doc.get("rounds")).items() if n >= doc["round_runs"]}
+    if late and not (doc.get("findings") or (False,))[0]:       # each run goes on where the last one stopped, so one round should be done by now
+        return Seen("wrong", seen.age_s, f"No full round of the {name(late)} cards in {doc['round_runs']} runs", still=True)
     if seen.level != "wrong" and doc.get("findings"):
         urgent, incomplete, note = doc["findings"]
         return Seen("wrong" if urgent else "look", seen.age_s, note, still=incomplete)
@@ -884,6 +895,15 @@ def _inventory_verdict(checks, lg, bk, stamp, total):
     return "Inventory check, " + ", ".join(issues) if issues else ""
 
 
+def _one_later_quote(checks, lg, bk, stamp):
+    """The only fault of this very read is one line whose own start time is later than its game's (listed_coverage calls it quote_later):
+    the splitter leaves it out on purpose until the two agree. Two such lines, another reason or a proof of another read = a fault."""
+    r = next(r for r in checks if _d(r).get("book") == bk and r.get("sport") == lg)
+    gap = _d(r.get("last_gap"))
+    return (r["missing"] == 1 and not any(r[k] for k in ("changed", "unexpected", "invalid", "duplicate", "truncated", "incomplete", "source_gap"))
+            and gap.get("at") == stamp and gap.get("missing") == 1 and gap.get("observations") == {"quote_later": 1})
+
+
 def _inventory_seen(doc, lg, bk, base, mem, now):
     """Overlay the same owner incident. A moving source clock cannot renew a lost verification file."""
     first, key = mem.setdefault("first", {}), f"inventory_{lg}_{bk}"
@@ -891,6 +911,7 @@ def _inventory_seen(doc, lg, bk, base, mem, now):
     if (os.getenv("SCOUT_MAJOR_INVENTORY_WATCH", "1") != "1"
             or not isinstance(expected, list) or bk not in expected):
         first.pop(key, None)
+        first.pop(key + "_later", None)
         return base
     source = _d(doc.get(bk + "_listed"))
     stamp = source.get("at")
@@ -909,6 +930,15 @@ def _inventory_seen(doc, lg, bk, base, mem, now):
         level = "wrong" if elapsed >= 15 * M else "look" if elapsed >= 5 * M else "unknown"
         return Seen(level, elapsed, "Inventory verification unavailable", still=True)
     first.pop(key, None)
+    later = key + "_later"
+    if note and _on("SCOUT_WATCH_QUOTE_LATER", None) and _one_later_quote(doc["major_inventory"], lg, bk, stamp):
+        # Not a missing inventory. The report has no name for the line, so one that is there at every read for a day is looked at.
+        since = first.setdefault(later, now)
+        note = "1 line left out, its start time is later than its game's"
+        if now - since < LATER_S:
+            return base._replace(note=", ".join(filter(None, (base.note, note))))
+        return base if base.level in ("wrong", "refused") else Seen("wrong", now - since, note + f", at every read for {age_text(now - since)}", still=True)
+    first.pop(later, None)
     if note and base.level not in ("wrong", "refused"):
         return Seen("wrong", now - stamp, note, still=True)
     return base
@@ -1272,6 +1302,7 @@ def _coverage(facts, mem, up_s, now):
                     sport, _d(facts["coverage"]).get(sport), mem, now, level, detail, pending, CLEAR_S[0],
                     read_until=facts.get("coverage_read_until"))
                 results["coverage_" + sport] = Seen(level, None, detail, still=pending)
+                _quiet(lambda: member_coverage.note_losses(_d(facts["coverage"]).get(sport), checks[sport], now))
             except Exception:                     # one broken board cannot hide the other thirteen
                 results["coverage_" + sport] = Seen("wrong", None, "The board totals could not be checked", still=True)
     if "map_coverage" in facts:
@@ -1919,6 +1950,8 @@ def status(up_s=None, now=None):
     return {**public(up_s, now), "up_s": None if up_s is None else max(0, round(up_s)), "version": VERSION, "every_s": LOOK_S,
             "looks": st["looks"], "running": bool(t and t.is_alive()),
             "member_coverage": member_coverage.status() if _on("SCOUT_MEMBER_COVERAGE", None) else {},
+            "lost_lines": {s: m["lost_lines"] for s, m in _d(st["mem"].get("member_boards")).items() if _d(m).get("lost_lines")}
+            if member_coverage.names_on() else {},
             "map_coverage": _map_status(), "walkovers": _walkovers(),
             "last_error": _MEM["error"], "checks_took_s": _MEM["checks_took"], "outside_look_at": _iso(_MEM["outside_at"] or st["outside_at"]),
             "open": {k: {**p, "text": BY_ID[k].wrong or BY_ID[k].name, "effect": _effect(k, st["open"])} for k, p in st["open"].items()}, "log": st["log"][::-1], "rows": rows}
@@ -2042,6 +2075,8 @@ def _audit():
         return None
     doc = {"on": st["enabled"], "at": st.get("last_run_at"), "held": st.get("held"),
            "unread": [list(_d(h).get("unread") or ()) for h in reversed((st.get("history") or [])[-2:])]}
+    if st.get("rounds"):
+        doc.update(rounds={lg: n for lg, n in _d(st["rounds"]).items() if lg in LEAGUES and type(n) is int}, round_runs=int(st["round_runs"]))
     if not doc["on"] or _ts(doc["at"]) is None:
         if st.get("overdue") is True:
             doc["overdue"] = True
@@ -2062,7 +2097,8 @@ def _audit():
     cards = [_d(_d(run.get("cards")).get(sport)) for sport in ("nba", "nfl")]
     leaks = sum(count(c, "ladder_leak") for c in cards)
     outside = sum(count(c, "outside_validated_population") for c in cards)
-    unread = sum(max(count(c, "unread"), count(c, "failed")) for c in cards)
+    # "left": what no run of this round has read yet. The next run starts there. Without it (rounds off) every card of a run counts.
+    unread = sum(max(count(c, "left" if "left" in c else "unread"), count(c, "failed")) for c in cards)
     dota = count(_d(_d(_d(run.get("sports")).get("dota")).get("counts")), "dota_fail")
     health = run.get("health") or []
     details = [f"{n} {label}" for n, label in (
