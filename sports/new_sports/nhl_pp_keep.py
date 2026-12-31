@@ -33,6 +33,7 @@ SPORTS_NHL_PP_TIGHT_SPLITS_1231 ("1" by default). "0" keeps split groups exclusi
 """
 from collections import deque
 from functools import lru_cache
+from itertools import groupby, islice
 import hashlib
 import json
 import os
@@ -190,6 +191,8 @@ def _same_list(added, games, values):
 
 class Kept(Facts):
     first_reads = True
+    group_fresh = False
+    grouped_keys = limited_keys = unverified_lines = verified_lines = 0
     periods_only = False
     period_group = None
     group_periods = False
@@ -580,6 +583,38 @@ class Kept(Facts):
         return [dict(event_id=g[0], start=g[1], opponent=g[2], value=v)
                 for g, v in zip(games, offers[key][1]) if v is not None]
 
+    def _fresh(self, stop):
+        """Group only consecutive box checks during the original verification window."""
+        ok = True
+        for detail, pending in groupby(self.again.items(), key=lambda item: item[0][1]):
+            if detail or not ok:
+                yield from pending
+                continue
+            # Time two ordinary checks before risking an eight-skater query.
+            # Leave the tail on single checks when the disk is slow.
+            start = time.monotonic()
+            yield from islice(pending, 2)
+            sample = time.monotonic() - start
+            if sample < .0005:  # At this rate even 1,000 single checks fit.
+                yield from pending
+                continue
+            size = MARK_GROUP // 2
+            reserve = sample * size
+            while ok and time.monotonic() + reserve < stop:
+                group = list(islice(pending, size))
+                if not group:
+                    break
+                keys = {pid for _, pid in group if pid not in self.box.marks}
+                start = time.monotonic()
+                ok = len(keys) < 2 or self.box.prime_marks(keys, stop)
+                if ok and len(keys) >= 2:
+                    self.grouped_keys += len(keys)
+                # This only preloads mark(). Every skater still needs complete().
+                yield from group
+                reserve = (time.monotonic() - start) * (4 if size < MARK_GROUP else 2)
+                size = MARK_GROUP
+            yield from pending
+
     def detach(self, *, spare=None):
         # The snapshot is opened once in a batch and never begun again. While it is still alive, every read of this pass
         # came from it, so the rows noted now are the rows that were read. No line waits for this.
@@ -592,11 +627,14 @@ class Kept(Facts):
         for source, path in ((self.box, self.db), (self.rink, self.split)):
             if source:
                 source.known = (self.read(path, self.at) or (None, {}))[1]
-        for (binding, detail), pid in self.again.items():
+        group = self.group_fresh and self.fast and self.box is not None and len(self.again) >= 2 * MARK_GROUP
+        pending = self._fresh(stop) if group else self.again.items()
+        for i, ((binding, detail), pid) in enumerate(pending):
             if not self.box or detail and not self.rink:
                 continue            # archived or unreadable: this kind of line is never kept
             if time.monotonic() >= stop:
                 if not spare or not extra():
+                    self.limited_keys = len(self.again) - i
                     break
                 if not extended:
                     # Each skater can require several index seeks. Recheck the
@@ -609,7 +647,8 @@ class Kept(Facts):
                 old = self.marks.get(binding, (None, None))
                 marks = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
                 complete = self.box.complete(pid) and (not detail or self.rink.complete(pid))
-                if extended and (not self.box.alive() or detail and not self.rink.alive()):
+                if (extended or group) and (not self.box.alive() or detail and not self.rink.alive()):
+                    self.limited_keys = len(self.again) - i
                     break           # a seek returned late or the snapshot ended
                 self.whole[binding, detail] = complete
                 self.marks[binding] = marks
@@ -622,6 +661,7 @@ class Kept(Facts):
                 source.known = {}
 
     def save(self, rows):
+        self.verified_lines = self.unverified_lines = 0
         if not self.box:
             return 0        # This pass could not pin the file. The last games stay and are compared again before any use.
         seen = rows[0]["offer"]["observed_at"]
@@ -635,6 +675,9 @@ class Kept(Facts):
                 binding, detail = row["_game_binding"]
                 if row.get("_games_matched") or self.whole.get((binding, detail)):
                     people.setdefault((binding, record["player_id"]), {})[key] = detail, record["games"]
+                    self.verified_lines += 1
+                else:
+                    self.unverified_lines += 1
             elif not record and (key in self.ready or key in self.spare):
                 # The clock ran out before this current line. Offer its games to the next pass, with the rows they came from.
                 detail, i = self.ready.get(key) or self.spare[key]
