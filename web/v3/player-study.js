@@ -407,7 +407,11 @@
     'aces double_faults games_won games_played sets_played sets_won break_points_won tie_breakers_played blocked_shots ' +
     'faceoffs_won shots_against power_play_points goals_allowed pass_cmp pass_att pass_td pass_int rush_att rec receptions ' +
     'targets rush_td rec_td rush_rec_td pass_rush_rec_td solo_tackles sacks_taken home_runs hits total_bases batter_walks ' +
-    'batter_strikeouts stolen_bases rbi hits_runs_rbi pitcher_outs pitcher_strikeouts walks_allowed hits_allowed earned_runs runs').split(' '));
+    'batter_strikeouts stolen_bases rbi hits_runs_rbi pitcher_outs pitcher_strikeouts walks_allowed hits_allowed earned_runs runs ' +
+    'breakpoints_won passes_attempted goals_assists clearances shots_assisted').split(' '));
+  // A half line can tie only on a stat that is itself scored in parts.
+  const inParts = m => /fantasy|fpts|sacks?\b(?!_taken)|%|percent|\brat(?:e|ing)|\btime\b|minutes|distance|average/i.test(m.stat + ' ' + (m.stat_label || ''));
+  const countLine = (m, l) => counts.has(m.stat) || Number.isInteger(l * 2) && !Number.isInteger(l) && !inParts(m);
   const setMarket = c => c.r.sport === 'tennis' && c.r.market.stat === 'games_won' && c.r.market.period === 'set1';
   function setScores(c, prefs) {
     const lost = prefs.set === 'lost';
@@ -431,7 +435,7 @@
       rows.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
   }
   function guide(c, prefs) {
-    const l = c.line, integer = counts.has(c.r.market.stat), whole = Number.isInteger(l);
+    const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l);
     const threshold = (name,str) => {
       const blocked = c.r.offer[name.toLowerCase()]?.offered === false;
       return '<div' + (blocked ? ' class="is-off"' : '') + '><span>' + name + '</span><b>' + esc(str) + '</b>'

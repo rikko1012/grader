@@ -2897,6 +2897,12 @@
          and its regulation-time label even when extra split rows are available. */
       + (study && study.changed ? '' : formCompare3(r, study ? study.source : all, line, side, n, stat, per));
   }
+  /* audit-cards-1231: a rising or falling average speaks for a side only when the last five also sit on that side of the line.
+     Up but still under it (or down but still over it) is context: d = 0 for both sides alike. */
+  function formSide(a5, b5, line, up) {
+    var move = a5 - b5, at = a5 - line;
+    return Math.abs(move) < 1e-9 || Math.abs(at) < 1e-9 || (move > 0) !== (at > 0) ? 0 : move * up;
+  }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated
      here; nothing here is a model input unless the Overview's own "Why" list marks it so. */
@@ -2913,10 +2919,10 @@
       cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), 1)) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        cand.push({d: Math.abs(a5 - b5) < 1e-9 ? 0 : (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
+        cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
       }
       var hh = doc.h2h;
-      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
+      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
         cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unit(hh.n)});
     }
     if (sc.chance_withheld) item('is-ctx', 'Held', 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), '');
@@ -3249,10 +3255,10 @@
       cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, ' + esc(fx(Math.abs(gap), 1)) + ' ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length), tag: RES});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
+        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
       }
       var hh = doc.h2h;
-      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
+      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
         cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unitOf(r, hh.n), tag: RES});
     }
     if (r.sport === 'cs2') {
