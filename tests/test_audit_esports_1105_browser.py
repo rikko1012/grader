@@ -115,7 +115,15 @@ def test_sleeper_line_has_chance_hits_and_the_full_card(browser, setup, size):
 def test_sleeper_current_card_keeps_its_own_line_through_research(browser, setup, size, monkeypatch):
     """Use the visible member controls. The old tabs still exist for the layout 3 handlers."""
     from tests.test_ui_v3_player_browser import hltv_fixture
+    import hltv
     hltv_fixture(monkeypatch)
+    # Setting two games to exactly 38 instead of 30 makes an accidental
+    # jump to Underdog 38.5 observable. Only Sleeper 37.5 clears 8 of 10.
+    recent = hltv.recent_series
+    def varied(*args, **kwargs):
+        return [dict(game, kills=19) if game["match_id"] in ("hltv-3", "hltv-8") else game
+                for game in recent(*args, **kwargs)]
+    monkeypatch.setattr(hltv, 'recent_series', varied)
     monkeypatch.setenv('SCOUT_UI_V3', '1')
     monkeypatch.setenv('SCOUT_CARD_LAYOUT', '3')
     monkeypatch.setenv('SCOUT_GENIE', '1')
@@ -149,7 +157,7 @@ def test_sleeper_current_card_keeps_its_own_line_through_research(browser, setup
         panel = card.locator('#hub-card-body')
         results = card.locator('.v3p-top2 .v3p-c2:not(.is-loading)')
         results.wait_for()
-        assert 'Over 37.5' in results.inner_text() and '6/10' in results.inner_text()
+        assert 'Over 37.5' in results.inner_text() and '8/10' in results.inner_text()
         decision = card.locator('#hub-decision')
         assert '72.0%' in decision.inner_text() and 'Sleeper 37.5' in decision.inner_text()
         assert 'View only' in decision.inner_text() and not decision.locator('[data-hub="detail-add"]').count()
@@ -160,23 +168,36 @@ def test_sleeper_current_card_keeps_its_own_line_through_research(browser, setup
             tabs.locator(f'[data-v3p-tab="{tab}"]').click()
             tabs.locator(f'[data-v3p-tab="{tab}"][aria-selected="true"]').wait_for()
             if tab == 'lines':
-                table = panel.locator('.h-odds')
+                # Check both the comparison above the tabs and the exact selectable offer.
+                table = card.locator(':scope > .v3p-lines')
                 table.wait_for()
                 assert all(s in table.inner_text() for s in ('Sleeper', '37.5', '1.80x', '1.76x', 'Underdog', '38.5'))
+                shop = panel.locator('.h-line-shop table[data-books="many"]')
+                selected = shop.locator('tr.is-selected')
+                selected.locator('[data-hub="detail-line"][aria-pressed="true"]').wait_for()
+                assert all(s in selected.inner_text() for s in ('Sleeper', '37.5', '1.80', '1.76', '72.0%'))
+                assert '38.5' in shop.locator('tr', has_text='Underdog').inner_text()
+                assert shop.evaluate('t=>t.parentElement.scrollWidth <= t.parentElement.clientWidth+1')
+                if size['width'] <= 390:
+                    assert selected.evaluate("""r => {
+                       const [book, over, under, grade, age] = [...r.cells].map(c=>c.getBoundingClientRect());
+                       return over.top >= book.bottom && under.left >= over.right &&
+                          grade.top >= Math.max(over.bottom,under.bottom) && age.left >= book.right;
+                    }""")
             elif tab == 'stats':
                 stats = panel.locator('.h-stat-library')
                 stats.wait_for()
-                assert 'Mirage' in stats.inner_text() and '20.4' in stats.inner_text()
+                assert 'Mirage' in stats.inner_text() and '20.8' in stats.inner_text()
                 assert 'HLTV stats did not load' not in panel.inner_text()
             elif tab == 'ask':
                 panel.locator('#hub-ask-q').fill('How often did it hit in the last 10?')
                 panel.locator('#hub-ask button[type=submit]').click()
-                panel.locator('#hub-ask').get_by_text('6 of 10', exact=False).first.wait_for()
+                panel.locator('#hub-ask').get_by_text('8 of 10', exact=False).first.wait_for()
                 reply = panel.locator('#hub-ask').inner_text()
-                assert all(s in reply for s in ('vargo', 'Over 37.5', '6 of 10', 'Sleeper')) and '38.5' not in reply
+                assert all(s in reply for s in ('vargo', 'Over 37.5', '8 of 10', 'Sleeper')) and '38.5' not in reply
             else:
                 results.wait_for()
-                assert 'Over 37.5' in results.inner_text() and '6/10' in results.inner_text()
+                assert 'Over 37.5' in results.inner_text() and '8/10' in results.inner_text()
             assert 'View only' in decision.inner_text() and not decision.locator('[data-hub="detail-add"]').count()
             no_h_scroll(p)
             shot(p, 'sleeper_current_' + tab, size)
