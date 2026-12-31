@@ -17,6 +17,7 @@ OPEN = "()=>{const c=document.querySelector('#hub-card');return c&&!c.hidden&&c.
 ADD = "()=>[...document.querySelectorAll('#hub-card [data-hub=\"detail-add\"],#hub-card [data-v3p=\"add\"],#hub-card .h-dec-alt,#hub-card .h-dec-add')].map(b=>!b.disabled&&!b.inert)"
 SAID = "()=>(document.getElementById('u-toast')||{}).textContent||''"
 READY = "()=>!!document.querySelector('#hub-decision')?.innerHTML"          # a card that could not be read has no decision
+TAB = "()=>document.querySelector('#hub-detail').dataset.tab"
 LEGS = "()=>fetch('/api/upgrade/state').then(r=>r.json()).then(d=>(d.slip?.legs||[]).length)"
 NOTES = re.compile("no longer on the board|is not offered now|line changed", re.I)
 
@@ -110,11 +111,16 @@ def test_the_card_opens_before_the_board_and_ends_as_todays_card(chrome, members
         p.evaluate("()=>document.querySelectorAll('#hub-card [data-hub=\"detail-add\"],#hub-card .h-dec-alt').forEach(b=>{b.disabled=false;b.click()})")
         p.wait_for_timeout(1200)
         assert p.evaluate(LEGS) == 0, "nothing is added from the short copy"
-        p.evaluate("document.querySelector('#hub-card').__same=1")
+        p.evaluate("document.querySelector('#hub-tab-stats').click()")
+        p.wait_for_timeout(400)
+        assert p.evaluate(TAB) == "stats"
         s.release()
         s.live()
+        settled(p)
+        assert p.evaluate(TAB) == "stats", "the open card stays as the member left it"
+        assert any(p.evaluate(ADD))
+        p.evaluate("document.querySelector('#hub-tab-overview').click()")
         assert settled(p) == want
-        assert p.evaluate("document.querySelector('#hub-card').__same===1") and any(p.evaluate(ADD))
         assert p.evaluate("location.search+location.hash") == "#/board?sport=cs2"
         assert s.asks == ["board-first?sport=cs2"] and not said(p) and not s.errs, (s.asks, said(p), s.errs)
         assert len([1 for m, u in s.calls if u == "board" or u.startswith("board?")]) == 1

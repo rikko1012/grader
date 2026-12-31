@@ -65,3 +65,33 @@ def test_no_copy_is_unfinished_and_the_old_switch_brings_the_wait_back(league, m
     kept(60)
     monkeypatch.setenv("SCOUT_ME_NOWAIT", "0")
     assert ask()[0] == (set(), True)
+
+
+from tests.test_upgrade_browser import env  # noqa: E402,F401
+from tests.test_workspace_newsports_1211 import SW, ns, publish  # noqa: E402,F401
+
+
+def test_a_zero_the_real_builder_read_counts_and_a_feed_that_failed_does_not(ns, monkeypatch):  # noqa: F811
+    """Not a hand-made copy: an app's own file without a single line, through the member job, the board route and the web's own read."""
+    import server
+    monkeypatch.setenv(SW["mlb"], "1")
+    publish(ns, monkeypatch, "mlb", [])
+    snap = wn.snapshot(server, "mlb")
+    assert snap["rows"] == 0 and {f["state"] for f in snap["feeds"].values()} == {"empty"}, snap["feeds"]
+    now = time.time()
+    snap.update(at=now - 60, built_at=now - 60)
+    ns.ns["down"] = True                                       # the read behind the answer fails: still only a zero of a minute ago
+    assert wn.inventory(server, ("mlb",), .2) == (set(), False)
+    wn._INVENTORY["mlb"].result(20)
+    assert wn._SNAP["mlb"]["at"] == now - 60
+    snap["at"] = now - 400
+    assert wn.inventory(server, ("mlb",), .2) == (set(), True)
+    # the app's file cannot be read: no rows either, and never a zero
+    ns.ns["down"] = False
+    wn.reset()
+    next((ns.root / "mlb").glob("*offers*.json")).write_text("{", encoding="utf-8")
+    from sports.new_sports import member
+    member.run(ns.root, sports=["mlb"])
+    member._READ.clear(), member._BOARD.clear()
+    broken = wn.snapshot(server, "mlb")
+    assert broken is None or not wn._known_empty(dict(broken, at=time.time() - 60), time.time()), broken and broken["feeds"]
