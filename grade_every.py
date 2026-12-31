@@ -4037,6 +4037,16 @@ def _joined_views(sport, recs, bindings, targets):
     return out
 
 
+class _TailChanged(Exception):
+    """A superseded comparison is neither an unchanged tail nor a grading error."""
+
+
+def _failure_count(key, body):
+    STATS["errors"] += 1
+    last = _OUT.get(key) or {}
+    return (last.get("failures", 0) if last.get("src") is body else 0) + 1
+
+
 def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
@@ -4063,21 +4073,21 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
         if book == "+":
-            new = _tail(str(memoryview(body)[cut:], "utf-8"), sport, base, time.time(), funding)
+            new = _tail(str(memoryview(body)[cut:], "utf-8"), sport, base, time.time(), funding, checkpoint=checkpoint)
             out, reads, rows = (b"".join((memoryview(body)[:cut], new.encode("utf-8"))) if new else body), {}, {}
             was = _OUT.get(key)
             if was and was["body"] == out:
                 out = was["body"]                            # the same answer again: the same object
-            if _swap(sport, body, out):
+            if not checkpoint and _swap(sport, body, out):
                 body = out
         else:
             out, reads, rows = build(sport, body, base, drop=book is None, funding=funding, checkpoint=checkpoint)
             if out is None:
                 return None  # release the lock without publishing a partial grade or starting failure backoff
+    except _TailChanged:
+        return None
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
-        STATS["errors"] += 1
-        last = _OUT.get(key) or {}
-        failures = (last.get("failures", 0) if last.get("src") is body else 0) + 1
+        failures = _failure_count(key, body)
         out, reads, rows = body, {}, {}
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
@@ -4090,15 +4100,22 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
         result["listing_panel"] = funding.pop("listing_panel", listing_panel)
         if basis and "donor_until" in funding and "sport" not in funding:
             result["listing_basis"] = basis
+    # Deferred reference prices, curve corrections and encoding all follow
+    # the last row checkpoint. Check before either cache sees the result.
+    if checkpoint and not checkpoint():
+        return None
+    if checkpoint and book == "+" and not failures:
+        try:
+            if _swap(sport, body, out):
+                result["src"] = out
+        except Exception:  # same transient fallback as a failed unguarded comparison
+            failures = _failure_count(key, body)
+            result["body"] = out = body
     if failures:
         # A transient exception is not a finished grade. Coalesce requests
         # during a short retry delay even if the provider keeps returning 304.
         # Never let a failed body delay a *different* snapshot.
         result.update(failures=failures, retry_at=time.monotonic() + 2 ** min(failures - 1, 4))
-    # Deferred reference prices, curve corrections and encoding all follow
-    # the last row checkpoint. A withdrawal here must not replace the cache.
-    if checkpoint and not checkpoint():
-        return None
     STATS["built"] += 1
     STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     _OUT[key] = result
@@ -4138,14 +4155,15 @@ def _swap(sport, attached, out):
     return supplemental_quotes.graded(sport, attached, out)
 
 
-def tail_body(sport, base, attached, wait=False, hold_rev=0):
+def tail_body(sport, base, attached, wait=False, hold_rev=0, *, still_current=None):
     """The price-only rows the comparison step added after the board (Novig, Kalshi, Splash ...): the grade and stake of the board's
     own read at each line. Same rules as board_body: one copy per answer, the last one stays while the next is made."""
     if not enabled() or attached is base or not isinstance(attached, (bytes, bytearray)):
         return attached
     cut = len(base) - 1 if isinstance(base, (bytes, bytearray)) else 0       # attach() adds its rows after the board's own bytes
     same = one_answer_on() and 0 < cut < len(attached) and attached[cut:cut + 2] == b',"' and attached[max(0, cut - 4096):cut] == base[max(0, cut - 4096):cut]
-    return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0, hold_rev=hold_rev)
+    return board_body(sport, attached, "+", wait=wait, cut=cut if same else 0, hold_rev=hold_rev,
+                      still_current=still_current, watch=wait and still_current is not None)
 
 
 def origin(sport, body):
@@ -4187,12 +4205,16 @@ def forget_tail(sport):
     _OUT.pop((sport, "+"), None)
 
 
-def _listed(text, dec, *, positions=False):
+def _listed(text, dec, *, positions=False, checkpoint=None):
     """The price-only rows one by one."""
+    count = 0
     for name in ("novig_rows", "comparison_rows"):
         m = re.search(r'"%s"\s*:\s*\[\s*' % name, text)
         i = m.end() if m else len(text)
         while i < len(text) and text[i] != "]":
+            if checkpoint and count % 512 == 0 and not checkpoint():
+                raise _TailChanged()
+            count += 1
             position = i
             rec, i = dec(text, i)
             if isinstance(rec, dict):
@@ -4240,14 +4262,15 @@ def _joined(rows, base, sport, now, *, positions=None):
     return {**(base or {}), **own} if own else base
 
 
-def _tail(text, sport, base, now, funding=None):
+def _tail(text, sport, base, now, funding=None, *, checkpoint=None):
     dec, dump = json.JSONDecoder().raw_decode, json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
     out, last, n = [], 0, 0
     positions = None
     if standard_line.on():
         if sport in ("nba", "nfl"):
             positions = {}
-        base = _joined(_listed(text, dec, positions=positions is not None), base, sport, now, positions=positions)
+        rows = _listed(text, dec, positions=positions is not None, checkpoint=checkpoint)
+        base = _joined(rows, base, sport, now, positions=positions)
     for name in ("novig_rows", "comparison_rows"):
         m = re.search(r'"%s"\s*:\s*\[\s*' % name, text[last:])
         if not m:
@@ -4256,6 +4279,8 @@ def _tail(text, sport, base, now, funding=None):
         out.append(text[last:i])
         parts = []
         while i < len(text) and text[i] != "]":
+            if checkpoint and len(parts) % 512 == 0 and not checkpoint():
+                raise _TailChanged()
             rec, j = dec(text, i)
             new = rec
             try:
@@ -4386,7 +4411,7 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
         # Never poll a pinned player or a tab at every row checkpoint.
         if isinstance(still_current, CardCheck):
             still_current, watch = still_current.listed, True
-        if watch and still_current and key in (("nba", None), ("nfl", None)) and _on("SCOUT_GRADE_INTERRUPT_1229"):
+        if watch and still_current and sport in ("nba", "nfl") and book in (None, "+") and _on("SCOUT_GRADE_INTERRUPT_1229"):
             def checkpoint():
                 try:
                     return still_current()

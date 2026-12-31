@@ -3065,7 +3065,10 @@ def _league_board(srv, sport):
         if attached is not body and not still_current():
             raise workspace_ready.Superseded()
         workspace_ready.phase("tail")
-        body = grade_every.tail_body(sport, body, attached, wait=True)
+        if attached is not body:
+            body = grade_every.tail_body(sport, body, attached, wait=True, still_current=still_current)
+            if body is None or not still_current():  # a queued cache hit also needs the final check
+                raise workspace_ready.Superseded()
     return body, snap, listing
 
 
