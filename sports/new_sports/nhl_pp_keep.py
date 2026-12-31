@@ -24,6 +24,7 @@ SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the 
 SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
 SPORTS_NHL_PP_COMMITTED_DUE_1231 ("1" by default). "0" excludes stamped box files from that check.
 SPORTS_NHL_PP_WORKER_DUE_1231 ("1" by default). "0" restores the old worker tail limit and spare-turn behavior.
+SPORTS_NHL_PP_COLD_DUE_1231 ("1" by default). "0" leaves larger unchecked tails to ordinary payload reads.
 SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
 SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
 SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
@@ -189,6 +190,8 @@ class Kept(Facts):
         self.box_batch = box_batch or split_batch
         self.worker_due = self.box_batch and os.getenv("SPORTS_NHL_PP_WORKER_DUE_1231", "1") == "1"
         self.slow_due = False
+        self.cold_due = False
+        self.cold_sample = None
         self.read_until = None
         self.late_left = None
         self.late_stop = None
@@ -227,6 +230,14 @@ class Kept(Facts):
                 elif self.worker_due and len(self.spare) <= 800 <= len(self.ready):
                     self.due_end = ordinary_end
                     self.extended_due = True
+                elif (self.worker_due and 800 < len(self.spare) <= 1200 and 400 <= len(self.ready) < 800
+                      and os.getenv("SPORTS_NHL_PP_DUE_ORDER_1231") != "1"
+                      and os.getenv("SPORTS_NHL_PP_COLD_DUE_1231", "1") == "1"):
+                    # A cold pass can prove only a quarter before the comparison
+                    # stop. Still require 400 live hits, the unchanged split
+                    # file and an exact box mark on this skater's own turn.
+                    self.due_end = ordinary_end
+                    self.extended_due = self.cold_due = True
 
     def _source(self, path):
         # A collector commit during open can invalidate the physical stamp
@@ -458,10 +469,26 @@ class Kept(Facts):
             if self.slow_due and pid not in self.box.marks:
                 return
             started = time.monotonic()
+            if self.cold_due:
+                # Keep ordinary reads on a fast disk. The first waiting line
+                # gets its own complete turn before trying an optional seek.
+                if self.cold_sample is None:
+                    self.cold_sample = row, started, pid
+                    return
+                if self.cold_sample:
+                    sample, began, first_skater = self.cold_sample
+                    # Never spend a seek on the payload just read. Wait
+                    # until the next skater actually needs a new page.
+                    if pid == first_skater:
+                        return
+                    self.cold_sample = ()
+                    if not sample.get("research_log") or started - began < .025:
+                        self.due_end = None
+                        return
             matched = started < end and self.box.mark(pid) == box and all(pin() for pin in self.pinned)
             # At 10 ms per skater, 150 new marks could take all 1.5 seconds.
             # Stop optional seeks without discarding already verified marks.
-            if self.extended_due and round(time.monotonic() - started, 6) > .010:
+            if self.extended_due and round(time.monotonic() - started, 6) > (.003 if self.cold_due else .010):
                 self.slow_due = True
         except BAD:
             matched = False
