@@ -113,7 +113,7 @@
    slider, and at 75% it would fall under 44 points. */
 @media (max-height:780px) {
   @container rt (max-width:410px) {
-    html:not([data-fe-fit]) #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:38px}
+    html:not([data-fe-fit]) #u-hub #hub-detail[data-v3sport=cs2] .rt-panel .rt-prices.is-flat{height:38px}
   }
 }
 #u-hub #hub-detail .rt-panel .rt-prices:not(.is-flat){background:linear-gradient(180deg,color-mix(in srgb,var(--c-blue) 3%,transparent),transparent)}
