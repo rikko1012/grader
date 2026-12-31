@@ -22,6 +22,7 @@ SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer
 SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit when all estimates fit with their prices.
 SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
 SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
+SPORTS_NHL_PP_COMMITTED_DUE_1231 ("1" by default). "0" excludes stamped box files from that check.
 SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
 SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
 SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
@@ -204,12 +205,18 @@ class Kept(Facts):
             self.ready.clear()
             self.spare.clear()
         elif (ordinary_end is not None and self.fast and not self.stale and len(self.ready) >= 400
-              and 0 < len(self.spare) <= 80 and self.unchecked == [True, False]
-              and self.box and self.box.stamp is None and self.rink and self.rink.stamp
+              and self.spare and self.unchecked == [True, False]
+              and self.box and self.rink and self.rink.stamp
               and os.getenv("SPORTS_NHL_PP_DUE_1231", "1") == "1"):
-            # The split file matched every pending frame. Only the box index
-            # remains unchecked. Never move the comparison or finish clocks.
-            self.due_end = ordinary_end
+            # The split file matched every pending frame. A committed box
+            # file can change during restart with every skater unchanged.
+            # Recheck each outstanding mark only on its own ordinary turn.
+            if self.box.stamp is None:
+                if len(self.spare) <= 80:
+                    self.due_end = ordinary_end
+            elif (len(self.spare) <= 400 and len(self.ready) >= 3 * len(self.spare)
+                  and os.getenv("SPORTS_NHL_PP_COMMITTED_DUE_1231", "1") == "1"):
+                self.due_end = ordinary_end
 
     def _source(self, path):
         # A collector commit during open can invalidate the physical stamp
@@ -422,7 +429,8 @@ class Kept(Facts):
         """On this ordinary turn only, try the index check otherwise due at detach."""
         key = row.get("_ladder_key")
         entry = self.spare.get(key)
-        if not entry or entry[0] != detail or key in self.ready or row.get("source_lock"):
+        if (not entry or entry[0] != detail or key in self.ready or row.get("source_lock")
+                or self.box.stamp is not None and self.hits < 400):
             return
         end = self.due_end
         try:

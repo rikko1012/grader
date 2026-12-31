@@ -1015,9 +1015,25 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # The once-only scheduling check can miss a stall after a fast
     # prefix. Give the remaining primed skaters a turn before another
     # slow seek. Keep the original order of every remaining disk group.
-    # The existing productive-pass threshold must already be satisfied.
+    # Never let reordering qualify a pass for an extra time allowance.
+    # If earlier sports have used the shared window, primed groups cannot
+    # earn another second. A slow middle chunk can still strand them between
+    # the early (one third visited) and finish (half attached) checks. Most
+    # first-period players already have links on a full first-scorer slate.
+    # With time remaining in the shared window, only the normal half-attached
+    # rule below may trigger a late reorder. A full set of linked players can
+    # leave the period-only hint list empty even on a productive pass.
+    base_only = max(wait_end, finish_end) <= end
+    scorers_ready = (slate is not None and check_primed and hockey_rows >= 400 and len(ordered) >= 1000
+                     and (base_only or os.getenv("SPORTS_NHL_UD_PRODUCTIVE_1231", "1") == "1")
+                     and os.getenv("SPORTS_NHL_UD_BASE_1231", "1") == "1"
+                     and sum("forecast" not in r and r["offer"].get("platform") == "underdog"
+                             and r["offer"].get("stat") == "first_goal_scorer"
+                             and r["offer"].get("scope") == "full_game" and bool((r.get("link") or {}).get("player_id"))
+                             for r in ordered) >= 24)
+    base_scorers = base_only and scorers_ready
     late_primed = (started + (end - started) * 2 / 3
-                   if slate and period_hints and len(period_hints) >= 24
+                   if slate and (scorers_ready or period_hints and len(period_hints) >= 24)
                    and os.getenv("SPORTS_NHL_UD_LATE_1230", "1") == "1" else None)
     # A single slow seek can cross the ordinary cutoff before the late
     # check runs. A productive middle board with 400+ histories still
@@ -1061,7 +1077,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                      and offset * 3 >= hockey_rows and room >= (len(ordered) - offset) * 2048
                      and process_time() - cpu_start < 10.9)
                 and (offset * 3 < hockey_rows and started + (end - started) / 3 <= tick
-                     or late_primed and late_primed <= tick and attached * progress_scale >= hockey_rows
+                     or late_primed and late_primed <= tick
+                     and (attached * progress_scale >= hockey_rows or base_scorers and attached * 4 >= hockey_rows)
                      and (offset <= hockey_rows - 24
                           or short_period_wait and end <= tick and offset < hockey_rows - 1
                           and all(id(r) in period_hints for r in ordered[offset:hockey_rows])))

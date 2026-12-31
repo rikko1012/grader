@@ -7,6 +7,7 @@ forecast or receipt. One source check per batch, plus both pins and the
 clock before returning. The ordinary pass has already applied its locks.
 """
 from collections import defaultdict
+import os
 
 from offer_contracts import new_sports_prices as wire, nhl_period
 from . import identity, nhl_pp_facts, nhl_pp_keep, splits
@@ -15,6 +16,7 @@ BAD = nhl_pp_facts.BAD
 MAX_FRAMES = 400
 MAX_COLUMNS = 1800
 MIN_PENDING = 200
+SMALL_PENDING = 128
 
 
 def prefix(ordered, offset, reader, tail):
@@ -124,8 +126,20 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
             return []
         touched.add(key)
         grouped[fact[1]].append((entry, row, key))
-    if len(touched) < MIN_PENDING or len(touched) > MAX_COLUMNS:
+    if len(touched) > MAX_COLUMNS:
         return []
+    if len(touched) < MIN_PENDING:
+        # A productive small first-period finish can still leave fewer
+        # than 200 skater markets untouched. Use the existing column clock
+        # only for those periods after an actual pinned finish. Never
+        # reduce the ordinary prefix or admit a full-game or cold turn.
+        if (ordinary or eligible is not None or len(touched) < SMALL_PENDING
+                or not reader.periods_only or not reader.group_periods or reader.early_full
+                or reader.first < SMALL_PENDING or reader.late_left is None or reader.late_left >= 400
+                or os.getenv("SPORTS_NHL_PP_SMALL_COLUMNS_1231", "1") != "1"
+                or sum(bool(row.get("price_ladder_only")) for row in rows) >= 400
+                or any(not row.get("price_ladder_only") for group in grouped.values() for _, row, _ in group)):
+            return []
     # Oldest turns first. Do not let the same late games lose every pass.
     def priority(i):
         return min((ordinary and r.get("price_ladder_only", False), waited.last.get(k[:16], waited.at))

@@ -7,6 +7,9 @@ LIMIT = 128 * 1024
 PASSES = 6
 COUNTS = frozenset(
     "rows rows_joined history_time_deferred history_size_deferred history_read_errors "
+    "nhl_early_rosters_later nhl_early_rosters_confirmed "
+    "nhl_wait_limit_ms nhl_finish_limit_ms nhl_wall_deferred nhl_cpu_deferred nhl_prepare_ms "
+    "nhl_primed_reordered nhl_period_hints history_wait_rechecked nhl_finish_checked "
     "nhl_elapsed_ms nhl_cpu_ms nhl_verified_game_logs nhl_game_log_error nhl_box_reads nhl_detail_reads "
     "nhl_pending_staged nhl_pending_warm nhl_pending_box_unseen nhl_board_check_ms nhl_board_check_errors "
     "nhl_board_mark_timeouts "

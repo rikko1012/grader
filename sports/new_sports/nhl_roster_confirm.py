@@ -1,11 +1,12 @@
 """Keep only the original player records when a second observation confirms them.
 
-Price ladders only. No source fetch, cross-build cache, forecast, time extension
+History only. No source fetch, cross-build cache, forecast, time extension
 or stored quote. The normal exact identity and history proof still run.
 """
 from collections import Counter
 import json
-from .identity import instant
+import re
+from .identity import instant, team_keys
 
 BAD = (AttributeError, ValueError, TypeError, IndexError, KeyError, OverflowError, RecursionError)
 
@@ -40,7 +41,97 @@ def _same(doc, team):
     return json.dumps([doc["team"], [dict(r, observed_at=None) for r in rows]], sort_keys=True, allow_nan=False)
 
 
-def confirm(original, after, live, players, wall, stats):
+def start(directory, pages, at, stop, clock):
+    """Save a bounded first observation in the time left on the calendar read.
+
+    Reading offers can span a collector refresh. A later file is never a
+    source of player facts. It can only confirm this exact earlier roster
+    against the identical schedule, inside this single build.
+    """
+    if not pages or clock() >= stop:
+        return
+    teams, live = set(), []
+    try:
+        for path, (cutoff, raw) in sorted(pages.items()):
+            doc = json.loads(raw, object_pairs_hook=unique_fields)
+            if cutoff != at or set(doc) != {"events", "observed_at"} or not isinstance(doc["events"], list):
+                return
+            if not 0 <= (at - instant(doc["observed_at"])).total_seconds() <= 21600:
+                continue
+            live.extend(doc["events"])
+            if len(live) > 32:
+                return
+            for event in doc["events"]:
+                for team in event["teams"]:
+                    tid = team["id"]
+                    if type(tid) is not int or not 0 < tid < 100000:
+                        return
+                    teams.add(tid)
+        if not 0 < len(teams) <= 32:
+            return
+        slate = json.dumps(live, sort_keys=True, allow_nan=False)
+    except BAD:
+        return
+    before, room = {}, 256 * 1024
+    for tid in sorted(teams):
+        if room <= 0 or clock() >= stop:
+            break
+        path = directory / "rosters" / (str(tid) + ".json")
+        try:
+            with path.open("rb") as f:
+                raw = f.read(min(32768, room) + 1)
+        except OSError:
+            continue
+        if 0 < len(raw) <= min(room, 32768) and clock() <= stop:
+            before[path] = at, raw
+        room -= len(raw)
+    if len(before) == len(teams):
+        pages.early = at, before, slate
+
+
+def unchanged(early, before, changed, live, wall):
+    """The opening slate must be unambiguous even if a transfer later disappears."""
+    at, opening, slate = early
+    if (len(opening) != len(before) + len(changed) or opening.keys() != before.keys() | changed.keys()
+            or not 0 < (wall - at).total_seconds() <= 60):
+        return False
+    try:
+        if slate != json.dumps(live, sort_keys=True, allow_nan=False):
+            return False
+        seen, teams = set(), {}
+        for event in live:
+            if not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,14}", event["id"]):
+                return False
+            labels = [team_keys(event, team) for team in event["teams"]]
+            if not all(labels) or labels[0] & labels[1]:
+                return False
+            for team in event["teams"]:
+                if teams.setdefault(str(team["id"]), team) != team:
+                    return False
+        for path, (_, raw) in opening.items():
+            first = json.loads(raw, object_pairs_hook=unique_fields)
+            team = teams[path.stem]
+            stamp = instant(first["observed_at"])
+            if stamp > at or (wall - stamp).total_seconds() > 21600:
+                return False
+            proof = _same(first, team)
+            for player in first["players"]:
+                if player["id"] in seen or not re.fullmatch(r"nhl:nhl:[1-9][0-9]{0,14}", player["id"]):
+                    return False
+                seen.add(player["id"])
+            if path in before:
+                if before[path][1] != raw:
+                    return False
+            else:
+                new = json.loads(changed[path], object_pairs_hook=unique_fields)
+                if not at < instant(new["observed_at"]) <= wall or proof != _same(new, team):
+                    return False
+        return True
+    except BAD:
+        return False
+
+
+def confirm(original, after, live, players, wall, stats, *, accepted=None):
     """A missing, changed, stale, ambiguous or withdrawn roster cannot come back."""
     at, before, slate, _ = original
     if stats is not None:
@@ -86,5 +177,8 @@ def confirm(original, after, live, players, wall, stats):
             continue
         for player in first["players"]:
             players[player["id"], path.stem] = seen, player
+        if accepted is not None:
+            # The price pass still rereads the team and must prove it again.
+            accepted[path] = before[path]
         if stats is not None:
             stats["nhl_rosters_confirmed"] = stats.get("nhl_rosters_confirmed", 0) + 1

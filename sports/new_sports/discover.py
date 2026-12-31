@@ -505,13 +505,15 @@ def batch(sport,day,root,max_details=4,client=None):
 
 
 # A pin is local to one member build. Never import a prior board, forecast,
-# price, game log or roster. A fresh roster confirmation uses the two ordinary
-# reads of the same file in this build, never an extra read.
+# price, game log or roster. Optional roster comparisons are confined to the
+# original calendar budget and the ordinary reads of this same build.
 class _NhlPin(dict):
     """Any rollover proof belongs only to these pages and this build."""
     paired_only = False
     prior_pair = None
     roster_read = None
+    early = None
+    early_proof = None
 
 
 class _ShortNhlPin(_NhlPin):
@@ -523,7 +525,7 @@ class _ShortNhlPin(_NhlPin):
 
 
 def pin_nhl(directory, at):
-    """Only this build's local schedule. Never carry a roster, grade, log or price."""
+    """Local schedule and optional opening proof only. Never carry data between builds."""
     if directory.name != "nhl":
         return {}
     pages, room, stop = _NhlPin(), 65536, time.monotonic() + .025
@@ -543,6 +545,10 @@ def pin_nhl(directory, at):
             room -= len(raw)
         except OSError:
             continue
+    if (pages and os.getenv("SPORTS_NHL_ROSTER_START_1231", "1") == "1"
+            and os.getenv("SPORTS_NHL_PP_ROSTER_CONFIRM_1231", "1") == "1"):
+        from .nhl_roster_confirm import start
+        start(directory, pages, at, stop, time.monotonic)
     return pages
 
 
@@ -808,23 +814,31 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
             if book:
                 scorer_tail.add((book, e["start"]))
     team_ids={str(t['id']) for e in live for t in e['teams']}
-    before = after = original = None
+    before = after = original = early = changed = None
+    proof = current = None
     if isinstance(pages, _NhlPin) and nhl_price_pass is not None:
         original, pages.roster_read = pages.roster_read, None
+        early, pages.early = pages.early, None
+        proof, pages.early_proof = pages.early_proof, None
         if (pages and roster_safe and 0 < len(team_ids) <= 32 and len(live) <= 32
                 and all(path in pages or path in staged for path, _ in ordinary)
                 and sum(size for _, size in ordinary) + len(backup) == len(live)
                 and os.getenv("SPORTS_NHL_PP_ROSTER_CONFIRM_1231", "1") == "1"):
             if not nhl_price_pass:
                 before = {}
+                if early and early[0] == at:
+                    changed = {}
             elif original and original[0] == at and original[3] == paths:
                 after = {}
+                if proof:
+                    current = {}
     for tid in sorted(team_ids):
         p=directory/'rosters'/(tid+'.json')
         if before is not None:
-            data, stamp = _recent(p, "players", at, remember=(32768, before))
+            data, stamp = _recent(p, "players", at, remember=(32768, before), later=changed)
         elif after is not None:
-            data, stamp = _recent(p, "players", at, later=after)
+            data, stamp = _recent(p, "players", at, later=after,
+                                  remember=(32768, current) if current is not None else None)
         else:
             data, stamp = _recent(p, "players", at)
         if "team" in data and (not isinstance(data["team"], dict) or str(data["team"].get("id")) != tid):
@@ -863,6 +877,17 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         live = [e for e in live if e["id"] not in backup]
         ordinary_teams = {str(t["id"]) for e in live for t in e["teams"]}
         players = {k: v for k, v in players.items() if k[1] in ordinary_teams}
+    if changed and len(players) == len({pid for pid, _ in players}):
+        from .nhl_roster_confirm import confirm, unchanged
+        wall, accepted = datetime.now(timezone.utc), {}
+        if unchanged(early, before, changed, live, wall):
+            confirm((*early, paths), changed, live, players, wall, None, accepted=accepted)
+            if accepted:
+                pages.early_proof = before.copy(), changed, tuple(accepted)
+                before.update(accepted)
+        if nhl_stats is not None:
+            nhl_stats["nhl_early_rosters_later"] = len(changed)
+            nhl_stats["nhl_early_rosters_confirmed"] = len(accepted)
     if before and len(players) == len({pid for pid, _ in players}):
         try:
             pages.roster_read = (at, before, json.dumps(live, sort_keys=True, allow_nan=False), paths)
@@ -870,5 +895,10 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
             pass
     elif after:
         from .nhl_roster_confirm import confirm
+        if proof and (current != proof[0] or after != proof[1]):
+            # A further rewrite, rollback or withdrawal cancels the optional
+            # opening evidence. Ordinary proofs still stand on their own.
+            for path in proof[2]:
+                original[1].pop(path, None)
         confirm(original, after, live, players, datetime.now(timezone.utc), nhl_stats)
     return live, [p for _, p in players.values() if p is not None]
