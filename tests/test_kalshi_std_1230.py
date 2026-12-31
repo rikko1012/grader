@@ -139,6 +139,14 @@ def test_a_ladder_only_kalshi_has_where_tab_and_card_picked_two_rungs(first):
         assert letters(tab) == letters(card), asks
 
 
+def test_a_prop_the_board_lists_without_a_number_of_its_own(first):
+    """Live, Dec 31: PrizePicks had only a goblin, so a card went by the row's own letter and the tab worked one out from the ladder."""
+    goblin = [at(1, 3.5, kind="goblin", under=None, scout=own(.49, None))]
+    for a, b in ((own(.571, "Lean", units=.5), own(.509, None, "under", None)), (own(.571, None, units=None), own(.60, "B", "under"))):
+        tab, card = show(goblin, [rung(7, 1.5, (.88, .14), a), rung(8, 3.5, (.59, .45), b), rung(9, 5.5, (.31, .74), own(.55, None, "under", None))], first)
+        assert letters(tab) == letters(card)
+
+
 def test_a_letter_only_goes_down_or_away_and_no_stake_or_chance_moves(first, monkeypatch):
     rank = lambda s: g.RANK.index(s) if s else 99
     for others in (APP, BOOK, [at(1, 9.5, scout=own(.6, "B"))], [at(1, 9.5, "underdog", scout=own(.6, "B")), at(2, 10.5, "fanduel", over=1.9, under=1.9)], []):

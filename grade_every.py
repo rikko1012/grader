@@ -958,7 +958,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -973,7 +973,8 @@ class Read:
         self.period = None                                   # sm-1p, sm-1l: (family, part, mean) of a number read from the full-game forecast; False = withdrawn
         self.period_inputs = None
         self.modifiers = None
-        self.asks = None                                     # std-3: the rungs of a prop only the Kalshi tab has, as a card reads them
+        self.asks = self.board = None                        # std-3: the rungs of a prop only the Kalshi tab has as a card reads them, and
+        #                                                      the board's empty read of it, which a card goes by
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
 
@@ -2839,8 +2840,9 @@ def _kalshi_as(rec, form):
     return dict(rec, offer=dict(o, platform="kalshi_props" if tab else "kalshi", **sides))
 
 
-def _kalshi_asks(read, rec):
+def _kalshi_asks(read, rec, board=None):
     if _kalshi_form(rec) == "tab" and standard_line.kalshi_on():
+        read.board = read.board or board
         read.asks = (read.asks or []) + [standard_line.entry(_kalshi_as(rec, "card"))]
 
 
@@ -2872,12 +2874,14 @@ def _kalshi_view(rec, read, now, out, lines=None, tab=None):
             return _kalshi_aside(rec, out, others)
         if lines.side(standard_line.entry(_kalshi_as(rec, "tab"))):
             return _kalshi_aside(rec, out, others or lines)
-    asks = getattr(tab or read, "asks", None)
-    if asks and standard_line.Lines(asks).side(standard_line.entry(_kalshi_as(rec, "card"))):     # only Kalshi has it, and a card stands
-        return _kalshi_aside(rec, out, lines)                                                     # at another rung than the tab
-    low = _view_of(_kalshi_as(rec, "card" if _kalshi_form(rec) == "tab" else "tab"), tab or read, now).get("scout") or {}
+    board = asks = None
+    if _kalshi_form(rec) == "tab":
+        board, asks = getattr(read, "board", None), getattr(read, "asks", None)
+    if asks and board is None and standard_line.Lines(asks).side(standard_line.entry(_kalshi_as(rec, "card"))):
+        return _kalshi_aside(rec, out, lines)                # the board does not list the prop at all: a card stands at another rung
+    low = _view_of(_kalshi_as(rec, "card" if _kalshi_form(rec) == "tab" else "tab"), board or tab or read, now).get("scout") or {}
     was, name = sc["grade"], low.get("grade")
-    if name is None and (low.get("std") or tab is not None):
+    if name is None and (low.get("std") or tab is not None or board is not None):
         return _kalshi_aside(rec, out, getattr(tab or read, "lines", None))
     if was in RANK and name in RANK and RANK.index(name) > RANK.index(was):
         kept = {k: v for k, v in sc.items() if k != "featured"}
@@ -3647,7 +3651,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                         reads[k] = read
                     eligible = reads[k].add(rec, now, shared=True)
                     if eligible:
-                        _kalshi_asks(reads[k], rec)
+                        _kalshi_asks(reads[k], rec, (base or {}).get(k))
                     if matches is not None and eligible:
                         # The same row just cleared _donor_until at this exact now.
                         matches.collect(rec, reads[k], now, _from_shared_add=True)
