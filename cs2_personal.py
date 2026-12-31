@@ -291,8 +291,10 @@ def gate(srv, leg, res, snap, now, feeds):
     import every_track
     import workspace_api as api
     x = snap["index"].get((leg["book"], leg["row_id"]))
-    if x is None or not (x.get("exposure_hold") or (res.get("_x") or {}).get("exposure_hold")):
+    if not ((x or {}).get("exposure_hold") or (res.get("_x") or {}).get("exposure_hold")):
         return res
+    if x is None:                                           # the board was built again during this check and the held row has left it
+        return dict(res, ok=False, problems=res["problems"] + [api._pr(2, "personal_updating", UPDATING, retry=True)], _ev=dict(res["_ev"], p=None))
     problem, risks = None, exposed(srv, _rows(snap, x), _event(x))
     if _changed(srv, x):
         problem = api._pr(2, "personal_updating", UPDATING, retry=True)

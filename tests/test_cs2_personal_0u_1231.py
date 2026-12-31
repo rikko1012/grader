@@ -424,6 +424,19 @@ def test_both_sides_on_the_app_is_saved_with_one_read_of_its_list(cs2, monkeypat
     assert track(cs2, [a, b])[0] == 200 and len(get(cs2, "mine")[1]["receipts"]) == 2
 
 
+def test_a_held_row_that_leaves_the_board_during_the_check_refuses(cs2, monkeypatch):
+    """The board copy is one shared object: a rebuild for another request can replace its rows between the ordinary check and this one."""
+    (a, b), _ = keep_the_board_copy(cs2, monkeypatch, cs2.of(MIXED), cs2.of(SECOND, 1, "hs"))
+    own = api._own_check
+
+    def rebuilt(srv, l, snap, *args, **kw):
+        got = own(srv, l, snap, *args, **kw)
+        snap["index"] = {k: x for k, x in snap["index"].items() if k[1] != l["row_id"]}
+        return got
+    monkeypatch.setattr(api, "_own_check", rebuilt)
+    refused(cs2, a, b, "personal_updating", retry=True)               # b has no hold: its answer stays
+
+
 def test_a_row_without_the_board_hold_is_asked_for_its_own_side_only(cs2, monkeypatch):
     x = cs2.of(SECOND, 1, "hs")
     (a, b), _ = keep_the_board_copy(cs2, monkeypatch, x, cs2.of(MIXED, 1, "hs"))
