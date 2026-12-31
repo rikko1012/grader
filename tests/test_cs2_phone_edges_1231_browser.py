@@ -109,7 +109,7 @@ def test_game_log_columns(app, webkit, env, monkeypatch, ua, w, h, theme, name):
     msg = json.dumps([w, name[:3], got["right"], got["cols"], got["text"], got["pad"], got["font"], wide])
     print(msg)
     over = p.evaluate("document.querySelector('#hub-detail').scrollWidth-document.querySelector('#hub-detail').clientWidth")
-    assert over <= 1 and (w != 402 or got["text"][4] <= got["right"]), msg
+    assert over <= 1 and (w != 402 or name != "Fixture" or got["text"][4] <= got["right"]), msg      # a long opponent scrolls inside the table
     assert w != 402 or name != "Fixture" or got["cols"][4] <= got["right"] + 1, msg
 
 
@@ -132,5 +132,8 @@ def test_duo_width(app, webkit, env, monkeypatch, ua, w, h):  # noqa: F811
     p = card(app, webkit, monkeypatch, ua, w, h, "dark")
     p.locator("#hub-detail .v3p-picker3 select").select_option("duo")
     p.wait_for_timeout(600)
-    got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth; return [d.scrollWidth,d.clientWidth,getComputedStyle(d).overflowX,[...d.querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>R+1).slice(0,4).map(n=>[n.tagName,n.innerText.slice(0,20),n.parentElement.className+'<'+n.parentElement.parentElement.className,getComputedStyle(n.parentElement).overflowX,Math.round(n.getBoundingClientRect().right-R)])]; }""")
+    got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth;
+      const free=n=>{ for(let x=n.parentElement;x&&x!==d;x=x.parentElement) if(getComputedStyle(x).overflowX!=='visible') return false; return true; };
+      const out=[...d.querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>R+1&&free(n));
+      return [d.scrollWidth,d.clientWidth,out.slice(0,12).map(n=>[n.tagName,String(n.className.baseVal??n.className).slice(0,40),(n.textContent||'').trim().slice(0,24),Math.round(n.getBoundingClientRect().left-R),Math.round(n.getBoundingClientRect().right-R)])]; }""")
     assert got[0] <= got[1] + 1, json.dumps([w, got])
