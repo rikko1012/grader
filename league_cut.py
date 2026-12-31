@@ -7,9 +7,18 @@ overtaken too. Then, and only then, serve() takes the finished answer and takes 
 
   leaves   the line itself: withdrawn, another number, price, side, market, start or lock, another player or game, a new hold, or a clock of
            its own that ended. Every price-only row (Novig, sportsbooks) of a player something happened to leaves too.
-  closed   the other lines of that player, and every "A + B" line with him. The grader reads all lines of one player together, so one new
-           game log or one new line can move the chance of the others. The app still offers them: they stay listed, without side, letter,
-           chance or stake (grade_every._without_donor).
+  closed   the lines whose grade may have been read from it, and every "A + B" line with him. The app still offers them: they stay
+           listed, without side, letter, chance or stake (grade_every._without_donor).
+
+Whose grade that is (narrow-1231, SCOUT_LEAGUE_NARROW_1231, default on; "0" = every line of the player in every league):
+  NARROW   the lines of the same player and stat, every app, number and period. grade_every shares numbers only inside one prop
+           (person / prop_key: player, game, stat, period), reads a football quarter or half from the same stat's full game (_parts) and an
+           "A + B" line from both players (_both_players); nothing is read from a pair. What another stat of his does to a line (points
+           from goals and assists) is worked out by the sports service: it stands in the line's own record, and note() compares every
+           record. Regraded on saved boards of these three leagues without lines, with moved lines and with other games: no line of another
+           stat changed. ALL his lines close when the change is about him: a hold, another state, start, name, team or id, or two players
+           of one name in one team, where one line says whose the others are.
+  others   every line of the player, as before: no saved board to prove it on (WNBA, MLB, COD), or one stat only (Valorant).
 
 Nothing is graded, no number is worked out and no clock moves. Every other line keeps its bytes. What left an answer never comes back into
 it, also when the app returns to the first number: the line returns with the next complete board.
@@ -26,7 +35,9 @@ import threading
 import time
 
 LEAGUES = ("cfb", "cbb", "nhl", "wnba", "mlb", "valorant", "cod")       # what workspace_newsports publishes
+NARROW = ("nhl", "cfb", "cbb")                                              # regraded on real boards: a line hangs on its own stat only
 TAIL = ("exchange_rows", "novig_rows", "comparison_rows")
+PAIR = "+"               # in place of a stat: only the "A + B" lines
 STEPS = 12               # publications an answer may be behind (one comes every 20 s or so; an answer is dead after 110 s)
 MOST = .75               # more than this share of the lines would leave: the next complete board is the better answer
 AHEAD_S = 5.0            # clocks that end within this time are over now: one copy, not one a second
@@ -41,6 +52,10 @@ STATS = {"sent": 0, "made": 0, "lines": 0, "removed": 0, "closed": 0, "letters":
 def on(sport=None):
     return ((sport is None or sport in LEAGUES)
             and os.environ.get("SCOUT_LEAGUE_CUT_1231", "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
+def narrow(sport):
+    return sport in NARROW and os.environ.get("SCOUT_LEAGUE_NARROW_1231", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def reset():
@@ -66,7 +81,7 @@ def built(sport, seconds):
 
 def state():
     with _GUARD:
-        return {"on": on(), **{k: json.loads(json.dumps(v)) if isinstance(v, dict) else v for k, v in STATS.items()}}
+        return {"on": on(), "narrow": [s for s in NARROW if narrow(s)], **{k: json.loads(json.dumps(v)) if isinstance(v, dict) else v for k, v in STATS.items()}}
 
 
 # ------------------------------------------------------------------------------------------- what one publication changed (the publisher)
@@ -110,9 +125,38 @@ def _kind(p, x):
     return "read" if _differ(a, b, (*_CLOCKS, "offer", "scout")) else None
 
 
-def _changes(before, after):
-    """(the offers that left, the players something happened to), or None = most of the board is another one."""
-    out, people = set(), set()
+def _him(a, b):
+    """Is it the player or his game that changed between these two records of one offer, not only this line? (scout.hold is no hold here:
+    it is the sentence every ungraded line of these leagues carries, "Model estimate from 12 completed games".)"""
+    e, f, was, now, s, t = a["event"], b["event"], a["player"], b["player"], a["scout"], b["scout"]
+    return (a["state"] != b["state"] or any(t.get(k) and t.get(k) != s.get(k) for k in _HELD)
+            or any(e.get(k) != f.get(k) for k in ("id", "start_utc", "lock_utc", "status"))
+            or any(was.get(k) != now.get(k) for k in ("name", "team", "opponent", "id", "key")))
+
+
+def _stat(rec):
+    return str((rec.get("market") or {}).get("stat"))
+
+
+def _twins(sport, touched, *boards):
+    """The touched players whose name, team and start also belong to another official id: there one line decides whose the others are
+    (grade_every.person, bindings)."""
+    import grade_every as ge
+    def group(rec):
+        p = rec["player"]
+        return ge._name(sport, p.get("name") or ""), str(p.get("team") or "").strip().upper()
+    ids = {group(rec): set() for rec in touched}
+    for board in boards:
+        for x in board.values():
+            if (some := ids.get(group(x["rec"]))) is not None and (one := ge._person_id(sport, x["rec"]["player"])):
+                some.add(one)
+    return [_who(rec) for rec in touched if len(ids[group(rec)]) > 1]
+
+
+def _changes(before, after, sport=None):
+    """(the offers that left, what something happened to), or None = most of the board is another one. The second: (name, key, id, stat) of
+    a player, or (name, key, id) = all he has."""
+    out, people, touched = set(), set(), []
     for k, p in before.items():
         x = after.get(k)
         if x is p:
@@ -122,12 +166,16 @@ def _changes(before, after):
             continue
         if kind == "out":
             out.add(k)
-        people.add(_who(p["rec"]))
-        if x is not None:
-            people.add(_who(x["rec"]))
+        whole = x is not None and _him(p["rec"], x["rec"])
+        for one in (p, x) if x is not None else (p,):
+            people.add(_who(one["rec"]) if whole else (*_who(one["rec"]), _stat(one["rec"])))
+            touched.append(one["rec"])
     if len(out) > MOST * len(before):
         return None
-    people.update(_who(x["rec"]) for k, x in after.items() if k not in before)       # a new line can move the chance of his others
+    new = [x["rec"] for k, x in after.items() if k not in before]        # a new line can move the chance of his others
+    people.update((*_who(rec), _stat(rec)) for rec in new)
+    if narrow(sport):
+        people.update(_twins(sport, touched + new, before, after))
     return frozenset(out), frozenset(people)
 
 
@@ -142,7 +190,7 @@ def note(sport, previous, publication):
         if last and previous["body"] is publication["body"]:
             publication.update(pub=last, log=previous["log"])        # the same bytes
             return
-        log = (*previous["log"], (last, next(_PUBS), _changes(previous["index"], publication["index"])))[-STEPS:] if last else ()
+        log = (*previous["log"], (last, next(_PUBS), _changes(previous["index"], publication["index"], sport)))[-STEPS:] if last else ()
         publication.update(pub=log[-1][1] if log else next(_PUBS), log=log)
     except Exception:                                        # noqa: BLE001 - no note = answers from before it are refused, as they were
         STATS["errors"] += 1
@@ -197,7 +245,8 @@ class _Lines:
         import grade_every as ge
         text = body.decode("ascii")                          # one byte per character: a place in the text is a place in the body
         read, self.sport, self.up, self.names, people = json.JSONDecoder().raw_decode, sport, {}, [], {}
-        self.fields, self.key, self.span, self.end, self.proof, self.who = [], [], [], [], [], []
+        self.fields, self.key, self.span, self.end, self.proof, self.who, self.stat, self.period = [], [], [], [], [], [], [], []
+        self.pair, self.narrow = [], narrow(sport)
         if text[:1] != "{":
             raise ValueError("not a board")
         i = 1
@@ -244,10 +293,13 @@ class _Lines:
         if n is None:
             n = people[person] = len(self.names)
             self.names.append(self._person(ge, person))
+            self.pair.append(" + " in person[0])
         self.key.append((o["platform"], o["offer_id"]))
         self.end.append(end)
         self.proof.append(min(proof, ge._donor_until(rec, e["graded_at"]) or math.inf))
         self.who.append(n)
+        self.stat.append(_stat(rec) if self.narrow else None)
+        self.period.append(rec["market"].get("period"))
 
     def _tokens(self, ge, person):
         name, key, pid = person
@@ -272,8 +324,19 @@ class _Lines:
         return x
 
     def called(self, people):
+        """{(player, stat), or (player, None) = all he has}"""
         import grade_every as ge
-        return {self._find(x) for p in people for some in self._tokens(ge, p)[:2] for x in some if x in self.up}
+        hit = set()
+        for p in people:
+            names, ids, pair = self._tokens(ge, p[:3])
+            stat = p[3] if self.narrow and len(p) > 3 else None
+            hit.update((self._find(x), PAIR if pair and stat is not None else stat) for x in names + ids if x in self.up)
+        return hit
+
+    def ended(self, n):
+        """The same for a line of this answer that is over."""
+        stat = PAIR if self.narrow and self.pair[self.who[n]] else self.stat[n]
+        return {(x, stat) for x in self.names[self.who[n]]}
 
 
 def _shut(ge, raw):
@@ -296,8 +359,20 @@ def _cut(sport, body, e, changed, feeds, now):
     t, soon = _Lines(sport, body, e), now + AHEAD_S
     if any(x <= soon and not any(abs(x - y) <= 1 for some in (t.end, t.proof) for y in some) for x in e["ends"]):
         raise Refused("a clock ended that no line explains")
-    hit = t.called(people) | {name for n, who in enumerate(t.who) if t.key[n] in out or t.end[n] <= soon or t.proof[n] <= soon for name in t.names[who]}
-    shut = [not hit.isdisjoint(x) for x in t.names]
+    over = [k in out or t.end[n] <= soon or t.proof[n] <= soon for n, k in enumerate(t.key)]
+    hit = t.called(people)
+    for n in range(len(over)):
+        if over[n]:
+            hit |= t.ended(n)
+    his = {x for x, _ in hit}                                # everybody something happened to
+    touched = [not his.isdisjoint(x) for x in t.names]
+    shut = [touched[who] and (t.pair[who] or any((x, None) in hit or (x, t.stat[n]) in hit for x in t.names[who])) for n, who in enumerate(t.who)]
+    # A price row of another book hangs on a line of the same player, stat and period (quote_identity). Of a touched player it stays only
+    # while such a line does.
+    first, last = next((span for name, *_, span in t.fields if name == "records"), (0, 0))
+    listed = {(x, t.stat[n], t.period[n]) for n in range(first, last) if touched[t.who[n]] and not shut[n] for x in t.names[t.who[n]]}
+    for n in (*range(first), *range(last, len(shut))):
+        shut[n] = shut[n] or touched[t.who[n]] and not any((x, t.stat[n], t.period[n]) in listed for x in t.names[t.who[n]])
     until, total, removed, closed, letters, kept = math.inf, 0, 0, 0, 0, 0
     fields, parts, lost = {}, [b'{"partial":1'], []                     # where a field lies in `parts`; the lines that left
     for name, a, z, span in t.fields:
@@ -310,12 +385,12 @@ def _cut(sport, body, e, changed, feeds, now):
             (i, j), new = t.span[n], None
             graded = not tail and b'"grade":"' in body[i:j]
             letters += graded
-            if t.key[n] in out or t.end[n] <= soon or tail and (shut[t.who[n]] or t.proof[n] <= soon or e["tail_until"] <= soon):
+            if t.key[n] in out or t.end[n] <= soon or tail and (shut[n] or t.proof[n] <= soon or e["tail_until"] <= soon):
                 new = b""
                 removed += not tail
                 if not tail:
                     lost.append((i, j))
-            elif shut[t.who[n]]:
+            elif shut[n]:
                 new = _shut(ge, body[i:j])
                 closed += new is not None
             if new is None:                                  # neighbours that stay go over in one piece, byte for byte
@@ -328,7 +403,7 @@ def _cut(sport, body, e, changed, feeds, now):
                 if new:
                     some.append(new)
             if new != b"":
-                until = min(until, t.end[n], math.inf if shut[t.who[n]] else t.proof[n])
+                until = min(until, t.end[n], math.inf if shut[n] else t.proof[n])
         if run:
             some.append(body[run[0]:run[1]])
         if not tail:

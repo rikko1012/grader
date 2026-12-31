@@ -294,7 +294,7 @@ def test_refusal_of_1944_a_line_ends_while_its_board_is_graded(evening):
     status, doc = e.read()
     assert status == 200 and doc["partial"] == 1
     assert e.id("prizepicks", 3, "points") not in set(map(key, doc["records"]))
-    assert not any(speaks(r) for r in doc["records"] if r["player"]["name"] == "Player N3 Last3")
+    assert not any(speaks(r) for r in doc["records"] if (r["player"]["name"], r["market"]["stat"]) == ("Player N3 Last3", "points"))
     e.lines.pop(("prizepicks", 3, "points"))
     e.publish()
     assert true_to(doc, e.complete()) > 10
@@ -411,9 +411,10 @@ def test_an_answer_whose_clock_no_line_explains_is_not_sent(evening):
     assert e.read() == STARTING
 
 
-def test_a_new_line_of_a_player_closes_his_other_lines(evening):
-    """The grader reads all lines of a player together: a line that was not there before can move the chance of the ones that were."""
+def test_a_new_line_of_a_player_closes_his_other_lines(evening, monkeypatch):
+    """The rule of a league that is not in NARROW. narrow-1231 (test_league_narrow_1231): only the lines of that stat."""
     e = evening
+    monkeypatch.setenv("SCOUT_LEAGUE_NARROW_1231", "0")
     for s in stats("nhl"):
         del e.lines["prizepicks", 7, s]
         e.lines["underdog", 7, s] = dict(games=False)
@@ -424,8 +425,9 @@ def test_a_new_line_of_a_player_closes_his_other_lines(evening):
     assert true_to(doc, e.complete()) > 10
 
 
-def test_both_players_of_a_pair_close_it_and_it_does_not_tie_them(evening):
+def test_both_players_of_a_pair_close_it_and_it_does_not_tie_them(evening, monkeypatch):
     e = evening
+    monkeypatch.setenv("SCOUT_LEAGUE_NARROW_1231", "0")
     e.lines["prizepicks", 50, "points"] = dict(name="Player N1 Last1 + Player N2 Last2", over=.7)
     doc = partial(e, drop_one(e))
     of = {}
