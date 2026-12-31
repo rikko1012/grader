@@ -9,6 +9,7 @@ import pytest
 from offer_contracts import new_sports_prices as wire
 from sports.new_sports import discover, identity, member, member_research, store
 from sports.tests.test_nhl_calendar_pair_1230 import at, refresh, second_day
+from sports.tests.test_nhl_calendar_rollover_1231 import slate
 from sports.tests.test_pp_nhl_period_research_1226 import offer
 from sports.tests.test_nhl_calendar_window_1229 import NOW, QUOTED, details, fixture, item, page, rows
 
@@ -16,6 +17,31 @@ from sports.tests.test_nhl_calendar_window_1229 import NOW, QUOTED, details, fix
 AT = datetime.fromisoformat("2026-12-31T19:16:56+00:00")
 BEFORE = (AT - timedelta(minutes=42)).isoformat()
 LATER = (AT + timedelta(seconds=23)).isoformat()
+
+
+@pytest.mark.parametrize("withdrawn", [False, True])
+@pytest.mark.parametrize("tomorrow", ["missing", "empty"])
+@pytest.mark.parametrize("short", [True, False])
+def test_empty_tomorrow_preserves_evening_pair(tmp_path, monkeypatch, short, tomorrow, withdrawn):
+    root, today, yesterday, _ = slate(tmp_path, monkeypatch)
+    monkeypatch.setenv("SPORTS_NHL_NEXT_DATE_1231", "1")
+    if tomorrow == "empty":
+        save(today.with_name((NOW.date() + timedelta(days=1)).isoformat() + ".json"), [], at(-600))
+    # The opening read includes yesterday but can run out of time before tomorrow.
+    ticks = iter((0, 0, 0))
+    monkeypatch.setattr(discover, "time", SimpleNamespace(monotonic=lambda: next(ticks, .03 if short else 0)))
+    pin = discover.pin_nhl(root, NOW)
+    before = discover.load(root, NOW.isoformat(), nhl_pages=pin, nhl_price_pass=False, nhl_stats={})
+    assert [e["id"] for e in before[0]] == ["nhl:nhl:902", "nhl:nhl:900"]
+    refresh(today)
+    if withdrawn:
+        yesterday.unlink()
+    after = discover.load(root, NOW.isoformat(), nhl_pages=pin, nhl_price_pass=True, nhl_stats={})
+    if withdrawn:
+        assert not after[0] and not after[1]
+    else:
+        assert after == before
+        assert all(e["observed_at"] == at(-600) for e in after[0])
 
 
 def game(n, start, a, b):

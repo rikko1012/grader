@@ -860,6 +860,11 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         upcoming = (len(ordinary) == 2 and ordinary[0][0].name == at.date().isoformat() + ".json"
                     and ordinary[1][0].name == (at.date() + timedelta(days=1)).isoformat() + ".json"
                     and ordinary[0][0] in pages and pages[ordinary[0][0]][0] == at)
+        # A valid empty tomorrow can be staged by the first normal read
+        # after the opening deadline. It must not mask yesterday's pin or
+        # let today's rewritten schedule stand alone if yesterday goes away.
+        if next_page and not upcoming:
+            staged.pop(next_page[0], None)
         new_pair = (upcoming and next_page and next_page[0] == ordinary[1][0]
                     and next_page[0] in staged and staged[next_page[0]][0] == at)
         retain_pair = (isinstance(pages, _NhlPin) and not conflicts and not recovered and len(ordinary) == 2
