@@ -176,7 +176,8 @@ def made(sport, snap, retry, proof_until, price_rows_until):
 
 def ended(sport, e, now):
     """For the admin page: which clock ended a finished board that was "too old"."""
-    if on(sport) and "pub" in e:
+    if on(sport) and "pub" in e and not e.get("ended"):       # once a board, not once a reader
+        e["ended"] = True
         why = ("document" if now >= e["doc_end"] else "price rows" if now >= e["tail_until"] else
                "a line or its evidence" if any(now >= x for x in e["ends"]) else "other")
         _count("ended", sport, why)

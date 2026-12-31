@@ -181,9 +181,10 @@ def _answer(srv, sport, make):
         _DUE.add(sport)
         _WAKE.set()
         return e
-    if why and sport == "nhl" and e is not None:
+    if why and e is not None and (sport == "nhl" or league_cut.on(sport)):
         # A changed NHL research publication can retire even a two-second-old
         # board. Bound that repair before the browser's own 15-second abort.
+        # cut-1231: the other leagues wait the same way, not in a queue for the lock.
         import board_handoff
         if empty:                         # a first pass already used this request's wait budget
             raise board_handoff.NotYet("changed during build")
@@ -198,6 +199,11 @@ def _answer(srv, sport, make):
             if reason:
                 if _FAILED.get(sport, 0) >= now:                    # the build this reader waited for found no board
                     return None
+                if e is not None and league_cut.on(sport):          # cut-1231: made while this reader waited, and overtaken
+                    if _late_ok(sport, e, reason, time.time()):
+                        return e
+                    import board_handoff
+                    raise board_handoff.NotYet(reason)
                 STATS["inline"] += 1
                 WAITED[reason] = WAITED.get(reason, 0) + 1
                 recovering = bool(e and e.get("quote_only"))
@@ -216,6 +222,11 @@ def _answer(srv, sport, make):
                 finally:
                     if e is None:                                   # those who waited hear the same, they do not all try again
                         _FAILED[sport] = time.time()
+                # cut-1231: nor may a first board go out that lost a line or met a hold while it was graded.
+                again = _why_not(sport, e, time.time()) if e is not None and league_cut.on(sport) else None
+                if again and not _late_ok(sport, e, again, time.time()):
+                    import board_handoff
+                    raise board_handoff.NotYet(again)
         return e
     STATS["served"] += 1
     if now - e["at"] >= _limits(sport)[1] and sport not in _DUE and warm_on():
