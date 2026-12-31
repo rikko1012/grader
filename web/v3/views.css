@@ -4,7 +4,7 @@
 
 /* ---------------------------------------------------------------- Moneylines: a section of its own in the hub's centre column */
 html[data-ui-v3] #u-hub.v3x-ml-on #hub-tools-section,html[data-ui-v3] #u-hub.v3x-ml-on #hub-center>.h-top{display:none!important}
-html[data-ui-v3] #u-hub .h-center:has(>#v3-ml-section:not([hidden])){background:var(--sc-bg)}
+html[data-ui-v3] #u-hub .h-center:is(.v3x-ml-on .h-center,#_._){background:var(--sc-bg)}
 html[data-ui-v3] #u-hub #v3-ml-section{color:var(--sc-text);font-family:var(--sc-font);font-variant-numeric:tabular-nums;padding-bottom:40px;min-width:0}
 html[data-ui-v3] #u-hub #v3-ml-section[hidden]{display:none!important}
 html[data-ui-v3] #u-hub #v3-ml-section :is(h1,h2,h3,h4,p,ul){font-family:var(--sc-font)}

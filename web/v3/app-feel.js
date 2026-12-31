@@ -426,6 +426,7 @@
       if (out) return true;
       if (panel.hidden || visit || still() || !detail.querySelector(CLOSE)) return false;
       out = true;
+      if (W.GraderBoard && W.GraderBoard.settle) W.GraderBoard.settle();      /* the board comes into sight with the first step: what it is owed is painted now */
       slide(null, 1, 300, gone);
       /* Keep the outgoing frame intact when the first research answer arrives mid-slide.
          The hub still accepts the answer. halt clears this on every exit, including an interruption. */

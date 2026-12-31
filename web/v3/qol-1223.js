@@ -190,6 +190,7 @@
   function stepCard(dir) {
     var card = $('hub-card'), sec = $('hub-board-section'), box = $('hub-detail');
     if (!card || card.hidden || !sec || sec.hidden || !box || covered()) return false;
+    if (W.GraderBoard && W.GraderBoard.settle) W.GraderBoard.settle();       /* the rows as they stand now, not as they were when the card opened */
     var key = openKey(), all = [].slice.call(D.querySelectorAll('#hub-rows > tr[data-record]')), i = rowAt(all, key);
     if (i < 0) return false;
     /* the open props under a player's row are his own: a step goes to the next player */

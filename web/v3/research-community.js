@@ -223,6 +223,7 @@
      if(!grid)return;
      const d=S.doc, tracked=S.view==='tracked';
      setMarkup(part('.cs-tabs'),chips());
+     root.closest('#hub-board-section')?.toggleAttribute('data-cs-feed',!tracked);
      part('.cs-tracked').hidden=!tracked;feed.hidden=part('.cs-head p').hidden=tracked;
      part('.cs-room').hidden=['mine','review'].includes(S.view);
      if(tracked)return;

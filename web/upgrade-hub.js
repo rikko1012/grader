@@ -140,7 +140,7 @@ export function mount(C) {
     deskGames:path=>api(path.slice('/api/upgrade/'.length)),
     deskOpen:(id,revision)=>{collectBoards();const row=rec(id);if(!row||row.offer.revision!==revision||C.started(row))return false;openCard(id);return true;},
     forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
-    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
+    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,settle:()=>payBoard(true),open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
@@ -802,6 +802,13 @@ export function mount(C) {
     t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
     return true;
   }
+  /* smooth-1231: what the board's css needs to know about the page is said on the element itself, where it changes. A :has() on the
+     hub, the board or the table made the browser style the whole page again on every tap in an open card. */
+  function rowFlags(box){
+    const t=$('hub-table'),ask=box.querySelector('td.h-c-add .h-ask-btn')?'row':box.querySelector('.h-ask-btn')?'card':null,cards=!!box.querySelector(':scope>.pg-card');
+    if(ask)t.dataset.ask=ask;else delete t.dataset.ask;
+    t.toggleAttribute('data-cards',cards);box.toggleAttribute('data-cards',cards);
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
@@ -992,7 +999,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')paintBoard();
+    if(H.section==='board'){paintBoard();expireRows();}
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(H.section==='studio'&&H.studioTab==='build'&&$('hub-build-q')?.value)aroundHits($('hub-build-q').value);
@@ -3110,7 +3117,7 @@ export function mount(C) {
      gate is the row's own helper above; this part only lays them out. A fact the answers do not carry has no element at all: no dash,
      no empty box, no 0. Drawn by cards-1223.css. The desktop row above is untouched. ---- */
   const CARDS=()=>document.documentElement.dataset.pgCards==='1'&&V3UI()&&!DESKTOP.matches;
-  DESKTOP.addEventListener?.('change',()=>{if(document.documentElement.dataset.pgCards==='1'&&isOpen()&&H.section==='board')paintBoard();});
+  DESKTOP.addEventListener?.('change',()=>{if((owed||document.documentElement.dataset.pgCards==='1')&&isOpen()&&H.section==='board')paintBoard();});
   const gapText=v=>{const n=Number(v.toFixed(1));return (n>0?'+':n<0?'−':'')+Math.abs(n).toFixed(1);};
   const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
   /* the width of a text in em, by its letters (the board's typefaces agree within 3%). An estimate on purpose: measuring would lay the page out */
@@ -3208,7 +3215,7 @@ export function mount(C) {
      line is named. Which one is best is the server's answer (props[key][side]) and nothing here re-ranks it; a line on the row's own number
      shows no second number. */
   /* the footer's room for books: the card's inner width less the props link, the star and the add button */
-  const cardRoom=(more,sub,open)=>{const w=Math.min(innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?Math.max(44,emOf(open?'Hide props':`+${more} props`)*12.5)+8:0)-(sub?24:44)-(sub||R.me.features?.genie!==true?0:44)-44;};
+  const cardRoom=(more,sub,open)=>{const w=Math.min(LIVE?.wide||innerWidth,1100);return (w>=700?(w-30)/2:w-20)-(w<390?16:20)-(more?Math.max(44,emOf(open?'Hide props':`+${more} props`)*12.5)+8:0)-(sub?24:44)-(sub||R.me.features?.genie!==true?0:44)-44;};
   function cardBooks(r,room=212) {
     const cmp=compareCell(r), tag=/^<button [^>]*>/.exec(cmp)[0].replace('class="h-compare','class="pc-books h-compare'), count=/<b[^>]*>([^<]*)<\/b>/.exec(cmp)?.[1]||'';
     const own=r.offer.platform, L=Number(r.offer.line), b=bestOf(r), sd=r.scout.side?nfSide(r):null, list=[], seen=new Set();
@@ -3382,17 +3389,16 @@ export function mount(C) {
   /* ct-1204d (card speed): a prop group's line keys as the board last drew them, so markOpen can tell a group row its line is open */
   const LINES_OF=new Map();
   /* ct-1204d (card speed): opening, switching or closing a card changes only which board row reads open. The rows are marked in
-     place (the full board rebuild took ~100 ms of the click on live, Dec 5); false = the open row is not drawn, so the caller
-     repaints the board as before. Display only. */
+     place (the full board rebuild took ~100 ms of the click on live, Dec 5). smooth-1231: an open prop whose row is not on this page of
+     the board changes nothing on the board either (the open prop decides no row, order or count), so no caller paints the board for it:
+     every tap on another prop rebuilt all of it for the same rows. Data that did change paints the board by itself. Display only. */
   function markOpen() {
     const box=$('hub-rows');
-    if(!isOpen()||H.section!=='board'||!box)return true;
+    if(!isOpen()||H.section!=='board'||!box)return;
     const want=H.expanded;
-    let found=!want;
     box.querySelectorAll('tr[data-record]').forEach(tr=>{
       const k=tr.dataset.id,p=tr.dataset.prop;
       const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
-      if(open&&want===k)found=true;
       // Only the expanded marker and its paired aria attribute change in place on a prop row.
       // Closing after opening restores the exact rendered state, so the next route paint can reuse it.
       const expanded=tr.classList.contains('is-expanded');
@@ -3404,7 +3410,6 @@ export function mount(C) {
       const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
     });
     box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o){tr.classList.toggle('is-open',o);const own=tr.closest('#hub-rows>tr');if(own)own.__changed=true;}});
-    return found;
   }
   function paintRowsNext(list,cols,headers) {
     const groups=boardGroups(list),players=byPlayer(groups),units=players?groupPlayers(groups):groups,size=players?PAGE_PLAYERS:PAGE_PROPS,pages=Math.max(1,Math.ceil(units.length/size));
@@ -3425,7 +3430,7 @@ export function mount(C) {
       last=gk;
       if(players){part(playerRow(u,cols));u.props.forEach(prop);}else prop(u);
     }
-    putRows($('hub-rows'),parts);
+    putRows($('hub-rows'),parts);rowFlags($('hub-rows'));
     $('hub-table').classList.toggle('h-by-player',players);
     const nPlayers=new Set(groups.map(g=>g.player)).size;
     $('hub-count').textContent=`${plural(nPlayers,'player')} · ${plural(groups.length,'prop')} · ${plural(list.length,'line')}`;
@@ -3626,11 +3631,60 @@ export function mount(C) {
   // Match the unfiltered tab inventory. A stale or expired record cannot
   // keep a missing tab selected. Search, book and member filters still can.
   const someOpen=recs=>{for(const r of recs.values())if(!C.started(r)&&!unavailableReason(r))return true;return false;};
-  function paintBoard() {
-    if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
+  /* smooth-1231: on a phone the open card lies over the whole board, and each board read, price that ran out, saved pick or history that
+     landed rebuilt the board under it: a third of a second in which the card answered no finger. Nobody can see that board, so it is
+     owed, and painted once: when the member has let go of the card for a moment, or at the latest as the card closes, before the board
+     is seen. The clock of the open line and of the slip's picks goes on meanwhile. The desktop board, in sight beside the card, is
+     painted at once as before. */
+  const REST_MS=1500;
+  let owed=false,owedRetiring=false,owedTimer=0,lastTouch=0,drawn=[];
+  const boardCovered=()=>cardOpen()&&!DESKTOP.matches&&isOpen()&&H.section==='board';
+  function payBoard(now){
+    clearTimeout(owedTimer);owedTimer=0;
+    if(!owed)return;
+    if(boardCovered()&&now!==true){
+      const rest=document.hidden||H.going||H.detailState==='loading'?REST_MS:lastTouch+REST_MS-performance.now();
+      if(rest>0){owedTimer=setTimeout(payBoard,rest);return;}
+    }
+    /* the row at the top of the list stays where it is, whatever this paint adds or takes above it: Back returns to the same place */
+    const c=$('hub-center'),from=()=>c.getBoundingClientRect().top,at=c?.scrollTop>40&&H.section==='board'?[...$('hub-rows').querySelectorAll(':scope>tr[data-record]')].find(n=>n.getBoundingClientRect().bottom>from()+1):null,
+      y=at?at.getBoundingClientRect().top-from():0,was=retiringGames;
+    retiringGames=was||owedRetiring;                           /* only games that began: such a paint never leaves the sport */
+    try{paintBoard(true);}finally{retiringGames=was;}
+    const row=at&&(at.isConnected?at:$('hub-rows').querySelector(`:scope>tr[data-record="${CSS.escape(at.dataset.record)}"]`));
+    if(row?.getClientRects().length){const d=row.getBoundingClientRect().top-from()-y;if(Math.abs(d)>.5)c.scrollTop+=d;}
+  }
+  /* what ran out while the board is owed (a price, a stake, an estimate) leaves the rows drawn on this page at its own moment, as it
+     leaves the card: only those rows are read and written again, the order and the rest of the board follow with the owed paint */
+  function expireRows(){
+    if(!owed||NEXT)return;
+    const all=!LIVE;if(all){LIVE=new Map();LIVE.wide=innerWidth;}
+    try{
+      const gone=r=>!r||C.started(r)||!!unavailableReason(r), parts=[];
+      for(const d of drawn){
+        const r=d.id&&rec(d.id);
+        if(!d.id)parts.push(d.part);
+        else if(!gone(r)){const g=d.group?.map(x=>rec(key(x))).filter(x=>!gone(x));parts.push(d.part=rowPart(r,()=>row(r,g)));}
+      }
+      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));
+    }finally{if(all)LIVE=null;}
+  }
+  for(const type of ['pointerdown','touchmove','scroll','wheel','keydown'])document.addEventListener(type,()=>{lastTouch=performance.now();},{capture:true,passive:true});
+  function paintBoard(due) {
+    if(due!==true&&boardCovered()){
+      laterJobs.delete('board');publishExtra();hubTitle();
+      const open=rec(H.detail);
+      openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))),...drawn.map(d=>d.id&&rec(d.id))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
+      owedRetiring=retiringGames&&(!owed||owedRetiring);owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
+      boardShown.slip=slipKeys();                              /* the picks the card now shows: an Undo is a change again, and said at once */
+      paintStrip();                                            /* the open card's own line, Add and stake: in sight, so now, as with every board paint */
+      return;
+    }
+    if(FAST&&!LIVE){LIVE=new Map();LIVE.wide=innerWidth;try{return paintBoard(true);}finally{LIVE=null;}}      /* the width before the first change: asked for in the middle, it laid the whole page out */
     laterJobs.delete('board');                                 /* speed-1222: this paint is the queued one */
     publishExtra();
     if(!isOpen()||H.section!=='board') return;
+    owed=false;
     if(!retiringGames&&!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
        !isExtra(H.book)&&!isExchange(H.book)&&!keepsEmpty()&&!someOpen(R.boards[H.sport].recs)){
@@ -3680,10 +3734,10 @@ export function mount(C) {
     setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
-      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
-        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
-      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r)),put=(r,g)=>{const p=rowPart(r,()=>row(r,g));parts.push(p);drawn.push({id:key(r),group:g,part:p});};drawn=[];
+      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last){part(gameRow(r,list,cols));drawn.push({part:parts.at(-1)});}last=g;
+        put(r,group);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))put(x);}
+      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     const opt=$('hub-alts');
@@ -3721,6 +3775,7 @@ export function mount(C) {
       setHtml(empty,blank||'Loading the available boards…');
       empty.hidden=false;
     }
+    $('hub-board-section').toggleAttribute('data-empty-clear',!empty.hidden&&!!empty.querySelector('[data-hub="clear-filters"]'));
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
     else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,total)} of ${total} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
@@ -4742,22 +4797,26 @@ export function mount(C) {
     $('hub-card').hidden=false;$('u-hub').classList.add('h-card-open');hubTitle();
     $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
-    $('hub-card-title')?.focus({preventScroll:true});
+    /* smooth-1231: after the card is drawn. Focus asked for in the middle of the tap laid the page out once for a card the next line replaced. */
+    const focus=()=>{const card=$('hub-card');if(cardOpen()&&H.expanded===id&&!card.contains(document.activeElement))$('hub-card-title')?.focus({preventScroll:true});};
+    if(FAST)afterFrame('cardfocus',focus);else focus();
     return done;
   }
   function closeCard(restore=true) {
     const id=H.expanded;
+    if(owed)payBoard(true);                                     /* what changed on the board while the card covered it: once, before it is seen, and as a board under a card (a sport left without lines goes to All, as before) */
     clearPendingLine();stopSwitch();H.propSeen=null;
     if(G.key)clearChat(null);
     if(H.shareEarly)shareOff(true);
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
+    document.documentElement.classList.remove('v3p-dock-up');                  /* no card, no bar for a message to stand on */
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
     if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore&&!H.slipBack){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
     const slip=H.slipBack;H.slipBack=null;
-    if(!markOpen())paintBoard();
+    markOpen();
     if(H.research?.backToMore?.(id,restore&&!slip))return;
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
@@ -4808,7 +4867,7 @@ export function mount(C) {
       H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=issue||null;H.detailState=state;H.detailReload=null;
       H.cardWait=state==='loading';
       if(!H.cardWait){clearTimeout(go.slow);H.going=null;H.detailSeq++;ahead.keen=true;}
-      if(!markOpen())paintBoard();
+      markOpen();
       paintDetail();
     };
     if(kept&&key(kept.doc.record)===id){
@@ -4944,7 +5003,7 @@ export function mount(C) {
     const focus=document.activeElement===liveBtn;
     const accepted=++H.detailSeq;
     H.awaitingHistory=waitingHistory(r);H.detail=id;H.detailDoc=doc;H.detailRev=want;H.detailIssue=doc?null:issue;H.detailState=doc?'ready':'error';H.detailReload=null;
-    if(!markOpen())paintBoard();
+    markOpen();
     paintDetail();
     // The enhanced card builds its header in a mutation observer. Restore
     // before paint there, or at the next frame for the plain card.
@@ -5041,9 +5100,9 @@ export function mount(C) {
       if(!cached){
         const pending=C.researchDoc(r);pending.catch(()=>{});
         askWithTap(r);
-        if(!markOpen())paintBoard();paintDetail();
+        markOpen();paintDetail();
         doc=await cardRead(pending,r,seq,()=>H.detail===id);
-      } else if(!markOpen())paintBoard();
+      } else markOpen();
       const fresh=rec(id);
       if(seq!==H.detailSeq||H.detail!==id||!cardOpen()||!fresh||detailRev(fresh)!==want)return;
       if(!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want){
@@ -6019,7 +6078,7 @@ export function mount(C) {
     if(H.detailDoc?.record?.scout?.alternate_until!=null||H.detailDoc?.record?.scout?.exchange_until!=null||H.detailDoc?.record?.scout?.donor_until!=null)C.formExpiry(H.detailDoc.record,H.detailDoc);
     if(H.detailDoc?.record?.history_until!=null)C.periodHistory(H.detailDoc.record,H.detailDoc);
     if(H.detailState!=='loading')H.cardWait=false;
-    const restoreFocus=focusAfter(box), body=$('hub-card-body'), top=body?body.scrollTop:0, outer=box.scrollTop, wasTab=box.dataset.tab, wasId=box.dataset.id;
+    const restoreFocus=focusAfter(box), body=$('hub-card-body'), wasTab=box.dataset.tab, wasId=box.dataset.id, stays=wasTab===H.cardTab&&(wasId===H.detail||box.__card===cardWho(r)), top=body&&stays?body.scrollTop:0, outer=stays?box.scrollTop:0;
     const lineRef=wasTab==='lines'&&H.cardTab==='lines'&&wasId===H.detail?(box.querySelector('.h-line-shop [data-hub="detail-line"][aria-busy="true"]')||box.querySelector('.h-line-shop [data-hub="detail-line"][aria-pressed="true"]')):null;
     const lineAnchor=lineRef?{id:lineRef.dataset.id,y:lineRef.getBoundingClientRect().top,left:lineRef.closest('.h-scroll-x')?.scrollLeft||0}:null;
     if(SWITCH()){if(H.propSeen?.who!==cardWho(r))H.propSeen={who:cardWho(r),ids:{}};H.propSeen.ids[r.market.stat+'|'+r.market.period]=key(r);}
@@ -6169,6 +6228,7 @@ export function mount(C) {
     const sec=$('hub-studio-section');
     sec.querySelectorAll('[data-hub="studio-tab"]').forEach(b=>{const on=b.dataset.id===H.studioTab;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});
     sec.querySelectorAll('[data-studio-panel]').forEach(p=>{p.hidden=p.dataset.studioPanel!==H.studioTab;});
+    sec.dataset.panel=H.studioTab;
     const a=document.activeElement,u=box.contains(a)?a.dataset.u:null,id=u?a.dataset.id:null;
     box.innerHTML=C.slipTab().replace('data-u="tab" data-id="picks">View receipts','data-hub="receipts">View in My picks');
     if(!T.legs.length&&!T.tracked)box.innerHTML='<div class="h-empty"><h3>Your slip is empty</h3><p>Choose a prop from any sport, review the line, then add your side. Or let Auto-build make slips for you.</p><div class="h-empty-acts"><button data-hub="section" data-id="board">Browse player props</button><button data-hub="studio-tab" data-id="build">Auto-build slips</button></div></div>';
@@ -7895,6 +7955,7 @@ export function mount(C) {
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
+    if(center)center.dataset.section=name;
     /* bugfix-1216: every other page opens at its top. It kept the last page's scroll, so Slips opened half-way down after a scrolled board. */
     if(from!==name&&center)center.scrollTop=0;
     const here=name==='alerts'?'tools':name;
@@ -8075,7 +8136,7 @@ export function mount(C) {
     if(prop&&propKeyOf(parent)!==propKeyOf(r)){H.expanded=H.lastCard=id;H.dotaAll=false;hubTitle();}
     H.histSide=side;H.detail=id;H.detailDoc=doc;H.detailRev=detailRev(r);H.detailIssue=null;H.detailState='ready';H.detailReload=null;
     H.awaitingHistory=waitingHistory(r);
-    if(!markOpen())paintBoard();
+    markOpen();
     paintDetail();
     requestAnimationFrame(()=>{
       if(H.detailSeq!==accepted||H.detail!==id||!cardOpen())return;
@@ -9040,7 +9101,7 @@ export function mount(C) {
     if(T.legs.length&&(document.querySelector('#u-hub .u-leg-pick .u-pays')||T.legs.some(legPay)))refreshSlip();
   });
   return {refreshSlip,noteDeadline,historyTick(sports=[]){
-    if(H.section==='board')paintBoard();
+    if(H.section==='board'){paintBoard();expireRows();}
     if(cardOpen()&&(rec(H.detail)?.sport==='nhl'||sports.includes(rec(H.detail)?.sport)))paintDetail();
     const retired=l=>sports.includes(l.sport)&&R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.scout?.donor_expired;
     if(T.legs.some(retired))refreshSlip();

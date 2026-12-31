@@ -1880,12 +1880,12 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rx-run[data-res="L"] {
   @media (max-width:359px){
     html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock{gap:4px;& .pg-book-logo{display:none}& .v3p-dock-pick i{font-size:13px}& .v3p-dock-add{min-width:78px;padding:0 10px}}
   }
-  html[data-ui-v3][data-v3-page]:not(.v3p-dock-on) #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock{
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock:not(.is-up){
     visibility:hidden;clip-path:inset(100% 0 0);transition:clip-path .16s ease-in,visibility 0s .16s;   /* clipped, not moved: a moved bar would lengthen a short card */
     &>*{transform:translateY(56px);transition:transform .16s ease-in}
   }
   /* a message (Added ... Undo) stands on the bar, never over it */
-  html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(124px + env(safe-area-inset-bottom))!important}
+  html[data-ui-v3].v3p-dock-up:not(#_#_._._._) .u-toast{bottom:calc(124px + env(safe-area-inset-bottom))!important}
   /* the two market rows run to the screen's edges and fade out inside the page margin; a swipe always rests on the start of a chip */
   html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 :is(.h-player-markets,.rx-markets){
     margin-inline:0;padding-inline:var(--c-gut);scroll-padding-inline:var(--c-gut);scroll-snap-type:x mandatory;scrollbar-width:none;
@@ -1906,6 +1906,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-parlay-strip .v3p-ps-cell{border
 /* cardswitch-1223: the open player's next prop. A tapped prop answers at once; what is not in yet is out of sight at its old height. */
 #hub-detail :is(.h-player-markets,.rx-markets) button[aria-busy=true]{cursor:progress;background:color-mix(in srgb,var(--c-blue,#6fb1ff) 11%,transparent)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c-blue,#6fb1ff) 57%,transparent)!important}
 #hub-detail[data-v3wait]>:is(.v3p-top2,.v3p-extra,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh,.v3p-duo,.h-card-body){visibility:hidden!important}
+#hub-detail[data-v3late]>:is(.v3p-top2,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh){display:none!important}      /* for one frame, below the screen (player.js laterPart) */
 /* a read that takes longer than a second: the chart's own placeholder stands under the tabs instead of nothing */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3wait]>.v3p-tabs3::after{content:"";position:absolute;top:calc(100% + 20px);left:0;right:0;height:240px;border-radius:10px;pointer-events:none;opacity:0;background:linear-gradient(90deg,var(--c-raise),color-mix(in srgb,var(--c-raise) 60%,var(--c-line2)),var(--c-raise));background-size:200% 100%;animation:v3p3sk 1.4s linear infinite,v3pwait .2s 1s forwards}
 @keyframes v3pwait{to{opacity:1}}

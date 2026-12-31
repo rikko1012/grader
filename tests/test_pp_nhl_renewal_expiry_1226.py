@@ -236,7 +236,7 @@ const P = {doc: clone(full), rec: clone(full.record)}, R = {boards:{}, lines:{k:
 const H = {section:"board", detail:"nhl", detailDoc:clone(full)}, T = {legs:[]};
 const document = {addEventListener:(e, f) => {visible=f}}, serverNow=()=>tick, $=()=>({open:true});
 const setTimeout = (f, delay) => {timer=f; assert(delay > 0);}, clearTimeout=()=>{};
-const own = () => true, PLATFORMS = {}, paintDrawer = ()=>classic++, paintBoard = ()=>board++;
+const own = () => true, PLATFORMS = {}, paintDrawer = ()=>classic++, paintBoard = ()=>board++, expireRows = ()=>{};
 const cardOpen = ()=>true, rec = ()=>R.boards.nhl.recs.values().next().value;
 const refreshSlip=()=>{}, noteDeadline=()=>{};
 const ids=u.split("\n").filter(l=>/^  const (offerKey|sportKey|propKey) =/.test(l)).join("\n");

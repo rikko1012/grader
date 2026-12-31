@@ -279,13 +279,13 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title{display:contents!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>*{grid-column:1/-1!important;order:0!important;display:none!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-chips:has(>*){display:flex!important;flex-wrap:wrap;gap:6px;padding:4px 0 2px}
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_):not(:has(#hub-empty:not([hidden]) [data-hub="clear-filters"])) .h-table-title>#hub-clear:not([hidden]){display:inline-flex!important;justify-self:start;min-height:36px;align-items:center}
+#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_):not([data-empty-clear],#_._._) .h-table-title>#hub-clear:not([hidden]){display:inline-flex!important;justify-self:start;min-height:36px;align-items:center}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-sort-note:not(:empty,[hidden]){display:block!important}
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title:has(#hub-chips>*){display:flex!important;align-items:center;gap:8px;min-width:0;min-height:0;margin:2px 0 6px!important;padding:0!important}
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-chips:has(>*){flex:1 1 0;flex-wrap:nowrap;min-width:0;padding:0;overflow-x:auto;scrollbar-width:none}
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-chips>button{flex:none}
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_) .h-table-title>#hub-clear:not([hidden]){flex:none;min-height:44px;margin:0}
-#hub-board-section:has(#hub-q:not(:placeholder-shown)):not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>.h-table-title:has(#hub-chips>[data-id=q]:only-child){display:none!important}   /* the open field says it already */
+#hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>:where(.h-toolbar):has(#hub-q:not(:placeholder-shown))~.h-table-title:has(#hub-chips>[data-id=q]:only-child){display:none!important}   /* the open field says it already */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>#hub-health,#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_)>#sc-bd-legend{display:none!important}
 /* A mixed book needs its price-only explanation even with tools closed. */
 #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>#hub-health:has(>.h-mixed-prices){grid-column:1/-1!important;display:block!important;min-width:0;width:100%;margin:0}
@@ -294,9 +294,9 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-health .h-mixed-prices summary{min-height:44px;align-content:center;color:var(--u-accent,currentColor)}
 
 /* the top bar's search button opens the board's own field, under the two rows (or under the open tools); it closes empty */
-#hub-board-section:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q){grid-area:3/1/4/5!important;position:relative;z-index:1;display:flex!important;box-sizing:border-box;width:auto!important;max-width:none!important;min-width:0!important;margin:4px 0 8px!important}
-#hub-board-section[data-pg-tools=open]:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q){grid-area:10/1/11/5!important}
-#hub-board-section:is(.sc-bd-search,:has(#hub-q:not(:placeholder-shown))):not([hidden],[data-af-frame],#_#_#_#_#_) #hub-q{flex:1 1 auto;width:100%!important;min-width:0;height:44px;box-sizing:border-box}
+#hub-board-section:is(.sc-bd-search,#_._):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q),#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q:not(:placeholder-shown,#_._)){grid-area:3/1/4/5!important;position:relative;z-index:1;display:flex!important;box-sizing:border-box;width:auto!important;max-width:none!important;min-width:0!important;margin:4px 0 8px!important}
+#hub-board-section[data-pg-tools=open]:is(.sc-bd-search,#_._):not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q),#hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>:has(>#hub-q:not(:placeholder-shown,#_._)){grid-area:10/1/11/5!important}
+#hub-board-section:is(.sc-bd-search,#_._):not([hidden],[data-af-frame],#_#_#_#_#_) #hub-q,#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-q:not(:placeholder-shown,#_._){flex:1 1 auto;width:100%!important;min-width:0;height:44px;box-sizing:border-box}
 /* its last searches, one row under the open field (board.js, board.css recents-1224) */
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.sc-bd-recent:not([hidden]){grid-area:4/1/5/5!important;position:relative;z-index:1;display:flex!important;margin:-2px 0 4px!important}
 #hub-board-section[data-pg-tools=open]:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.sc-bd-recent:not([hidden]){grid-area:11/1/12/5!important}
@@ -360,8 +360,8 @@ html[data-theme=light] #hub-board-section:not([hidden],#_#_#_#_#_){--ph-btn:#fff
 }
 @media (min-width:700px){
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .rx-tabs>button:not([hidden]){padding:0 8px}
-#hub-table:has(.pg-card),#hub-rows:has(>.pg-card){display:block!important;width:100%!important}
-#hub-rows:has(>.pg-card){display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:10px!important;padding:0 10px 10px!important;box-sizing:border-box!important}
+#hub-table[data-cards],#hub-rows[data-cards]{display:block!important;width:100%!important}
+#hub-rows[data-cards]{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;gap:10px!important;padding:0 10px 10px!important;box-sizing:border-box!important}
 #hub-rows>tr:not(.pg-card){grid-column:1/-1!important}
 }
 }

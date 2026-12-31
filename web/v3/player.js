@@ -1712,7 +1712,7 @@
     if (side.length) [].forEach.call(n.querySelectorAll(rows), function (e, i) { if (side[i]) e.scrollLeft = side[i]; });
     if (id) [].some.call(n.querySelectorAll('[data-hub][data-id]'), function (b) { if (b.dataset.hub !== id[0] || b.dataset.id !== id[1]) return false; b.focus({preventScroll: true}); return true; });
   }
-  function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) n.remove(); }
+  function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) { n.remove(); if (cls === 'v3p-dock') dockFlag(box); } }
   /* Native overflow picker. Keep the tablist, pointer gestures, hub routing and
      iPhone's separate Line Lab action intact. Never refit by scrolling the page. */
   function fitTabPicker(strip) {
@@ -3547,6 +3547,7 @@
               if (reset) delete CHSEL[id];
               if (selected >= 0) CHSEL[id] = selected;
               if (showAll) CHN[id] = 'all';
+              if (box.__late) { box.__late.more = true; return; }      /* right after the rest of the card is in, not together with it */
               schedule();
             }});
           /* cards-1222: the research is already here (read ahead of the tap): it is in hand before this turn ends, so the card is built
@@ -3605,6 +3606,9 @@
     if (r.cs2_research_only) cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
+    /* read before the first change below (smooth-1231): in between, it laid the half-built card out */
+    var on = cardsOn(), fresh = on && !box.querySelector(':scope > .v3p-top2 .v3s-scroll');       /* a new card: no chart, table or focus of an earlier paint to keep */
+    var snapshot = study && (fresh ? {chartLeft: null, focus: null} : V.splits.capture(study));
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
     var priorTab = strip0 && strip0.querySelector('[aria-selected="true"]');
     var priorVersion = strip0 && strip0.__tabsVersion;
@@ -3650,8 +3654,6 @@
       afterTabs.setAttribute('role', 'tabpanel');
       afterTabs.setAttribute('aria-label', tabs.querySelector('[data-v3p-tab="' + cur + '"]').textContent);
     } else drop(box, 'v3p-extra');
-    var on = cardsOn(), fresh = on && !box.querySelector(':scope > .v3p-top2 .v3s-scroll');       /* a new card: no chart, table or focus of an earlier paint to keep */
-    var snapshot = study && (fresh ? {chartLeft: null, focus: null} : V.splits.capture(study));
     var anchor = sliding === id && box.querySelector(':scope > .v3p-top2 .v3p-c2__plot') ? box.querySelector(':scope > .v3p-top2') : put(box, 'v3p-top2', quick + chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
     if (study && !on) V.splits.restore(study, snapshot);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
@@ -3906,12 +3908,14 @@
     if (cur) cur.box.removeAttribute('data-v3wait');
     if (!cur) { if (V.splits) V.splits.release(); return; }
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
+    dockFlag(box);
+    if (box.__late) box.__late();
     if (!head || !doc) {
       if (V.splits) V.splits.release();
       drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder'); drop(box, 'v3p-cfb-prices');
       drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
     }
-    if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = null; return; }      /* closed: the next card starts fresh */
+    if (!head) { box.__periodPin = null; if (box.__periodTail) box.__periodTail(); last.card = last.tabs = last.duo = last.whole = null; return; }      /* closed: the next card starts fresh */
     // WebKit clamps scrollTop while the chart is briefly detached during a
     // same-card repaint. Read the actual position before any layout work.
     var keepTop = L3 && doc && box.__v3pPainted === box.firstElementChild ? box.scrollTop : null;
@@ -3961,6 +3965,11 @@
       }
       return;
     }
+    /* smooth-1231: a phone's new card, or its next prop, is built whole, but what stands far below the screen (the chart and all under
+       it) is laid out one frame after the player, the line and the pick are drawn: in one go the two were the longest stop of the tap */
+    var late = L3 && cardsOn() && PHONE3 && PHONE3.matches && box.__v3pWhy !== id && !revealShortcut && (box.dataset.tab || 'overview') === 'overview' &&
+      (box.querySelector(':scope > .v3p-tabs3') ? !!mw && last.card === mw.card && last.id !== id && box.__below > 150 && !(document.activeElement && document.activeElement.closest(LATER))
+        : LOW.matches && !last.whole && !stay && keepTop === null);      /* only a card opened from the board: the open card drawn anew (a price ran out) keeps its length, or the member would lose the place */
     var chart3 = null;
     if (L3) { chart3 = paint3(box, r, doc, st, id, head); if (!chart3) return; }     /* null: painted in full once its research is read (this same turn) */
     else if (L2) paint2(box, r, doc, st, id, head);
@@ -3984,8 +3993,9 @@
     if (dockAdd && hubAdd) dockAdd.inert = !!hubAdd.inert;
     /* nothing to add here (a view-only line, or the reason is already printed in the card): a phone shows no bar at all */
     box.querySelector(':scope > .v3p-dock').classList.toggle('is-view', LX && (!dockAdd || (dockAdd.disabled && !!box.querySelector(':scope > .v3p-dock .v3p-dock-why'))));
+    dockFlag(box);
     watchAdd(box);
-    if (chart3) chart3();
+    if (late) laterPart(box, chart3); else if (chart3) chart3();
     if (box.__periodTail) box.__periodTail();
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
@@ -3998,13 +4008,30 @@
       if (Math.abs(box.scrollTop - want) > 2) box.scrollTop = want;
     }
     box.__v3pPainted = box.firstElementChild;
-    last.id = id; last.tab = tab; last.doc = doc;
+    last.id = id; last.tab = tab; last.doc = doc; last.whole = true;
     if (head.__v3Card && head.__v3Card.restoreLine) head.__v3Card.restoreLine();
     if (L3) letters(box, id);
-    if (L3 && part('slide')) setTimeout(function () { chartFit(box); }, 60);
+    if (L3 && !late && part('slide')) setTimeout(function () { chartFit(box); }, 60);
     if (L3 && part('folding')) foldRow(box, head);
     if (revealShortcut) revealShortcut();
   }
+  /* the rest of a new card (player3.css, data-v3late), two frames after its top; the next paint of the card, if sooner, brings it at once */
+  var LATER = '#hub-detail>:is(.v3p-top2,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh)';
+  function laterPart(box, chart) {
+    var show = box.__late = function (now) {
+      if (box.__late !== show) return;
+      box.__late = null; box.removeAttribute('data-v3late');
+      var rest = function () {
+        chart();
+        if (part('slide')) setTimeout(function () { chartFit(box); }, 60);
+      };
+      if (now !== true) { rest(); return; }
+      frame(function () { rest(); if (show.more) frame(schedule); });
+    };
+    box.setAttribute('data-v3late', '');
+    frame(function () { show(true); });
+  }
+  function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 0); }); }      /* once the page as it is now has been drawn */
   /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
      to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */
   function tabsTop(box) {
@@ -4019,6 +4046,14 @@
   /* the phone shows the combined bar only once the card's own Add button (the decision strip) has scrolled out of view: on first view
      the strip itself is the action, and the bar never sits over the pick summary (player.css, max-width 1023px) */
   var dockQ = 0;
+  /* smooth-1231: "the bar is up" is said on the bar itself, and on the page only for what stands on it (a message, the session bar):
+     as a class of the whole page it styled every element of the card again each time the bar came or went */
+  function dockFlag(box) {
+    var R = document.documentElement, dock = box.querySelector(':scope > .v3p-dock'), on = R.classList.contains('v3p-dock-on');
+    if (dock && dock.classList.contains('is-up') !== on) dock.classList.toggle('is-up', on);
+    var up = on && !!dock && !dock.classList.contains('is-view') && !!box.closest('#u-hub.h-card-open');
+    if (R.classList.contains('v3p-dock-up') !== up) R.classList.toggle('v3p-dock-up', up);
+  }
   function dockCheck() {
     dockQ = 0;
     var box = document.getElementById('hub-detail'), R = document.documentElement;
@@ -4027,6 +4062,7 @@
     /* above the v3 header's foot (56px) = scrolled away; below the viewport (not reached yet) = not */
     var on = !add || add.getBoundingClientRect().bottom < 64;
     if (R.classList.contains('v3p-dock-on') !== on) R.classList.toggle('v3p-dock-on', on);
+    dockFlag(box);
   }
   function watchAdd(box) {
     if (!box.__v3pDock) {
@@ -4455,7 +4491,7 @@
   /* "folding" (waits for the owner's yes): once the big chance has left the screen, Back, link and star stay on top in one row with the
      player, the line, the letter and the chance that the card prints. The row lies over the card (a sibling of it), so it takes no room
      at the top and moves nothing. Phones only: a wide window keeps the whole column in sight. */
-  var FOLD_H = 52, PHONE3 = window.matchMedia ? window.matchMedia('(max-width:1023px)') : null;
+  var FOLD_H = 52, PHONE3 = window.matchMedia ? window.matchMedia('(max-width:1023px)') : null, LOW = window.matchMedia ? window.matchMedia('(max-height:1079px)') : {};      /* LOW: the screen ends above the chart of every card */
   function foldRow(box, head) {
     var bar = box.parentElement.querySelector(':scope > .v3p-foldbar'), dec = box.querySelector(':scope > #hub-decision');
     var btn = function (c) { var b = head.querySelector(':scope > ' + c); return b ? b.outerHTML : ''; }, h3 = head.querySelector('h3');
@@ -4473,6 +4509,8 @@
   }
   function folded(box) {
     var bar = box.nextElementSibling, n = box.querySelector(':scope > #hub-decision > .h-dec-chance');
+    var tabs = box.querySelector(':scope > .v3p-tabs3');
+    box.__below = tabs ? tabs.getBoundingClientRect().top - box.getBoundingClientRect().bottom : 0;      /* how far under the screen the tabs and all after them start (paint, late) */
     if (!bar || !bar.classList.contains('v3p-foldbar')) return;
     var on = !!n && !!PHONE3 && PHONE3.matches && n.getClientRects().length > 0 && n.getBoundingClientRect().bottom < box.getBoundingClientRect().top + 8;
     if (on) { bar.style.top = box.offsetTop + 'px'; bar.style.left = box.offsetLeft + 'px'; bar.style.width = box.clientWidth + 'px'; }

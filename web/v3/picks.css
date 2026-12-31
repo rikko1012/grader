@@ -10,24 +10,24 @@
 
 /* ---------------------------------------------------------------- ground + the hub's variables on the v3 tokens */
 html[data-ui-v3] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools),
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._){
   --u-gold:var(--sc-accent);--u-accent:var(--sc-accent);--u-bg:var(--sc-bg);--u-panel:var(--sc-s1);--u-panel2:var(--sc-s2);--u-panel-2:var(--sc-s2);--u-panel3:var(--sc-s3);
   --u-line:var(--sc-hair);--u-line2:var(--sc-edge);--h-line:var(--sc-hair);--u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-p:var(--sc-muted);--u-faint:var(--sc-faint);
   --u-good:var(--sc-good);--u-warn:var(--sc-poor);--u-ink:var(--sc-ink-on-accent);
   color:var(--sc-text);font-family:var(--sc-font)}
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._){
   position:relative;isolation:isolate;background:var(--sc-bg)}
 /* the lit band behind the page title (the approved dusk falloff, sport tinted; subtle) */
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden]))::before{
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._)::before{
   content:"";position:absolute;left:0;right:0;top:0;height:280px;z-index:-1;pointer-events:none;
   background:radial-gradient(70% 90% at 94% -8%,color-mix(in srgb,var(--sc-accent-fill) var(--sc-lit),transparent) 0%,color-mix(in srgb,var(--sc-accent-fill) calc(var(--sc-lit) * .4),transparent) 42%,transparent 78%),
     radial-gradient(120% 70% at 60% -10%,color-mix(in srgb,var(--sc-accent-fill) var(--sc-lit-fill),transparent),transparent 80%);
   -webkit-mask-image:linear-gradient(#000 40%,transparent);mask-image:linear-gradient(#000 40%,transparent)}
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])) .h-top h1{
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._) .h-top h1{
   color:var(--sc-text);font:600 30px/1.05 var(--sc-font)!important;letter-spacing:-.025em!important}
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])) .h-top .h-eyebrow{color:var(--sc-faint)}
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._) .h-top .h-eyebrow{color:var(--sc-faint)}
 @media (min-width:1024px){
-  html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])) .h-top h1{font-size:40px!important;letter-spacing:-.03em!important}}
+  html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._) .h-top h1{font-size:40px!important;letter-spacing:-.03em!important}}
 
 /* shared type, controls and links in these sections */
 html[data-ui-v3] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools) :is(h2,h3,h4){color:var(--sc-text);font-family:var(--sc-font);letter-spacing:-.015em}
@@ -77,7 +77,7 @@ html[data-ui-v3][data-theme="light"] #u-hub .v3c-pill[aria-pressed="true"] .v3c-
 
 /* ---------------------------------------------------------------- My picks */
 html[data-ui-v3] #u-hub #hub-picks-section .h-section-head{margin:0 0 18px}
-html[data-ui-v3] #u-hub #hub-picks-section:has(.v3c-pills) .h-pick-filters{display:none}
+html[data-ui-v3] #u-hub #hub-picks-section[data-pills] .h-pick-filters{display:none}
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-picks-top[hidden]{display:none}
 html[data-ui-v3] #u-hub #hub-picks-section .v3c-pill-rows{margin:20px 0 4px}
 html[data-ui-v3] #u-hub .v3c-score{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:var(--sc-s1);border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),var(--sc-drop);overflow:hidden}
@@ -166,7 +166,7 @@ html[data-ui-v3] #u-hub .h-gap:focus-visible{outline:2px solid var(--sc-accent);
 /* ---------------------------------------------------------------- Record (member hub) */
 html[data-ui-v3] #u-hub #hub-record-section .h-section-head{flex-wrap:wrap;align-items:flex-start;margin:0 0 18px}
 html[data-ui-v3] #u-hub #hub-record-section .h-section-head h2{font:600 20px/1.2 var(--sc-font)}
-html[data-ui-v3] #u-hub #hub-record-section:has(.v3c-pills) #hub-record-sport{display:none}
+html[data-ui-v3] #u-hub #hub-record-section[data-pills] #hub-record-sport{display:none}
 html[data-ui-v3] #u-hub #hub-record-section .h-section-head .v3c-pills{flex:1 1 100%;margin:4px 0 0}
 html[data-ui-v3] #u-hub #hub-record-body>p{display:inline-block;margin:0 22px 4px 0;font-size:14px}
 html[data-ui-v3] #u-hub #hub-record-body>p a{color:var(--sc-link);text-decoration:none;min-height:40px;display:inline-flex;align-items:center}
@@ -281,7 +281,7 @@ html[data-ui-v3] #u-hub :is(#hub-books-section,#hub-game-prices) .h-book-game .h
 html[data-ui-v3] #u-hub :is(#hub-books-section,#hub-game-prices) .h-book-empty{color:var(--sc-muted)}
 /* ---- polish1 (2026-11-20) ---- */
 /* one eyebrow rule on every page: none above page titles (SHARED-4), as on the Board and Slips */
-html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])) .h-top .h-eyebrow{display:none!important}
+html[data-ui-v3] #u-hub .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],#_._) .h-top .h-eyebrow{display:none!important}
 /* the hit rate against the chance you saw, under the hero figure (no arrow at 0.0, colour only on the delta) */
 html[data-ui-v3] #u-hub .v3c-tile.is-hero .v3c-vsaw{display:block;margin-top:4px;color:var(--sc-muted);font:400 13px/1.35 var(--sc-font)}
 html[data-ui-v3] #u-hub .v3c-tile.is-hero .v3c-vsaw b{display:inline!important;font:600 13px/1.35 var(--sc-font)!important;letter-spacing:0!important;color:var(--sc-text)}
@@ -353,9 +353,9 @@ html[data-ui-v3] #u-hub #hub-books-section .h-books-list small{color:var(--sc-ac
 /* ui-qol-1216 (C): desktop page gutter. My picks, Public Record, the Edge tools and Pick of the day start at the Board's 24px
    (they sat at 32px and 44px), so the left edge holds when the section changes. Phone and tablet are untouched. */
 @media (min-width:1101px){
-  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden])){padding-left:24px!important;padding-right:24px!important}
-  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden]))>:is(.h-top,#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section){padding-left:0!important;padding-right:0!important}
-  html[data-ui-v3] #u-hub:not(.h-board-mode):not(.h-studio-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden])) .sc-v3-edge{padding-left:0;padding-right:0}
+  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],.potd-on .h-center,#_._){padding-left:24px!important;padding-right:24px!important}
+  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],.potd-on .h-center,#_._)>:is(.h-top,#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section){padding-left:0!important;padding-right:0!important}
+  html[data-ui-v3] #u-hub:not(.h-board-mode):not(.h-studio-mode) .h-center:is([data-section=picks],[data-section=record],[data-section=ev],[data-section=arb],[data-section=books],.potd-on .h-center,#_._) .sc-v3-edge{padding-left:0;padding-right:0}
   html[data-ui-v3] #u-hub .h-center>#potd-section{max-width:932px}      /* its card keeps the width it had inside the old padding */
 }
 /* ui-qol-1216 (D): selects on these pages carry the board filters' chevron in place of the browser's own arrow (:not(#_) only

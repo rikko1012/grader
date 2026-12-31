@@ -328,9 +328,11 @@
       toggle.className = 'pg-board-tools';
       toggle.type = 'button';
       toggle.setAttribute('aria-expanded','false');
+      board.setAttribute('data-tools-shut','');
       toggle.innerHTML = CARDS ? '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v12M3 13l3 3 3-3M14 16V4M11 7l3-3 3 3"/></svg><span></span>' : '<span></span><strong>Board tools</strong>';
       toggle.addEventListener('click',function () {
         toggle.setAttribute('aria-expanded',toggle.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+        board.toggleAttribute('data-tools-shut', toggle.getAttribute('aria-expanded') !== 'true');
         if (CARDS) board.dataset.pgTools = toggle.getAttribute('aria-expanded') === 'true' ? 'open' : '';
       });
       title.before(toggle);

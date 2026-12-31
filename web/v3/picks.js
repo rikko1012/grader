@@ -42,6 +42,8 @@
   /* ---------------------------------------------------------------- pills that press a hub <select> */
   function pills(sel, host, counts) {
     if (!sel || !host) return;
+    var own = host.closest('#hub-picks-section,#hub-record-section');
+    if (own && !own.dataset.pills) own.dataset.pills = '1';                  /* the hub's own filters stand down (picks.css) */
     var box = host.querySelector('.v3c-pills[data-for="' + sel.id + '"]');
     if (!box) {
       box = document.createElement('div');

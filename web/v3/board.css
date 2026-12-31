@@ -874,7 +874,7 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump small,html[data-ui-v3] 
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-compare{justify-self:start}
 }
 /* ui-qol-1216 (7): an empty board offers one clear action (the empty state's own button), not the toolbar link as well */
-html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hub="clear-filters"]) #hub-clear{display:none}
+html[data-ui-v3] #u-hub #hub-board-section:is([data-empty-clear],#_._._) #hub-clear{display:none}
 /* ui-qol-1216 (8): a hold reason may take two lines before it is cut (its full text is the title); other rows keep their height */
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-table .h-scout-grade>.h-hold-why:not(.sc-bd-hide){display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal!important;height:auto;min-height:24px;padding-top:4px;padding-bottom:4px;line-height:16px!important}
@@ -1185,7 +1185,7 @@ html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools{display:none}
  html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools strong{font-weight:600;white-space:nowrap;color:var(--sc-accent)}
  html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools strong::after{content:'';margin:0 3px 2px 9px;display:inline-block;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
  html[data-ui-v3][data-pg-iphone] #u-hub .pg-board-tools[aria-expanded=true] strong::after{transform:rotate(225deg);margin-bottom:-1px}
- html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode #hub-board-section[data-rx-mode=board]:has(.pg-board-tools[aria-expanded=false]) :is(.h-table-title:not(:has(#hub-clear:not([hidden]))),#hub-quick9:not(:has(.h-q9[aria-pressed=true])),#sc-bd-legend){display:none!important}
+ html[data-ui-v3][data-pg-iphone] #u-hub.h-board-mode #hub-board-section[data-rx-mode=board][data-tools-shut][data-tools-shut] :is(.h-table-title:not(:has(#hub-clear:not([hidden]))),#hub-quick9:not(:has(.h-q9[aria-pressed=true])),#sc-bd-legend){display:none!important}
 }
 
 /* The same two footer rows for pick'em and priced lines. Keep the
@@ -1323,7 +1323,7 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn:hover{background:color-
 html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn:active{transform:scale(.92)}
 /* Reserve a real action cell when Genie and Add share the last column. */
 @media (min-width:1101px) {
-  html[data-ui-v3] #u-hub #hub-table:has(td.h-c-add .h-ask-btn) .h-c-add{width:98px!important;padding-inline:4px 8px!important}
+  html[data-ui-v3] #u-hub #hub-table[data-ask=row]:not(td._) .h-c-add{width:98px!important;padding-inline:4px 8px!important}
   html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-ask-btn{vertical-align:middle}
   html[data-ui-v3] #u-hub #hub-table td.h-c-add .h-add{vertical-align:middle}
   html[data-ui-v3] #u-hub #hub-table th.h-c-hits button.h-th-sort{min-width:24px}

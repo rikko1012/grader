@@ -168,7 +168,7 @@ html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{
 html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){height:60px;width:60px}
 
 /* Clear both the 60 px tab bar and the 70 px player actions. Offline uses its measured offset. */
-html[data-app-feel][data-fe-fit].v3p-dock-on:not(.af-says):has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(138px + env(safe-area-inset-bottom))!important}
+html[data-app-feel][data-fe-fit].v3p-dock-up:not(.af-says):not(#_#_._._._) .u-toast{bottom:calc(138px + env(safe-area-inset-bottom))!important}
 html[data-app-feel][data-fe-fit] #u-toast .u-toast-undo{min-height:60px!important;min-width:60px!important}
 
 /* Press the symbol, not the touch area under the finger. */

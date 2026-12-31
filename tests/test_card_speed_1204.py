@@ -312,7 +312,7 @@ def test_client_paint_does_one_layout_and_reads_first():
     hub = (WEB / "upgrade-hub.js").read_text(encoding="utf-8")
     i = hub.index("async function selectDetail(id)")
     body = hub[i:i + 1100]
-    assert body.index("const pending=C.researchDoc(r)") < body.index("paintBoard();paintDetail();")
+    assert body.index("const pending=C.researchDoc(r)") < body.index("markOpen();paintDetail();")          # another prop marks its row, the board is not painted for it
     pl = (WEB / "v3" / "player.js").read_text(encoding="utf-8")
     w = pl[pl.index("function watchAdd(box)"):]
     w = w[:w.index("\n  }\n")]

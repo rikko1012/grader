@@ -61,9 +61,9 @@ html[data-ui-v3] .u-session-act a{min-height:44px}
   html[data-ui-v3] .u-session p{flex:1 1 0;min-width:0}
   html[data-ui-v3] .u-session-act{flex:none;flex-direction:column;gap:6px}
   html[data-ui-v3] .u-session-act a{justify-content:center;white-space:nowrap}
-  html[data-ui-v3] #u-hub:has(>#u-session) #hub-center{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
-  html[data-ui-v3] #u-hub:has(>#u-session) #hub-card-body{padding-bottom:calc(230px + env(safe-area-inset-bottom))}
-  html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-session{bottom:calc(var(--sc-dock-h,124px) + env(safe-area-inset-bottom))}
+  html[data-ui-v3] #u-hub:is(.has-session,#_) #hub-center{padding-bottom:calc(170px + env(safe-area-inset-bottom))}
+  html[data-ui-v3] #u-hub:is(.has-session,#_) #hub-card-body{padding-bottom:calc(230px + env(safe-area-inset-bottom))}
+  html[data-ui-v3].v3p-dock-up:not(#_#_._._._) .u-session{bottom:calc(var(--sc-dock-h,124px) + env(safe-area-inset-bottom))}
 }
 
 /* launch-polish-1224: spring badge pop on slip count change + crisp add-button micro-motion */
