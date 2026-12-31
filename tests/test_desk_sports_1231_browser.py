@@ -23,7 +23,7 @@ def member(env, browser, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
     for sport in expansion.NEW_SPORTS:
         monkeypatch.setenv(expansion.switch_name(sport), "1")
-    monkeypatch.setattr(expansion, "inventory", lambda srv, names: (set(names), False))
+    monkeypatch.setattr(expansion, "inventory", lambda srv, names, budget=1.5, again=None: (set(names), False))
     now = int(time.time())
     calls, errors = [], []
     mode = {}
