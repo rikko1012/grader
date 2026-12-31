@@ -358,6 +358,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     def finish():
         # Charge established quotes and their history first. A comparison has
         # no game log or model input, even when an exact quote is renewed.
+        nonlocal room
         if not comparisons:
             return out
         # A sibling lookup may have learned an earlier lock during this pass.
@@ -376,6 +377,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 break
             out.append(item)
             spare -= size
+        room = spare
         return out
 
     def renew_periods():
@@ -490,6 +492,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         spare_periods = {}
         sealed_pinned = {}
         sealed_goalies = []
+        columns = []
         if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
             metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
         seal_until = deadline
@@ -560,6 +563,30 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 else:
                     metrics["_nhl_pp_finish_periods"] = seal_until - .1
                     metrics["_nhl_pp_seal_periods"] = seal_periods
+        if (reuse and len(bare) >= 400 and period_count and nhl_period_room and life == wire.PROOF_LIFE
+                and room >= 400 * 2048 and (room < len(bare) * 2048 or os.getenv("SPORTS_NHL_PP_ROOMY_1230", "1") == "1")
+                and all(os.getenv("SPORTS_NHL_PP_" + name, "1") == "1" for name in (
+                    "FINISH_1229", "SEAL_1229", "MIXED_1229", "MIDDLE_1230", "EARLY_1230",
+                    "PERIOD_FRAMES_1230", "COLUMNS_1230"))):
+            # The optional batch cannot preempt a compact receipt, extend
+            # an expired seal, or give a full active finish a second turn.
+            def seal_columns(inputs):
+                if not inputs or spare_periods or time.monotonic() >= seal_until:
+                    return
+                reader = inputs[0]
+                if (reader.read_until is not None and
+                        (reader.late_left is None or not sealed_pinned)):
+                    return
+                from . import nhl_pp_columns
+                try:
+                    columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
+                                                       nhl_finish or deadline, time.monotonic, _size))
+                except nhl_pp_columns.BAD:
+                    columns.clear()
+                return len(columns)
+            metrics["_nhl_pp_columns"] = seal_columns
+            if nhl_finish is None:
+                metrics["_nhl_pp_short"] = True
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff
@@ -697,6 +724,25 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             if size <= room:
                 entry[2] = extra
                 room -= size
+    final = finish()
+    if columns:
+        n = periods = 0
+        affected = {r["offer"]["event_id"] for r in bare if r.get("source_lock")}
+        by_key = {r["_ladder_key"]: r for r in bare}
+        for entry, extra, size, key in columns:
+            row = by_key[key]
+            if (entry[0] and entry[2] is None and size <= room and row["offer"]["event_id"] not in affected
+                    and not row.get("_nhl_attempted") and not row.get("research_log")):
+                entry[2] = extra
+                room -= size
+                n += 1
+                periods += extra[3]["scope"] == "first_period"
+        if counts is not None:
+            counts["nhl_pp_column_logs"] = n
+            counts["nhl_pp_1p_attempted"] = min(period_count, counts["nhl_pp_1p_attempted"] + periods)
+            for name, recovered in (("nhl_pp_1p_time_deferred", periods), ("nhl_pp_time_deferred", n)):
+                if name in counts:
+                    counts[name] = max(0, counts[name] - recovered)
     # A fresh join is authoritative, including missing, revised and void data.
     if college is not None:
         college["cfb_pp_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e in refs)
@@ -705,7 +751,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if period_count:
             counts["nhl_pp_1p_logs"] = sum(bool(e[0] and e[2] and e[2][3]) for e, r in zip(refs, bare)
                                             if r.get("price_ladder_only"))
-    return [r for r in finish() if r[0] is not None]
+    return [r for r in final if r[0] is not None]
 
 
 def _nhl_base(doc):

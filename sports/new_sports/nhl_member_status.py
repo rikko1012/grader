@@ -16,7 +16,7 @@ COUNTS = frozenset(
         "1p_warm 1p_time_deferred 1p_size_deferred 1p_source_deferred 1p_no_score_packet "
         "elapsed_ms cpu_ms finish_ms time_deferred size_deferred read_errors box_reads detail_reads "
         "reused_box reused_detail bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
-        "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried"
+        "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried column_logs"
     ).split()
 } | {
     f"nhl_board_{kind}_{name}"

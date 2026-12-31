@@ -147,7 +147,11 @@ def test_the_open_skater_frame_can_finish_its_other_markets_before_cache_writes(
     assert clock[0] > 3.55 and len(extra) == 594 and m["nhl_pp_1p_sent_logs"] == 607
     assert complete == normal and complete["other"][:948] == old["other"][:948]
     # Sharing an already open frame cannot buy more wall time.
-    partial, m, _ = replay(cut=960.5, cost=.002)
+    # Isolate the lookup deadline from the subsequent independent
+    # column receipt pass. The latter does not use a lookup turn.
+    with monkeypatch.context() as mp:
+        mp.setenv("SPORTS_NHL_PP_COLUMNS_1230", "0")
+        partial, m, _ = replay(cut=960.5, cost=.002)
     assert 13 < m["nhl_pp_1p_sent_logs"] <= 13+225
     assert all(not a[2] or a == b for a, b in zip(old["other"], partial["other"], strict=True))
 
@@ -295,7 +299,9 @@ def test_pinned_finish_at_544_full_hits_before_the_first_period(board, clock, mo
     plain, counts, plain_issued = replay(grouped=False, **args)
     assert len(plain_issued) == 400 and counts["nhl_pp_sent_logs"] == 944
     assert counts["nhl_pp_1p_sent_logs"] == 0 and all(not r[2] for r in plain["other"][948:])
-    assert 544 < replay(cut=543.5, cost=.002)[1]["nhl_pp_sent_logs"] <= 544+225
+    with monkeypatch.context() as mp:
+        mp.setenv("SPORTS_NHL_PP_COLUMNS_1230", "0")
+        assert 544 < replay(cut=543.5, cost=.002)[1]["nhl_pp_sent_logs"] <= 544+225
 
 
 def test_early_finish_requires_current_pins_proof_and_clock(board):

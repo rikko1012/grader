@@ -443,6 +443,8 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
                          bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb, queue)
         if nhl_prices and metrics and (seal_periods := metrics.pop("_nhl_pp_seal_periods", None)):
             seal_periods()  # before any window, turn or fact cache write
+        if nhl_prices and metrics and (seal_columns := metrics.pop("_nhl_pp_columns", None)):
+            seal_columns(metrics.pop("_nhl_pp_pins", None))
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:
@@ -810,6 +812,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     mixed = archived_games if nhl_prices and getattr(archived_games, "late_left", None) is not None else None
     period_finish = (nhl_prices and not mixed and archived_games and archived_games.first_reads
                      and metrics is not None and metrics.get("_nhl_pp_finish_periods"))
+    short_open = time.monotonic() if nhl_prices and metrics and metrics.get("_nhl_pp_short") else None
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
@@ -1072,6 +1075,33 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     # Only the unvisited suffix. Its ordinary cold turn has
                     # already expired. The pinned source closes after sealing.
                     metrics["_nhl_pp_goalie_tail"] = (history, path, ordered, offset, nhl_tail, events, players)
+        if (short_open is not None and not warm and metrics.get("_nhl_pp_short")
+                and not mixed and not staged and not reserves and not compact
+                and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .60)
+                and 200 <= len(ordered) - offset <= 1800 and room >= 400
+                and archived_games and waited and archived_games.hits >= 50
+                and (tick - short_open) > .002 * archived_games.hits
+                and not any(metrics.get(k) for k in ("history_read_errors", "split_read_errors", "history_size_deferred"))
+                and getattr(archived_games, "sound", False)
+                and archived_games.fast and len(archived_games.ready) >= 400
+                and archived_games.rink and archived_games.box and archived_games.pinned
+                and all(pin() for pin in archived_games.pinned)):
+            # With no spare finish time, reserve part of the original
+            # deadline only for a completely pinned suffix. A cold line
+            # always keeps its ordinary turn. On an early stop give every
+            # full-game lookup its original priority over a column.
+            metrics.pop("_nhl_pp_short")
+            if all(not r.get("source_lock")
+                   and r.get("_ladder_key") in archived_games.ready and id(r) not in nhl_tail
+                   for r in ordered[offset:]):
+                from . import nhl_pp_columns
+                seal = metrics.pop("_nhl_pp_columns")
+                got = seal(nhl_pp_columns.remaining(archived_games, waited, nhl_tail, events, players, memo))
+                if got == len(ordered) - offset and all(r.get("price_ladder_only") for r in ordered[offset:]):
+                    metrics["history_time_deferred"] = got
+                    break
+                # Unproved rows keep their turn. At publication an ordinary
+                # receipt always wins over a partially prepared column.
         if size_tail:
             if tick >= reserve_until or process_time() >= size_cpu:
                 break
@@ -1126,6 +1156,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             if not warm:
                 metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
             continue
+        if nhl_prices and not warm and metrics and (short_open is not None or "_nhl_pp_columns" in metrics):
+            row["_nhl_attempted"] = True
         if waited and not warm:
             waited.turn(row)
         if reserves and not warm:
@@ -1260,6 +1292,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                        if archived_games else None)
             if mixed and current == [] and not warm and not row.get("_nhl_pp_late"):
                 # The deadline crossed inside this lookup, after the precheck.
+                if (row.get("_nhl_attempted") and time.monotonic() >= mixed.late_stop
+                        and "_game_binding" not in row):
+                    row.pop("_nhl_attempted")  # no underlying lookup was made
                 metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
                 continue
             board_stop = None
@@ -1485,6 +1520,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         pending_hockey.finish_warm(warm_history, path, events, players, as_of, memo, end, metrics)
     if archived_games and prepared is not None:
         try:
+            if (nhl_prices and metrics and "_nhl_pp_columns" in metrics
+                    and metrics.get("history_time_deferred") and not metrics.get("history_size_deferred")
+                    and not metrics.get("history_read_errors") and not metrics.get("split_read_errors")):
+                from . import nhl_pp_columns
+                metrics["_nhl_pp_pins"] = nhl_pp_columns.remaining(
+                    archived_games, waited, nhl_tail, events, players, memo)
             archived_games.detach()
             prepared.append(archived_games)
             if metrics is not None:
