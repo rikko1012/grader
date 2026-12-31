@@ -92,9 +92,22 @@ def test_no_cold_turn_without_progress_or_worker_room(slate, monkeypatch, option
     assert 0 < len(shown) <= 31
 
 
-def test_half_kept_is_not_a_cold_slate(slate, monkeypatch):
-    seeded, _, _ = run(slate, monkeypatch, offers=slate.offers[:1042], delay=0.)
-    assert len(seeded) == 1042
+@pytest.mark.parametrize("kept", [1042, 1563, 1875, 1876, 1950])
+def test_partially_kept_pass_stays_bounded(slate, monkeypatch, kept):
+    seeded, _, _ = run(slate, monkeypatch, offers=slate.offers[:kept], delay=0.)
+    assert len(seeded) == kept
     shown, counts, wall = run(slate, monkeypatch, at=90)
-    assert counts["nhl_pp_fact_hits"] == 1042 and seeded <= shown
-    assert wall <= 3.11 and not counts.get("nhl_pp_spare_rows")
+    assert counts["nhl_pp_fact_hits"] == kept and seeded <= shown
+    assert wall <= 4.61
+    if kept >= 1876:  # 90% of the 2084 lines are already present.
+        assert wall <= 3.11 and not counts.get("nhl_pp_spare_rows")
+    else:
+        assert counts.get("nhl_pp_spare_rows") and wall >= 4.49
+
+
+@pytest.mark.parametrize("limits,cap", [({"until": 3.5}, 3.5), ({"rate": .75}, 2.75 / .75)])
+def test_partially_kept_respects_short_worker_window(slate, monkeypatch, limits, cap):
+    seeded, _, _ = run(slate, monkeypatch, offers=slate.offers[:1042], delay=0.)
+    shown, counts, wall = run(slate, monkeypatch, at=90, **limits)
+    assert len(seeded) == 1042 and seeded <= shown
+    assert counts["nhl_pp_spare_rows"] and cap <= wall <= cap + .101

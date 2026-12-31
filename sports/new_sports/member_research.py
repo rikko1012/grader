@@ -1045,10 +1045,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     compact = metrics.pop("_nhl_pp_compact", None) if nhl_prices and sport == "nhl" and metrics else None
     pp_spare = metrics.pop("_nhl_pp_spare_until", None) if nhl_prices and large_nhl and metrics else None
     cold_spare = metrics.pop("_nhl_pp_cold_spare_until", None) if nhl_prices and large_nhl and metrics else None
-    # Count unchecked carried keys too. Only an actually cold worker queue
-    # can spend this shorter allowance. Leave marks and detach unchanged.
+    # The games with resident pages can fill half the slate before earlier
+    # starts get a turn. Count unchecked keys too, and stop at 90% coverage.
     cold_turn = (cold_spare is not None and waited is not None and not mixed
-                 and 2 * (len(archived_games.ready) + len(archived_games.spare)) < len(ordered))
+                 and 10 * (len(archived_games.ready) + len(archived_games.spare)) < 9 * len(ordered))
     read_spare = cold_spare if cold_turn else pp_spare
 
     def spare_period(row, record, needed):

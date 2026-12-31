@@ -9,7 +9,7 @@ from sports.new_sports import member, member_research as mr, nhl_pp_keep, nhl_so
 from sports.new_sports import price_options, splits, store
 from sports.tests.nhl_period_case import details
 from sports.tests.test_nhl_pp_facts_1227 import db  # noqa: F401
-from sports.tests.test_pp_nhl_period_research_1226 import NOW, START, item, offer, rows
+from sports.tests.test_pp_nhl_period_research_1226 import NOW, START, item, offer, rows, setup
 
 
 def _slate(db, monkeypatch):
@@ -147,3 +147,70 @@ def test_three_cold_passes_use_the_primary_pages_for_each_exact_market(db, monke
         return
     assert all(missing == dropped == 0 for *_, missing, dropped in traces), str(traces)
     assert traces[0][3:5] == (126, 126), str(traces)
+
+
+def test_later_resident_games_cannot_starve_earlier_prices(db, monkeypatch):
+    # Both source windows are warm for the late game, but no PP histories
+    # have been kept. The late group can cross half the slate all by itself.
+    def replay(root, enabled):
+        with monkeypatch.context() as mp:
+            for flag in ("SPORTS_NHL_PP_COLD_SPARE_1231", "SPORTS_NHL_PP_COLD_PAIRS_1231"):
+                mp.setenv(flag, str(int(enabled)))
+            setup(root, mp)
+            offers, players, owner = _slate(root, mp)
+            events, roster = mr.discover.load()
+            tick = [0.]
+            clock = SimpleNamespace(monotonic=lambda: tick[0])
+            for mod in (mr, nhl_pp_keep, price_options, nhl_window):
+                mp.setattr(mod, "time", clock)
+            single, lookup = nhl_sources.Window.single, nhl_pp_keep.Kept.lookup
+
+            def timed(self, pid, cutoff):
+                if pid not in self.players:
+                    tick[0] += .130
+                return single(self, pid, cutoff)
+
+            def stalled(window, group, cutoff, deadline):
+                tick[0] = deadline
+                return {}
+
+            def checked(self, *args, **kwargs):
+                tick[0] += .0009
+                return lookup(self, *args, **kwargs)
+
+            mp.setattr(nhl_window, "pp_batch", stalled)
+            mp.setattr(nhl_sources.Window, "single", timed)
+            mp.setattr(nhl_pp_keep.Kept, "lookup", checked)
+            mp.setattr(mr, "process_time", lambda: tick[0] * .3)
+            counts = []
+            previous = set()
+            for step in range(10):
+                now = NOW + timedelta(seconds=step * 60)
+                at, seen = member._iso(now), wire.iso(now.timestamp() - 1)
+                for row in events + roster:
+                    row["observed_at"] = seen
+                pages = {}
+                with store.history_batch(reuse_nhl=True) as read:
+                    read.collect_nhl_splits(root / "splits" / "history.db", at)
+                    for path in (root / "history.db", root / "splits" / "history.db"):
+                        read.prime_nhl(path, players[153:], at, tick[0] + 5.)
+                    read.bind_nhl(pages, at, False)
+                block = dict(sport="nhl", platform=wire.PP, seen=seen, main={},
+                             other=[item(dict(o, observed_at=seen)) for o in offers])
+                doc = dict(sport="nhl", rows=[], counts={}, feeds={wire.PP: dict(at=seen, state="ok")})
+                tick[0] = 0.
+                price_options.attach(doc, {wire.PP: block}, now, member.MAX_BYTES, directory=root,
+                                     seconds=50., nhl_handoff=pages, nhl_spare_until=12.)
+                got = {r["offer"]["offer_id"] for r in rows(doc, now) if r.get("research_log")}
+                counts.append(sum(owner[k] < 153 for k in got))
+                assert previous <= got and tick[0] <= 4.631
+                if enabled and step == 0:
+                    assert len(got) > len(offers) // 2 and doc["counts"]["nhl_pp_reordered"]
+                assert len(price_options._encode(doc["research_prices"])) <= wire.MAX_WIRE
+                previous = got
+            return counts
+
+    baseline = replay(db.parent / "original" / "nhl", False)
+    improved = replay(db.parent / "paired" / "nhl", True)
+    assert improved[0] > baseline[0]
+    assert all(n >= old for n, old in zip(improved, baseline)), (improved, baseline)
