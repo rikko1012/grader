@@ -50,6 +50,7 @@ ONE = threading.Lock()   # boards-1223: one remake at a time over all sports (le
 _BEHIND = threading.local()
 _PANELS = {}       # sport -> (last observation, token hash, changed at, count, last interval)
 _PANEL_LOCK = threading.Lock()
+_PANEL_WAKE = threading.Event()
 _NO_BOARD = object()
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
@@ -101,6 +102,7 @@ def warm_on():
 
 
 def reset():
+    _PANEL_WAKE.clear()
     with _PANEL_LOCK:
         _PANELS.clear()
     with _GUARD:
@@ -983,6 +985,14 @@ def _refresh(srv, sport, make, optional, token):
             _ENDED[sport] = time.time()
 
 
+def panel_published(sport):
+    """A completed book refresh may invalidate a whole answer. Only wake the existing worker."""
+    if (sport in SPORTS and sport in _READY and warm_on()
+            and os.getenv("SCOUT_PANEL_WAKE_1231", "1") == "1"
+            and time.time() - _ASKED.get(sport, -ASKED_S) < ASKED_S):
+        _PANEL_WAKE.set()
+
+
 def warm_once(srv, make, now=None):
     live = now is None
     now = time.time() if live else now
@@ -1003,6 +1013,14 @@ def warm_once(srv, make, now=None):
         if entry and withdrawn(sport, entry.get("listing_basis"), now):
             return 0, 0
         if lost_proof(sport, entry, now):
+            return 1, 0
+        # A refreshed panel can make a young answer unusable long before
+        # its original expiry. Let the normal checked repair go first.
+        # Never move an inactive or backed-off sport into the work queue.
+        if (entry and now - _ASKED.get(sport, -ASKED_S) < ASKED_S
+                and now >= _FAILED.get(sport, 0) and now - _ENDED.get(sport, 0) >= LEAST_S
+                and sport not in _RUNNING and os.getenv("SCOUT_PANEL_WAKE_1231", "1") == "1"
+                and _why_not(srv, sport, entry, now) == "switch or hold changed"):
             return 1, 0
         end = entry.get("proof_until") if entry else None
         if end is not None and now < end <= now + _lead_time():
@@ -1067,13 +1085,14 @@ def first_made(srv):
     return not warm_on() or all(s in _READY or s in _ENDED or s in _TRIED for s in SPORTS)
 
 
-def warm_forever(srv, make, sleep=time.sleep):
+def warm_forever(srv, make, sleep=None):
     if warm_on():
         for sport in SPORTS:
             _ASKED.setdefault(sport, time.time())
     pause = 1.0                                         # a start: made at once, not after the first full pause
     while True:
-        sleep(pause)
+        (sleep or _PANEL_WAKE.wait)(pause)
+        _PANEL_WAKE.clear()
         pause = WARM_EVERY_S
         if warm_on():
             try:

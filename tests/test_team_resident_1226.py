@@ -146,6 +146,54 @@ def test_unproven_inputs_never_stand_in_for_cold_capacity(pair, monkeypatch, rea
     assert ("ws_team_odds", pair.sport) not in cache
 
 
+@pytest.mark.parametrize("update", ["winner", "board", "pending", "withdrawn", "locked", "unrelated", "same", "memory"])
+def test_capacity_wait_may_finish_on_a_newly_published_pair_only(pair, update, monkeypatch):
+    key = pair.board if update == "board" else pair.market
+    old = server._RESULTS.pop(key)
+    calls = []
+    clock = [10.]
+    original = team._local_games
+
+    def check(*args):
+        calls.append(pair.sport)
+        return original(*args)
+
+    def complete(kind, end, first):
+        assert first and kind == "prices"
+        clock[0] = end
+        if update == "same":
+            return False
+        if update == "unrelated":
+            server._RESULTS[("winner_games", "other")] = old
+        else:
+            server._RESULTS[key] = old
+        if update == "pending":
+            server._INFLIGHT[key] = threading.Event()
+        elif update == "withdrawn":
+            server._RESULTS[("!fail", key)] = (old[0], (503, b"source"), None, old[3])
+        elif update == "locked":
+            pair.snap["price_due"] = time.time() - 1
+        elif update == "memory":
+            pair.mem["container_anon_mb"] = 4250
+        return False
+
+    monkeypatch.setattr(team, "_local_games", check)
+    monkeypatch.setattr(bt, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    monkeypatch.setattr(bt, "COLD_WAIT_S", 3.)
+    monkeypatch.setattr(bt, "_wait_slot", complete)
+    try:
+        status, body = pair.read()
+        if update in ("board", "winner"):
+            assert status == 200 and pair.event["id"] in body["events"]
+            assert ("!fail", ("ws_team_odds", pair.sport)) not in server._RESULTS
+            assert pair.read() == (status, body)
+        else:
+            assert (status, body) == (503, {"error": "temporarily_busy"})
+        assert len(calls) == (1 if update in ("unrelated", "same") else 2)
+    finally:
+        server._INFLIGHT.pop(key, None)
+
+
 def test_a_combined_team_label_does_not_hide_the_first_valid_pair(pair):
     # The first offer for an event can have one compound team field. Later
     # offers carry the ordered pair, just as in the regular board_events pass.

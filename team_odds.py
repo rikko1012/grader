@@ -553,6 +553,20 @@ def _local_games(srv, sport):
         _LOCAL_CS2.release()
 
 
+def _published_inputs(srv, sport):
+    """Change detector only. Never hold either body through the capacity wait."""
+    import board_handoff
+    import smoke_ns
+    if smoke_ns.active():
+        return None
+    try:
+        keys = board_handoff.primary_key(sport), ("winner_games", sport)
+        with srv._RG:
+            return tuple((id(srv._RESULTS.get(k)), k in srv._INFLIGHT) for k in keys)
+    except (AttributeError, TypeError):
+        return None
+
+
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
     def compute():
@@ -564,6 +578,7 @@ def shared(srv, sport, snapshot, record):
         compute.local_cs2 = lambda: _local_cs2(srv, record)
     elif sport in ("soccer", "tennis", "nba", "nfl") and record is index_record:
         compute.local_games = lambda: _local_games(srv, sport)
+        compute.published_inputs = lambda: _published_inputs(srv, sport)
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)
     except Exception:

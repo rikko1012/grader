@@ -404,10 +404,14 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
         return compute()
     # A cold team display can join two completed snapshots in a bounded
     # local turn. Misses still need normal admission, as do all refreshes.
+    published = None
     if (key in (("ws_team_odds", "cs2"), ("ws_team_odds", "soccer"), ("ws_team_odds", "tennis"),
                 ("ws_team_odds", "nba"), ("ws_team_odds", "nfl"))
             and not optional and background_turn.pressure_on()):
         local = getattr(compute, "local_cs2" if key[1] == "cs2" else "local_games", None)
+        revision = getattr(compute, "published_inputs", None)
+        if local and revision and failure_event is not None:
+            published = revision()
         if local and (answer := local()) is not None:
             return answer
     # Budget a complete raw snapshot, pricing and indexing for a large slate.
@@ -418,7 +422,14 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
                                     failure_event=failure_event) as admitted:
         if admitted:
             return compute()
-        return _ADMISSION_BUSY
+    # A leader can finish publishing one of our two inputs while all heavy
+    # slots remain occupied. Recheck only that case, once. The tiny join
+    # still has to reserve memory and verify both inputs and all deadlines.
+    if published is not None and getattr(failure_event, "refused", None) == "capacity":
+        updated = revision()
+        if updated is not None and updated != published and (answer := local()) is not None:
+            return answer
+    return _ADMISSION_BUSY
 
 
 def _board_stale(key):

@@ -987,10 +987,10 @@ def _own_price(rec, now=None):
 
 
 def _two_sided_price(rec, plat):
+    if plat == "prizepicks":
+        return None
     a, b = _side(rec, "over"), _side(rec, "under")
     if not a or not b:
-        return None
-    if plat == "prizepicks":
         return None
     if plat == "underdog":
         x, y = a.get("payout"), b.get("payout")
@@ -1115,12 +1115,12 @@ class Read:
         else:
             self.books[line] = best[1], -best[0][0], holds
 
-    def _quote(self, line, rec, book, at, current, vote=None):
+    def _quote(self, line, rec, book, at, current, vote=None, *, both=True):
         """Track a two-way pair and its separate market report on the same source clock."""
         from market_column import family
         if not book or at is None:
             return
-        op = _two_sided_price(rec, book) if current else None
+        op = _two_sided_price(rec, book) if current and both else None
         payout = None
         if (self.sport in CROWDED and current
                 and (op or (book in _FIRST and _side(rec, "over") and _side(rec, "under")))):
@@ -1279,7 +1279,7 @@ class Read:
                 rank = (-n, standard_line.named(rec), _FIRST.get(book, 2), book)
                 vote = (rank, _logit(po / (po + pu)), _logit(p) if p is not None else None,
                         _weighed_in(sc.get("validation")))
-        paired = self._quote(line, rec, book, at, current, vote)
+        paired = self._quote(line, rec, book, at, current, vote, both=both)
         if current and book in EXCHANGES and both and (paired or vote is not None):
             o = rec["offer"]
             if self._paired is None:
@@ -1478,12 +1478,12 @@ def _crowded(sport, rec, po, read=None, single=None):
     return p if side == "over" else 1 - p
 
 
-def chance(rec, read, now=None):
+def chance(rec, read, now=None, *, _sides=None):
     """(chance of Over or None, how it was made, numbers for the sentence)."""
     line = rec["offer"]["line"]
     sport, m = rec.get("sport"), rec.get("market") or {}
     stat, label = m.get("stat"), m.get("stat_label") or ""
-    one = [s for s in SIDES if _side(rec, s)]
+    one = _sides if _sides is not None else [s for s in SIDES if _side(rec, s)]
     form = read.form or _form(rec)
     z = lambda c: max(-CLAMP, min(CLAMP, (c - line) / spread(sport, stat, max(line, .3), label)))
     price, model = read.price(line), read.model_at(line)
@@ -2902,7 +2902,7 @@ def _point_hold(rec, *, split=None, member=None):
         else:
             hold = dict(short="No pick", label="No pick", reason="The model withheld a direction for this offer.")
     reason = hold.get("reason") or hold.get("short") or "No pick at this line."
-    new = {k:v for k,v in s.items() if k not in _ASIDE + ("ap", "ga", "std", "pays_less")}
+    new = {k:v for k,v in s.items() if k not in _HOLD_SKIP}
     if split and not protected(s):
         new["rotation_split"] = True
     if display.get("std"):
@@ -3175,6 +3175,12 @@ def _member_view(rec, read=None, now=None, seen=None):
 
 
 _ASIDE = ("grade", "units", "units_model", "stake_basis", "stake_until", "stake_reason", "no_stake", "sizing", "featured", "letter_held", "model_grade", "line_chance")
+# Keep source key order when copying the scout block. The exclusions are
+# identical across every row of every board.
+_DROP_SKIP = frozenset(_DROP)
+_ASIDE_SKIP = frozenset(_ASIDE)
+_HOLD_SKIP = _ASIDE_SKIP.union(("ap", "ga", "std", "pays_less"))
+_NO_PICK_SKIP = _DROP_SKIP.union(_ASIDE_SKIP, ("pays_less", "range80", "std"))
 
 
 def _orphan(rec, lines):
@@ -3208,7 +3214,7 @@ def _aside(rec, lines=None, given=None):
             return rec
         u = min(sc["units"], LEAN_STAKE) if _num(sc.get("units")) else LEAN_STAKE
         return dict(rec, scout=dict(sc, grade="Lean", units=u, stake_reason=_stake_text("Lean", u)))
-    new = {k: v for k, v in sc.items() if k not in _ASIDE}
+    new = {k: v for k, v in sc.items() if k not in _ASIDE_SKIP}
     if lines is None:
         new.update(grade=None, units=None, stake_reason=None, std={"line": None, "grade": None},
                    hold={"label": "Model estimate", "short": "Model estimate", "code": "std_line",
@@ -3258,7 +3264,7 @@ def _no_pick(rec, read, *, even=False, evidence=""):
     else:
         detail = "No player projection or two-way price supports a pick at this line."
     label = "Research only"
-    new = {k: v for k, v in sc.items() if k not in _DROP + _ASIDE + ("pays_less", "range80", "std")}
+    new = {k: v for k, v in sc.items() if k not in _NO_PICK_SKIP}
     new.update(side=None, grade=None, units=0., units_model=0., no_stake=reason,
                p_side=None, p_over=None, p_under=None, p_push=None,
                projection=round(mid, 2) if mid is not None else None, ga=MARK, ap="usual",
@@ -3337,7 +3343,10 @@ def _view(rec, read=None, now=None, checked_until=None):
     # exchange payout in the shared cache for that unrelated app to inherit.
     solitary = (len(one) == 1 and _price_source(rec) in EXCHANGES and line not in read.both
                 and not any(src not in EXCHANGES and x for src, (_, x) in (read._singles or {}).get(line, {}).items()))
-    po, how, x = chance(rec, read, now) if solitary else read.once(line, lambda: chance(rec, read, now))
+    # These are this exact offer's sides. The shared lookup can skip chance
+    # entirely, and a miss need not inspect the same two legs again.
+    po, how, x = (chance(rec, read, now, _sides=one) if solitary else
+                  read.once(line, lambda: chance(rec, read, now, _sides=one)))
     if po is None:
         return _no_pick(real, read)
     if round(po, 6) == .5:
@@ -3386,7 +3395,7 @@ def _view(rec, read=None, now=None, checked_until=None):
         text = (sc.get("validation") or {}).get("detail") or text       # "Model: Under 97.9% · only Over offered", and where the number is from
     if held_back:
         text += " Our model is on the other side, so this stays a Lean."
-    new = {k: v for k, v in sc.items() if k not in _DROP}
+    new = {k: v for k, v in sc.items() if k not in _DROP_SKIP}
     if new.get("range80") is None:
         new.pop("range80", None)
     new.update(side=side, p_side=round(p, 6), p_over=round(po, 6), p_under=round(1 - po, 6), p_push=0.0, grade=name, units=u,
@@ -3891,7 +3900,7 @@ def _standard(found):
     """std-1: settle every prop's standard numbers from all its rows. A tab's or a price list's apps join the board's own."""
     for read, rows in (found or {}).values():
         try:
-            read.lines = (read.lines or standard_line.Lines()).more(rows)
+            read.lines = read.lines.more(rows) if read.lines else standard_line.Lines(rows)
         except Exception:                                    # noqa: BLE001 - an odd prop keeps its rows' own letters
             STATS["errors"] += 1
 

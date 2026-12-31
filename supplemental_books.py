@@ -79,11 +79,18 @@ def refresh(srv, sport, wait=False):
                     or header.get("status") not in (None, "ok", "ready", "active")
                     or header.get("state") not in (None, "ok", "ready", "active") for header in (doc, section)):
                 got.listing_prices = None
+            published = False
             with _LOCK:
                 if got is None:
-                    _PANEL.pop(sport, None)
+                    published = _PANEL.pop(sport, None) is not None
                 elif stamp >= _PANEL.get(sport, (0,))[0]:
                     _PANEL[sport] = got
+                    published = True
+            # Never run the board, query a receipt or signal under the
+            # publisher lock. The worker still checks whether it is due.
+            if published and sport in MAJOR:
+                import workspace_ready
+                workspace_ready.panel_published(sport)
         except Exception:
             pass                                    # the last good panel serves until its own age limit
         finally:
