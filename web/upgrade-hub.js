@@ -4577,6 +4577,10 @@ export function mount(C) {
     if(NEXT){const gs=boardGroups(rows()),pl=byPlayer(gs),us=pl?groupPlayers(gs):gs,k=pl?boardPlayerKey(r):linePropKey(r);
       H.page=Math.max(0,Math.floor(us.findIndex(u=>u.key===k)/(pl?PAGE_PLAYERS:PAGE_PROPS)));openLadders.add(linePropKey(r));}
     openPlayers.add(boardPlayerKey(r));
+    /* smooth-1231: a link (an alert, a shared card) moves the board to this line's sport, page and open ladder. Opening the card only
+       marks rows that are drawn, so the moved board is painted here, once (under an open card on a
+       phone it is owed, as ever). Ordinary taps change none of this and paint nothing. */
+    paintBoard();
   }
   function openPending() {
     if(H.pendingShare&&isOpen())return openShared();

@@ -116,6 +116,10 @@ def search(p, text):
     """Type into the hub's search box. On the phone the v3 board keeps it behind the header's search button (group A), so open it
     the way a member does first."""
     q = p.locator('#hub-q')
+    find = p.locator(".sc-v3-bar [data-v3=search]")
+    if text and find.is_visible():                       # an empty box the member just left is on its way out: the button keeps it open
+        find.click()
+        p.wait_for_function("document.activeElement && document.activeElement.id==='hub-q'")
     if not q.is_visible():
         if not text and not q.input_value():
             return                                   # hidden box is empty already (the board keeps it open while it has text)
