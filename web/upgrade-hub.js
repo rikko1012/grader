@@ -1801,7 +1801,9 @@ export function mount(C) {
           };
           flight.then(done,done);
         }
-        continue;
+        // A board on its first read says nothing about its tab yet (a starred
+        // player's sport is read behind the page). One small check does.
+        if(b.at||last||hintFailures.has(sport))continue;
       }
       if(b?.retryAt>began)continue;
       const warm=warmingSports.get(sport);
@@ -1815,7 +1817,7 @@ export function mount(C) {
       readHint(sport,()=>{
         // The member might have selected this sport or opened All while it waited.
         if(!isOpen()||H.section!=='board'||document.hidden||H.sport==='all'||sport===H.sport||
-           b?.busy||b?.retryAt>Date.now()||(b?.at||0)>began)return null;
+           b?.busy&&(b.at||slateHints.has(sport))||b?.retryAt>Date.now()||(b?.at||0)>began)return null;
         if(hintFailures.get(sport)!==wake)return null;
         if(wake)hintFailures.delete(sport);
         return api('sport-lines?sport='+encodeURIComponent(sport));
