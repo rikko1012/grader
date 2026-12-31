@@ -1693,7 +1693,9 @@ export function mount(C) {
       // must beat the old cached zero, including when it was already registered.
       const revived=Object.keys(next.features?.new_sports||{}).filter(s=>{
         const b=R.boards[s];
-        return next.sports?.[s]&&b&&!b.busy&&(b.error||!b.at||!b.recs.size);
+        // A board that was never opened has no zero of its own. Its last check
+        // counts: ask again only when there was none or it showed no books.
+        return next.sports?.[s]&&b&&!b.busy&&(b.error||(b.at?!b.recs.size:!slateHints.get(s)?.books.length));
       });
       const changed=[...new Set([...added,...revived])];
       if(next.features?.discovery_pending)discoverAgain();
@@ -4894,6 +4896,23 @@ export function mount(C) {
       };
     };
   }
+  // A 404 can pass. The board was read again just now and still lists this
+  // very line: same id, number, revision and forecast. Read it once more, then
+  // leave it to Retry. Never a kept board, a sibling or another number.
+  async function lineAgain(r,id,seq,asked){
+    const want=detailRev(r), row=C.offerKey(r.offer.platform,r.offer.offer_id);
+    const current=()=>{
+      const b=R.boards[r.sport], q=rec(id);
+      return seq===H.detailSeq&&H.expanded===id&&H.detail===id&&H.detailIssue==='missing'&&!H.detailDoc&&cardOpen()&&
+        !H.going&&!pendingLine&&!document.hidden&&b.at>=asked&&!b.error&&!b.refreshFailed&&!b.retry&&!b.early&&
+        q&&b.recs.get(row)===q&&detailRev(q)===want&&q.offer.line===r.offer.line&&!C.started(q)&&!unavailableReason(q)?q:null;
+    };
+    const fresh=current();
+    if(!fresh)return;
+    const doc=await C.researchDoc(fresh);
+    if(!current()||!doc?.record||key(doc.record)!==id||detailRev(doc.record)!==want||doc.record.offer.line!==r.offer.line)return;
+    H.detailDoc=doc;H.detailRev=want;H.detailIssue=null;H.detailState='ready';
+  }
   async function selectDetail(id) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||retiredContract(r)||!(visibleSiblings(parent).some(x=>key(x)===id)||H.cardRecs?.has(id)))return;
@@ -4928,7 +4947,8 @@ export function mount(C) {
       const missing=issue==='missing'&&H.expanded===id&&!H.cardRecs?.has(id);
       if((missing||e?.researchUpdated&&!ppCardOption(r))&&!document.hidden&&navigator.onLine!==false&&
           !isExtra(H.book)&&!H.going&&!pendingLine){
-        const retry=missing&&e?.status===404&&e.doc?.error==='not found'&&!e.retryAt&&!e.inventoryChanged&&check?.();
+        const passing=missing&&e?.status===404&&e.doc?.error==='not found'&&!e.retryAt&&!e.inventoryChanged;
+        const asked=Date.now(), retry=passing&&(/^s-/.test(r.offer.offer_id)?()=>lineAgain(r,id,seq,asked):check?.());
         paintDetail();
         try{
           await load(true,[r.sport],false,true);
