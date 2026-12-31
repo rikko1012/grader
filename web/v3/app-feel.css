@@ -346,7 +346,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
   & .v3p-parlay-strip span,& .v3p-support-strip span {white-space:normal;text-wrap:balance}
   & :is(.li-study summary,.li-choices button,.v3s-log summary,.v3s-log th button,.v3s-jump select,.v3p-more3) {min-height:60px;min-width:60px}
   & .v3s-browse {grid-template-columns:60px minmax(0,1fr) 60px}
-  & .v3s-log :is(th,td) {padding-right:10px}   /* larger words, the same five columns on the screen */
+  & .v3s-log :is(th,td) {padding-right:6px}   /* larger words, the same five columns on the screen */
   & .v3s-step label {position:relative}
   & .v3s-step label span {position:absolute;top:9px;pointer-events:none}
   & .v3s-step input {height:60px;width:68px;padding-top:17px;background:transparent!important}   /* the box draws its outline inside itself: the full-height field covered it */
