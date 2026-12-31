@@ -32,8 +32,10 @@ export function playerAlternate(r) {
 export const sideLine = r => !!r.scout?.std || playerAlternate(r);
 const balance = r => { const ps = prices(r); return ps.length ? Math.max(...ps.map(p => Math.abs(1 / p - 0.5))) : Infinity; };
 
-export const propKey = r => [r.sport, r.event.id, r.player.key, r.market.stat, r.market.period].join('|');
-export const playerKey = r => [r.sport, r.event.id, r.player.key].join('|');
+/* player.group = the verified id two apps' ids of one athlete share (the server sets it, workspace_newsports._same_athlete) */
+export const playerId = r => r.player.group || r.player.key;
+export const propKey = r => [r.sport, r.event.id, playerId(r), r.market.stat, r.market.period].join('|');
+export const playerKey = r => [r.sport, r.event.id, playerId(r)].join('|');
 export const lineId = r => [r.sport, r.offer.platform, r.offer.offer_id].join('|');
 
 /* The line a row shows when the sort does not rank lines itself (start time, player name): a line the model itself picked first (every

@@ -132,7 +132,7 @@ def _record(sport, r, q, end):
         "sport": sport, "exchange_only": True, "comparison_only": True, "slip_ok": False,
         "key": _line_key(r, line),
         "event": select(e, "id id_kind label teams competition competition_label start_utc lock_utc status"),
-        "player": select(p, "id key name team opponent role team_abbr"),
+        "player": select(p, "id key name team opponent role team_abbr group"),
         "market": dict(select(m, "stat stat_label period period_label"), line_type="alternate"),
         "offer": {"platform": book, "platform_label": _label(book), "offer_id": "s-" + oid,
                   "revision": "d-" + rev, "revision_kind": "exact", "line": line, "seen_at": _iso(q["seen"]),

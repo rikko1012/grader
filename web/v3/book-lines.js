@@ -169,7 +169,7 @@
   var V = window.ScoutV3;
   if (!V) return;
   var DOCS = {}, UI = {}, timer = 0, next = 0, redraw = null, shown = null, card = null, sideOn = 'over';
-  var propOf = function (r) { return [r.event && r.event.id, r.player && r.player.key, r.market && r.market.stat, r.market && r.market.period].join('|'); };
+  var propOf = function (r) { return [r.event && r.event.id, r.player && (r.player.group || r.player.key), r.market && r.market.stat, r.market && r.market.period].join('|'); };
   var isDoc = function (d) { return !!d && Array.isArray(d.lines) && !!d.over && Array.isArray(d.over.order) && !!d.under && Array.isArray(d.under.order); };
   /* cards-1222: the lines that came with a card's early copy (player.js many). The card opens with its block in place; later it reads its
      own, as ever. The newest answer is kept, and never one for another prop. */

@@ -169,7 +169,7 @@ def _edge_tier(s, value):
 class _Line:
     __slots__ = ("a", "b", "ok", "platform", "event", "player", "stat", "period", "label", "start", "t", "lock", "going", "v", "ev", "tier",
                  "view_only", "a_grade", "graded", "moved", "held", "side", "league", "expires", "name", "rank_by", "team",
-                 "alternate", "seen")
+                 "alternate", "seen", "who")
 
 
 def _player_alternate(r, s, o, m):
@@ -208,6 +208,7 @@ def _read(r, a, b, use_ev, ud_be, hits):
     x = _Line()
     x.a, x.b, x.platform = a, b, o["platform"]
     x.event, x.player, x.stat, x.period = e.get("id"), r["player"].get("key"), m.get("stat"), m.get("period")
+    x.who = r["player"].get("group") or x.player        # the page's own player key (upgrade-lines.js playerKey)
     x.label, x.start, x.name = m.get("stat_label") or m.get("stat"), e.get("start_utc"), r["player"].get("name") or ""
     x.t = _ts(x.start)
     x.lock = min(x.t, _ts(e["lock_utc"])) if e.get("lock_utc") else x.t
@@ -381,7 +382,7 @@ def _choose(lines, edge_on):
     ordered = sorted(lines, key=lambda x: (numeric(x) if by_edge else (1,), start(x)))      # stable, as the browser's sort
     first, groups = {}, {}
     for x in ordered:                                   # mapsFirst moves lines inside a player's own prop: his place stays his first line's
-        p = (x.event, x.player)
+        p = (x.event, x.who)
         first.setdefault(p, x)
         groups.setdefault(p, []).append(x)
     players, tied = list(first), None
@@ -418,8 +419,8 @@ def make(srv, sport, body, snap, until=math.inf, now=None):
     want = set()
     for p in players:
         x = first[p]
-        want.add((x.event, x.player, x.stat, None if sport in MAP_SPORTS else x.period))
-    pick = [x for x in everything.values() if (x.event, x.player, x.stat, None if sport in MAP_SPORTS else x.period) in want]
+        want.add((x.event, x.who, x.stat, None if sport in MAP_SPORTS else x.period))
+    pick = [x for x in everything.values() if (x.event, x.who, x.stat, None if sport in MAP_SPORTS else x.period) in want]
     pick.sort(key=lambda x: x.a)
     if sum(x.b - x.a for x in pick) > RAW_MAX:
         raise NoPack("over 1.5 MB")
@@ -491,7 +492,7 @@ def _market(srv, sport, records):
         return None
     d = json.loads(got[0])
     rows = {f'{r["offer"]["platform"]}|{r["offer"]["offer_id"]}' for r in records}
-    props = {f'{r["event"]["id"]}|{r["player"]["key"]}|{r["market"]["stat"]}|{r["market"]["period"]}' for r in records}
+    props = {wme.prop_key(r) for r in records}
     return {**d, "rows": {k: v for k, v in d["rows"].items() if k in rows}, "props": {k: v for k, v in d["props"].items() if k in props}}, got[1]
 
 

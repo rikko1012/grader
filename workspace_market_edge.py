@@ -92,9 +92,10 @@ def _num(v):
 
 
 def prop_key(r):
-    """web/upgrade.js propKey: event id | player key | stat | period."""
+    """web/upgrade-hub.js propKeyOf: event id | player | stat | period. The player is his verified group where the board names one
+    (workspace_newsports._same_athlete: two apps' ids of one athlete), else his own key."""
     e, p, m = r.get("event") or {}, r.get("player") or {}, r.get("market") or {}
-    return "|".join(str(x) for x in (e.get("id"), p.get("key"), m.get("stat"), m.get("period")))
+    return "|".join(str(x) for x in (e.get("id"), p.get("group") or p.get("key"), m.get("stat"), m.get("period")))
 
 
 def _started(r, now):

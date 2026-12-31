@@ -1142,7 +1142,7 @@
   /* Index the same validated rows as the board. Clear on replacement and only
      rebuild when the member actually opens Lines differ. */
   var PROPS = null;
-  function propKey(r) { return [r.sport, r.event.id, r.player.key, r.market.stat, r.market.period].join('|'); }
+  function propKey(r) { return [r.sport, r.event.id, r.player.group || r.player.key, r.market.stat, r.market.period].join('|'); }
   function reindex() {
     var recs = V.boardRecs ? V.boardRecs() : {};
     PROPS = Object.create(null);

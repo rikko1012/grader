@@ -2,7 +2,7 @@
  * No grades or prices are calculated here. The original pages and their tools stay intact.
  */
 import {panels as cardPanels} from '/upgrade/cards.js';
-import {groupProps,groupPlayers,lineId,propKey as linePropKey,playerAlternate} from '/upgrade/lines.js';
+import {groupProps,groupPlayers,lineId,playerId,propKey as linePropKey,playerAlternate} from '/upgrade/lines.js';
 export function mount(C) {
   /* UI_NEXT (redesign 2026-11-11): the page's head script chose the design (UI_NEXT=1 or the member's /preview/next cookie) and
      loaded its sheets; hub.css is not loaded with it. Display only: no number on the board or a card differs between the designs. */
@@ -2237,7 +2237,7 @@ export function mount(C) {
     !layerLeg(r)&&researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
   const faceOf = (r,size) => C.faceHtml?C.faceHtml(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'}):'';
   const kindOf = r => C.lineKind?C.lineKind(r.offer.platform,r.market.line_type):'';
-  const boardPlayerKey = r => [r.sport,r.event.id,r.player.key].join('|');
+  const boardPlayerKey = r => [r.sport,r.event.id,playerId(r)].join('|');
   /* owner 2026-11-12 ("make sure they all have grades"): a row with no letter says why in a few plain words (the server's hold.short,
      its full sentence in the tooltip); a page or row without the short text keeps the older label */
   const HOLD_SHORT_OF={'Grader grades lines priced near even.':'Priced far from even'};   /* an extra book's cap-3 row carries the sentence only */
@@ -2266,7 +2266,7 @@ export function mount(C) {
   function offeredAlt(r) {
     if(!notOffered(r))return null;
     const sd=nfSide(r),p=firstOf(r.sport);
-    return (p?[...p.recs.values()]:H.records).find(x=>x!==r&&!x.extra&&PICKEM.includes(x.offer.platform)&&x.offer.platform!==r.offer.platform&&x.sport===r.sport&&x.player.key===r.player.key
+    return (p?[...p.recs.values()]:H.records).find(x=>x!==r&&!x.extra&&PICKEM.includes(x.offer.platform)&&x.offer.platform!==r.offer.platform&&x.sport===r.sport&&playerId(x)===playerId(r)
       &&x.event.id===r.event.id&&x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)
       &&x.offer[sd]?.offered&&!C.started(x)&&!unavailableReason(x)&&!C.oneSided(x))||null;
   }
@@ -2479,7 +2479,7 @@ export function mount(C) {
     return `<span class="h-edge-books" title="${esc(t)}" aria-label="${esc(t)}"><i>Books</i><b class="h-medge${v.edge>0?' positive':''}">${v.side==='over'?'↗':'↘'}${ptsText(v.edge)}</b></span>`;
   }
   /* best line and price per side across every book (Over: the lowest line, then the payout needing the lowest chance; Under: the highest) */
-  const propKeyOf = r => [r.event.id,r.player.key,r.market.stat,r.market.period].join('|');
+  const propKeyOf = r => [r.event.id,playerId(r),r.market.stat,r.market.period].join('|');
   const bestOf = r => {
     const d=mxDoc(r);
     return currentBest(d?.props?.[propKeyOf(r)],mxValidity.get(d)?.clock);
@@ -5751,7 +5751,7 @@ export function mount(C) {
      it lists that line. Pressed = same stat, period and line. */
   function marketStrip(r) {
     const pk=x=>['prizepicks','underdog'].includes(x.offer.platform)&&x.market.line_type==='standard', groups=new Map();
-    H.records.forEach(x=>{if(x.sport!==r.sport||x.player.key!==r.player.key||x.event.id!==r.event.id||C.started(x)||!currentCardOption(x,r))return;
+    H.records.forEach(x=>{if(x.sport!==r.sport||playerId(x)!==playerId(r)||x.event.id!==r.event.id||C.started(x)||!currentCardOption(x,r))return;
       const g=x.market.stat+'|'+x.market.period;if(!groups.has(g))groups.set(g,[]);groups.get(g).push(x);});
     return [...groups.entries()].map(([g,list])=>{
       if(g===r.market.stat+'|'+r.market.period)return r;
@@ -5785,7 +5785,7 @@ export function mount(C) {
      change writes only what differs into the nodes that are there: the head and its picture, the row of props with its place, the tabs,
      the scroll and the opened folds stay. False = the card has another shape, build it new. */
   const SWITCH=()=>document.documentElement.dataset.pgSwitch==='1';
-  const cardWho=r=>[r.sport,r.event.id,r.player.key,r.player.name].join('|');
+  const cardWho=r=>[r.sport,r.event.id,playerId(r),r.player.name].join('|');
   const attrsOf=(el,to)=>{for(const a of [...el.attributes])if(!to.hasAttribute(a.name)&&a.name!=='aria-busy')el.removeAttribute(a.name);
     for(const a of to.attributes)if(el.getAttribute(a.name)!==a.value)el.setAttribute(a.name,a.value);};
   function write(el,html){
@@ -5892,8 +5892,8 @@ export function mount(C) {
       const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null,row:r,offerAge:age};
       if(SWITCH()){model.card=who;model.rec=r;model.wait=!!H.cardWait;}
       if(window.ScoutResearch){
-        const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
-          (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
+        const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&playerId(x)===playerId(r)&&
+          (x.player.group||r.player.group||x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
         const current=new Map(), peers=[], proof=window.scoutCardUI?.lines;
         for(const list of [H.records,H.extraRecs||[]])for(const x of list){
           if(same(x)&&!C.started(x)&&!unavailableReason(x)&&currentCardOption(x,r))current.set(key(x),x);

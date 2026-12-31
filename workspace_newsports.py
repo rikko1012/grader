@@ -472,6 +472,21 @@ def _history_reason(row, sport, fallback):
     return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
 
 
+def _same_athlete(row, sport, rec):
+    """The official id of this row's player, when the research log already proved it for this very game, or None (PC-02: an app's own id
+    and the official one split one college player into two or three cards). Display grouping only: the record's key, the player's id and
+    every join stay on the app's own ids. Never by name, never from a log that answers for another roster, partner or start time."""
+    log = row.get("research_log")
+    if (not isinstance(log, dict) or row.get("_nhl_reference") or row["offer"]["stat"] in cfb_pairs.LABELS
+            or any(log.get(k) for k in ("prior_only", "participants", "schedule_difference", "late_roster_at"))
+            or rec["event"]["id_kind"] != "canonical" or log.get("event_id") != rec["event"]["id"]):
+        return None
+    pid = log.get("player_id")
+    if not isinstance(pid, str) or pid == rec["player"]["key"] or pid.split(":")[0] != sport or pid.split(":")[1:2] == [row["offer"]["platform"]]:
+        return None
+    return pid
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -526,6 +541,8 @@ def _bare_record(row, sport):
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
             "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+    if games and (same := _same_athlete(row, sport, rec)):
+        rec["player"]["group"] = same
     if sport=="cfb" and o["stat"] in cfb_pairs.LABELS:
         proof = cfb_pairs.verified(row)
         rec["player"]["role"] = ""
