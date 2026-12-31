@@ -214,20 +214,50 @@
       '</div>';
     aside.appendChild(box);
     var inp = box.querySelector('.sb-check__in'), out = box.querySelector('.sb-check__out');
-    function search() {
-      var names = String(inp.value || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 6);
-      if (!names.length) { out.innerHTML = ''; return; }
-      var recs = V.boardRecs ? V.boardRecs() : {}, keys = Object.keys(recs);
-      var rows = keys.map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
+    /* every open line this page has read so far */
+    function openRows() {
+      var recs = V.boardRecs ? V.boardRecs() : {};
+      return Object.keys(recs).map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
         var r = x.r;
         return r && r.player && r.offer && (r.offer.platform === 'prizepicks' || r.offer.platform === 'underdog') &&
           r.market && r.market.line_type === 'standard' && r.scout && r.scout.side;
       });
+    }
+    function hitsOf(rows, raw) {
+      var q = normName(raw);
+      return q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
+    }
+    function sportName(id) {
+      var i = document.querySelector('#hub-generation-sports input[value="' + id + '"]'), n = i && i.parentNode.querySelector('span');
+      return n && n.firstChild && n.firstChild.nodeType === 3 && n.firstChild.nodeValue.trim() || id.toUpperCase();
+    }
+    /* the page reads one board at first: a name it does not hold is looked for on the others too, two boards at a time, and no
+       further than the last name found. A board read in the last 45 s is not asked for again. */
+    var asked = 0;
+    function search() {
+      var names = String(inp.value || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 6);
+      var tok = ++asked, B = window.GraderBoard, rows = openRows(), failed = [];
+      if (!names.length) { out.innerHTML = ''; return; }
+      var missing = function () { return names.some(function (n) { return normName(n).length >= 2 && !hitsOf(rows, n).length; }); };
+      var left = B && missing() ? B.sports().slice() : [];
+      if (!left.length) { paint(names, rows, failed); return; }
+      out.innerHTML = '<p class="sb-check__none">Looking\u2026</p>';
+      (function next() {
+        Promise.all(left.splice(0, 2).map(function (s) {
+          return B.load(s).then(function (ok) { if (!ok) failed.push(s); }, function () { failed.push(s); });
+        })).then(function () {
+          if (tok !== asked) return;                                  /* another search, or Clear, came after this one */
+          rows = openRows();
+          if (left.length && missing()) next(); else paint(names, rows, failed);
+        });
+      })();
+    }
+    function paint(names, rows, failed) {
+      var none = failed.length ? 'No line found yet: ' + (failed.length > 3 ? 'some sports' : failed.map(sportName).join(', ')) + ' did not load. Tap Find props to try again.' : 'No open PrizePicks or Underdog line right now.';
       out.innerHTML = names.map(function (raw) {
-        var q = normName(raw);
-        var hits = q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
+        var q = normName(raw), hits = hitsOf(rows, raw);
         hits.sort(function (a, b) { return (b.r.scout.p_side || 0) - (a.r.scout.p_side || 0); });
-        if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">No open PrizePicks or Underdog line on the loaded boards.</p></div>';
+        if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">' + esc(none) + '</p></div>';
         /* one group per player: a surname can be two people, and each line stands under the name it belongs to */
         var who = [], at = {};
         hits.forEach(function (x) {
@@ -251,7 +281,7 @@
       }).join('');
     }
     box.querySelector('.sb-check__go').addEventListener('click', search);
-    box.querySelector('.sb-check__clr').addEventListener('click', function () { inp.value = ''; out.innerHTML = ''; inp.focus(); });
+    box.querySelector('.sb-check__clr').addEventListener('click', function () { asked++; inp.value = ''; out.innerHTML = ''; inp.focus(); });
   }
 
   /* ---------------------------------------------------------------- Auto-build: quick presets, sport shortcuts & segmented controls */
