@@ -1358,13 +1358,34 @@
     if (leg && qol()) say(`Removed ${leg.player} ${cap(leg.side)} ${leg.line}`, () => putBack(leg, at));
   }
   // Only an explicit board or card choice in this page establishes manual origin.
-  // The marker cannot travel through a saved draft, a cloned leg or a generated batch.
+  // The pick carries a small seal of that choice (who, exactly what, until when), so the member's own pick is still theirs after a
+  // reload. A generated pick has none, and a changed line, another member or an ended price breaks it: then the stricter check runs.
   const handPicked = new WeakMap();
   const choiceIdentity = l => JSON.stringify([wireLeg(l), l.key, l.player_key, l.stat, l.period, l.start_utc, l.pick_multiplier, l.shown_side]);
-  function chosenLeg(rec, side, manual) {
-    const l = makeLeg(rec, side);
-    if (manual === true && R.me?.member) handPicked.set(l, { member: R.me.member, identity: choiceIdentity(l), end: bookLineEnd(l, rec) });
+  /* 53 bits of the member, the choice and its end: the saved slip stays small and holds no account name */
+  function handSeal(l, end) {
+    const text = [R.me.member, end, choiceIdentity(l)].join("\n");
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
+  function chosenLeg(rec, side, manual, addedAt) {
+    const l = makeLeg(rec, side, addedAt);
+    if (manual === true && R.me?.member) {
+      const end = bookLineEnd(l, rec);
+      handPicked.set(l, { member: R.me.member, identity: choiceIdentity(l), end });
+      if (Number.isFinite(end)) l.hand = { id: handSeal(l, end), end };
+    }
     return l;
+  }
+  /* what proves this member chose this pick by hand: {end}, or null. An object of this page answers for itself; only a saved one is read by its seal */
+  function handProof(l) {
+    if (!l || l.gen || !R.me?.member) return null;
+    const p = handPicked.get(l);
+    if (p) return p.member === R.me.member && p.identity === choiceIdentity(l) ? p : null;
+    return isObj(l.hand) && Number.isFinite(l.hand.end) && l.hand.id === handSeal(l, l.hand.end) ? l.hand : null;
   }
   /* one leg per player: when the pick already there is the only thing in the way, the refusal carries a Swap */
   function swapOffer(rec, side, manual) {
@@ -1762,7 +1783,7 @@
     if (l) await loadBoard(l.sport, true);
     const cur = l && c && c.current ? R.boards[l.sport].recs.get(offerKey(l.book, c.current.row_id)) : null;
     if (!cur) { say("That offer has left the board."); return; }
-    T.legs = T.legs.map((x) => (x.id === id ? makeLeg(cur, l.side, l.added_at) : x));
+    T.legs = T.legs.map((x) => (x.id === id ? chosenLeg(cur, l.side, !!handProof(x), l.added_at) : x));   /* the member's own pick stays theirs at the new line */
     slipChanged();
     say(`Now ${cap(l.side)} ${cur.offer.line} at the current offer.`);
   }
@@ -1855,18 +1876,18 @@
     if(!res.ok)throw refusal(res,'A line changed or is no longer available. Generate again.');
     return res;
   }
-  // Recheck each member choice on Open. Generated, restored or unrecognised
-  // legs always retain the automated check.
+  // Recheck each member choice on Open. Generated or unrecognised legs, and a
+  // saved pick whose price has ended, always retain the automated check.
   function draftOpenPlan(entry) {
     const legs = entry.legs, member = R.me?.member;
     const manual = (l) => {
-      const proof = handPicked.get(l);
-      return !!proof && !l.gen && member === proof.member && proof.identity === choiceIdentity(l);
+      const proof = R.me?.member === member ? handProof(l) : null;
+      return !!proof && (handPicked.has(l) || proof.end > serverNow());
     };
     const chosen = [], other = [];
     for (const l of legs) manual(l) ? chosen.push(l) : other.push(l.id);
     const automated = !chosen.length ? true : other.length ? other : false;
-    const end = Math.min(...legs.map(l => bookLineEnd(l)), ...chosen.map(l => handPicked.get(l).end));
+    const end = Math.min(...legs.map(l => bookLineEnd(l)), ...chosen.map(l => handProof(l).end));
     function remaining(doc) {
       if (!member || R.me?.member !== member || SESSION.ended || SESSION.changed || legs.some(l => !T.legs.includes(l))) return 0;
       const now = serverNow();
@@ -1887,7 +1908,12 @@
       }
       return Number.isFinite(until) ? until - now : 0;
     }
-    return { automated, remaining };
+    /* just after a reload the board of a saved pick may still be on its way. null = every chosen pick can be judged now */
+    function ready() {
+      const wait = [...new Set(chosen.filter(l => draftInfo(l, serverNow(), true).state === "retry").map(l => l.sport))];
+      return wait.length ? Promise.allSettled(wait.map(s => loadBoard(s))) : null;
+    }
+    return { automated, remaining, ready };
   }
   let openRun = null;
   function openGenerated(slip, stillValid) { return openChecked(slip, stillValid); }
@@ -1900,6 +1926,8 @@
     try{
       let res;
       const expired='The entry needs a fresh check. Review the current lines.';
+      const boards=draft?.ready?.();
+      if(boards){await boards;if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;}
       if(draft&&!(draft.remaining()>0)){say(expired);return null;}
       try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type},draft);}
       catch(err){if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;say('The line check failed. No book was opened. Try again.');throw err;}
