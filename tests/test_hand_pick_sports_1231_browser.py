@@ -1,6 +1,7 @@
 """Audit 2026-12-31: a member's own picks of a sport whose rows are marked for research (soccer, hockey, college football), opened after a
-reload. The by-hand check of the page stops such a row, so the server's strict check answers: it opens the slip or says why. The page
-itself never ends it without asking. Made-up players only."""
+reload. They are asked for as the member's own and the server opens them. These tests first expected the check of a generated slip
+(automated True), and "Not opened:" for hockey and football: the page refused by the mark research_only alone, which only keeps a row
+from Grader's own picks. The server's check of a member's own pick always took these rows. Made-up players only."""
 import pytest
 
 import grade_every
@@ -65,12 +66,12 @@ def two(p, fx, sport, who):
     return rows, ask.value.post_data_json["automated"]
 
 
-def test_own_soccer_picks_open_after_a_reload_as_before(browser, exp, every, opens, monkeypatch):  # noqa: F811
+def test_own_soccer_picks_open_after_a_reload(browser, exp, every, opens, monkeypatch):  # noqa: F811
     c, p = v3_page(browser, exp, monkeypatch, "slips", DESK, "dark")
     try:
         rows, sent = two(p, exp, "soccer", ["Soccer Player 0", "Soccer Player 1"])
         assert rows == [[True, True]] * 2, rows                  # marked for research, and a slip pick
-        assert sent is True
+        assert sent is False                                     # was True: a soccer slip took the check of a generated one
         p.wait_for_selector("#u-book-open[open]", timeout=10000)
         assert p.locator("#u-book-open a").first.get_attribute("href").startswith("https://app.prizepicks.com/board?projections=")
         assert not p.errors, p.errors
@@ -79,14 +80,15 @@ def test_own_soccer_picks_open_after_a_reload_as_before(browser, exp, every, ope
 
 
 @pytest.mark.parametrize("sport", ["nhl", "cfb"])
-def test_own_picks_of_a_newer_sport_get_the_servers_answer_after_a_reload(browser, newer, monkeypatch, sport):  # noqa: F811
+def test_own_picks_of_a_newer_sport_open_after_a_reload(browser, newer, monkeypatch, sport):  # noqa: F811
     c, p = v3_page(browser, newer, monkeypatch, "slips", DESK, "dark")
     try:
         rows, sent = two(p, newer, sport, NAMES[:2])
         assert all(r[0] and not r[1] for r in rows), rows
-        assert sent is True
-        p.wait_for_function(f"/Not opened:/.test(({SAID})())", timeout=10000)
-        assert "fresh check" not in p.evaluate(SAID) and not p.locator("#u-book-open[open]").count()
+        assert sent is False                                     # was True, and then "Not opened: This line cannot go on a generated slip right now."
+        p.wait_for_selector("#u-book-open[open]", timeout=10000)
+        assert p.locator("#u-book-open a").first.get_attribute("href").startswith("https://app.prizepicks.com/board?projections=")
+        assert "Not opened" not in p.evaluate(SAID)
         assert not p.errors, p.errors
     finally:
         c.close()
