@@ -772,12 +772,13 @@
    // While a board or the list of sports is still arriving both numbers climb
   // ("1 sport", "3 sports", "8 sports"). Show the last complete number, or
   // none, until the answer is there. Never wait longer than eight seconds.
-  let arrivingSince=0,settleTimer=0,settledSports='',settledApps=null;
+  let arrivingSince=0,settleTimer=0,settledSports=null,fewerSince=0,settledApps=null;
+  const settleLater=()=>{if(!settleTimer)settleTimer=setTimeout(()=>{settleTimer=0;paintSports();paintApps();},250);};
   function arriving(){
     if(!H.loading&&!sportsBar?.querySelector('[data-reserving]')){arrivingSince=0;return false;}
     if(!arrivingSince)arrivingSince=Date.now();
     if(Date.now()-arrivingSince>8000)return false;
-    if(!settleTimer)settleTimer=setTimeout(()=>{settleTimer=0;paintSports();paintApps();},250);
+    settleLater();
     return true;
   }
   let lastSport='', alignFrame=0;
@@ -825,8 +826,17 @@
      sportMenu.setAttribute('aria-expanded',String(open));
      const label=count+(count===1?' sport':' sports');
      sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
-     if(!arriving())settledSports=count?label:'Sports';
-    const content='<span>'+(settledSports||'Sports')+'</span>'+icon('down',15);
+     if(!arriving()){
+      // A tap on another sport takes one out of the row for a moment. A
+      // smaller number counts only once it has stood for two seconds.
+      if(count<(settledSports||0)){
+        if(!fewerSince)fewerSince=Date.now();
+        if(Date.now()-fewerSince<2000)settleLater();
+        else{settledSports=count;fewerSince=0;}
+      }else{settledSports=count;fewerSince=0;}
+    }
+    const shown=settledSports?settledSports+(settledSports===1?' sport':' sports'):'Sports';
+    const content='<span>'+shown+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
       anchorSport(all);
      if(!open)return;
