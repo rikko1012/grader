@@ -16,6 +16,10 @@ LATE = "SPORTS_NHL_UD_LATE_1230"
 
 @pytest.fixture
 def stalled(board, monkeypatch):
+    return _stalled(board, monkeypatch)
+
+
+def _stalled(board, monkeypatch, *, middle=False):
     root, raw, players = board
     added = []
     for row in raw[:285]:
@@ -25,16 +29,21 @@ def stalled(board, monkeypatch):
         goal = dict(o, offer_id="goal-"+o["offer_id"], stat="goals", label="Goals", line=.5)
         seal(goal)
         added.append(dict(member._bare_row("nhl", wire.rid(goal), goal, NOW), link=row["link"]))
-    rows = raw[:285]+added+raw[285:359]+raw[375:]
-    rows.extend(dict(r, offer=dict(r["offer"], offer_id="more-"+r["offer"]["offer_id"])) for r in raw[375:449])
+    if middle:
+        # Dec 31: 832 standard offers, 420 research rows, 126 first periods.
+        rows = raw[:285]+added[:57]+raw[285:363]+raw[375:787]
+        assert len(rows) == 832 and all("link" not in r for r in rows[342:420])
+    else:
+        rows = raw[:285]+added+raw[285:359]+raw[375:]
+        rows.extend(dict(r, offer=dict(r["offer"], offer_id="more-"+r["offer"]["offer_id"])) for r in raw[375:449])
+        assert len(rows) == 1024 and all("link" not in r for r in rows[378:452])
     active = root, rows, players
-    assert len(rows) == 1024 and all("link" not in r for r in rows[378:452])
     n, reference, _ = build(active, 60)
-    assert n == 452
+    assert n == (420 if middle else 452)
     saved = {p: p.read_bytes() for p in (root/pages.NAME, root/"splits"/pages.NAME)}
     source, prime, plan = store.history_batch, pages.Slate.prime, pages.Pages.plan
 
-    def replay(enabled=True, *, split_miss=(), stall_at=None, late=True):
+    def replay(enabled=True, *, split_miss=(), stall_at=None, late=True, first_seek=1.05):
         block = players[:18] if stall_at is None else players[stall_at:stall_at+24]
         cold = {p["id"] for p in block}
         for name, data in saved.items():
@@ -47,7 +56,7 @@ def stalled(board, monkeypatch):
                 def read(path, sport, pid, limit, *, as_of):
                     reads.append((path.parent.name, pid))
                     if pid in cold:
-                        elapsed[0] += 1.05
+                        elapsed[0] += first_seek if len(reads) == 1 else 1.05
                     return original(path, sport, pid, limit, as_of=as_of)
                 read.__dict__ = original.__dict__
                 read.prime_nhl = lambda *args: None  # interrupted cold batch
@@ -68,6 +77,8 @@ def stalled(board, monkeypatch):
         with monkeypatch.context() as mp:
             mp.setattr(store, "history_batch", delayed)
             mp.setattr(mr, "time", SimpleNamespace(monotonic=lambda: started+elapsed[0]))
+            if middle:
+                mp.setattr(pages, "time", mr.time)
             mp.setattr(pages.Slate, "prime", slow)
             mp.setattr(pages.Pages, "plan", partial)
             mp.setenv(SWITCH, str(int(enabled)))
@@ -79,6 +90,25 @@ def stalled(board, monkeypatch):
         return n, current, metrics, reads, elapsed[0]
 
     return replay, reference, players
+
+
+def test_one_seek_crosses_normal_cutoff_during_the_same_productive_wait(board, monkeypatch):
+    run, reference, _ = _stalled(board, monkeypatch, middle=True)
+    switch = "SPORTS_NHL_UD_WAIT_1231"
+    for player, delay, recover in ((72, 10.5, True), (72, 16.1, False), (44, 10.5, False)):
+        monkeypatch.setenv(switch, "0")
+        before, old, _, calls, wall = run(stall_at=player, first_seek=delay)
+        monkeypatch.setenv(switch, "1")
+        after, current, stats, reads, elapsed = run(stall_at=player, first_seek=delay)
+        assert reads == calls and elapsed == wall
+        assert stats["nhl_wait_limit_ms"] == 17_000 and "nhl_finish_limit_ms" not in stats
+        if recover:
+            assert after >= before + 78 and stats["nhl_primed_reordered"] > 0
+            assert current[342:420] == reference[342:420]
+            assert all(a == b or "research_log" not in a and b == c
+                       for a, b, c in zip(old, current, reference, strict=True))
+        else:
+            assert current == old and "nhl_primed_reordered" not in stats
 
 
 def test_period_hint_keeps_ready_full_groups_and_the_rotating_disk_turn(stalled):

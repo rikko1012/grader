@@ -1007,6 +1007,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     late_primed = (started + (end - started) * 2 / 3
                    if slate and period_hints and len(period_hints) >= 24
                    and os.getenv("SPORTS_NHL_UD_LATE_1230", "1") == "1" else None)
+    # A single slow seek can cross the ordinary cutoff before the late
+    # check runs. A productive middle board with 400+ histories still
+    # has its original wait window, but never a longer finish allowance.
+    wait_primed = (late_primed and middle_pages and hockey_rows >= 400
+                   and os.getenv("SPORTS_NHL_UD_WAIT_1231", "1") == "1")
     for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
@@ -1019,7 +1024,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
-        if (check_primed and warm != "board" and tick < end - .025
+        if (check_primed and warm != "board"
+                and (tick < end - .025 or wait_primed and end <= tick < wait_end - .025
+                     and offset * 3 >= hockey_rows and room >= (len(ordered) - offset) * 2048
+                     and process_time() - cpu_start < 10.9)
                 and (offset * 3 < hockey_rows and started + (end - started) / 3 <= tick
                      or late_primed and offset <= hockey_rows - 24 and late_primed <= tick
                      and attached * progress_scale >= hockey_rows)
