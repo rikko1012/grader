@@ -58,6 +58,45 @@ def card():
     return snap, key, snap["index"][key]
 
 
+def test_two_skater_markets_share_only_the_game_check_within_each_pass(site):
+    site.offers.append(offer("assists", scope="full_game", label="Assists", offer_id="8001"))
+    calls, check = [], full._game_time
+
+    def counted(*args):
+        calls.append(args)
+        return check(*args)
+
+    site.mp.setattr(full, "_game_time", counted)
+    first = worker(site)[nhl_full.PASS]
+    assert set(first[1]) == {"8000", "8001"} and len(calls) == 1
+    second = member.build(site.path, "nhl", now=NOW)[nhl_full.PASS]
+    assert second == first and calls == [calls[0]] * 2
+
+
+def test_cached_game_still_checks_each_count_opponent_order_and_cutoff():
+    from functools import lru_cache
+    game_time = lru_cache(maxsize=1024, typed=True)(full._game_time)
+    o = offer("goals", scope="full_game", offer_id="8000")
+    log = dict(player_id="nhl:nhl:4", event_id="nhl:nhl:900", stat="goals", scope="full_game")
+    game = ["nhl:nhl:42", at(-300), 2, 1.0]
+
+    def valid(*games, cutoff=C):
+        current = dict(log, games=list(games))
+        result = full.eligible(o, current, cutoff, game_time=game_time)
+        assert result == full.eligible(o, current, cutoff)
+        return result
+
+    assert valid(game) and valid([*game[:3], 0])
+    assert not valid(game, cutoff=C-300)
+    for i, invalid in ((0, "nhl:nhl:0"), (0, log["event_id"]), (1, at(0)), (2, 0),
+                       (3, True), (3, -1), (3, 1.5), (3, 201)):
+        changed = game.copy()
+        changed[i] = invalid
+        assert not valid(changed)
+    assert not valid(game, [game[0], at(-600), 2, 0])
+    assert not valid(game, ["nhl:nhl:41", at(-299), 2, 0])
+
+
 @pytest.mark.parametrize("first", [False, True])
 def test_goalie_never_takes_away_another_skaters_restart_history(site, first):
     from sports.tests.test_nhl_pp_goalies_1230 import cards

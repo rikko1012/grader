@@ -1,6 +1,7 @@
 """Preserve finished PP skater games across one NHL worker gap. No quotes, predictions or clocks are renewed here."""
 import hashlib
 import time
+from functools import lru_cache
 
 from offer_contracts import new_sports_prices as wire, nhl_full as contract, nhl_period
 
@@ -65,10 +66,15 @@ def issue(doc, source, limit):
         checked, seen = doc["built_at"], block["seen"]
         receipt = [source[SOURCE], seen, checked, doc["source"]["last_success"]]
         at, history = wire.ts(checked), wire.ts(doc["source"]["last_success"])
-        if (not history <= at < history + 21600 or not wire.ts(seen) <= at < wire.ts(seen) + wire.LIFE
+        observed = wire.ts(seen)
+        if (not history <= at < history + 21600 or not observed <= at < observed + wire.LIFE
                 or doc["feeds"][wire.PP]["at"] != seen or not _single(source, seen, raw=True)):
             return
         left, notes = limit - 1024 - _size(doc) - _size({PASS: [receipt, {}]}), {}
+        # Several markets and teammates share a game. Never cache an offer,
+        # result or cutoff, or share this cache with another worker pass.
+        game_time = lru_cache(maxsize=1024, typed=True)(contract._game_time)
+        cutoff = min(at, observed)
         for compact, prices, analysis in wire.groups("nhl", block["other"]):
             if left < 100 or time.perf_counter() >= deadline:
                 break
@@ -81,7 +87,7 @@ def issue(doc, source, limit):
             # Goalies have ordinary histories but no skater role mapping.
             # Reject them before accessing skater-only evidence. Otherwise
             # one valid goalie aborts issuance for every player in the file.
-            if not o or not contract.eligible(o, log, min(at, wire.ts(seen))):
+            if not o or not contract.eligible(o, log, cutoff, game_time=game_time):
                 continue
             facts = p["proof"]
             evidence = [p["role"], p["team_id"], p["opponent_id"], p["source_start"],

@@ -28,7 +28,14 @@ def end(receipt, evidence):
     return min(wire.ts(receipt[2]) + LIFE, min(wire.ts(v) for v in (receipt[3], *evidence[4:])) + 21600)
 
 
-def eligible(o, log, cutoff):
+def _game_time(game, start, opponent):
+    """Only immutable game fields. Each offer still checks its own clock, order and counts."""
+    when = wire.ts(start)
+    if nhl_period.OFFICIAL.fullmatch(game) and nhl_period.NUMBER.fullmatch(opponent):
+        return when
+
+
+def eligible(o, log, cutoff, *, game_time=_game_time):
     if (o["sport"] != "nhl" or o["platform"] != wire.PP or o["scope"] != "full_game"
             or o["stat"] not in LABELS or o["label"] != LABELS[o["stat"]] or o["role"] not in nhl_period.ROLES
             or o["variant"] not in ("goblin", "demon") or wire.mask(o) != 1
@@ -43,9 +50,8 @@ def eligible(o, log, cutoff):
             return False
     seen = {log["event_id"]}
     for game, start, opponent, count in log["games"]:
-        when = wire.ts(start)
-        if (not nhl_period.OFFICIAL.fullmatch(game) or game in seen or when >= cutoff
-                or not nhl_period.NUMBER.fullmatch(str(opponent)) or type(count) not in (int, float)
+        when = game_time(game, start, str(opponent))
+        if (when is None or game in seen or when >= cutoff or type(count) not in (int, float)
                 or count != int(count) or not (-200 if o["stat"] == "plus_minus" else 0) <= count <= 200):
             return False
         cutoff = when
