@@ -4369,8 +4369,10 @@ export function mount(C) {
     retryBoards.set(s,state);
   }
   /* narrow-1231: a board with lines taken out (partial) is whole again on the server within a minute, this page would keep the blank picks
-     until its next timed read. So one more read after 45 to 60 s, spread so that open pages never ask together, and then none before a
-     whole board came: a board that stays partial is left to the ordinary timer. */
+     until its next timed read. So one more read, spread over 15 s so that open pages never ask together, and then none before a whole board
+     came: a board that stays partial is left to the ordinary timer. NBA / NFL take 20 to 60 s to make: asked after 45 to 60 s (their timer
+     is 120 s). The other leagues take about 13 s, and a build that was overtaken once twice that: after 20 to 35 s (their timer is 60 s). */
+  const PARTIAL_MS={nba:45000,nfl:45000}, PARTIAL_DEFAULT=20000;
   const partialReads=new Map();
   function askPartial(s){
     const b=R.boards[s], asked=partialReads.get(s);
@@ -4379,7 +4381,7 @@ export function mount(C) {
     if(asked!==undefined)return;
     partialReads.set(s,setTimeout(()=>{
       if(b.partial&&!b.busy&&isOpen()&&H.section==='board'&&!document.hidden&&visibleSports().includes(s))load(true,[s],false,true);
-    },45000+Math.random()*15000));
+    },(PARTIAL_MS[s]||PARTIAL_DEFAULT)+Math.random()*15000));
   }
   function requestBoard(s,force){
     if(boardRequests.has(s))return boardRequests.get(s);

@@ -833,10 +833,10 @@ def test_a_row_of_the_apps_list_leaves_when_a_newer_board_gives_the_offer_anothe
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_the_page_asks_once_more_for_a_partial_board_and_not_in_a_loop():
     src = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf8")
-    ask = src[src.index("  const partialReads=new Map();"):src.index("  function requestBoard(s,force){")]
+    ask = src[src.index("  const PARTIAL_MS={"):src.index("  function requestBoard(s,force){")]
     code = """
 const assert=require('node:assert/strict');
-const H={section:'board'},R={boards:{nba:{}}},b=R.boards.nba,document={hidden:false},reads=[],timers=[];
+const H={section:'board'},R={boards:{nba:{},nfl:{},nhl:{},cfb:{}}},b=R.boards.nba,document={hidden:false},reads=[],timers=[];
 let shown=['nba'];
 const isOpen=()=>true,visibleSports=()=>shown,load=(...a)=>reads.push(a),clearTimeout=t=>{t.off=true;};
 const setTimeout=(run,ms)=>{const t={run,ms};timers.push(t);return t;}, fire=t=>{if(!t.off)t.run();};
@@ -852,6 +852,11 @@ b.partial=false;askPartial('nba');fire(timers[1]);assert.equal(reads.length,1); 
 b.partial=true;askPartial('nba');document.hidden=true;fire(timers[2]);assert.equal(reads.length,1);
 document.hidden=false;b.partial=false;askPartial('nba');b.partial=true;askPartial('nba');shown=['nfl'];fire(timers[3]);assert.equal(reads.length,1);
 assert.ok(new Set(timers.map(t=>t.ms)).size>1);
+for(const [s,from,to] of [['nfl',45000,60000],['nhl',20000,35000],['cfb',20000,35000]]){                      // each league's own time, once
+  const c=R.boards[s],n=timers.length,asked=reads.length;shown=[s];c.partial=true;for(let i=0;i<5;i++)askPartial(s);
+  assert.equal(timers.length,n+1);assert.ok(timers[n].ms>=from&&timers[n].ms<to);fire(timers[n]);
+  assert.deepEqual(reads.slice(asked),[[true,[s],false,true]]);for(let i=0;i<5;i++)askPartial(s);assert.equal(timers.length,n+1);
+}
 """
     subprocess.run(["node", "-e", code], check=True)
 
