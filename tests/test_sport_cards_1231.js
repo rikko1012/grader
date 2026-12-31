@@ -98,7 +98,7 @@ const cases = {
     best = {n: 3, over: {line: 5.5, label: 'FanDuel', book: 'fanduel', price: '+116', needs: .46}, under: null, bk: [['FanDuel', 5.5, 'fanduel', '+116', null]]};
     const nhl = all(demon);
     assert.doesNotMatch(nhl, /No verified price|Market edge/);
-    assert.match(nhl, /Best line per side/); assert.match(nhl, /\+116/); assert.match(nhl, /Across 3 books/); assert.match(nhl, /No book lists this side now/);
+    assert.match(nhl, /Best line per side/); assert.match(nhl, /\+116/); assert.match(nhl, /Across 3 books/); assert.match(nhl, /No comparison available/);
     best.n = 1; assert.doesNotMatch(all(demon), /Across/);
     doc = {why: null};                                                // a measured sport
     assert.doesNotMatch(all(demon), /No sportsbook prices|Market edge/); // FanDuel prices this very line
