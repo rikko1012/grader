@@ -9,11 +9,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import server
-from tests.test_app_native_1223_browser import env, phone, webkit  # noqa: F401
+from tests.test_app_native_1223_browser import env, phone  # noqa: F401
 from tests.test_board_first_1222 import board_of
 from tests.test_contract_expiry_1229_browser import tick
 from tests.test_grade_donor_clock_1228_browser import sample
 from tests.test_grade_every_1223 import NOW
+from tests.test_launch_feel_browser import engines  # noqa: F401
 
 GAMES, PLAYERS = 6, 60                                       # players a game
 STATS = ("points", "rebounds", "assists", "steals", "blocks", "threes", "turnovers")
@@ -46,6 +47,11 @@ def lines():
                 r["key"] = f"nba.made.{i}"
                 out.append(r)
     return out
+
+
+@pytest.fixture
+def webkit(engines):  # noqa: F811
+    return engines("webkit")
 
 
 @pytest.fixture
@@ -316,20 +322,29 @@ def test_a_shared_link_leaves_the_board_on_the_players_own_row(big, w):
     assert not p.errors, p.errors
 
 
-def test_the_next_card_opens_at_its_top(big):
-    """a hidden box keeps its scroll place: the next player's card opened half-way down"""
-    p = big()
-    for n in (2, 9, 2):
-        p.evaluate("(() => { window.tops = []; const d = document.querySelector('#hub-detail'), f = () => { if (d.firstElementChild) tops.push(d.scrollTop); if (tops.length < 25) requestAnimationFrame(f); }; f(); })()")
-        open_row(p, n)
-        assert set(p.evaluate("tops")) == {0}, n
-        p.evaluate("document.querySelector('#hub-detail').scrollTop = 500")
-        p.wait_for_timeout(200)
-        assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > 300
-        p.evaluate(f"document.querySelector('{BACK}').click()")
-        p.wait_for_function("document.querySelector('#hub-card').hidden")
-        p.wait_for_timeout(400)
-    assert not p.errors, p.errors
+class TestChromium:
+    @pytest.fixture
+    def webkit(self, engines):  # noqa: F811
+        return engines("chromium")
+
+    def test_the_next_card_opens_at_its_top(self, big):
+        """Chromium's hidden box keeps its scroll place: the next player's card opened half-way down (WebKit's does on the phone, not here)"""
+        p = big()
+        seen = []
+        for n in (2, 9, 2):
+            p.evaluate("""(() => { window.tops = []; const d = document.querySelector('#hub-detail'), t = performance.now(), f = () => {
+                if (!document.querySelector('#hub-card').hidden) tops.push(d.scrollTop); if (performance.now() - t < 1800) requestAnimationFrame(f); }; f(); })()""")
+            open_row(p, n)
+            p.wait_for_timeout(2000)
+            seen.append(p.evaluate("tops.filter((x, i) => !i || x !== tops[i - 1])"))
+            p.evaluate("document.querySelector('#hub-detail').scrollTop = 1300")
+            p.wait_for_timeout(200)
+            assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > 300
+            p.evaluate(f"document.querySelector('{BACK}').click()")
+            p.wait_for_function("document.querySelector('#hub-card').hidden")
+            p.wait_for_timeout(400)
+        assert seen == [[0]] * 3
+        assert not p.errors, p.errors
 
 
 def test_the_second_half_of_a_double_tap_on_back_presses_nothing(big):
