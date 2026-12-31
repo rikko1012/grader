@@ -207,7 +207,11 @@
         if (s.archive.partial) hints.push('Only part of this archive is available.');
         if (mine.length) hints.push('Only you see the picks marked “You”.');
         const record = s.ctx.header.features?.public_record ? '<a href="/record">CS2 Public Record<span aria-hidden="true"> ↗</span></a>' : '';
-        if (record || hints.length) html += '<footer><p>' + hints.join(' ') + '</p>' + record + '</footer>';
+        // A score check can still leave verified rows incomplete. Offer a
+        // manual read only for that case, never for an intentionally capped list.
+        const retry = s.incomplete && !s.pending && !s.queued && !s.recheckFailed
+          && !(s.waitForScores && s.ctx.researchState === 'loading') ? button('retry','Check again') : '';
+        if (record || hints.length) html += '<footer><p>' + hints.join(' ') + '</p>' + retry + record + '</footer>';
       }
     } else if (!s.pending && !s.reading && !s.error && !s.queued) {
       if (!personal && s.waitForScores && s.ctx.researchState === 'loading')

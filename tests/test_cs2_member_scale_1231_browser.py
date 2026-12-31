@@ -25,6 +25,9 @@ def test_member_scale(webkit, app, monkeypatch, width, height, theme):
         h.features = {...h.features,archive_1220:null};
     """
     script = "window.qaCase='ok';" + FIXTURE.replace(key, key + tape)
+    script = script.replace("matchup:{},tonight:", """matchup:{form:[{team:"Team Alpha", games:[
+        {date:"2026-09-30", opponent:"Team Bravo", result:"W", score:2, against:1, best_of:3}
+    ]}]},tonight:""")
     p = app(ua=APP, w=width, h=height, theme=theme,
             setup=lambda page: page.add_init_script(script), path="/#/board?sport=cs2")
     p.locator(ROW + " .h-player").first.evaluate("e=>e.click()")
@@ -69,9 +72,14 @@ def test_member_scale(webkit, app, monkeypatch, width, height, theme):
     assert box.locator(".rf-panel.rf-show-peers .rfo-heading").count() == 1
     check(".rf-panel .rfo-heading p,.rf-panel .rf-metrics small,.rf-opponent-log small")
     check(".rf-panel button,.rf-panel select")
+    form = box.locator(".v3p-extra[data-panel=matchup] .rx-panel .rx-fold").filter(has_text="Team Alpha")
+    form.locator("summary").click()
+    check(".v3p-extra[data-panel=matchup] .rx-panel .rx-fold[open] thead th")
     picker.select_option("history")
     box.locator(".rt-prices.is-flat").wait_for()
     check(".rt-panel button,.rt-panel .rt-time span,.rt-panel .rt-read small,.rt-panel .rt-selected-value")
+    box.locator('.rt-panel [data-rt="list"]').click()
+    check(".rt-panel .rt-log time small")
     picker.select_option("evidence")
     check(".v3p-evfull3 header p,.v3p-evfull3 .v3p-ev3__g h5,.h-lh-table summary")
     picker.select_option("maps")

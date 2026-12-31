@@ -293,7 +293,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
     & .v3s-panel :is(p,.v3s-facts small,.v3s-ranks b,.v3s-ranks small,.v3s-meter span,.v3s-meter strong),
     & .rt-panel :is(button,select,.rt-caption span,.rt-caption b,.rt-time span,.rt-read small,
                    .rt-read strong,.rt-selected-value,.rt-note,.rt-openings strong,.rt-openings small,
-                   .rt-openings b,.rt-log time,.rt-log span) {font-size:15px}
+                   .rt-openings b,.rt-log time,.rt-log span,.rt-log small) {font-size:15px}
     & .rt-panel :is(button,select) {min-height:60px;min-width:60px}
     & .rt-panel .rt-controls {grid-template-columns:60px minmax(0,1fr) 60px}
     & .rt-panel .rt-chart {--rt-axis-width:60px}
@@ -322,6 +322,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
     & .v3p-extra[data-panel=matchup] {
       & .rx-fold summary {font-size:15px;min-height:60px}
       & .rx-panel :is(p,small,th,td,td b,.rx-run,.rx-formteams strong,.rx-maphead span,.rx-maprow>b) {font-size:15px}
+      & .rx-panel thead th {font-size:15px!important}
     }
   }
 }

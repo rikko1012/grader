@@ -218,7 +218,7 @@ def _partial_history(phone, env, monkeypatch, mode):
         if q.get("tab") != ["calls"]:
             return route.fulfill(json={"available": False})
         f.asked.append(q)
-        if len(f.asked) == 1:
+        if len(f.asked) == 1 or f.mode == "partial":
             packet = archive(rows[q["id"][0]])
             original = packet["calls"][0]
             calls = [dict(original, match=f"hltv-{7000100 + day}", opponent=f"Verified {day}",
@@ -243,13 +243,20 @@ def _partial_history(phone, env, monkeypatch, mode):
     f.panel = p.locator("#hub-detail .rc-panel")
     f.picker = p.locator("#hub-detail .v3p-picker3 select")
     p.locator('#hub-rows tr[data-record^="cs2|"]').filter(has_text="vargo").first.locator(".h-player").first.click()
+    if mode == "ready":
+        loading = p.locator('#hub-detail .v3s-tools .v3s-sr[role="status"]')
+        loading.wait_for(state="attached")
+        f.scores[0].fulfill(json=score_packet(p))
+        loading.wait_for(state="detached")
     f.picker.select_option("history")
     f.panel.get_by_text("Only part of this archive", exact=False).wait_for()
     f.rows = f.panel.locator("tbody .rc-who small").all_text_contents()
     assert set(f.rows) == {f"vs Verified {i}" for i in range(1, 7)}
     assert len(f.asked) == len(f.scores) == 1
     shorten_calls_wait(p)
-    f.scores[0].fulfill(json=score_packet(p))
+    if mode != "ready":
+        assert not f.panel.locator('[data-rc-action="retry"]').count()
+        f.scores[0].fulfill(json=score_packet(p))
     return f
 
 
@@ -346,12 +353,20 @@ def test_denied_while_on_results_removes_old_call_marks_on_the_same_card(phone, 
     assert len(f.asked) == 2 and not f.page.errors
 
 
-@pytest.mark.parametrize("initial,label", [("503", "Retry"), ("pending", "Check now")])
+@pytest.mark.parametrize("initial,label", [
+    ("503", "Retry"), ("pending", "Check now"), ("ready", "Check again"), ("partial", "Check again"),
+])
 def test_score_recheck_manual_keyboard_focus_through_failure_and_success(phone, env, monkeypatch, initial, label):
     f = _partial_history(phone, env, monkeypatch, initial)
     button = f.panel.locator('[data-rc-action="retry"]')
     f.panel.get_by_role("button", name=label, exact=True).wait_for()
     before = len(f.asked)
+    if initial in ("ready", "partial"):
+        assert before == (1 if initial == "ready" else 2)
+        f.picker.select_option("results")
+        f.picker.select_option("history")
+        f.panel.get_by_role("button", name=label, exact=True).wait_for()
+        assert len(f.asked) == before and f.panel.evaluate("el => !el.__rc.queued && !el.__rc.pending")
     f.mode = "hold"
     button.focus()
     for attempt in (1, 2):
@@ -367,6 +382,8 @@ def test_score_recheck_manual_keyboard_focus_through_failure_and_success(phone, 
             held.fulfill(status=503, json={"error": "unavailable"})
             f.panel.locator('[data-rc-action="retry"]:not([aria-disabled="true"])').wait_for()
             assert button.inner_text() == "Retry" and button.evaluate("el => el === document.activeElement")
+            assert f.panel.locator("tbody .rc-who small").all_text_contents() == f.rows
+            assert "Only part of this archive" in f.panel.inner_text()
         else:
             held.fulfill(json=f.full)
             f.panel.get_by_text("vs Recovered opponent", exact=True).wait_for()
