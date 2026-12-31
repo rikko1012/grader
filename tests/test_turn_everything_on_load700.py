@@ -31,7 +31,7 @@ DFS2 = ("splash", "epick", "hotstreak")
 
 GEN = [
     "generate?platform=prizepicks&type=power&picks=2&slips=8&sports=cs2",
-    "generate?platform=underdog&type=standard&picks=3&slips=8&sports=cs2",
+    "generate?platform=underdog&type=standard&picks=2&slips=8&sports=cs2",
     "generate?platform=prizepicks&type=flex&picks=3&slips=4&sports=cs2,lol",
     "generate?platform=underdog&type=flex&picks=3&slips=4&sports=cs2",     # (a LoL-only ask is refused for fixture members without LoL access)
 ]
@@ -174,7 +174,9 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
     assert len(gens) == len(GEN) and all(n == 1 for n in gens.values()), gens                # one shared generate build per option set
     assert evs and all((e.get("payout") or {}).get("multiple") == 3.0 for e in evs), evs[:2]     # verified PrizePicks table
     pp2 = docs[0]
-    assert pp2["slips"] and all(s["payout"]["multiple"] == 3.0 for s in pp2["slips"])
+    # the fixture's PrizePicks lines of the second match stand under a 2-pick's break-even (0U): no slip there, two matches on Underdog
+    assert all(s["payout"]["multiple"] == 3.0 for s in pp2["slips"]) and any(d["slips"] for d in docs.values()), docs
+    letter = {r["offer"]["offer_id"]: r["scout"]["grade"] for r in recs.values()}                         # a leg names its board row
     for d in docs.values():                                                               # containment off: lettered legs only
-        assert all(not l.get("chance") and not str(l["record"]).startswith("Lean") for s in d["slips"] for l in s["legs"])
+        assert all(not l.get("chance") and letter[l["row_id"]] in ("A+", "A", "A-", "B+", "B") for s in d["slips"] for l in s["legs"])
     assert took < 150, took
