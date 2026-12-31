@@ -176,7 +176,7 @@ def fetch(path, want, deadline, clock):
              "AND f.line=p.line AND f.lambda=p.lambda AND p.on_board=1 AND p.test IN (0,2) "
              "AND length(CAST(p.result AS BLOB)) BETWEEN 2 AND 8192 "
              "AND length(CAST(p.actual_maps AS BLOB)) BETWEEN 2 AND 1024")
-    args = [x for key, (_, first, _, _) in want.items() for x in (key, first)]
+    args = [x for key, (_, first, _, _) in sorted(want.items()) for x in (key, first)]
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.025)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
@@ -193,7 +193,7 @@ def fetch(path, want, deadline, clock):
             yield dict(row)
 
 
-def restore(R, x, data, now, deadline, clock=time.monotonic):
+def restore(R, x, data, now, deadline, clock=time.monotonic, *, recheck=False):
     """Return verified extras and whether a short read warrants the ordinary card retry."""
     try:
         if os.getenv("SCOUT_CS2_LEGACY_1231", "1") != "1":
@@ -226,12 +226,12 @@ def restore(R, x, data, now, deadline, clock=time.monotonic):
         import picklog
         path = Path(picklog.DB).resolve()
         if not path.is_file():
-            return {}, False
+            return {}, recheck
         start = clock()
         if start >= deadline:
             return {}, True
         found = {}
-        for p in fetch(path, want, min(deadline, start + .32), clock):
+        for p in fetch(path, want, min(deadline, start + (2.5 if recheck else .32)), clock):
             key, first, digest, g = want[p["id"]]
             if (p["first_id"] != first or stamp(p, [*key, p["id"], first]) != digest
                     or not confirms(R, p, g, opponent, market, now)):
@@ -243,4 +243,4 @@ def restore(R, x, data, now, deadline, clock=time.monotonic):
     except (sqlite3.OperationalError, TimeoutError):
         return {}, True
     except (OSError, sqlite3.Error, ImportError, *BAD):
-        return {}, False
+        return {}, recheck

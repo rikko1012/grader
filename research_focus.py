@@ -59,7 +59,7 @@ def _tag(rec, q):
     return tag
 
 
-def _picks(ids, *, market=None, player_ids=(), peer_started=None):
+def _picks(ids, *, market=None, player_ids=(), peer_started=None, recheck_until=None):
     """Read one complete indexed board sample. Keep timeouts distinct from a valid empty sample."""
     if not ids:
         return []
@@ -87,7 +87,12 @@ def _picks(ids, *, market=None, player_ids=(), peer_started=None):
     import picklog
     path = Path(picklog.DB).resolve()
     if not path.is_file():
+        if recheck_until is not None:
+            raise sqlite3.OperationalError("CS2 recheck unavailable")
         return []
+    if recheck_until is not None and (market is None or not 2 <= len(keys) <= 10
+            or not 2 <= len(players) <= 50 or time.monotonic() >= recheck_until):
+        raise sqlite3.OperationalError("CS2 recheck out of bounds")
     extended = False
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.08)
     try:
@@ -102,12 +107,15 @@ def _picks(ids, *, market=None, player_ids=(), peer_started=None):
                  and 2 <= len(keys) <= 10 and 2 <= len(players) <= 50
                  and os.getenv("SCOUT_CS2_PEER_IO_1231", "1") == "1")
         rows, size = [], 0
-        cpu = thread_time() if small else None
+        cpu = thread_time() if small or recheck_until is not None else None
         last = started
 
         def expired():
             nonlocal extended
             tick = time.monotonic()
+            if recheck_until is not None:
+                return (tick >= recheck_until or tick - started >= 5 or thread_time() - cpu >= .25
+                        or len(rows) > 200 or size > 512 * 1024)
             if tick < deadline:
                 return False
             if (not small or not 2 <= len(rows) <= 200 or size > 512 * 1024
@@ -123,10 +131,11 @@ def _picks(ids, *, market=None, player_ids=(), peer_started=None):
         names = ",CASE WHEN length(CAST(actual_maps AS BLOB)) BETWEEN 2 AND 1024 THEN actual_maps END AS actual_maps"
         sql = ("SELECT id,player_id,player,team,opponent,match_slug,match_start,logged_at,book,prop,scope,"
                "line,line_type,lambda,actual,status,test,on_board,result" + names + " FROM picks INDEXED BY picks_match "
-               "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") " + filters +
+               "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") "
+               "AND line_type='standard' AND status IN ('settled','push') " + filters +
                "AND (test=2 OR (test=0 AND on_board=1)) AND book IN ('prizepicks','underdog') "
-               "AND prop IN ('kills','hs') AND scope IN ('1','12','123') AND line_type='standard' "
-               "AND status IN ('settled','push') AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
+               "AND prop IN ('kills','hs') AND scope IN ('1','12','123') "
+               "AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
         try:
             records = db.execute(sql, params)
         except sqlite3.OperationalError as exc:
@@ -273,14 +282,8 @@ def _verified(R, x, od, rows, now):
     return {k: item[1] for k, item in chosen.items()}
 
 
-def _peer_doc(api, srv, x, started=None):
-    if started is None:
-        started = time.monotonic()
-    import research_cs2 as R
-    opponent = x.get("opp_name") or x.get("opponent")
-    data = R.opponent_rows(opponent) if opponent else {}
-    if not data or not data.get("series"):
-        return None
+def _peer_evidence(R, x, data, started, *, until=None):
+    """Same evidence gates for a member read and one delayed read. No grade or offer writes."""
     pending = False
     archive_started = time.monotonic()
     archive_deadline = archive_started + .8
@@ -292,6 +295,10 @@ def _peer_doc(api, srv, x, started=None):
         ids = {str(v["id"]) for v in eligible}
         players = {v["player_id"] for v in eligible}
         options = {"peer_started": started} if 2 <= len(ids) <= 10 and 2 <= len(players) <= 50 else {}
+        if until is not None:
+            if not options:
+                return {}, True
+            options = {"recheck_until": min(until, started + 5)}
         rows = _picks(ids, market=(x.get("prop"), str(x.get("scope"))),
                       player_ids=players, **options) if eligible else []
         now = datetime.now(timezone.utc)
@@ -301,6 +308,8 @@ def _peer_doc(api, srv, x, started=None):
         # Render the official results immediately and let a visible tab retry.
         pending, verified = True, {}
     except (ValueError, OverflowError, TypeError, KeyError, sqlite3.Error):
+        if until is not None:
+            return {}, True
         verified = {}
     else:
         # The ordinary resolver must never accept pre-switch IDs. Only check
@@ -314,14 +323,47 @@ def _peer_doc(api, srv, x, started=None):
                 if (options and verified and len(rows) <= 200 and 0 <= archive_started - started <= .25
                         and os.getenv("SCOUT_CS2_PEER_IO_1231", "1") == "1"):
                     archive_deadline = max(archive_deadline, min(started + 2.35, time.monotonic() + .32))
-                extras, pending = cs2_peer_legacy.restore(R, x, data, now, archive_deadline)
+                if until is not None:
+                    extras, pending = cs2_peer_legacy.restore(R, x, data, now, until, recheck=True)
+                else:
+                    extras, pending = cs2_peer_legacy.restore(R, x, data, now, archive_deadline)
                 for key, pick in extras.items():
                     verified.setdefault(key, pick)
             except ImportError:
-                pass  # An older package can still show ordinary verified lines.
+                pending = until is not None
+    return verified, pending
+
+
+def _peer_doc(api, srv, x, started=None):
+    if started is None:
+        started = time.monotonic()
+    import research_cs2 as R
+    opponent = x.get("opp_name") or x.get("opponent")
+    data = R.opponent_rows(opponent) if opponent else {}
+    if not data or not data.get("series"):
+        return None
+    # Cache only previously proved lines for the exact same past games.
+    # Player, offer, revision and current opponent are revalidated on every
+    # request in get_focus. No handler, membership or live price enters the job.
+    cache, token = None, None
+    if srv is not None and data.get("team_id"):
+        try:
+            import cs2_peer_recheck as cache
+            token = cache.identity(opponent, x, data, _HLTV_START.date().isoformat())
+        except (ImportError, OSError, TypeError, ValueError, KeyError, AttributeError):
+            pass
+    recent = cache.lookup(token) if token else None
+    if recent is None:
+        verified, pending = _peer_evidence(R, x, data, started)
+        if token and pending:
+            cache.submit(token, verified, _peer_evidence)
+    else:
+        verified, pending = recent
     # This tab publishes historical row prices only. Tonight's separate team
     # price feeds a top-level field discarded by _public, never these rows.
     doc = R.similar(x, data, R.prices(), list(verified.values()))
+    if recent is not None:
+        doc["_rechecked"] = True
     if pending:
         doc["archive_pending"] = True
     import hltv_maps
@@ -436,12 +478,16 @@ def get_focus(h, srv, q, member, scratch, name):
         tag = _tag(rec, q)
         if not tag:
             return h.send(409, {"error": "offer_changed"})
+        key = ("ws_research_focus", tab, tuple(tag.values()), rec.get("scout", {}).get("read_rev"))
+        if sport == "cs2" and tab == "similar":
+            x = dict(x, _archive_binding=key)
 
         def compute():
             if not _LOAD.acquire(blocking=False):
                 return 503, b'{"error":"busy"}'
             try:
-                doc = _public(_source(api, srv, sport, tab, x, rec, entry, started), sport, tab, tag)
+                raw = _source(api, srv, sport, tab, x, rec, entry, started)
+                doc = _public(raw, sport, tab, tag)
                 if not doc:
                     return 200, b'{"available":false}'
                 body = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
@@ -451,13 +497,14 @@ def get_focus(h, srv, q, member, scratch, name):
                     body = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
                 if len(body) > _BUDGET:
                     return 503, b'{"error":"over_budget"}'
-                if sport == "cs2" and tab == "similar" and doc["data"].get("archive_pending") is True:
+                # Never stack a fresh 40 seconds of page cache on top of a
+                # delayed receipt. On the next read check its ledger stamp.
+                if sport == "cs2" and tab == "similar" and (doc["data"].get("archive_pending") or raw.get("_rechecked")):
                     return 200, body, 1
                 return 200, body
             finally:
                 _LOAD.release()
 
-        key = ("ws_research_focus", tab, tuple(tag.values()), rec.get("scout", {}).get("read_rev"))
         status, body = srv.shared(key, compute, ttl=40 if tab == "similar" else 20, wait=3)
         if status == 200 and tab == "matchup":
             now = datetime.now(timezone.utc)
