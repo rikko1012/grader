@@ -1174,7 +1174,7 @@ def _soccer_retry(prev, o, sources, now, locks):
         if until > now:
             games = _soccer_log_games(q, ident, o['stat'], now - 600, published)
             if games and r['history'].get('l10') == _tally(games, o['line'], 10):
-                return until, binding, games
+                return until, binding, games, r['history'].get('settles_line') is True
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
         return
 
@@ -1577,7 +1577,7 @@ def _build(srv, sport):
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
             log = retry_logs.get((o['platform'], o['offer_id']))
             if log:
-                until, _, games = log
+                until, _, games, settles = log
                 item['retry_log'] = log
                 item['research']['scope'] = 'regulation'
                 r['inventory_until'] = min(r['inventory_until'], until)
@@ -1585,7 +1585,8 @@ def _build(srv, sport):
                 # projections, one-sided rates and automatic stakes.
                 r['history'].update(prior_only=True, scope='regulation', scope_label=PERIODS['regulation'],
                                     avg=sum(g['value'] for g in games[:10])/len(games[:10]),
-                                    **{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)})
+                                    **{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)},
+                                    **({'settles_line': True} if settles else {}))
             if o['platform'] in carried:
                 reason = ("The last price checked for this line, for research only." if remote.no_status_labels_on() else
                           "The app is reconnecting. This is the last price checked, for research only.")
