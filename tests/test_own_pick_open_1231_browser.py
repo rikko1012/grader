@@ -107,7 +107,7 @@ def page(browser, monkeypatch):  # noqa: F811
         def expose(route):                                       # the draft itself, for a row that changes after it was added
             r = route.fetch()
             assert r.text().count(MARK) == 1
-            route.fulfill(response=r, body=r.text().replace(MARK, MARK + "window.__draft={T,R,chosenLeg,draftOpenPlan,openChecked,draftInfo};"))
+            route.fulfill(response=r, body=r.text().replace(MARK, MARK + "window.__draft={T,R,chosenLeg,draftOpenPlan,openChecked,draftInfo,slipTab};"))
         c.route("**/upgrade/upgrade.js*", expose)
         p.checks = []
 
@@ -480,6 +480,84 @@ def test_a_line_that_cannot_be_held_gets_no_current_offer(slate, page):
     p.evaluate("location.hash = '/slips?tab=slip'")
     p.wait_for_function("() => document.querySelector('#hub-studio-body').innerText.includes('Forecast changed')", timeout=10000)
     assert not p.locator("#hub-studio-body [data-u=swap]").count()
+
+
+def reread(p, ns, monkeypatch):
+    """two hockey picks whose forecast was saved again: the server's check is fresh and sees nothing wrong, the slip offers the current one"""
+    row = add(p, "nhl", "prizepicks", NAMES[:2])[0]["row"]
+    slip(p)
+    publish(ns, monkeypatch, "nhl", nhl_rows(), p_over=.7)
+    p.evaluate("async () => { const b = __draft.R.boards.nhl; b.at = 0; b.etag = null; await GraderBoard.load('nhl'); }")
+    p.wait_for_function("() => __draft.T.legs.every(l => __draft.draftInfo(l).state === 'refused')", timeout=10000)
+    p.wait_for_function("() => { const d = __draft, c = d.T.check; return !!c && d.T.legs.every(l => c.legs[l.id]?.ok === true); }", timeout=15000)
+    p.locator("#hub-studio-body [data-u=swap]").first.wait_for(timeout=10000)
+    return row
+
+
+@pytest.mark.parametrize("move", ["line", "player", "side"])
+def test_the_current_offer_button_never_moves_the_pick_to_something_else(slate, page, ns, monkeypatch, move):  # noqa: F811
+    """the app changed the row between the last board and the click: the button promised the same line, so the pick stays as it was"""
+    p = page(slate("nhl", "prizepicks"), "nhl")
+    row = reread(p, ns, monkeypatch)
+    look = "(() => { const l = __draft.T.legs[0]; return [l.id, l.line, l.side, l.player, l.rev, l.read_rev, !!l.hand]; })()"
+    before, turned = p.evaluate(look), []
+
+    def answer(route):
+        r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() != "if-none-match"})
+        doc = r.json()
+        for x in doc.get("records") or []:
+            if x["offer"]["offer_id"] == row:
+                turned.append(1)
+                x["offer"]["revision"] = "d-moved"
+                if move == "line":
+                    x["offer"]["line"] = 1.5
+                elif move == "player":
+                    x["player"].update(name="Other Person", key="other", id="nhl:player:9")
+                else:
+                    x["offer"][before[2]].update(offered=False)
+        route.fulfill(response=r, json=doc)
+    p.route(re.compile(r"/api/upgrade/board(\?|$)"), answer)
+    p.locator("#hub-studio-body [data-u=swap]").first.click()
+    p.wait_for_function("() => [...document.querySelectorAll('.u-toast')].some(t => t.textContent.includes('This offer just changed'))", timeout=10000)
+    assert turned and p.evaluate(look) == before
+
+
+HELD_BACK = {"hold": "s.hold = {reason: 'Held for a check.'}", "letter": "s.letter_held = true", "chance": "s.chance_withheld = true", "model hold": "s.units = 0; s.no_stake = 'model_hold'",
+             "other side": "s.personal_side = l.side", "view only": "r.view_only = true", "price ladder": "r.price_ladder_only = true", "extra": "r.extra = true",
+             "no seal": "delete l.hand; __draft.T.legs = __draft.T.legs.map(x => x === l ? {...x} : x)"}
+
+
+@pytest.mark.parametrize("sport", ["nhl", "nba", "nfl", "soccer"])
+def test_a_held_line_or_an_unsealed_pick_gets_no_current_offer_button(slate, page, sport):
+    """what keeps the line shut when it is opened also keeps the button away; without such a stop the button is there"""
+    p = page(slate(sport, "prizepicks"), sport)
+    add(p, sport, "prizepicks", PLAYERS.get(sport, NAMES[:2]))
+    slip(p)
+    got = p.evaluate("""stops => { const {T, R} = __draft, legs = T.legs, l0 = legs[0], m = R.boards[l0.sport].recs, k = l0.book + '|' + l0.row_id, was = m.get(k), out = {};
+      for (const [name, js] of Object.entries({plain: '', ...stops})) {
+        const r = JSON.parse(JSON.stringify(was)), l = l0; r.scout.read_rev = 'another'; const hand = l.hand;
+        Function('r', 's', 'l', js)(r, r.scout, l); m.set(k, r);
+        out[name] = [...document.createRange().createContextualFragment(__draft.slipTab()).querySelectorAll('[data-u=swap]')].filter(b => b.dataset.id === l0.id).length;
+        l0.hand = hand; T.legs = legs; }
+      m.set(k, was); return out; }""", HELD_BACK)
+    assert got == {"plain": 1, **dict.fromkeys(HELD_BACK, 0)}
+
+
+def test_one_players_line_without_a_game_log_opens_too(listed, page):
+    """the app lists it, Grader has no game log for it: the member added it by hand at 0U, so it opens with exactly that player, side and line"""
+    listed.src["research"]["series"] = {}
+    listed.src["books"][0]["at"] += 1
+    fresh()
+    rows = [r for r in T.board(listed) if r.get("inventory_only")]
+    r = next(r for r in rows if r.get("view_only") and " + " not in r["player"]["name"] and r["scout"].get("side"))
+    assert r["scout"]["units"] == 0 and r["slip_ok"] is False
+    p = page(listed, "nba")
+    add_rows(p, [r, T.mate_of(listed, T.wire(r))[0]])
+    slip(p)
+    asked, answer = press(p)
+    assert asked["automated"] is False
+    links = opened(p, answer, "prizepicks")
+    assert len(links) == 1 and f"-{r['scout']['side'][0]}-{r['offer']['line']:g}" in links[0], links
 
 
 # --------------------------------------------------------------------------------------------------------------- the words, and the stake's own clock

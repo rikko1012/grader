@@ -1137,11 +1137,16 @@
       return stop("retry", "Check this pick in Underdog");
     if ((l.read_rev != null && l.read_rev !== s.read_rev) || ("shown_side" in l && l.shown_side !== s.side) || (l.gen && !sameSide))
       return stop("refused", "Forecast changed. Recheck this pick");
-    const withheld = !!(s.chance_withheld || s.offer_fact?.actionable === false || r.view_only || r.extra || s.hold);
+    const withheld = legShut(r);
     const funded = (s.stake_basis !== "board" && s.stake_until == null) || (isNum(s.stake_until) && now < s.stake_until * 1000);
     const stake = funded && !withheld && sameSide && !s.letter_held && !s.no_stake && isNum(s.units) && s.units >= 0 ? s.units : null;
     return { state: "unchanged", row: r, stake, term: !withheld && m != null && m !== 1 ? m + "× pick" : "", withheld, until };
   }
+  /* What keeps a line shut on the slip: shared by the draft, by Open, and by "Use current offer" */
+  function legShut(r) { const s = r.scout; return !!(s.chance_withheld || s.offer_fact?.actionable === false || r.view_only || r.extra || s.hold); }
+  /* view_only on a line only the app's list has says Grader has no game log for it. The member added it by hand at 0U; every other view-only row stays shut */
+  function appOnly(r) { const s = r.scout; return !!(r.inventory_only && r.view_only && !s.chance_withheld && !s.hold && !r.extra && s.offer_fact?.actionable !== false); }
+  function ownShut(r, l) { const s = r.scout; return !!(s.letter_held || s.personal_side || s.no_stake === "model_hold" || addRefusal(r, l.side, true)); }
   function currentEntry(e) {
     return R.me?.features?.draft_terms !== true || e.legs.every(l => !!draftInfo(l).row);
   }
@@ -1815,9 +1820,15 @@
   async function swapLeg(id) {
     const l = T.legs.find((x) => x.id === id), c = T.check && T.check.legs[id];
     if (l) await loadBoard(l.sport, true);
-    const here = l && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));                       /* no answer of the server yet: the same line only */
-    const cur = l && c && c.current ? R.boards[l.sport].recs.get(offerKey(l.book, c.current.row_id)) : here && here.offer.revision === l.rev && here.offer.line === l.line ? here : null;
-    if (!cur) { say("That offer has left the board."); return; }
+    const here = l && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), named = !!(c && !c.ok && c.current);
+    /* The server named a problem and the offer it has now: that one. Otherwise the button promised this same line, and the board was read again just now. */
+    const same = here && here.offer.revision === l.rev && here.offer.line === l.line && legId(here, l.side) === l.id && here.offer[l.side]?.offered === true ? here : null;
+    const cur = named ? R.boards[l.sport].recs.get(offerKey(l.book, c.current.row_id)) : same;
+    if (!cur) {
+      say(here && !named ? "This offer just changed. Check it before you use it." : "That offer has left the board.");
+      if (here && !named) scheduleCheck();
+      return;
+    }
     T.legs = T.legs.map((x) => (x.id === id ? chosenLeg(cur, l.side, !!handProof(x), l.added_at) : x));   /* the member's own pick stays theirs at the new line */
     slipChanged();
     say(`Now ${cap(l.side)} ${cur.offer.line} at the current offer.`);
@@ -1925,10 +1936,8 @@
     let chosen = [...ends.keys()];
     const end = Math.min(...legs.map(l => bookLineEnd(l)));
     const fit = (l, now) => {
-      const info = draftInfo(l, now, true), r = info?.row, s = r?.scout;
-      if (!manual(l) || !r || s.letter_held || s.personal_side || s.no_stake === "model_hold" || addRefusal(r, l.side, true)) return null;
-      /* view_only on a line only the app's list has says no box score carries it; every other view-only row stays shut */
-      return info.withheld && !(r.inventory_only && r.view_only && !s.chance_withheld && !s.hold && !r.extra && s.offer_fact?.actionable !== false) ? null : info;
+      const info = draftInfo(l, now, true), r = info?.row;
+      return !manual(l) || !r || ownShut(r, l) || info.withheld && !appOnly(r) ? null : info;
     };
     /* research_only alone is no reason here: it keeps a row from Grader's own picks. addRefusal says whether the member may hold it, and the
        server's check says whether it opens. What the row itself is stopped for, in its own words; "" for a clock, a price or a moved line */
@@ -2503,7 +2512,7 @@
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
     // The forecast was saved again and the offer is the same: the server has nothing to say, so the way on is offered here. The member's click, never by itself.
     const live = info?.state === "refused" && !l.gen && !(c && !c.ok) ? R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)) : null;
-    const reread = live && !addRefusal(live, l.side, true) ? `<div class="u-problems"><p>Grader read this line again. <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button></p></div>` : "";
+    const reread = live && handProof(l) && !ownShut(live, l) && !live.price_ladder_only && (!legShut(live) || appOnly(live)) ? `<div class="u-problems"><p>Grader read this line again. <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button></p></div>` : "";
     // A checked personal estimate is display-only. Keep the draft withheld for EV, links and automated picks.
     const personal = info?.row?.scout?.personal_side === l.side && !l.gen && c?.ok === true &&
       current?.row_id === l.row_id && current.rev === l.rev && current.line === l.line && l.read_rev && current.read_rev === l.read_rev &&

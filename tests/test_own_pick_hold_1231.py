@@ -25,4 +25,5 @@ def test_a_line_put_on_hold_is_refused_without_the_hidden_chance(ns, every, monk
     got, shown = one(ns, r), row()["scout"]
     assert not got["ok"]
     said = " ".join(x["text"] for x in got["problems"])
+    assert not any(x.get("swap") for x in got["problems"])       # nothing to use instead while it is held
     assert said == "This line is on hold.", (said, {k: shown.get(k) for k in ("grade", "units", "side", "p_side", "hold", "ga", "ap", "chance_withheld", "stake_reason")})

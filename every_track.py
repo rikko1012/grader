@@ -280,7 +280,8 @@ def check(srv, leg, now):
     view = shown(rec, side)
     if view["p"] is None or _changed(leg, view):
         import self_audit                                     # a held line: the numbers read here can still be the ones the hold hides
-        problems.append(_pr(2, "display_mismatch", HELD if self_audit.held_record(sport, got["rec"]) else _now_text(view, side), swap=True))
+        held = self_audit.held_record(sport, got["rec"])      # nothing to use instead while it is held: no "Use current offer" beside it
+        problems.append(_pr(2, "display_mismatch", HELD if held else _now_text(view, side), **({} if held else {"swap": True})))
     return _answer(rec, leg, got, view, problems)
 
 

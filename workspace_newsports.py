@@ -2030,8 +2030,9 @@ def check_leg(srv, leg, sport, now):
         if leg.get("read_rev") != sc["read_rev"] or not near:
             import every_track
             import self_audit
-            problems.append(_pr(2, "display_mismatch", every_track.HELD if self_audit.held_record(sport, r) else
-                                f"Grader's read changed: now {SIDE_WORD[side]} {(seen if _num(seen) else sc['p_side']) * 100:.1f}%.", swap=True))
+            held = self_audit.held_record(sport, r)
+            problems.append(_pr(2, "display_mismatch", every_track.HELD if held else
+                                f"Grader's read changed: now {SIDE_WORD[side]} {(seen if _num(seen) else sc['p_side']) * 100:.1f}%.", **({} if held else {"swap": True})))
     if not problems:
         # the authority: the sports service re-checks this exact leg against ITS current snapshot and the current policy
         try:
