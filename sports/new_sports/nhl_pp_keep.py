@@ -180,9 +180,10 @@ class Kept(Facts):
     due_end = None
     due_stopped = False
 
-    def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None, split_batch=False):
+    def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None, split_batch=False, box_batch=False):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.split_batch = split_batch
+        self.box_batch = box_batch or split_batch
         self.read_until = None
         self.late_left = None
         self.late_stop = None
@@ -265,6 +266,12 @@ class Kept(Facts):
         split_batch = (self.split_batch and not pending and self.fast and self.snapshot and len(self.lines) >= 128
                        and self.box.stamp and self.rink and self.rink.stamp and stamps and stamps[1]
                        and os.getenv("SPORTS_NHL_PP_SPLIT_MARKS_1231", "1") == "1")
+        # A commit to the *box* database also invalidates a physical stamp.
+        # An unchanged skater still needs the ordinary per-index check. Do
+        # these in the same bounded groups, only on the worker's full pass.
+        changed_files = (self.box_batch and not pending and self.fast and self.snapshot and len(self.lines) >= 128
+                         and self.box.stamp and self.rink and self.rink.stamp and stamps and all(stamps)
+                         and os.getenv("SPORTS_NHL_PP_FILE_MARKS_1231", "1") == "1")
         frames = deque()
         reserve = .025
         for i, line in enumerate(self.lines):
@@ -272,19 +279,30 @@ class Kept(Facts):
                 files = stamps if i < pending or not pending else stamps[3:]
                 same_box = bool(files and files[0]) and files[0] == self.box.stamp
                 same_rink = bool(files and files[1]) and self.rink is not None and files[1] == self.rink.stamp
-            if ((batch and same_rink or split_batch and same_box and not same_rink)
+            if ((batch and same_rink or split_batch and same_box and not same_rink or changed_files and not same_box)
                     and not frames and (start := time.monotonic()) + reserve < self.stop):
                 # Preserve the saved priority of skaters not reached last time.
                 # No new window, mark shortcut or extra turn after the deadline.
-                until = min(i + MARK_GROUP, pending if i < pending else len(self.lines))
+                # Sample half a group on committed-file misses. Scale up
+                # only with headroom, then return to individual checks.
+                # Keep split-only and unstamped reads on their prior path.
+                changing = changed_files and not same_box
+                small = changing and i == 0
+                until = min(i + (MARK_GROUP // 2 if small else MARK_GROUP),
+                            pending if i < pending else len(self.lines))
                 frames.extend(_block(raw, timestamp) for raw in self.lines[i:until])
-                if same_rink:
+                if changed_files and not same_box:
+                    changed_files = self.box.prime_marks((frame[1] for frame in frames), self.stop)
+                    if changed_files and not same_rink:
+                        changed_files = self.rink.prime_marks((f[1] for f in frames if f[3]), self.stop)
+                elif same_rink:
                     batch = self.box.prime_marks((frame[1] for frame in frames), self.stop)
                 else:
                     split_batch = self.rink.prime_marks((f[1] for f in frames if f[3]), self.stop)
                 # When latency is per skater rather than per statement, leave
                 # the last fraction of a group to the ordinary single checks.
-                reserve = max(reserve, time.monotonic() - start)
+                elapsed = time.monotonic() - start
+                reserve = max(reserve, elapsed * 2 if changing else elapsed)
             binding, pid, box, split, games, offers = frames.popleft() if frames else _block(line, timestamp)
             if not (same_box and same_rink) and time.monotonic() >= self.stop:
                 # An unchanged box is sufficient only on lines which need no split data.

@@ -10,6 +10,8 @@ COUNTS = frozenset(
     "nhl_elapsed_ms nhl_cpu_ms nhl_verified_game_logs nhl_game_log_error nhl_box_reads nhl_detail_reads "
     "nhl_pending_staged nhl_pending_warm nhl_pending_box_unseen nhl_board_check_ms nhl_board_check_errors "
     "nhl_board_mark_timeouts "
+    "nhl_board_check_interrupted nhl_board_check_sqlite nhl_board_check_timeout nhl_board_check_io "
+    "nhl_board_check_compressed nhl_board_check_invalid "
     "nhl_board_fact_hits nhl_board_fact_candidates".split()
 ) | {
     "nhl_pp_" + name for name in (
@@ -17,7 +19,8 @@ COUNTS = frozenset(
         "1p_warm 1p_time_deferred 1p_size_deferred 1p_source_deferred 1p_no_score_packet "
         "elapsed_ms cpu_ms finish_ms spare_rows time_deferred size_deferred read_errors box_reads detail_reads "
         "reused_box reused_detail bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
-        "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried column_logs"
+        "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried column_logs "
+        "rosters_later rosters_confirmed"
     ).split()
 } | {
     f"nhl_board_{kind}_{name}"

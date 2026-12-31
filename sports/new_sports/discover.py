@@ -504,12 +504,14 @@ def batch(sport,day,root,max_details=4,client=None):
             **({'needs_calendar_followup':True} if followup else {})}
 
 
-# One member build may cross a schedule refresh. Only remember calendar bytes
-# read by this call, never a prior board, forecast, price, game log or roster.
+# A pin is local to one member build. Never import a prior board, forecast,
+# price, game log or roster. A fresh roster confirmation uses the two ordinary
+# reads of the same file in this build, never an extra read.
 class _NhlPin(dict):
     """Any rollover proof belongs only to these pages and this build."""
     paired_only = False
     prior_pair = None
+    roster_read = None
 
 
 class _ShortNhlPin(_NhlPin):
@@ -546,11 +548,12 @@ def pin_nhl(directory, at):
 
 def _same_nhl_day(path, at, updated, stamp, pinned):
     """A later clock alone may confirm the original page, never contribute a fact."""
+    from .nhl_roster_confirm import unique_fields
     cutoff, raw = pinned[path]
     wall = datetime.now(timezone.utc)
     if at != cutoff or not at < stamp <= wall or (wall - at).total_seconds() > 60:
         return
-    old = json.loads(raw)
+    old = json.loads(raw, object_pairs_hook=unique_fields)
     seen = instant(old["observed_at"])
     if seen > at or (wall - seen).total_seconds() > 21600:
         return
@@ -663,11 +666,15 @@ def _same_cfb_day(path, at, updated, stamp, pinned):
         return earlier, seen
 
 
-def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, remember=None):
+def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, remember=None, later=None):
     """A partial local file cannot make a different team's catalog unavailable."""
     try:
         raw = path.read_bytes()
-        data = json.loads(raw.decode("utf-8"))
+        if field == "events" and isinstance(pinned, _NhlPin):
+            from .nhl_roster_confirm import unique_fields
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+        else:
+            data = json.loads(raw.decode("utf-8"))
         stamp = instant(data["observed_at"])
         if isinstance(data[field], list) and 0 <= (at - stamp).total_seconds() <= 21600:
             if pinned and path in pinned and raw != pinned[path][1]:
@@ -677,6 +684,9 @@ def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, rememb
                 if len(raw) <= room:
                     staged[path] = at, raw
             return data, stamp
+        if later is not None and field == "players" and stamp > at:
+            # A partial second observation cannot disprove a cross-team move.
+            later[path] = raw if len(raw) <= 32768 else None
         if conflicts is not None and stamp > at:
             # A second date may already report this same game as rescheduled.
             for row in data[field]:
@@ -707,7 +717,7 @@ def _latest(index, key, row, stamp):
         index[key] = (stamp, None)
 
 
-def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
+def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_price_pass=None,nhl_stats=None):
     """Only bounded recent catalog snapshots; no member request fetches sources."""
     directory=Path(directory);at=datetime.fromisoformat(now.replace('Z','+00:00'))
     if directory.name in ('cod','valorant'):
@@ -766,7 +776,9 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     # reads. Keep both dates in their original order with their original clocks.
     paired = None
     retain_pair = False
+    roster_safe = False
     if recovered is not None:
+        roster_safe = not conflicts
         pair_required = isinstance(pages, _NhlPin) and pages.paired_only
         candidate = next(iter(recovered)) if len(recovered) == 1 else None
         if (candidate and backup
@@ -778,6 +790,7 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
                 events = backup | events if paired < ordinary[0][0] else events | backup
             else:
                 events = backup
+            roster_safe = conflicts.keys() == backup.keys()
         else:
             for path in recovered:
                 pages.pop(path, None)
@@ -795,9 +808,25 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
             if book:
                 scorer_tail.add((book, e["start"]))
     team_ids={str(t['id']) for e in live for t in e['teams']}
+    before = after = original = None
+    if isinstance(pages, _NhlPin) and nhl_price_pass is not None:
+        original, pages.roster_read = pages.roster_read, None
+        if (pages and roster_safe and 0 < len(team_ids) <= 32 and len(live) <= 32
+                and all(path in pages or path in staged for path, _ in ordinary)
+                and sum(size for _, size in ordinary) + len(backup) == len(live)
+                and os.getenv("SPORTS_NHL_PP_ROSTER_CONFIRM_1231", "1") == "1"):
+            if not nhl_price_pass:
+                before = {}
+            elif original and original[0] == at and original[3] == paths:
+                after = {}
     for tid in sorted(team_ids):
         p=directory/'rosters'/(tid+'.json')
-        data, stamp = _recent(p, "players", at)
+        if before is not None:
+            data, stamp = _recent(p, "players", at, remember=(32768, before))
+        elif after is not None:
+            data, stamp = _recent(p, "players", at, later=after)
+        else:
+            data, stamp = _recent(p, "players", at)
         if "team" in data and (not isinstance(data["team"], dict) or str(data["team"].get("id")) != tid):
             continue
         for player in data.get("players", ()):
@@ -834,4 +863,12 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
         live = [e for e in live if e["id"] not in backup]
         ordinary_teams = {str(t["id"]) for e in live for t in e["teams"]}
         players = {k: v for k, v in players.items() if k[1] in ordinary_teams}
+    if before and len(players) == len({pid for pid, _ in players}):
+        try:
+            pages.roster_read = (at, before, json.dumps(live, sort_keys=True, allow_nan=False), paths)
+        except (ValueError, TypeError, RecursionError):
+            pass
+    elif after:
+        from .nhl_roster_confirm import confirm
+        confirm(original, after, live, players, datetime.now(timezone.utc), nhl_stats)
     return live, [p for _, p in players.values() if p is not None]

@@ -562,6 +562,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             roomy = room >= len(bare) * 2048
             if roomy:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
+                # The worker already passed the primary-row and size guards.
+                # A short remaining form window still permits grouping the
+                # same required reads *inside* the ordinary comparison clock.
+                if nhl_spare_until is not None:
+                    metrics["_nhl_pp_worker_marks"] = True
                 if (nhl_spare_until is not None and nhl_spare_until > deadline
                         and os.getenv("SPORTS_NHL_PP_SPARE_1231", "1") == "1"):
                     metrics["_nhl_pp_spare_until"] = nhl_spare_until
@@ -682,7 +687,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if counts is not None:
             for name in ("history_time_deferred", "history_size_deferred", "nhl_elapsed_ms", "nhl_cpu_ms", "nhl_box_reads",
                          "nhl_detail_reads", "history_read_errors", "nhl_reused_box", "nhl_reused_detail",
-                         "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
+                         "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered", "nhl_rosters_later", "nhl_rosters_confirmed",
                          "nhl_1p_no_score_packet", "nhl_1p_warm", "nhl_fact_hits", "nhl_1p_fact_hits",
                          "nhl_facts_kept", "nhl_fact_errors", "nhl_unstamped_box", "nhl_unstamped_detail", "nhl_no_box_pin",
                          "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried", "nhl_finish_ms", "nhl_spare_rows"):

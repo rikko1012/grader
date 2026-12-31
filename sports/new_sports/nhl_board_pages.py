@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import time
 import zlib
 
@@ -332,6 +333,23 @@ class Slate:
         self.files = {}
         self.left = CHECK_SECONDS
         self.errors = 0
+        self.failures = {}
+
+    def _failed(self, exc):
+        # Only closed, numeric categories reach the admin history. Never
+        # include provider content, player fields, exception text or paths.
+        if isinstance(exc, sqlite3.Error):
+            cause = "interrupted" if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT else "sqlite"
+        elif isinstance(exc, TimeoutError):
+            cause = "timeout"
+        elif isinstance(exc, OSError):
+            cause = "io"
+        elif isinstance(exc, zlib.error):
+            cause = "compressed"
+        else:
+            cause = "invalid"
+        self.failures[cause] = self.failures.get(cause, 0) + 1
+        self.errors += 1
 
     def _open(self, path):
         view = self.history.nhl_fact_source(path, self.at, pin=True)
@@ -380,8 +398,8 @@ class Slate:
                         roster = todo
                     else:
                         active.ready.clear()
-            except ERRORS:
-                self.errors += 1
+            except ERRORS as exc:
+                self._failed(exc)
             finally:
                 self.left -= time.monotonic() - start
         if roster:
@@ -396,8 +414,8 @@ class Slate:
                 transfers = {}
                 self.history.bind_nhl(transfers, self.at, False)
                 active.reserve(transfers)
-            except ERRORS:
-                self.errors += 1
+            except ERRORS as exc:
+                self._failed(exc)
             finally:
                 self.left -= time.monotonic() - start
 
@@ -472,8 +490,8 @@ class Slate:
             rows = active.get(player, stop)
             if time.monotonic() < stop:
                 return rows
-        except ERRORS:
-            self.errors += 1
+        except ERRORS as exc:
+            self._failed(exc)
         finally:
             if start is not None:
                 self.left -= time.monotonic() - start
@@ -493,11 +511,11 @@ class Slate:
                         if self.share and time.monotonic() < min(self.end, start + self.left):
                             try:
                                 active.share(pid, rows)
-                            except ERRORS:
-                                self.errors += 1
+                            except ERRORS as exc:
+                                self._failed(exc)
                         return rows
-        except ERRORS:
-            self.errors += 1
+        except ERRORS as exc:
+            self._failed(exc)
         finally:
             self.left -= time.monotonic() - start
         # Preserve the original fallback, including the existing exception
@@ -523,8 +541,8 @@ class Slate:
                              or pressure and pid not in active.slots and valid(rows, pid, self.at))
                         and time.monotonic() < stop):
                     active.direct[pid] = len(rows)
-            except ERRORS:
-                self.errors += 1
+            except ERRORS as exc:
+                self._failed(exc)
             finally:
                 self.left -= time.monotonic() - start
         return rows
@@ -538,8 +556,8 @@ class Slate:
                 continue
             try:
                 pages.save()
-            except ERRORS:
-                self.errors += 1
+            except ERRORS as exc:
+                self._failed(exc)
             if metrics is not None:
                 if not pages.source.stamp:
                     metrics[f"nhl_board_{kind}_unstamped"] = 1
@@ -555,6 +573,8 @@ class Slate:
             metrics["nhl_board_check_ms"] = int(1000*(CHECK_SECONDS - self.left))
             if self.errors:
                 metrics["nhl_board_check_errors"] = self.errors
+                for key, n in self.failures.items():
+                    metrics["nhl_board_check_" + key] = n
                 timeouts = sum(p.mark_timeouts for p in self.files.values() if p)
                 if timeouts:
                     metrics["nhl_board_mark_timeouts"] = timeouts

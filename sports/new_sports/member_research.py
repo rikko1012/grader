@@ -547,6 +547,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     pages = {"cfb_pages": cfb_pages} if sport == "cfb" and cfb_pages else {}
     if sport == "nhl" and nhl_pages:
         pages["nhl_pages"] = nhl_pages
+        if isinstance(nhl_pages, discover._NhlPin):
+            pages.update(nhl_price_pass=bool(nhl_prices), nhl_stats=metrics)
     if sport == "cfb" and cfb_prices and os.getenv("SPORTS_CFB_SCORER_ROSTERS_1228", "1") == "1":
         events, players = discover.load(directory, as_of, scorer_tail, **pages)
         from . import cfb_spare
@@ -766,6 +768,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             now = time.monotonic()
             archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2,
                                                ordinary_end=end,
+                                               box_batch=bool(metrics and metrics.pop("_nhl_pp_worker_marks", False)),
                                                split_batch=bool(metrics and metrics.get("_nhl_pp_spare_until")))
         else:
             archived_games = nhl_pp_facts.Facts(directory, history, as_of)

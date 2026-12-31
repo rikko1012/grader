@@ -184,6 +184,9 @@ def test_expired_optional_proof_stops_before_another_seek(tmp_path, monkeypatch,
     assert games == store.history(path, "nhl", PID, 40, as_of=NOW) and len(games) == 2
     assert not path.with_name(pages.NAME).exists()
     assert metrics["nhl_board_boxes_saved"] == 0 and metrics["nhl_board_check_errors"] == 1
+    if stage == "unrelated":
+        assert metrics["nhl_board_check_timeout"] == 1
+        assert "unrelated failure" not in str(metrics)
     sequence = ["mark", "start", "import"]
     assert statements == ([] if stage == "unrelated" else sequence[:sequence.index(stage) + 1])
     assert metrics.get("nhl_board_mark_timeouts", 0) == int(stage != "unrelated")
