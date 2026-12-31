@@ -1137,7 +1137,7 @@
       return stop("retry", "Check this pick in Underdog");
     if ((l.read_rev != null && l.read_rev !== s.read_rev) || ("shown_side" in l && l.shown_side !== s.side) || (l.gen && !sameSide))
       return stop("refused", "Forecast changed. Recheck this pick");
-    const withheld = legShut(r);
+    const withheld = !!(s.chance_withheld || s.offer_fact?.actionable === false || r.view_only || r.extra || s.hold);        /* the same as legShut below */
     const funded = (s.stake_basis !== "board" && s.stake_until == null) || (isNum(s.stake_until) && now < s.stake_until * 1000);
     const stake = funded && !withheld && sameSide && !s.letter_held && !s.no_stake && isNum(s.units) && s.units >= 0 ? s.units : null;
     return { state: "unchanged", row: r, stake, term: !withheld && m != null && m !== 1 ? m + "× pick" : "", withheld, until };
