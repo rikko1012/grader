@@ -49,7 +49,7 @@ def hand(engine, env, monkeypatch, request):
         p.wait_for_selector(OPEN, timeout=10000)
         assert p.evaluate("__draft.T.legs.map(l=>l.player)") == ["vargo", "orlo"]
         yield p
-        assert not p.errors
+        assert not [e for e in p.errors if "due to access control checks" not in e], p.errors      # WebKit words for a request a reload cut off
     finally:
         ctx.close()
 

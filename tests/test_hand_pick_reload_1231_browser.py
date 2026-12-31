@@ -21,7 +21,9 @@ def submit(p):
     keep = lambda r: seen.append(r.post_data_json) if r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json else None      # noqa: E731
     p.on("request", keep)
     p.locator(OPEN).first.click()
-    for _ in range(200):
+    for n in range(200):
+        if n and n % 20 == 0 and not seen and p.evaluate("__draft.T.openBusy === undefined") and p.locator(OPEN).count():
+            p.locator(OPEN).first.click()                        # WebKit: the slip was painted again under the first press, so the page got no click
         if seen:
             p.remove_listener("request", keep)
             return seen[0]
@@ -54,6 +56,16 @@ def again(p, n=2):
     p.reload()
     p.wait_for_function("n => window.__draft && document.querySelectorAll('#hub-studio-body .u-leg').length === n", arg=n, timeout=30000)
     p.wait_for_selector(OPEN, timeout=20000)
+    p.wait_for_function("() => { const b = __draft.R.boards.cs2; return b.at && !b.busy && !b.early; }", timeout=20000)
+    p.wait_for_timeout(500)                                      # the slip is painted with it
+
+
+def take(p, line):
+    """the page offers the pick at its moved line; the member takes it"""
+    p.locator("#hub-studio-body [data-u=check]").first.evaluate("e => e.click()")
+    p.wait_for_function("""line => { if (__draft.T.legs.some(l => l.line === line)) return true;
+      (document.querySelector('#hub-studio-body [data-u=swap]') || document.querySelector('#hub-studio-body [data-u=check]:not([disabled])'))?.click(); return false; }""",
+                        arg=line, timeout=40000, polling=2500)
 
 
 def add(p, name, side=None):
@@ -186,11 +198,7 @@ def test_an_own_pick_taken_at_its_moved_line_is_still_the_members_own(hand, env)
     p = hand
     saved(p)
     move(p, env, "vargo", 39.5)
-    p.locator("#hub-studio-body [data-u=check]").first.evaluate("e => e.click()")
-    use = p.locator("#hub-studio-body [data-u=swap]").first
-    use.wait_for(timeout=15000)
-    use.evaluate("e => e.click()")
-    p.wait_for_function("__draft.T.legs.some(l => l.line === 39.5)")
+    take(p, 39.5)
     saved(p)
     assert submit(p)["automated"] is False
     again(p)
@@ -220,11 +228,8 @@ def test_a_pick_grader_chose_stays_graders_at_its_moved_line(hand, env):  # noqa
     del legs[k]["hand"]
     store(p, legs)
     again(p)
-    p.wait_for_function("__draft.R.boards.cs2.recs.size > 0 && !__draft.R.boards.cs2.early")
     move(p, env, "vargo", 39.5)
-    p.locator("#hub-studio-body [data-u=check]").first.evaluate("e => e.click()")
-    p.wait_for_function("""() => { if (__draft.T.legs.some(l => l.line === 39.5)) return true;
-      document.querySelector('#hub-studio-body [data-u=swap]')?.click(); return false; }""", timeout=30000, polling=1500)
+    take(p, 39.5)
     now = next(x for x in saved(p) if x["player"] == "vargo")
     assert "hand" not in now
     assert submit(p)["automated"] == [now["id"]]
@@ -235,7 +240,6 @@ def test_open_reads_a_board_that_is_due_before_it_judges_a_saved_pick(hand):  # 
     p = hand
     saved(p)
     again(p)
-    p.wait_for_function("__draft.R.boards.cs2.recs.size > 0 && !__draft.R.boards.cs2.early && !__draft.R.boards.cs2.busy")
     held, sent, go = [], [], []
     p.route(re.compile(r"/api/upgrade/board(\?|$)"), lambda r: r.continue_() if go else held.append(r))
     p.on("request", lambda r: sent.append(r.post_data_json["automated"]) if r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json else None)
