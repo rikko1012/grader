@@ -310,7 +310,7 @@
     function reviewDate(k,key){
       const [version,n]=key.split('|');
       if(version!==String(dateRevision)||!dates.length||!slateOpen())return;
-      if(k==='kickoffs'){datesOpen=!datesOpen;return;}
+      if(k==='kickoffs'){datesOpen=!datesOpen;draw();return;}
       if(!datesOpen||!available()||S.loading||transferring||loaded!==S.data||!(S.data?.expires>now()))return;
       const single=k==='kickoff',item=dates[Number(n)];
       if(single&&!item)return;
@@ -321,7 +321,19 @@
       }
       stop();proof='';lineup=prior=null;msg='';autoSolve=false;dateRevision++;
       if(!single)datesOpen=false;
-      prepare();
+      prepare();draw();
+      // Each confirmation invalidates the previous button keys. Keep the
+      // selected game focused, or return to the summary when a long list
+      // closes on a phone so the updated pool is still visible.
+      const anchor=document.querySelector('.pgd-dates [data-desk=kickoffs]');
+      const target=single?document.querySelectorAll('.pgd-dates [data-desk=kickoff]')[Number(n)]:anchor;
+      target?.focus({preventScroll:true});
+      if(!single&&anchor){
+        const overview=document.querySelector('.pgd-dfs-overview');
+        const b=(overview||anchor).getBoundingClientRect();
+        const node=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);
+        if(!(overview||anchor).contains(node))anchor.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      }
     }
     function top(){
       const current=perSport(),type=fp()?.format;
@@ -575,7 +587,7 @@
       else if(k==='practice-clear'&&doc){reset();practice=null;prepare();}
       else if(k==='forget'&&doc){cancelImport();const item=perSport().find(([,v])=>v===doc);if(item)slates.delete(item[0]);chooseDoc('');}
       else if(k==='import'){if(prompt)cancelImport();prompt=!prompt;msg='';}
-      else if(k==='kickoffs'||k==='kickoff'||k==='kickoffs-all')reviewDate(k,key);
+      else if(k==='kickoffs'||k==='kickoff'||k==='kickoffs-all')return reviewDate(k,key);
       else if(k==='clear')clean();
       else if(k==='more-players')limit+=30;
       else if(k==='solve')return run();

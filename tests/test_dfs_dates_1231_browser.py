@@ -92,10 +92,18 @@ def test_date_confirmation_and_revocation_in_imported_pool(env, monkeypatch, eng
             assert one.bounding_box()["height"] >= 44
             one.click()
             assert one.get_attribute("aria-pressed") == "true"
+            assert one.evaluate("el => el === document.activeElement")
             count(2)
             all_dates.click()
             count(3)
             assert review.get_attribute("aria-expanded") == "false"
+            # The long list collapses. Return to the summary instead of
+            # stranding a touch or keyboard user halfway down the player pool.
+            assert review.evaluate("""el => {
+              const b=el.getBoundingClientRect()
+              return el===document.activeElement && el.contains(
+                document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))
+            }""")
             review.click()
             assert all_dates.inner_text() == "Clear confirmed dates"
             all_dates.click()
