@@ -62,10 +62,22 @@ def _games(o, check, prior, detail, at, end):
                     games=[[g["event_id"], g["start"], g["opponent"], g["value"]] for g in games[:20]])
 
 
+def _price_rows(extra):
+    for row in extra:
+        # The PP reader uses this private flag after collection to schedule
+        # unfinished work. Check a copy only for its own named ladder rows.
+        if (row.get("_nhl_attempted") is True and row["offer"].get("platform") == wire.PP
+                and row["offer"].get("player_id") in nhl_names.PAIRS
+                and isinstance(row.get("_ladder_key"), str) and re.fullmatch(r"[0-9a-f]{32}", row["_ladder_key"])):
+            row = row.copy()
+            del row["_nhl_attempted"]
+        yield row
+
+
 def collect(primary, extra, result, events, players, at, prior, detail, end):
     """Last on the existing price reader. No new turn, carried proofs or network requests."""
     candidates, conflicts, actors = {}, set(), {}
-    for row in chain(primary, extra):
+    for row in chain(primary, _price_rows(extra)):
         o = row["offer"]
         who = o.get("player_id")
         if who not in nhl_names.PAIRS:

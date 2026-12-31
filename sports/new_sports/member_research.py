@@ -343,7 +343,7 @@ def _pp_warm_turns(ordered, pairs, staged, deadline, turn=(), ready=(), late=(),
             cpu -= process_time() - began
 
 
-def _pp_order_hint(rows, players, *, aliases=None, alias_limit=None):
+def _pp_order_hint(rows, players, *, aliases=None, alias_limit=None, pairs=None):
     """Suggest page locality only. Never use these names to attach evidence."""
     roster = {}
     for p in players:
@@ -356,14 +356,43 @@ def _pp_order_hint(rows, players, *, aliases=None, alias_limit=None):
     seen = {}
     for i, row in enumerate(rows):
         o = row["offer"]
-        if o.get("platform") != "prizepicks" or o.get("scope") != "full_game":
+        if o.get("platform") != "prizepicks" or (pairs is None and o.get("scope") != "full_game"):
             continue
         pid = roster.get(identity.key(o.get("player")))
         if pid:
+            if pairs is not None and o.get("scope") in ("full_game", "first_period"):
+                pairs[id(row)] = pid
+            if o.get("scope") != "full_game":
+                continue
             seen[pid] = None
             if aliases is not None and (alias_limit is None or i < alias_limit):
                 aliases[id(row)] = pid
     return list(seen)
+
+
+def _pp_mixed_resident(rows, hints, both, capacity):
+    """Move whole skater groups with both pages open. Keep all other turns stable.
+
+    Near starts interleave 1P and full-game rows. Different book IDs and
+    different last-turn times can split a player's offers. These names
+    give no right to a result. The ordinary reader still checks each
+    player, event, market and source and applies the original byte limits.
+    """
+    groups = {}
+    for row in rows:
+        pid = hints.get(id(row))
+        if pid in both:
+            offer = row["offer"]
+            groups.setdefault((pid, offer["start"]), []).append(row)
+    first = []
+    for group in groups.values():
+        if len(group) <= capacity:
+            first.extend(sorted(group, key=lambda r: r["offer"]["scope"] == "first_period"))
+            capacity -= len(group)
+    if not first:
+        return rows
+    promoted = {id(row) for row in first}
+    return first + [row for row in rows if id(row) not in promoted]
 
 
 def _pp_window(ordered, todo, late, room):
@@ -797,7 +826,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         ordered = _nhl_order(ordered)
     reserve = _nhl_repeats(ordered) if large_nhl and split_ready else ()
     keep = ()
-    aliases, hint_start, hint_stop = None, 0, None
+    aliases, hint_start, hint_stop, cold_pairs = None, 0, None, None
     if large_nhl and nhl_prices and split_ready and not reserve:
         ordered, keep = _pp_tail(ordered)
         reserve, assigned = set(), set()
@@ -852,8 +881,22 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     if window:
                         hint_start, hint_stop = window
                         aliases = {}
+                    elif (waited and not checks and split_ready and room >= 400 * 2048
+                          and len(ordered) > room // 2048
+                          and (len(archived_games.ready) + len(getattr(archived_games, "spare", ()))) * 2 < len(ordered)
+                          and os.getenv("SPORTS_NHL_PP_COLD_PAIRS_1231", "1") == "1"):
+                        # Only the mixed, currently unhandled prefix. The saved
+                        # prefix and any off-calendar tail retain their turns.
+                        begin, stop = len(ordered) - len(todo), len(ordered) - len(nhl_tail)
+                        if (stop - begin >= 400
+                                and all(row is todo[i] and "forecast" not in row
+                                        and row["offer"].get("platform") == "prizepicks"
+                                        for i, row in enumerate(ordered[begin:stop]))
+                                and any(row["offer"]["scope"] == "first_period" for row in todo[:400])):
+                            cold_pairs = {}
+                            hint_start, hint_stop = begin, stop
             limit = hint_stop - hint_start if hint_stop is not None else None
-            history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases, alias_limit=limit), as_of, end)
+            history.plan_nhl(path, _pp_order_hint(todo, players, aliases=aliases, alias_limit=limit, pairs=cold_pairs), as_of, end)
     if (large_nhl and nhl_prices and form_deadline is None and metrics is not None
             and archived_games and archived_games.first_reads and archived_games.ready):
         # After all read plans have their original deadlines. Only the
@@ -1001,6 +1044,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # publisher for exact sizing *after* all the established entries.
     compact = metrics.pop("_nhl_pp_compact", None) if nhl_prices and sport == "nhl" and metrics else None
     pp_spare = metrics.pop("_nhl_pp_spare_until", None) if nhl_prices and large_nhl and metrics else None
+    cold_spare = metrics.pop("_nhl_pp_cold_spare_until", None) if nhl_prices and large_nhl and metrics else None
+    # The games with resident pages can fill half the slate before earlier
+    # starts get a turn. Count unchecked keys too, and stop at 90% coverage.
+    cold_turn = (cold_spare is not None and waited is not None and not mixed
+                 and 10 * (len(archived_games.ready) + len(archived_games.spare)) < 9 * len(ordered))
+    read_spare = cold_spare if cold_turn else pp_spare
 
     def spare_period(row, record, needed):
         if (compact is not None and len(compact) < 128 and needed <= 4096
@@ -1140,6 +1189,23 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             tick = time.monotonic()
             if board and row.get("row_id") in board.used:
                 continue
+        if (cold_pairs and not warm and tick + .05 < cutoff and tick >= started + (end - started) / 3
+                and 0 <= (offset - hint_start) * 3 < len(cold_pairs)):
+            # Leave this skater and all reserved bytes alone. Look once
+            # inside already pinned pages. No cold read to test availability.
+            start = offset + 1
+            pid = cold_pairs.get(id(row))
+            while start < hint_stop and pid and cold_pairs.get(id(ordered[start])) == pid:
+                start += 1
+            boxes = history.resident_nhl(path, as_of)
+            both = set(boxes).intersection(history.resident_nhl(split_db, as_of)) if boxes else ()
+            if both and start < hint_stop:
+                tail = _pp_mixed_resident(ordered[start:hint_stop], cold_pairs, both, (room - waited.held()) // 2048)
+                metrics["nhl_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, start))
+                ordered[start:hint_stop] = tail
+                del tail
+            cold_pairs = None
+            tick = time.monotonic()
         if (aliases and not warm and tick + .025 < cutoff and tick >= started + (end - started) / 3
                 and 0 <= (offset - hint_start) * 3 < len(aliases)):
             # Less than a third of the full-game hints reached after a third
@@ -1196,8 +1262,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # seconds were spent waiting on disk. Finish this same productive
         # turn within the worker's spare window. Never restart a sealed
         # queue, extend a pinned finish or count warm companions as progress.
-        if (pp_spare is not None and cutoff <= tick < pp_spare and not mixed and not warm
-                and not waiting and room >= 4096 * (1 + len(staged)) and attached >= 40 and "forecast" not in row
+        if (read_spare is not None and cutoff <= tick < read_spare and not mixed and not warm
+                and not waiting and not (cold_turn and compact)
+                and room >= 4096 * (1 + len(staged)) + (waited.held() if cold_turn else 0)
+                and attached >= (16 if cold_turn else 40) and "forecast" not in row
                 and not metrics.get("history_read_errors") and not metrics.get("split_read_errors")
                 and not metrics.get("history_size_deferred") and process_time() - cpu_start < 2.75):
             waiting = True
