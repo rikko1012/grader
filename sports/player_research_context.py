@@ -14,9 +14,9 @@ from .names import team_abbr
 
 
 _ZONES = {"rim": "At rim", "short_mid": "Short midrange", "long_mid": "Long midrange", "corner3": "Corner three"}
-_CONTEXT = {"pullup_fga": "Pull-up attempts", "spotup_fga": "Plain jump shot attempts",
-            "assisted_fgm": "Assisted makes", "oreb_live_misses_on": "Own live misses on court",
-            "dreb_live_misses_on": "Opponent live misses on court"}
+_CONTEXT = {"pullup_fga": "Pull-up attempts", "spotup_fga": "Jump shots",
+            "assisted_fgm": "Assisted makes", "oreb_live_misses_on": "Team misses while on court",
+            "dreb_live_misses_on": "Opponent misses while on court"}      # = player_research_details.TRACKING
 _MAX_BYTES = 1_500_000
 _ZONE_FILE = "basketball-zones.json"
 

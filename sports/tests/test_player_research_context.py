@@ -123,7 +123,7 @@ def test_zones_use_valid_appearances_and_a_separate_private_file(games, monkeypa
     assert got["games"] == 21 and got["days"] == 120
     assert got["zones"] == [{"name": "At rim", "made": 30, "attempts": 105, "opp_attempts": 30,
                              "opp_allowed_pct": 0, "opp_rank": 1, "teams": 4}]
-    assert got["tracking"] == [{"label": "Plain jump shot attempts", "value": 3, "n": 21},
+    assert got["tracking"] == [{"label": "Jump shots", "value": 3, "n": 21},
                                {"label": "Assisted makes", "value": 2, "n": 1}]
     assert not panels.block("nba", "nba:player:prov:14", next_ev, index)
     assert not panels.read("nba", {}, (AT+timedelta(hours=25)).isoformat())
