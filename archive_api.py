@@ -173,9 +173,13 @@ def _cs2(h, srv, q, tab):
         def calls():
             try:
                 doc = A.calls_doc(srv, x, bounded=True)
-                if deferred and doc.get("available") is not False and not doc.get("as_of"):
-                    # The first learning export isn't available yet. Leave the
-                    # card in progress instead of caching a false empty history.
+                # The first board can arrive before its verified HLTV player
+                # and event keys. Never cache a cold miss as a finished sample.
+                warm = getattr(srv, "WARM_START", None)
+                linking = (isinstance(warm, dict) and warm.get("finished") is False
+                           and x.get("prop") in ("kills", "hs") and str(x.get("scope") or "12") in ("1", "12", "123")
+                           and wa.line_type_of(x) == "standard")
+                if deferred and not doc.get("as_of") and (doc.get("available") is not False or linking):
                     return 202, {"sport": "cs2", "tab": "calls", "pending": True}
                 return doc
             except A.CallsPending:

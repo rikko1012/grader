@@ -12,6 +12,18 @@ from tests.test_archive_1220 import _iso, _settled, picklog_db  # noqa: F401
 from tests.test_cs2_calls_cold_1231 import T0, busy, ready, request_calls, slate, verify  # noqa: F401
 
 
+def test_pending_link_during_boot_is_not_a_completed_empty_sample(slate, request_calls):
+    srv, _, ids = slate
+    srv.WARM_START = {"finished": False}
+    code, doc, _ = request_calls(defer="1", player_id=None)
+    assert code == 202 and doc["pending"] and "calls" not in doc
+    assert request_calls(player_id=None)[1]["available"] is False
+    assert request_calls(defer="1", prop="unsupported")[1]["available"] is False
+    srv.WARM_START["finished"] = True
+    assert request_calls(defer="1", player_id=None)[1]["available"] is False
+    verify(ready(request_calls), ids)
+
+
 def _publish(export):
     with sqlite3.connect(learning.DB_PATH) as db:
         db.execute("UPDATE meta SET v=? WHERE k='p1_units'", (json.dumps(export),))
@@ -100,3 +112,38 @@ def test_new_market_cannot_extend_old_publication_after_failure(slate, request_c
         busy(request_calls())
     new = ready(request_calls)
     assert new["as_of"] == _iso(watch) and [c["forecast_id"] for c in new["calls"]] == ids[1:]
+
+
+def test_cold_read_longer_than_check_period_uses_final_version_probe(slate, request_calls, monkeypatch):
+    _, _, ids = slate
+    elapsed, probes = [0.], []
+    monkeypatch.setattr(calls.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(calls.time, "time", lambda: T0.timestamp() + elapsed[0])
+    start, release = threading.Event(), threading.Event()
+    key, meta = calls._export_key, calls._meta_for
+
+    def delayed(*args):
+        start.set()
+        assert release.wait(5)
+        return meta(*args)
+
+    def probe(*args):
+        probes.append(elapsed[0])
+        return key(*args) if len(probes) <= 2 else None
+
+    monkeypatch.setattr(calls, "_meta_for", delayed)
+    monkeypatch.setattr(calls, "_export_key", probe)
+    try:
+        assert request_calls(defer="1")[0] == 202 and start.wait(2)
+        done = calls._FLIGHT["event"]
+        elapsed[0] = calls.CALLS_CHECK_S + 11
+    finally:
+        release.set()
+    assert done.wait(2)
+    status, doc, _ = request_calls(defer="1")
+    assert status == 200
+    verify(doc, ids)
+    assert probes == [0., elapsed[0]]
+    elapsed[0] += calls.CALLS_CHECK_S
+    busy(request_calls(defer="1"))
+    assert len(probes) == 3

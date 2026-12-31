@@ -196,6 +196,7 @@
     html += '</header>';
     if (s.pending || s.reading) html += '<p role="status" class="rc-note">' +
       (s.loadingCalls ? 'Checking past calls for this line…' : 'Checking saved records…') + '</p>';
+    if (s.queued && !s.pending) html += '<div class="rc-retry"><p role="status">Still checking past calls…</p>' + button('retry','Check now') + '</div>';
     if (s.error) html += '<div class="rc-retry"><p>Past calls are unavailable.</p>' + button('retry','Retry') + '</div>';
     if (rows.length) {
       html += (personal ? '<p class="rc-note">Private · The lines you tracked in your loaded picks.</p>' : summary(s)) + table(s,rows,mine,personal);
@@ -207,7 +208,7 @@
         const record = s.ctx.header.features?.public_record ? '<a href="/record">CS2 Public Record<span aria-hidden="true"> ↗</span></a>' : '';
         if (record || hints.length) html += '<footer><p>' + hints.join(' ') + '</p>' + record + '</footer>';
       }
-    } else if (!s.pending && !s.reading && !s.error) {
+    } else if (!s.pending && !s.reading && !s.error && !s.queued) {
       html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
     }
     if (panel.__rcHtml === html) return;
@@ -314,22 +315,52 @@
     const copy = legend.__key + (selected ? '\n' + selected : '');
     if (legend.textContent !== copy) legend.textContent = copy;
   }
+  // A cold archive may outlast the first short wait. Only a confirmed
+  // in-progress reply permits these spaced checks on the same open card.
+  const spacedChecks = [18000, 30000, 45000, 60000, 75000, 90000];
+  function scheduleCheck(s) {
+    const delay = spacedChecks[s.round++];
+    s.queued = true;
+    const resume = () => {
+      if (s.resume !== resume) return;
+      if (!current(s)) {
+        s.queued = s.read = false;
+        s.resume = null;
+        return;
+      }
+      if (document.hidden) {
+        document.addEventListener('visibilitychange',resume,{once:true});
+        return;
+      }
+      request(s);
+    };
+    s.resume = resume;
+    s.nextCheck = setTimeout(resume,delay);
+  }
   async function request(s) {
     if (!s.enabled || s.pending || !current(s)) return;
-    s.pending = true; s.error = false; s.loadingCalls = false;
+    const follow = !!s.queued;
+    if (s.resume) document.removeEventListener('visibilitychange',s.resume);
+    clearTimeout(s.nextCheck);
+    s.resume = null;
+    if (!follow) s.round = 0;
+    s.queued = false; s.pending = true; s.error = false; s.loadingCalls = follow;
     const {r,header} = s.ctx;
     render(current(s),s);
-    let reply;
+    let reply, progressing = false;
     const query = new URLSearchParams({tab:'calls',sport:r.sport,book:r.offer.platform,id:r.offer.offer_id});
     if (r.sport === 'cs2') query.set('defer','1');
     // Only an explicit pending response may schedule another read. A changed
     // card, tab or account cancels it. Never redraw the player or move focus.
     try {
-      for (const delay of [0, 3000, 4000, 6000, 8000, 10000, 12000]) {
+      for (const delay of follow ? [0] : [0, 3000, 4000, 6000, 8000, 10000, 12000]) {
         if (delay) await new Promise(resolve => setTimeout(resolve,delay));
         if (!current(s)) return;
+        if (delay && document.hidden) break;
+        progressing = false;
         reply = await header.api('archive?' + query);
         if (r.sport !== 'cs2' || reply?.sport !== 'cs2' || reply.tab !== 'calls' || reply.pending !== true) break;
+        progressing = true;
         reply = null;
         if (!current(s)) return;
         if (!s.loadingCalls) {
@@ -341,8 +372,9 @@
     finally { s.pending = false; s.loadingCalls = false; }
     const panel = current(s);
     if (!panel) return;
+    if (progressing && s.round < spacedChecks.length) scheduleCheck(s);
     const archive = reply?.available === false ? {rows:[]} : verify(s.ctx,reply);
-    s.archive = archive; s.error = !archive; s.read = true;
+    s.archive = archive; s.error = !archive && !s.queued; s.read = true;
     render(panel,s);
   }
   async function ensureMine(s) {

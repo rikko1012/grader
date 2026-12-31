@@ -702,7 +702,8 @@ def _current_index(now, market=None):
 
 def p1_index(srv, reader=None, now=None, *, require_generation=False, market=None):
     """Synchronous builder. The member route bounds the entire read, including the key lookup."""
-    now = time.time() if now is None else now
+    live_clock = now is None
+    now = time.time() if live_clock else now
     if (current := _current_index(now, market)) is not None:
         return current
     if not _IDX["lock"].acquire(timeout=0):
@@ -727,6 +728,10 @@ def p1_index(srv, reader=None, now=None, *, require_generation=False, market=Non
                 by_id = build_index(export, reader or srv.picklog._read_db, market=market)
                 # Learning can replace the source while the pick log is being
                 # read. Never mark a mixed read fresh for another five minutes.
+                # A long read may itself span the entire check period. Time
+                # freshness from the final probe of the same publication.
+                if live_clock:
+                    now = time.time()
                 if stored_key != _export_key(srv):
                     raise RuntimeError("record changed while reading")
                 import results_stated as rs
