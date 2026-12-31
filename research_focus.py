@@ -282,7 +282,8 @@ def _peer_doc(api, srv, x, started=None):
     if not data or not data.get("series"):
         return None
     pending = False
-    archive_deadline = time.monotonic() + .8
+    archive_started = time.monotonic()
+    archive_deadline = archive_started + .8
     try:
         # Keep the whole performance history. Only search the archive for
         # matches which can actually pass the pregame and identity checks.
@@ -307,6 +308,12 @@ def _peer_doc(api, srv, x, started=None):
         if data.get("team_id") and any(str(v.get("date") or "")[:10] < since for v in data["series"]):
             try:
                 import cs2_peer_legacy
+                # A productive small read may already have spent the original
+                # 800 ms. Preserve the independent 320 ms receipt check only
+                # within the request budget, including anchor and team lookup.
+                if (options and verified and len(rows) <= 200 and 0 <= archive_started - started <= .25
+                        and os.getenv("SCOUT_CS2_PEER_IO_1231", "1") == "1"):
+                    archive_deadline = max(archive_deadline, min(started + 2.35, time.monotonic() + .32))
                 extras, pending = cs2_peer_legacy.restore(R, x, data, now, archive_deadline)
                 for key, pick in extras.items():
                     verified.setdefault(key, pick)
