@@ -317,8 +317,20 @@ def test_by_game_says_the_same_one_message(phone, env):
 def test_the_keyboard_stays_on_try_again(phone, env):
     p = phone("/#/board?sport=nba", wait=FAILED, setup=refuse, touch=False)
     p.locator("#hub-empty [data-hub=refresh]").focus()
+    # A local refusal can complete between two browser paint frames. Observe
+    # the actual pending state without slowing down a member's retry.
+    p.evaluate("""() => {
+        const obs = new MutationObserver(() => {
+          const retry = document.querySelector('#hub-empty [data-hub=refresh]');
+          if (retry?.textContent !== 'Trying…') return;
+          window.__pendingRetry = [retry === document.activeElement, retry.getAttribute('aria-disabled')];
+          obs.disconnect();
+        });
+        obs.observe(document.body, {subtree:true, childList:true, characterData:true});
+    }""")
     p.keyboard.press("Enter")
-    p.wait_for_function("document.querySelector('#hub-empty button')?.textContent === 'Trying\u2026'")
+    p.wait_for_function("window.__pendingRetry")
+    assert p.evaluate("window.__pendingRetry") == [True, "true"]
     p.wait_for_function("document.querySelector('#hub-empty button')?.textContent === 'Try again'", timeout=20000)
     assert p.evaluate("document.activeElement === document.querySelector('#hub-empty button')"), p.evaluate("document.activeElement.outerHTML.slice(0, 200)")
 
@@ -661,18 +673,19 @@ def ask(p, words):
 def test_the_ask_tab_is_plain_and_its_questions_are_quiet(phone, env, monkeypatch, theme):
     p = ask_tab(phone, monkeypatch, theme=theme)
     text = p.locator("#hub-ask").evaluate("e => e.closest('#hub-card-body').textContent")
-    assert "wish" not in text.lower() and "genie" not in text.lower() and not p.evaluate(EMOJI, "#hub-card-body")
+    assert "wish" not in text.lower() and "Ask Genie" in text and not p.evaluate(EMOJI, "#hub-card-body")
     q = p.locator("#hub-ask-q")
-    assert q.get_attribute("placeholder") == q.get_attribute("aria-label") == "Ask about this line"
+    assert q.get_attribute("placeholder") == q.get_attribute("aria-label") == "Ask about this line, team, or board"
     chips = p.locator("#hub-ask .h-ask-sugg button")
-    assert chips.all_inner_texts() == ["Grader’s pick", "Past results", "Head-to-head", "Better line", "Projection"]
-    for i in range(5):
+    assert chips.all_inner_texts() == ["Grader’s pick", "Past results", "Best on team", "Head-to-head", "Better line", "Top on board", "Projection"]
+    for i in range(7):
         assert chips.nth(i).bounding_box()["height"] >= 44
     assert min(p.evaluate(CONTRAST, "#hub-ask .h-ask-sugg button")) >= 4.5
     blue = p.evaluate("getComputedStyle(document.querySelector('#hub-ask [type=submit]')).backgroundColor")
     assert p.evaluate("getComputedStyle(document.querySelector('#hub-ask .h-ask-sugg button')).backgroundColor") != blue
     said, help_ = ask(p, "What is the projection?"), ask(p, "zzz")
-    assert "projected" in said and help_.startswith("I answer from this line's saved data only") and not p.evaluate(EMOJI, "#hub-card-body")
+    assert "projected" in said and "forecast, past results, or another line?" in help_
+    assert not p.evaluate(EMOJI, "#hub-card-body")
     no_h_scroll(p)
 
 
@@ -683,4 +696,8 @@ def test_the_answers_are_the_ones_without_the_mark(phone, env, monkeypatch):
     assert "Make a wish about this line" in p.locator("#hub-ask").inner_text()
     p.locator("#hub-ask-q").fill("What is the projection?")
     old = ask(p, "What is the projection?")
-    assert re.match(r"[\d.]+", new).group() in re.findall(r"\d+(?:\.\d+)?", old) and "projected" in new and len(old) > len(new)                       # the same number, drawn
+    # Plain answers now lead with a sentence and show the projection again on
+    # the chart. Match the actual projected value, never the map or the line.
+    value = re.search(r"projected for (\d+(?:\.\d+)?)\b", new).group(1)
+    assert re.search(r"saved projection of " + re.escape(value) + r"\b", old)
+    assert "Grader forecast" + value + "projected" in new and "lamp" not in new.lower()
