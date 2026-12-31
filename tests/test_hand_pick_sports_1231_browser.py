@@ -60,9 +60,9 @@ def two(p, fx, sport, who):
     p.wait_for_function("!!window.GraderDistinct && GraderDistinct.legs().length === 2", timeout=30000)
     p.wait_for_selector(OPEN, timeout=25000)
     p.wait_for_timeout(1500)
-    with p.expect_response("**/api/upgrade/recheck", timeout=15000) as answer:
+    with p.expect_request(lambda r: r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json, timeout=15000) as ask:      # Open's own check
         p.locator(OPEN).first.click()
-    return rows, answer.value.request.post_data_json["automated"]
+    return rows, ask.value.post_data_json["automated"]
 
 
 def test_own_soccer_picks_open_after_a_reload_as_before(browser, exp, every, opens, monkeypatch):  # noqa: F811
