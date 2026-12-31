@@ -147,6 +147,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra:is([data-panel=study],[dat
 #hub-detail .pgs .pgs-controls{display:grid;gap:10px;margin-bottom:12px}
 #hub-detail .pgs .pgs-select{display:flex;position:relative}
 #hub-detail .pgs .pgs-select select{width:100%;border:1px solid var(--c-line2);background:var(--c-raise);appearance:none;border-radius:11px;color:var(--c-text);font-size:16px;padding:10px 36px 10px 13px;line-height:1.35;text-overflow:ellipsis}
+/* The hub forces a dark background on selects. Keep Compare on the card's light surface. */
+html[data-theme=light] #hub-detail .pgs-select select{background-color:var(--c-raise)!important;border-color:var(--c-line2)!important}
+@media (prefers-color-scheme:light){
+  html:not([data-theme]) #hub-detail .pgs-select select{background-color:var(--c-raise)!important;border-color:var(--c-line2)!important}
+}
 #hub-detail .pgs .pgs-select svg{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--c-muted)}
 #hub-detail .pgs .pgs-cut{display:grid;grid-template-columns:46px minmax(0,1fr) 46px;gap:6px}
 #hub-detail .pgs .pgs-cut select{text-align:center;text-align-last:center;color:var(--c-blue)}
