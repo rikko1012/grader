@@ -10,6 +10,26 @@ MEMBER_TTL_S = 300      # = member.QUOTE_MAX_AGE_S (not imported: member pulls i
 EMPTY_LIMIT_S = 1200    # PrizePicks empty rows under quotes' 15 min empty backoff (900 s + queue/pacing margin)
 
 
+# Process totals, counted once per uncached renewal attempt. The only writer
+# holds the NHL board lock. Swap a complete snapshot for concurrent admin reads.
+_NHL_RENEWALS = {}
+
+
+def note_nhl_renewal(reason, over, both, issued_over, issued_both):
+    global _NHL_RENEWALS
+    if reason not in ("no_receipt", "revision", "clock", "predecessor", "unverified",
+                      "ambiguous", "budget", "capacity", "no_match", "invalid",
+                      "same", "one_update", "two_updates"):
+        return
+    if not all(type(n) is int and 0 <= n <= 100000 for n in (over, both, issued_over, issued_both)):
+        return
+    counts = _NHL_RENEWALS.copy()
+    for key, n in ((reason, 1), ("over_rows", over), ("both_rows", both),
+                   ("issued_over", issued_over), ("issued_both", issued_both)):
+        counts[key] = counts.get(key, 0) + n
+    _NHL_RENEWALS = counts
+
+
 def status(root, *, env=None, now=None):
     env = os.environ if env is None else env
     now = time.time() if now is None else now
@@ -25,6 +45,8 @@ def status(root, *, env=None, now=None):
             continue
         for sport in sports:
             row = {'platform':platform, 'sport':sport}
+            if sport == "nhl" and platform == "prizepicks" and _NHL_RENEWALS:
+                row["nhl_renewals"] = _NHL_RENEWALS.copy()
             p = Path(root) / sport / suffix
             try:
                 with p.open('rb') as f:
@@ -50,6 +72,14 @@ def status(root, *, env=None, now=None):
                         row['excluded'] = {k: v for k, v in list(excluded.items())[:32]
                                            if k.isidentifier() and len(k) <= 64 and type(v) is int and v >= 0}
                     row.update(source_counts.status(data))
+                    # Operator-only signal. A skipped optional check cannot
+                    # change the health or age of a successful price write.
+                    if sport == "nhl" and platform == "prizepicks":
+                        reason, ms = data.get("nhl_continuity"), data.get("nhl_continuity_ms")
+                        if (reason in ("recorded", "seed", "size", "memory", "time", "inventory", "missing",
+                                      "duplicate", "previous_duplicate", "previous_invalid", "error")
+                                and type(ms) is int and 0 <= ms <= 60000):
+                            row.update(nhl_continuity=reason, nhl_continuity_ms=ms)
                     if platform == "prizepicks" and data.get("source") == "combined":
                         from offer_contracts import new_sports_prices as wire
                         n = data.get("price_capacity")
