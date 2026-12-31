@@ -5191,7 +5191,7 @@ export function mount(C) {
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
     const other=s.side==='over'?'under':'over', against=!offered&&!!s.side&&!C.oneSided(r)&&!r.extra&&(!r.offer[s.side]?.offered&&!!r.offer[other]?.offered||!!offFact(r));
-    const otherOk=!H.shareEarly&&!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r);
+    const otherOk=!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&!H.shareEarly;
     // A research-only line may still identify its missing side and an exact offer on the other app.
     const contract=contractLife(r.offer.platform);
     const bareQuote=r.price_ladder_only && r.offer.platform==='prizepicks' && !offered && !formRead && !s.side &&
