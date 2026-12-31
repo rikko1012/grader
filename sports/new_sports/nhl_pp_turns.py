@@ -14,6 +14,7 @@ The file holds only a time per line: when it last had a turn, or was first liste
 can never bring a value back. A changed offer has another key and is a new line. A lost file costs the order, nothing else.
 
 SPORTS_NHL_PP_TURNS_1230 ("1" by default). "0" = the order as before, no file.
+SPORTS_NHL_PP_DUE_ORDER_1231 (opt-in with "1"). Ordinary ties protect new full games by default.
 """
 import json
 import os
@@ -27,7 +28,8 @@ LIFE = 1800         # between two passes, as in nhl_pp_keep
 SOON = 3600
 AHEAD = 600
 BLOCK = 400                 # member_research._pp_window
-FULL, BYTES = 48, 1700      # unread full games whose room is kept, and the size of twenty games
+FULL, BYTES = 48, 1700      # ordinary turn and mixed-board estimate
+DUE_BYTES = 2048           # space per waiting full game when ties favor index checks
 
 
 def enabled():
@@ -40,6 +42,7 @@ class Turns:
         self.at = int(wire.ts(at))
         self.last = {}
         self.had, self.current, self.full = set(), None, set()
+        self.per_line = BYTES
         try:
             with self.path.open("rb") as f:
                 blob = f.read(LIMIT + 1)[32:]       # behind the checksum _publish writes. A torn file is not valid JSON.
@@ -49,9 +52,16 @@ class Turns:
         except BAD:
             pass
 
-    def order(self, rows, ready, hint):
+    def order(self, rows, ready, hint, checks=()):
         starts, skaters = {}, {}
-        block = sum(r["offer"]["scope"] != "first_period" and r["_ladder_key"] not in ready for r in rows) >= BLOCK
+        # A few new lines can consume the clock before hundreds of equally
+        # old index checks. Only break ties within one turn of new lines.
+        # None of the unchecked keys belongs to the verified prefix.
+        if checks and not 0 < sum(r["_ladder_key"] not in ready and r["_ladder_key"] not in checks
+                                  for r in rows) <= FULL:
+            checks = ()
+        block = not checks and sum(r["offer"]["scope"] != "first_period" and r["_ladder_key"] not in ready
+                                   for r in rows) >= BLOCK
 
         def key(row):
             o, name = row["offer"], row["_ladder_key"]
@@ -66,14 +76,23 @@ class Turns:
             place = skaters.setdefault((o["start"], hint(o) or o["player_id"]), len(skaters))
             # The last hour before a start counts as AHEAD seconds of waiting, so later games still get their turn.
             waited = self.last.get(name[:16], self.at) - (0 if later else AHEAD)
-            return 1, later and block and first, waited, start, place, first
+            return 1, later and block and first, waited, start, name not in checks, place, first
         rows = sorted(rows, key=key)
         unread = [r["_ladder_key"][:16] for r in rows if r["_ladder_key"] not in ready and r["offer"]["scope"] != "first_period"]
         self.full = set(unread[:FULL])
+        # Reserve extra room for a long log and its player link only when
+        # reordering. Charging every offer (including periods) the full-game
+        # reserve would block the tie break on otherwise roomy mixed boards.
+        self.per_line = DUE_BYTES if checks else BYTES
+        if checks:
+            # Equal-age checks can move a new full game past the first 48.
+            # Keep its bytes until it gets a turn, even if logs run large.
+            self.full.update(r["_ladder_key"][:16] for r in rows if r["offer"]["scope"] != "first_period"
+                             and r["_ladder_key"] not in ready and r["_ladder_key"] not in checks)
         return rows
 
     def held(self):
-        return BYTES * len(self.full)
+        return self.per_line * len(self.full)
 
     def turn(self, row):
         """The line before this one had its whole turn inside the pass. The last one may have been cut and stays in front."""

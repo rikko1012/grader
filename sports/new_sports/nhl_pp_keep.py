@@ -23,6 +23,7 @@ SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit whe
 SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
 SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
 SPORTS_NHL_PP_COMMITTED_DUE_1231 ("1" by default). "0" excludes stamped box files from that check.
+SPORTS_NHL_PP_WORKER_DUE_1231 ("1" by default). "0" restores the old worker tail limit and spare-turn behavior.
 SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
 SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
 SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
@@ -179,12 +180,15 @@ class Kept(Facts):
     early_full = False
     group_scope = "first_period"
     due_end = None
+    extended_due = False
     due_stopped = False
 
     def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None, split_batch=False, box_batch=False):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.split_batch = split_batch
         self.box_batch = box_batch or split_batch
+        self.worker_due = self.box_batch and os.getenv("SPORTS_NHL_PP_WORKER_DUE_1231", "1") == "1"
+        self.slow_due = False
         self.read_until = None
         self.late_left = None
         self.late_stop = None
@@ -214,9 +218,15 @@ class Kept(Facts):
             if self.box.stamp is None:
                 if len(self.spare) <= 80:
                     self.due_end = ordinary_end
-            elif (len(self.spare) <= 400 and len(self.ready) >= 3 * len(self.spare)
-                  and os.getenv("SPORTS_NHL_PP_COMMITTED_DUE_1231", "1") == "1"):
-                self.due_end = ordinary_end
+            # A guarded worker that proved at least 800 keys may have up to
+            # as many unchecked after a cold open. Each still needs its own
+            # live proof, 400 actual hits and the same ordinary deadline.
+            elif os.getenv("SPORTS_NHL_PP_COMMITTED_DUE_1231", "1") == "1":
+                if len(self.spare) <= 400 and len(self.ready) >= 3 * len(self.spare):
+                    self.due_end = ordinary_end
+                elif self.worker_due and len(self.spare) <= 800 <= len(self.ready):
+                    self.due_end = ordinary_end
+                    self.extended_due = True
 
     def _source(self, path):
         # A collector commit during open can invalidate the physical stamp
@@ -442,9 +452,17 @@ class Kept(Facts):
                     or not self.seen <= wire.ts(row["offer"]["observed_at"]) < self.seen + LIFE
                     or not all(pin() for pin in self.pinned)):
                 return
-            # Same indexed aggregate, same open transaction. Never inspect
-            # additions or another player's rows. A correction needs a cold read.
-            matched = time.monotonic() < end and self.box.mark(pid) == box and all(pin() for pin in self.pinned)
+            # Only new index reads cost another seek. A later first-period
+            # line can reuse this skater's earlier mark on the same open
+            # transaction. It must still match the saved box and both pins.
+            if self.slow_due and pid not in self.box.marks:
+                return
+            started = time.monotonic()
+            matched = started < end and self.box.mark(pid) == box and all(pin() for pin in self.pinned)
+            # At 10 ms per skater, 150 new marks could take all 1.5 seconds.
+            # Stop optional seeks without discarding already verified marks.
+            if self.extended_due and round(time.monotonic() - started, 6) > .010:
+                self.slow_due = True
         except BAD:
             matched = False
             self.due_end = None  # Never retry a failed check on the next market.

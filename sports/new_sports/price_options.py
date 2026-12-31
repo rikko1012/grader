@@ -560,13 +560,15 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 seal_until = min(nhl_finish, deadline + .55)
             # Private to this one worker call. Only allowlisted counts leave it.
             roomy = room >= len(bare) * 2048
+            # Prices can use part of the whole-slate allowance. Grouping the
+            # same index checks costs no wire bytes or extra comparison time.
+            # Keep the worker's primary guards and all finish clocks separate.
+            if (nhl_spare_until is not None and (roomy or (
+                    room >= 400 * 2048 and len(bare) * 2048 <= wire.MAX_WIRE
+                    and os.getenv("SPORTS_NHL_PP_TIGHT_MARKS_1231", "1") == "1"))):
+                metrics["_nhl_pp_worker_marks"] = True
             if roomy:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
-                # The worker already passed the primary-row and size guards.
-                # A short remaining form window still permits grouping the
-                # same required reads *inside* the ordinary comparison clock.
-                if nhl_spare_until is not None:
-                    metrics["_nhl_pp_worker_marks"] = True
                 if (nhl_spare_until is not None and nhl_spare_until > deadline
                         and os.getenv("SPORTS_NHL_PP_SPARE_1231", "1") == "1"):
                     metrics["_nhl_pp_spare_until"] = nhl_spare_until
@@ -641,10 +643,18 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 if not inputs or spare_periods or time.monotonic() >= seal_until:
                     return
                 reader = inputs[0]
-                if (reader.read_until is not None and
-                        (reader.late_left is None or not sealed_pinned)):
-                    return
                 from . import nhl_pp_columns
+                if reader.read_until is not None and (reader.late_left is None or not sealed_pinned):
+                    # A pause can consume the whole first-period finish
+                    # before even one late lookup starts. Only the untouched
+                    # periods may use the existing column clock in that case.
+                    if not (nhl_finish is not None and eligible is None
+                            and reader.periods_only and reader.group_periods and not reader.early_full
+                            and reader.late_left == 400 and time.monotonic() >= reader.late_stop
+                            and reader.first >= nhl_pp_columns.SMALL_PENDING and reader.hits - reader.first >= 400
+                            and os.getenv("SPORTS_NHL_PP_INTERRUPTED_COLUMNS_1231", "1") == "1"):
+                        return
+                    eligible = {id(r) for r in bare if r.get("price_ladder_only") and r["offer"]["scope"] == "first_period"}
                 try:
                     columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
                                                        nhl_finish or deadline, time.monotonic, _size,

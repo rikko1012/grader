@@ -1,4 +1,14 @@
-"""Single-writer, atomic research directory publication in idle import slots."""
+"""Single-writer, atomic research directory publication in idle import slots.
+
+SPORTS_RESEARCH_TURNS_1231 ("1" by default). "0" = the former order: role averages always first, research from what is
+left of their 27 seconds, a plain round of the sports, and every failed build only "pending".
+On: role averages and research take turns at going first (own_turn), and inside research the sport that waited longest
+goes first, counted from its file or its last attempt, whichever is later. Both turns are on disk (first, turns.json)
+BEFORE the work starts, so a build cut by a restart or a kill has had its turn and the next sport follows.
+Reasons in turns.json and in the job summary: time, size, archive, bad_row, storage, skipped_memory, no_file, no_players,
+interrupted (a stop during the build), step (one of several turns of a large league, research_steps), error.
+"""
+import json
 import math
 import os
 from pathlib import Path
@@ -12,6 +22,8 @@ from . import config, flags, role_publish
 
 SPORTS = role_publish.SPORTS
 _WRITER = threading.Lock()
+FULL = 24                       # seconds; with less, or behind another sport, a build that ran out keeps its place
+RETRY = 900                     # a build that failed for its own reason is not repeated on every pass
 
 
 class _Pressure(RuntimeError):
@@ -37,11 +49,86 @@ def diagnostics(report, skipped=None):
         except OSError:
             pass
     return {"at": int(time.time()), "state": skipped or ("checked" if report else "no_attempt"),
-            "attempts": report, "published_at": published}
+            "attempts": report, "published_at": published, **({"last": _last()} if turns_on() else {})}
 
 
 def folder():
     return Path(config.DATA_DIR) / "research-120d"
+
+
+def turns_on():
+    return os.environ.get("SPORTS_RESEARCH_TURNS_1231", "1") != "0"
+
+
+def own_turn():
+    """Whether research goes before role averages in this idle pass. The two alternate, whatever became of the last pass."""
+    path = folder() / "first"
+    try:
+        mine = path.read_bytes() == b"roles"
+    except OSError:
+        mine = False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    role_publish._write(path, b"research" if mine else b"roles")
+    return mine
+
+
+def _ledger():
+    """{sport: {turn, result, at, ...}}. An unreadable file starts a new round; it never stops the publisher."""
+    try:
+        path = folder() / "turns.json"
+        doc = json.loads(path.read_bytes()) if path.stat().st_size <= 16384 else {}
+        return {sp: row for sp, row in doc.items() if sp in SPORTS and isinstance(row, dict)
+                and type(row.get("turn")) in (int, float) and math.isfinite(row["turn"])}
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return {}
+
+
+def _keep(ledger):
+    role_publish._write(folder() / "turns.json", json.dumps(ledger, separators=(",", ":")).encode())
+
+
+def _last():
+    """The last attempt of every sport, for the admin job summary. One that started and never ended was cut by a stop."""
+    return {sp: {k: "interrupted" if row[k] == "started" else row[k]
+                 for k in ("at", "result", "seconds", "mb") if row.get(k) is not None}
+            for sp, row in _ledger().items() if row.get("at")}
+
+
+def _queue(ledger, now):
+    """The sports that waited longest first. A sport without a file joins behind the files that are due already."""
+    waits = {}
+    for i, sp in enumerate(SPORTS):
+        try:
+            made = (folder() / (sp + ".json")).stat().st_mtime
+        except OSError:
+            made = 0
+            ledger.setdefault(sp, {"turn": now - role_publish.REFRESH})
+        row = ledger.get(sp) or {}
+        tried = min(row.get("turn", 0), now)
+        if row.get("wait") and now - tried < RETRY:
+            continue
+        waits[sp] = max(min(made, now), tried), i
+    return sorted(waits, key=waits.get)
+
+
+def _begin(ledger, sp, now):
+    """Take the turn on disk first: a build that kills the process cannot come straight back."""
+    old = ledger.get(sp) or {}
+    ledger[sp] = {"turn": now, "wait": True, "at": int(now), "result": "started"}
+    _keep(ledger)
+    return old
+
+
+def _end(ledger, sp, old, result, took, mb, cramped):
+    row = dict(ledger[sp], result=result, seconds=round(took, 1), mb=round(mb) if mb else None,
+               wait=result not in ("published", "step"))
+    held = old.get("held") if type(old.get("held")) is int else 0
+    if cramped and result in ("time", "skipped_memory") and held < 2:
+        # Too little room was left in this pass. Keep the place for a whole turn. Twice at most: behind another sport,
+        # then behind role averages; the pass after that starts with this sport. Without such passes others follow.
+        row.update(turn=old.get("turn", 0), wait=False, held=held + 1)
+    ledger[sp] = row
+    _keep(ledger)
 
 
 def _fresh(path, seconds):
@@ -104,14 +191,18 @@ def _claim(file):
     return True
 
 
-def run(seconds=12, *, rss_limit_mb=None, visible_only=False):
+def run(seconds=12, *, rss_limit_mb=None, visible_only=False, most=18):
     if os.environ.get("SCOUT_RESEARCH_1220") == "0" or seconds < 4 or not _WRITER.acquire(False):
         return {}
     try:
         def guard():
-            if rss_limit_mb and (_rss_mb() or 0) >= rss_limit_mb:
-                raise _Pressure
-        end = time.monotonic() + min(seconds, 18)
+            if rss_limit_mb:
+                now = _rss_mb() or 0
+                guard.peak = max(guard.peak, now)
+                if now >= rss_limit_mb:
+                    raise _Pressure
+        guard.peak = 0
+        end = time.monotonic() + min(seconds, most)
         directory = folder()
         directory.mkdir(parents=True, exist_ok=True)
         with (directory / ".publisher.lock").open("a+b") as lease:
@@ -125,15 +216,22 @@ def run(seconds=12, *, rss_limit_mb=None, visible_only=False):
 def _publish(end, guard, visible_only=False):
     directory = folder()
     cursor = directory / "cursor"
-    try:
-        start = int(cursor.read_text(encoding="ascii")) % len(SPORTS)
-    except (OSError, ValueError):
-        start = 0
+    turns = turns_on()
+    if turns:
+        ledger = _ledger()
+        order = _queue(ledger, time.time())
+    else:
+        try:
+            start = int(cursor.read_text(encoding="ascii")) % len(SPORTS)
+        except (OSError, ValueError):
+            start = 0
+        order = SPORTS[start:] + SPORTS[:start]
     report = {}
-    for i in range(start, start + len(SPORTS)):
-        if time.monotonic() > end - 3 or os.environ.get("SCOUT_RESEARCH_1220") == "0":
+    for sp in order:
+        began = time.monotonic()
+        if began > end - 3 or os.environ.get("SCOUT_RESEARCH_1220") == "0":
             break
-        sp = SPORTS[i % len(SPORTS)]
+        old, cramped = None, bool(report) or end - began < FULL
         path = directory / (sp + ".json")
         if _fresh(path, role_publish.REFRESH):
             continue
@@ -141,19 +239,28 @@ def _publish(end, guard, visible_only=False):
             guard()
             if visible_only and not _visible(sp):
                 continue
-            role_publish._write(cursor, str((i+1) % len(SPORTS)).encode())
-            from . import player_research_context, research_catalog
+            from . import player_research_context, research_catalog, research_steps
+            research_catalog.failed = ""
+            if turns:
+                old = _begin(ledger, sp, time.time())
+            else:
+                role_publish._write(cursor, str((SPORTS.index(sp)+1) % len(SPORTS)).encode())
             at = int(time.time())
             zones = player_research_context.Zones(at) if sp == "nba" else None
-            doc = research_catalog.build(sp, at, end - 0.5, zones, guard)
+            stepped = research_steps.on(sp)
+            doc = (research_steps.build(sp, at, end - 0.5, guard, directory) if stepped else
+                   research_catalog.build(sp, at, end - 0.5, zones, guard))
             if not doc or doc.get("sport") != sp or not doc.get("players"):
-                report[sp] = "pending"
+                why = research_catalog.failed
+                report[sp] = why if why and (turns or why == "step") else "pending"
                 continue
             guard()
             data = pack(doc, max_bytes=MAX_BYTES, deadline=end-.1)
             guard()
             role_publish._write(path, data)
             report[sp] = "published"
+            if stepped:
+                research_steps.published(directory, sp, doc["at"])
             if zones is not None:
                 try:
                     zones.save(directory, end - .02)
@@ -163,10 +270,16 @@ def _publish(end, guard, visible_only=False):
             report[sp] = "skipped_memory"
             break
         except Exception as exc:
-            report[sp] = type(exc).__name__
+            report[sp] = research_catalog.reason(exc, end - .1) if turns else type(exc).__name__
         finally:
             # Free the previous league's object graph before building another.
             doc = data = zones = None
+            if old is not None:
+                try:
+                    _end(ledger, sp, old, report.get(sp, "error"), time.monotonic() - began,
+                         getattr(guard, "peak", 0), cramped)
+                except OSError:
+                    pass    # The turn itself is on disk already.
     return report
 
 

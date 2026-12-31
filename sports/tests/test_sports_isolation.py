@@ -24,6 +24,10 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # The desk fixture checks the same summary parser as the sports service.
+    "tests/test_desk_games_1231.py": {"sports.game_books.parse_summary"},
+    # Confirm that an empty member board is complete in both services.
+    "tests/test_known_empty_1231.py": {"sports.new_sports.member"},
     # Exercise a real saved full-game receipt through the Underdog web adapter.
     "tests/test_nhl_waiting_games_1231.py": {
         "sports.new_sports.current_quotes", "sports.tests.test_nhl_position_1227.build",

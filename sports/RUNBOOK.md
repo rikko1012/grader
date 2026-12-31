@@ -337,6 +337,21 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   the rows beside them). A forecast run that finds a difference at its full read says so in its stages
   (`slate_read.mismatch`, expected 0). The Results page's member-pick totals and player names are written into the kept
   file when only they changed (`touched_up` in its report).
+- Research files (research-turns-1231, `SPORTS_RESEARCH_TURNS_1231=0` = as before): the idle `new-sports-import` pass gives
+  its 27 s to role averages and to the research files (`research-120d/<sport>.json`: Matchup, what a team allows, past
+  results) in turns. Before, role averages went first in every pass and could use all of it; no research file was made for
+  7 hours on Dec 31. Inside research the sport that waited longest goes first. `research-120d/first` and `turns.json` hold
+  both orders over a restart; deleting them is safe (a new round). `new_sports_import.research.last` in admin/ops shows every
+  sport's last attempt: time, result, seconds, highest memory in MB. A result other than `published` names the reason:
+  `time`, `size` (a row or cell limit), `archive`, `bad_row`, `storage`, `skipped_memory`, `no_file`, `no_players`,
+  `interrupted`. Such a sport is tried again after 15 min; its earlier file stays until it is 24 h old.
+- Research in steps (`SPORTS_RESEARCH_STEPS_1231=0` = one read of the whole league, as for the other sports): college
+  football and college basketball are read player by player over several passes. `research-120d/<sport>.steps` keeps the
+  sums (made-up leagues of 98,000 and 154,000 rows: 2.8 MB; at most 12 MB) and the last attempt says `step`. The file is
+  replaced only after the last player; its age counts from the first pass, whose view of the store all passes share. New
+  imports join the next build. A replaced, restored, vacuumed or rotated store, a damaged file, or 12 h without an end
+  starts over. Deleting a `.steps` file is safe. An answer other than `step`, `time` or `published` means that more
+  passes do not help: `size` = a limit of the catalog itself, `bad_row` = a stored row to repair.
 - One read, one transaction (`SPORTS_OFFERS_ONE_TX_1223=0` = two, as before): new lines and the lines the same read
   withdrew are stored together, so a board build never sees one without the other.
 - `NIGHT_1223_JOINED` / `_CAUTIOUS` in `sports/tests/sched_sim.py` are projected run times. Replace them with the real

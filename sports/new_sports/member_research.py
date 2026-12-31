@@ -794,7 +794,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         unread_full = len(archived_games.ready) >= 400 and any(
             r["offer"]["scope"] != "first_period" and id(r) not in nhl_tail and r["_ladder_key"] not in archived_games.ready
             for r in ordered)
-        ordered = waited.order(ordered, archived_games.ready, _pp_hint)
+        checks = ()
+        if (getattr(archived_games, "worker_due", False) and archived_games.due_end is not None
+                and room >= nhl_pp_turns.BYTES * len(ordered)
+                # Actual logs can exceed the estimate. Never let an older check
+                # jump a new full game by default on a byte-limited board.
+                and len(archived_games.spare) > 400 and os.getenv("SPORTS_NHL_PP_DUE_ORDER_1231") == "1"):
+            checks = archived_games.spare.keys()
+        ordered = waited.order(ordered, archived_games.ready, _pp_hint, checks)
     elif sport == "nhl" and archived_games and archived_games.ready:
         # Current full-game quotes always go first. Within each market,
         # finish verified in-memory games before the cold optional tail.
@@ -1163,6 +1170,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 and not metrics.get("history_size_deferred") and process_time() - cpu_start < 2.75):
             waiting = True
             metrics["nhl_spare_rows"] = metrics.get("nhl_spare_rows", 0) + 1
+            # A blocking mark still loses its turn. Only rows admitted by
+            # this spare gate may resume normal reads after that deadline.
+            if (getattr(archived_games, "worker_due", False)
+                    and archived_games.due_end is not None and tick >= archived_games.due_end):
+                archived_games.due_end = None
         if (short_open is not None and not warm and metrics.get("_nhl_pp_short")
                 and not mixed and not staged and not reserves and not compact
                 and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .75)

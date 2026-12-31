@@ -243,14 +243,24 @@ def drain(directory, target, seconds=30):
     return result
 
 
-def _research(result, start):
-    """Keep optional rollups below the importer's 100 MiB cap. Report skips on the existing ops surface."""
+def _roles(result, seconds):
+    try:
+        from .. import role_publish
+        result['role_averages'] = role_publish.run(seconds=seconds)
+    except Exception as exc:
+        result['role_averages'] = {'error': type(exc).__name__}
+
+
+def _research(result, start, first=False):
+    """Keep optional rollups below the importer's 100 MiB cap. Report skips on the existing ops surface.
+    first: this pass belongs to research, which may then use the whole 27 seconds both share."""
     from .. import research_publish
     remaining = max(0, 27 - (time.monotonic() - start))
     skipped = ("skipped_import" if result["applied"] or result["errors"] else
                "skipped_time" if remaining < 4 else None)
     attempts = {} if skipped else research_publish.run(
-        seconds=remaining, rss_limit_mb=80, visible_only=os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") != "1")
+        seconds=remaining, rss_limit_mb=80, visible_only=os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") != "1",
+        **({"most": 27} if first else {}))
     status = research_publish.diagnostics(attempts, skipped)
     result["research"] = status
     # The drain persisted its own status before auxiliary work. Keep that
@@ -274,22 +284,33 @@ def main():
         print(json.dumps({'state':'disabled'}));return
     result=drain(root(),DATA_DIR/'new_sports')
     start = time.monotonic()
-    if (not result['errors'] and not result['applied']
-            and os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1"):
-        # Reuse the idle import slot. Budgets are shared, switches and errors
-        # are independent. Never run either job when a handoff needs processing.
-        if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
-            try:
-                from .. import role_publish
-                result['role_averages'] = role_publish.run(seconds=27)
-            except Exception as exc:
-                result['role_averages'] = {'error': type(exc).__name__}
-    if os.getenv("SCOUT_RESEARCH_1220") != "0" and (
-            os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1" or flags.on("SPORTS_API")):
+    # Reuse the idle import slot. Budgets are shared, switches and errors
+    # are independent. Never run either job when a handoff needs processing.
+    roles = (not result['errors'] and not result['applied']
+             and os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1"
+             and os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1")
+    research = os.getenv("SCOUT_RESEARCH_1220") != "0" and (
+        os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1" or flags.on("SPORTS_API"))
+    first = False
+    if roles and research:
         try:
-            _research(result, start)
+            from .. import research_publish
+            first = research_publish.turns_on() and research_publish.own_turn()
+        except Exception:
+            pass                        # No turn on disk: the former order.
+    if roles and not first:
+        _roles(result, 27)
+    if research:
+        try:
+            _research(result, start, first)
         except Exception as exc:
             result['research'] = {'error': type(exc).__name__}
+    if roles and first:
+        # Role averages have no memory guard of their own and this job is stopped at 100 MiB, so they never follow a
+        # catalog in the same process. They have the next pass, or this one when no catalog was due.
+        remaining = 27 - (time.monotonic() - start)
+        if result['research'].get('attempts') == {} and remaining >= 9:
+            _roles(result, remaining)
     print(json.dumps(result))
     if result['errors']:raise SystemExit(1)
 

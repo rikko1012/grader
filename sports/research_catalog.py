@@ -46,6 +46,32 @@ def _labels(c):
             c.labels[k] = known[k]
 
 
+# The fixed word of the last build() that returned nothing ("" = it returned a catalog). One build at a time.
+failed = ""
+
+
+class _Archived(ValueError):
+    pass
+
+
+def reason(exc, deadline):
+    """One fixed word for a failed build. Never the text of an error or anything out of a row."""
+    if isinstance(exc, MemoryError):
+        return "skipped_memory"
+    # The progress handler ends a read as a plain database error, so ask the clock and not only the class.
+    if isinstance(exc, TimeoutError) or time.monotonic() >= deadline:
+        return "time"
+    if isinstance(exc, OverflowError):
+        return "size"
+    if isinstance(exc, _Archived):
+        return "archive"
+    if isinstance(exc, (sqlite3.Error, OSError)):
+        return "storage"
+    if isinstance(exc, (ValueError, KeyError, AttributeError, TypeError, IndexError, zlib.error)):
+        return "bad_row"
+    return "error"
+
+
 def _check(deadline):
     if time.monotonic() >= deadline:
         raise TimeoutError("research catalog budget")
@@ -93,21 +119,48 @@ def _espn(db, c, deadline, zones=None):
                 zones.add(pid, identity.team_id(sport, oid), eid, derived.get((aid, tid)))
 
 
-def _games(db, c, deadline):
-    """Stream latest as-of revisions in player order, including DNP corrections."""
+def _source(db, path):
+    """Which file and which rows a build that takes several turns reads: [file, layout, sealed segments, moved import
+    times, newest row, its revision]. Rows only ever join behind the newest one, so an ordinary import changes nothing
+    here; a replaced, restored, vacuumed or rotated file does. In-place edits of older rows are not seen (no writer
+    makes them)."""
+    row = db.execute("SELECT rowid,revision FROM observations ORDER BY rowid DESC LIMIT 1").fetchone()
+    moved = ("import_availability_corrections" in source_archive._names(db)
+             and db.execute("SELECT MAX(rowid) FROM import_availability_corrections").fetchone()[0])
+    return [path.stat().st_ino, db.execute("PRAGMA schema_version").fetchone()[0],
+            len(source_archive._entries(db, "history")), moved or 0, *(row or (0, ""))]
+
+
+def _same_source(db, path, old):
+    """The rows a saved source could see are still there under the same numbers."""
+    now = _source(db, path)
+    kept = db.execute("SELECT revision FROM observations WHERE rowid=?", (old[4],)).fetchone()
+    return old[:4] == now[:4] and kept is not None and kept[0] == old[5]
+
+
+def _players(db, c, deadline, after="", newest=None):
+    """(player, latest as-of revisions) in player order, including DNP corrections. A player without a valid game comes
+    with an empty list. after / newest: go on behind that player and leave rows out that joined after that row."""
     sport = c.sport
     source = expansion._SOURCES[sport]
     prefix = sport + ":" + source + ":"
     lo, hi = (datetime.fromtimestamp(t, timezone.utc).isoformat() for t in (c.min_time, c.at))
     if source_archive._relevant(db, "history", lo):
-        raise ValueError("research needs an archived segment")
+        raise _Archived("research needs an archived segment")
     guard = ""
     args = (sport, lo, hi, hi)
     if "import_availability" in source_archive._names(db):
         guard = """ AND NOT EXISTS (SELECT 1 FROM import_availability i
                       WHERE i.revision=o.revision AND i.imported_at>?)"""
         args += (hi,)
-    rows = db.execute("""SELECT player,event,scope,observed,rowid,payload FROM observations o
+    index = ""
+    if newest is not None:
+        # Every writer creates this index (store.open_store). It holds the start, so rows of earlier seasons are passed over
+        # without being read. SQLite may otherwise take revision_latest, which reads every row the league ever stored.
+        index = " INDEXED BY player_history"
+        guard += " AND o.player>? AND +o.rowid<=?"    # "+": a filter, never a reason to leave the player index
+        args += (after, newest)
+    rows = db.execute("""SELECT player,event,scope,observed,rowid,payload FROM observations o""" + index + """
         WHERE sport=? AND start>=? AND start<? AND observed<=?""" + guard + " ORDER BY player", args)
     count = 0
     for pid, group in groupby(rows, itemgetter(0)):
@@ -131,8 +184,7 @@ def _games(db, c, deadline):
                     and not ctx.get("did_not_play") and ctx.get("participation") != "did_not_play"
                     and start and stamp and c.min_time <= start <= stamp <= c.at):
                 games.append(r)
-        if games:
-            yield games
+        yield pid, games
 
 
 def _frame(path, at):
@@ -242,16 +294,18 @@ def _maps(c, rows, lookup, markets):
                   league=title, key=pid, opponent_id=oid, team_id=tid)
 
 
-def _other(db, folder, c, deadline):
+def _adder(folder, c, deadline):
+    """The one way a player's games enter the catalog, for a whole build and for a build in steps."""
     sport = c.sport
     lookup = _team_lookup(folder, c, deadline)
     markets = {**research.MARKETS[sport], **research.LOG_ONLY.get(sport, {})}
     if sport == "valorant":
         markets["headshots"] = ("headshots",)
-    for games in _games(db, c, deadline):
+
+    def add(games):
         if sport in ("cod", "valorant"):
             _maps(c, games, lookup, markets)
-            continue
+            return
         for row in games:
             result = _box(sport, row, markets)
             if result is None:
@@ -261,6 +315,13 @@ def _other(db, folder, c, deadline):
             pid = row["player_id"]
             c.add(pid, row.get("name"), team, opp, pos, row["event_id"], row["start"], stats,
                   key=pid, team_id=tid, opponent_id=oid)
+    return add
+
+
+def _other(db, folder, c, deadline):
+    add = _adder(folder, c, deadline)
+    for _, games in _players(db, c, deadline):
+        add(games)
 
 
 @contextmanager
@@ -398,7 +459,9 @@ def _competitions(c, deadline):
 
 
 def build(sport, at, deadline, zones=None, guard=None):
-    """Return one complete local catalog or None. The caller owns publication."""
+    """Return one complete local catalog or None. The caller owns publication. `failed` names the reason of a None."""
+    global failed
+    failed = "no_file"
     if sport not in _SOURCES:
         return None
     try:
@@ -425,6 +488,8 @@ def build(sport, at, deadline, zones=None, guard=None):
         if sport == "soccer":
             doc["scope"] = "regulation"
         _check(deadline)
+        failed = "" if doc["players"] else "no_players"
         return doc if doc["players"] else None
-    except (sqlite3.Error, OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, zlib.error):
+    except (sqlite3.Error, OSError, ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError, zlib.error) as exc:
+        failed = reason(exc, deadline)
         return None
