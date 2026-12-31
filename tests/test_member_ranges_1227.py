@@ -22,7 +22,7 @@ const from=upgrade.includes('  function forecastRange(')?'  function forecastRan
 const forecast=eval(cut(upgrade,from,'  function sidesHtml(')+'\n({forecastHtml, get:typeof forecastRange==="function"?forecastRange:null})');
 C.forecastRange=forecast.get;
 const html=eval(cut(hub,'  const factText =','  function drawChart(')+'\nstatsHtml');
-const cards=eval(src('upgrade-cards').replace(/export function /g,'function ')+'\npanels')({...C,esc,pct,when:String});
+const cards=eval(src('upgrade-cards').replace(/^export /gm,'').replace(/^if \(typeof window.*$/m,'')+'\npanels')({...C,esc,pct,when:String});
 const window={GraderBoard:{...C,look:()=>({kind:'',stake:null})}};
 const line=x=>String(Math.round(x*10)/10), nn=Number.isFinite, plain=r=>!r.oneSided;
 const S={isBook:()=>true}, R={confidence:r=>r.scout.iv, GAP_PTS:0};
