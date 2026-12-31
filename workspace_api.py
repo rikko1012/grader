@@ -3647,8 +3647,9 @@ def _line_for(srv, sport, book, rid, published=None):
             _LINE_TL.rec = None
             rec["steps"].append(("encode", round((time.perf_counter() - t) * 1000, 1)))
             rec["bytes"] = len(body)
-            if rec.get("history") == "busy":           # built while every history slot was busy: kept 2 s, not 15 (the next
-                return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
+            if rec.get("history") == "busy":           # built while every history slot was busy: never the last finished card, and
+                __import__("card_ready").line_cut((sport, book, rid))
+                return st, body, LINE_BUSY_TTL         # kept 2 s, not 15 (the next open reads the year, not a chartless copy)
         return st, body
     import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
     key = ("ws_line", sport, book, rid) + dfs_platforms.key(book) + state
