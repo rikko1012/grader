@@ -26,6 +26,7 @@ from pathlib import Path
 NAME = "board_handoff.bin"
 MAGIC = b"PGBOARDS1\n"
 MOST_BYTES = 12 * 1024 * 1024        # all answers together (a full NBA board is 0.8 MB)
+MOST_HEAD = 4 * 1024 * 1024          # the text in front of them (two leagues' held rows and the lines the apps took down: under 1 MB)
 FIRST_WAIT_S = 9.0                   # the page gives up on a board read after 15 s
 RETRY_S = 2
 ASKED_S = 1800                       # a sport asked for this recently is made first by the next process
@@ -134,9 +135,11 @@ def _answers(srv, now):
         if e.get("nowait"):                              # as members read it at this moment, or not at all
             sent = None if wr._why_not(srv, sport, e, now) else board_nowait.ready(e, now)
             if sent and sent.get("br"):
-                until = min(e["nowait"].first, e["until"]) if sent is e else sent["until"]
+                until, proof = min(e["nowait"].first, e["until"]) if sent is e else sent["until"], e.get("proof_until")
+                if sent is not e:                        # what ended before is out of it: the copy's own end is the hard one
+                    proof = sent["until"]
                 out.append((sport, {"body": sent["body"], "br": sent["br"], "etag": sent["etag"], "at": e["at"], "snap_at": e["snap_at"],
-                                    "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
+                                    "until": until if until < 1e12 else None, "proof_until": proof, "odd": board_nowait.odd(e["nowait"])}))
             continue
         if e.get("br") and not wr.withdrawn(sport, e.get("listing_basis"), now):
             until = e["until"]
@@ -186,7 +189,7 @@ def save(srv, folder, now=None):
                 continue  # a new process must reacquire this panel
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
                    "proof_until": e.get("proof_until"), "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
-                   "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest()}
+                   "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest(), **({"odd": e["odd"]} if "odd" in e else {})}
         except Exception:                                # noqa: BLE001 - this one is not carried over
             continue
         done.append(row)
@@ -232,7 +235,7 @@ def _load(folder, now=None):
     try:
         path.with_name(NAME + ".tmp").unlink(missing_ok=True)
         if path.is_file():
-            if path.stat().st_size <= MOST_BYTES + 256 * 1024:
+            if path.stat().st_size <= MOST_BYTES + MOST_HEAD:
                 raw = path.read_bytes()
             path.unlink()
     except OSError:
@@ -306,13 +309,17 @@ def _checked(srv, sport, e, now):
     if not e.get("nowait"):
         if not (ws._SNAP.get(sport) or {}).get("body") and not wl.LIVE.get(sport) and not board_nowait._GONE.get(sport):
             return e
-        with _LOCK:
+
+        def work():                                      # reads the whole answer once: up to a second, for everybody who came meanwhile
             if not e.get("nowait"):
-                e["nowait"] = board_nowait.Carried(sport, e["at"], e["body"])
+                e["nowait"] = board_nowait.Carried(sport, e["at"], e["body"], e.get("odd"))
+        board_nowait.alone(e.setdefault("flights", {}), "rows", work, time.monotonic() + board_nowait.WAIT_S)
+        if not e.get("nowait"):
+            return None
+        now = time.time()
 
     def check(at):
-        e["nowait"].look(at)
-        return _why_not(sport, e, at)
+        return _why_not(sport, e, at) if e["nowait"].look(at) else "changed during build"
     return board_nowait.deliver(srv, e, check, now)
 
 
@@ -342,7 +349,9 @@ def first(sport, now=None, srv=None):
         return None
     try:
         e = _checked(srv, sport, e, now)
-    except Exception:                                    # noqa: BLE001 - not proved = not sent
+    except Exception:                                    # noqa: BLE001 - not proved = not sent, and not read again for every reader
+        _KEPT.pop(sport, None)
+        _refuse("rows cannot be read")
         e = None
     if e is None:
         return None

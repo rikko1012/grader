@@ -1,6 +1,7 @@
 """nowait-1231 (board_nowait, SCOUT_BOARD_NOWAIT_1231): a withdrawal, a hold, a new price panel or an ended price neither stops the running
 build nor makes the kept board unreadable, and nothing that left is ever in an answer."""
 import contextlib
+import copy
 import hashlib
 import json
 import shutil
@@ -369,6 +370,328 @@ def test_a_board_that_stays_cut_is_not_made_again_and_again(w, monkeypatch):
     for _ in range(50):
         assert k not in shown(w.answer())
     assert len(w.made) == made and not starts and len(w.packed) <= 4
+
+
+# ---- after the two reviews of Dec 31: each of these showed a line that had left (or refused readers) on c046f9bc6
+
+def _moves(w, k, terms):
+    """What the real merge publishes for a moved line: the row under its own id, and which board row it stands for."""
+    r = copy.deepcopy(next(x for x in w.rows if key(x) == k))
+    r["offer"].update(line=terms, offer_id="i-" + k[1], seen_at=iso(time.time()))
+    v = lists.LIVE[w.sport]
+    v["cards"], v["moved"] = {key(r): (dump(r), b"[]", "native")}, {k: "i-" + k[1]}
+
+
+@pytest.mark.parametrize("shown_now", [None, "again another number"])
+def test_a_line_that_moves_twice_leaves_also_when_the_list_was_laid_over_an_older_board(w, monkeypatch, shown_now):
+    monkeypatch.setattr(ready, "_start", lambda *a, **kw: False)
+    first_board = shown(w.answer())
+    r = next(r for r in w.rows if key(r) in picks(first_board) and r["offer"]["line"] <= 11.5)
+    k, t = key(r), time.time()
+    w.omit = {k}
+    w.listing(read_at=t - 60)
+    _moves(w, k, r["offer"]["line"] - 1)
+    w.answer()
+    w.omit = set()
+    r["offer"]["line"] -= 1                                  # the board takes the second number over
+    r["offer"]["seen_at"] = iso(t - 20)
+    w.primary(2)
+    ready._READY.clear()
+    assert k in picks(shown(w.answer()))
+    e = ready._READY[w.sport]
+    w.primary(3, listing=False)                              # the next one still has it
+    w.gen, w.omit = 2, {k}
+    w.listing(read_at=t)                                     # the app moved it again: laid over board 2, published after board 3
+    if shown_now:
+        _moves(w, k, r["offer"]["line"] + 3)
+    w.gen = 3
+    assert k not in shown(ready._deliver(w.srv, w.sport, e))
+    for _ in range(2):                                       # later merges of the same list, also over the newest board
+        w.listing(read_at=t)
+        assert k not in shown(ready._deliver(w.srv, w.sport, e))
+    ready._READY.clear()                                     # and a board made from primary 3 before its own list was there
+    lists.LIVE[w.sport] = None
+    assert k not in shown(w.answer())
+
+
+def test_a_board_that_took_the_moved_number_over_keeps_the_line(w, monkeypatch):
+    before = shown(w.answer())
+    r = next(r for r in w.rows if key(r) in picks(before) and r["offer"]["line"] <= 11.5)
+    k = key(r)
+    w.omit = {k}
+    w.listing()
+    _moves(w, k, r["offer"]["line"] - 1)
+    assert k not in shown(w.answer())
+    r["offer"]["line"] -= 1                                  # read by the service before the app's list was, but on the terms the list shows
+    w.primary(2, listing=False)
+    lists.LIVE[w.sport] = None
+    ready._READY.clear()
+    got = shown(w.answer())
+    assert got[k]["offer"]["line"] == r["offer"]["line"] and k in picks(got)
+
+
+def _apps_own(w, what=None, side=None):
+    """One row only the app's list has, in place of board row 4 (its number moved): the board as made, then as the next list says."""
+    base = w.rows[4]
+    app = base["offer"]["platform"]
+    base["offer"]["offer_id"] = sports.row_id_of(app, {"prizepicks": "pp:", "underdog": "ud:"}[app] + "nat1")
+    x = copy.deepcopy(base)
+    x["offer"].update(offer_id="i-abc123", line=base["offer"]["line"] - 1)
+    return base, x
+
+
+def _publish(w, x, omit):
+    w.omit = {omit}
+    w.listing()
+    v = lists.LIVE[w.sport]
+    v["cards"] = {key(x): (dump(x), b"[]", "nat1")} if x else {}
+    v["moved"] = {omit: "i-abc123"} if x else {}
+    v["body"] = dump({"sport": w.sport, "records": [x] * bool(x) + [r for r in w.rows if key(r) != omit], "feeds": {}})
+
+
+@pytest.mark.parametrize("what", ["vanish", "moved", "side", "start", "ruled out", "no list", "taken over, then down", "taken over, held", "taken over",
+                                  "moved, known from the primary alone"])
+def test_a_row_only_the_apps_list_has_follows_that_list(w, monkeypatch, what):
+    base, x = _apps_own(w)
+    w.primary(1)
+    kb, kx = key(base), key(x)
+    _publish(w, x, kb)
+    before = shown(w.answer())
+    assert kx in picks(before) and kb not in before
+    monkeypatch.setattr(ready, "_start", lambda *a, **kw: False)
+    e, y = ready._READY[w.sport], copy.deepcopy(x)
+    time.sleep(.01)
+    if what == "vanish":
+        _publish(w, None, kb)
+    elif what == "moved":
+        y["offer"]["line"] -= 1
+        _publish(w, y, kb)
+    elif what == "side":
+        y["offer"][before[kx]["scout"]["side"]]["offered"] = False
+        _publish(w, y, kb)
+    elif what == "start":
+        y["event"].update(start_utc=iso(w.now + 5), lock_utc=iso(w.now + 5))
+        _publish(w, y, kb)
+    elif what == "ruled out":                                # a player without any row in the primary board
+        y["scout"]["hold"] = {"short": sports.HOLD_SHORT["av_out"], "reason": "Ruled out"}
+        _publish(w, y, kb)
+    elif what == "no list":
+        lists.LIVE[w.sport] = None
+    else:                                                    # the next primary board has the number under its own id
+        base["offer"]["line"] = x["offer"]["line"]
+        if what == "moved, known from the primary alone":
+            base["offer"].update(line=x["offer"]["line"] - 1, seen_at=iso(time.time() + 1))
+        w.primary(2, listing=False)
+        if what == "taken over, held":
+            sports._SNAP[w.sport]["index"][kb]["gen_hold"] = "av_out"
+        if what != "moved, known from the primary alone":
+            _publish(w, None, kb)
+        if what in ("taken over", "taken over, held"):
+            lists.LIVE[w.sport]["omit"] = set()
+    after = shown(ready._deliver(w.srv, w.sport, e))
+    assert (kx in after) == (what == "taken over")
+    if what != "taken over":
+        assert not picks({k: r for k, r in after.items() if r["player"]["id"] == base["player"]["id"]})
+
+
+def _group(line, mask, out=None):
+    return dump(["nba", 1, 2, [], {"start_utc": "2027-01-01T00:00:00Z", "lock_utc": "2027-01-01T00:00:00Z"}, {}, None, out, None, None,
+                 [["i-v-1", "n", "demon", line, mask], ["i-v-2", "n2", "demon", line + 5, 1]]])
+
+
+@pytest.mark.parametrize("change", ["none", "number", "sides", "ruled out", "gone"])
+def test_a_row_that_leads_a_group_of_other_numbers_follows_its_group(w, monkeypatch, change):
+    x = copy.deepcopy(w.rows[4])
+    x["offer"].update(platform="prizepicks", offer_id="i-v-1")
+    x["event"].update(start_utc="2027-01-01T00:00:00Z", lock_utc="2027-01-01T00:00:00Z")
+    k = key(x)
+
+    def publish(group):
+        w.listing()
+        v = lists.LIVE[w.sport]
+        v["ladder_cards"], v["ladders"] = ({k: group}, {"i-v-1": group}) if group else ({}, {})
+        v["body"] = dump({"sport": w.sport, "records": [x, *w.rows], "feeds": {}})
+    publish(_group(x["offer"]["line"], 3))
+    monkeypatch.setattr(time, "time", lambda now=time.time(): now)
+    b = nowait.Major(w.sport, w.now, frozenset(), 5, ("p", 1), sports._SNAP[w.sport], lists.LIVE[w.sport], None)
+    carried = nowait.Carried(w.sport, w.now, lists.LIVE[w.sport]["body"])
+    monkeypatch.setattr(time, "time", lambda now=w.now + 9: now)
+    line = x["offer"]["line"]
+    publish({"none": _group(line, 3), "number": _group(line + 1, 3), "sides": _group(line, 1), "ruled out": _group(line, 3, ["av_out", "Out"]),
+             "gone": None}[change])
+    assert b.look(w.now, ready._sources(w.sport, 0)[0]) and carried.look(w.now)
+    assert (k in b.gone) == (k in carried.gone) == (change != "none")
+
+
+def _carry(w, tmp_path, monkeypatch):
+    monkeypatch.setattr(handoff, "code", lambda: "same")
+    monkeypatch.setattr(handoff, "state_of", lambda s: "same")
+    assert [x["sport"] for x in handoff.save(w.srv, tmp_path)] == [w.sport]
+    live, snap = lists.LIVE.pop(w.sport), sports._SNAP.pop(w.sport)
+    w.restart()
+    assert handoff.load(tmp_path) == [w.sport]
+    sports._SNAP[w.sport] = {}
+    return live, snap
+
+
+@pytest.mark.parametrize("field,value", [("gen_hold", "av_out"), ("wh", 1), ("av", "av_out"), ("o", [0, 1]), ("lock_utc", "2026-01-01T00:00:00Z")])
+def test_a_carried_board_follows_the_new_process_own_board(w, tmp_path, monkeypatch, field, value):
+    held, k = key(w.rows[20]), key(w.rows[4])
+    sports._SNAP[w.sport]["index"][held]["gen_hold"] = "ratio_high"      # printed under this hold already: nothing new about it
+    before = shown(w.answer())
+    assert k in picks(before)
+    live, snap = _carry(w, tmp_path, monkeypatch)
+    index = dict(snap["index"])
+    index[k] = dict(index[k], **{field: value})
+    sports._SNAP[w.sport] = dict(snap, index=index)
+    after = shown(handoff.first(w.sport, time.time(), w.srv))
+    assert set(before) - set(after) == {k}
+    assert not picks({x: r for x, r in after.items() if r["player"]["id"] == of(w, k)}) and held in picks(after)
+
+
+def test_a_carried_row_of_the_apps_own_list_follows_the_new_list(w, tmp_path, monkeypatch):
+    base, x = _apps_own(w)
+    w.primary(1)
+    _publish(w, x, key(base))
+    before = shown(w.answer())
+    live, snap = _carry(w, tmp_path, monkeypatch)
+    y = copy.deepcopy(x)
+    y["offer"][before[key(x)]["scout"]["side"]]["offered"] = False
+    sports._SNAP[w.sport] = snap
+    _publish(w, y, key(base))
+    assert key(x) in picks(before) and key(x) not in shown(handoff.first(w.sport, time.time(), w.srv))
+
+
+def test_a_corrected_board_is_carried_after_one_price_ended(w, tmp_path, monkeypatch):
+    r, real = w.rows[5], time.time
+    r["offer"]["expires_at"] = iso(w.now + 15)
+    w.primary(1)
+    w.answer()
+    monkeypatch.setattr(time, "time", lambda: real() + 20)
+    monkeypatch.setattr(ready, "_start", lambda *a, **k: False)
+    assert key(r) not in shown(w.answer())
+    _carry(w, tmp_path, monkeypatch)
+    got = shown(handoff.first(w.sport, time.time(), w.srv))
+    assert key(r) not in got and picks(got)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_the_all_sports_first_page_never_keeps_the_copy_of_an_earlier_board(w, monkeypatch, cut):
+    def page():
+        return {key(r): r for r in json.loads(first.get_all(w.srv, (w.sport,))[0]["raw"])["packs"][w.sport]["records"]}
+    monkeypatch.setattr(ready, "CUT_FIRST_S", 0, raising=False)
+    w.answer()
+    pack(w)
+    one, two = [k for n, k in enumerate(page()) if n in (0, 5)]
+    if cut:                                                  # change 1 of board A, then change 1 of board B
+        first._ALL.clear()
+        w.rows = [r for r in w.rows if key(r) != one]
+        w.primary(2)
+        w.answer()
+        pack(w)
+        assert two in page()
+        ready._READY.clear()
+        w.answer()
+        pack(w)
+    w.rows = [r for r in w.rows if key(r) != two]
+    w.primary(3)
+    if cut:
+        w.answer()
+    else:                                                    # two whole boards
+        ready._ENDED.clear()
+        assert ready.refresh(w.srv, w.sport, w.make)
+    pack(w)
+    assert two not in page()
+
+
+def test_700_readers_beside_a_busy_thread_all_get_the_corrected_board(w, monkeypatch):
+    """One reader makes the copy, the others wait for ONE event. As a queue on a lock most of them ran out of time here."""
+    w.answer()
+    e, own, stop, copies, got = ready._READY[w.sport], nowait._copy, [], [], []
+
+    def slow(*a):
+        copies.append(1)
+        time.sleep(.4)                                       # everybody is there before it is ready
+        return own(*a)
+    monkeypatch.setattr(nowait, "_copy", slow)
+    k, gate = key(w.rows[4]), threading.Event()
+
+    def read():
+        gate.wait()
+        got.append(ready._deliver(w.srv, w.sport, e))
+
+    def busy():
+        while not stop:
+            sum(range(2000))
+    old = threading.stack_size(256 * 1024)
+    try:
+        readers = [threading.Thread(target=read) for _ in range(700)]
+        for t in readers:
+            t.start()
+    finally:
+        threading.stack_size(old)
+    w.withdraw(k)
+    other = threading.Thread(target=busy, daemon=True)
+    other.start()
+    gate.set()
+    for t in readers:
+        t.join()
+    stop.append(1)
+    other.join()
+    assert len(got) == 700 and None not in got and len({id(x) for x in got}) == 1 and len(copies) == 1
+    assert k not in shown(got[0])
+
+
+def test_a_price_that_was_over_before_the_build_began_does_not_come_back(w, monkeypatch):
+    r, real = w.rows[5], time.time
+    r["offer"]["expires_at"] = iso(w.now + 30)
+    w.primary(1)
+    assert key(r) in picks(shown(w.answer()))
+    monkeypatch.setattr(time, "time", lambda: real() + 33)
+    ready._READY.clear()                                     # the next build, from a primary board read before the end
+    ready._TRIED[w.sport] = time.time()
+    got = shown(w.answer())
+    assert len(w.made) == 2 and key(r) not in got and picks(got)
+
+
+def test_a_list_published_just_after_the_reader_took_the_time_counts(w):
+    w.answer()
+    e, k, early = ready._READY[w.sport], key(w.rows[4]), time.time()
+    time.sleep(.02)
+    w.withdraw(k)
+    ready._why_not(w.srv, w.sport, e, early)
+    assert k not in shown(ready._deliver(w.srv, w.sport, e))
+
+
+@pytest.mark.parametrize("why", ["not kept", "rows cannot be read"])
+def test_an_answer_that_is_not_corrected_line_by_line_brings_nothing_back(w, monkeypatch, why):
+    monkeypatch.setattr(handoff, "FIRST_WAIT_S", 2.0)
+    k = max(picks(shown(w.answer())))
+    w.withdraw(k)
+    assert k not in shown(w.answer())
+    lists.LIVE[w.sport] = None
+    w.primary(2, listing=False)                              # still carries it
+    ready._READY.clear()
+    if why == "not kept":
+        monkeypatch.setattr(ready, "keep", lambda *a, **kw: None)
+    else:
+        nowait.failed(w.sport)
+    with pytest.raises(handoff.NotYet):
+        w.answer()
+    w.omit = set()
+    w.listing(read_at=time.time() + 2, again=[k])            # listed again
+    assert k in picks(shown(w.answer()))
+
+
+def test_a_board_that_cannot_be_corrected_goes_back_to_the_old_rules_at_once(w, monkeypatch):
+    def boom(*a):
+        raise ValueError("row")
+    w.answer()
+    k = key(w.rows[4])
+    monkeypatch.setattr(grades, "_without_donor", boom)
+    w.withdraw(k)
+    got = shown(w.answer())
+    assert k not in got and picks(got) and not ready._READY[w.sport].get("nowait") and not nowait.on(w.sport)
 
 
 def test_switch_off_is_the_rule_of_before(w, monkeypatch):

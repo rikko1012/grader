@@ -35,6 +35,7 @@ WARM_EVERY_S = 5.0
 AGAIN_S = 15.0           # an answer that cannot be served although a pass just made it: the warm pass tries again after this long
 PRICES_S = 90.0          # an answer whose price sources published again is served no longer than this. 45 s (Dec 22) ended it before the
 #                          warm pass had made the next one, and whoever opened a quiet board just then waited for the whole build
+CUT_FIRST_S = 10.0       # the small first page is cut from a corrected board at most this often without being asked for (0.4 to 0.9 s each)
 GRACE_S = 45.0           # an answer that ended this recently is still served while the next one is made (SCOUT_BOARD_GRACE=0: never), ...
 BOARD_S = 110.0          # ... never on a board older than this (a slip check refuses a board at 120 s)
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
@@ -53,6 +54,7 @@ _PANELS = {}       # sport -> (last observation, token hash, changed at, count, 
 _PANEL_LOCK = threading.Lock()
 _PANEL_WAKE = threading.Event()
 _NO_BOARD = object()
+_CUT_AT = {}       # sport -> when the first page was last made from a corrected board
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
          "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0, "early_pulls": 0,
@@ -108,7 +110,7 @@ def reset():
     with _PANEL_LOCK:
         _PANELS.clear()
     with _GUARD:
-        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, WAITED):
+        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, _CUT_AT, WAITED):
             d.clear()
 
 
@@ -452,7 +454,8 @@ def _against(srv, sport, e, now):
         return "switch or hold changed"
     if not e["have"] <= have:
         board_nowait.drop_tail(b)
-    b.look(now, same)
+    if not b.look(now, same):
+        return "changed during build"
     if now - e["snap_at"] >= BOARD_S:
         return "board too old"
     return b.dead
@@ -463,8 +466,8 @@ def _deliver(srv, sport, e, first=True):
     if not isinstance(e, dict) or "same" not in e or not e.get("nowait"):
         return e
     got = board_nowait.deliver(srv, e, lambda at: _why_not(srv, sport, e, at), time.time())
-    if first and got is not None and got is not e and not got.get("noted"):
-        got["noted"] = True                             # the first page is cut from what members are sent
+    if first and got is not None and got is not e and not got.get("noted") and got["made"] - _CUT_AT.get(sport, 0) >= CUT_FIRST_S:
+        got["noted"], _CUT_AT[sport] = True, got["made"]    # the first page is cut from what members are sent. Between two: when asked (preview)
         _note_cut(srv, sport, e, got)
     return got
 
@@ -495,8 +498,7 @@ def pack_ok(srv, sport, pack, now):
     if (board_nowait.standing(same) != board_nowait.standing(pack["same"]) or not pack["have"] <= have
             or _earlier(sport, pack.get("listing_basis"), now)):
         return False
-    b.look(now, same)
-    return not b.dead and (b.serial == serial if serial is not None else b.clean == b.serial and now < b.first)
+    return b.look(now, same) and not b.dead and (b.serial == serial if serial is not None else b.clean == b.serial and now < b.first)
 
 
 def _lead_time():
@@ -680,6 +682,8 @@ def _inline(srv, sport, make, why):
         if got is None and board_nowait.on(sport) and (_sources(sport, time.time())[0] != src[0]
                                                   or (_current_gen(sport) or 0) > ((snap or {}).get("gen") or 0)):
             continue                                # not kept = not checked line by line: only while nothing changed at all
+        if got is None and board_nowait.returning(sport, snap, listing):
+            continue                                # it would bring back a line its app took down after this primary board was read
         if (got is not None and _READY.get(sport) is got
                 and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
             continue
@@ -805,6 +809,8 @@ def keep(srv, sport, body, snap, listing, src):
             left = withdrawn                            # kept, served and retired whole, by the rules of before
         else:                                           # the panel that graded this board may have come after the build began
             same = (*same[:2], (*same[2][:-1], nowait.panel), *same[3:])
+    if nowait is None and board_nowait.returning(sport, snap, listing):
+        return None                                     # nobody takes a line out of this one: it must not have one that left
     with _KEEP[sport]:
         if left(sport, basis, time.time()):
             return None

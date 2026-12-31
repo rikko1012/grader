@@ -16,10 +16,10 @@ when its board is older than workspace_ready.BOARD_S, when a proof ended that be
 
 No number is worked out here, no clock is moved, nothing is asked. The rows are read from the answer's own bytes once, by the pass that made it; one
 cut copy per answer and change is made by one reader and shared by all. The copy dies with its answer."""
+import itertools
 import json
 import math
 import os
-import re
 import threading
 import time
 
@@ -31,7 +31,24 @@ ROWS = ("records", "exchange_rows", "novig_rows", "comparison_rows")
 TAIL = ROWS[2:]
 STATS = {"whole": 0, "cut": 0, "made": 0, "tables": 0, "refused": {}, "removed": 0, "closed": 0, "last_ms": None, "table_ms": None, "errors": 0}
 _COUNT = threading.Lock()
+_UID = itertools.count(1)                                    # a number of its own for every Board: "change 1" of two boards is not the same change
 OFF_S, _OFF = 600.0, {}
+
+
+def alone(flights, name, work, end):
+    """work() by ONE of the readers who come for it together, the others wait for one event. A queue on a lock is handed over reader by
+    reader, and beside a busy processor each of 700 hand-overs costs a turn: most of them waited longer than the page does. The caller asks
+    again afterwards whether what it came for is there."""
+    mine = threading.Event()
+    other = flights.setdefault(name, mine)                   # one step, no lock
+    if other is not mine:
+        other.wait(max(0.0, end - time.monotonic()))
+        return
+    try:
+        work()
+    finally:
+        del flights[name]
+        mine.set()
 
 
 def on(sport=None):
@@ -42,7 +59,7 @@ def on(sport=None):
 
 
 def failed(sport):
-    """A finished board of this sport could not be read: the rules of before for OFF_S, for the builds as well."""
+    """A finished board of this sport could not be read or corrected: the rules of before for OFF_S, for the builds as well."""
     STATS["errors"] += 1
     _OFF[sport] = time.monotonic() + OFF_S
 
@@ -67,15 +84,17 @@ def _end(rec, at):
     for v in values:
         if v is not None:
             v = v if type(v) in (int, float) else _stamp(v) or at        # a clock nobody can read: it is over
-            if at <= v < end and (v > at or v == at):
+            if at <= v < end:
                 end = v
-    return end
+    own = (rec.get("offer") or {}).get("expires_at")         # the offer's own end: over before the build began = over, not "no clock"
+    own = own if own is None or type(own) in (int, float) else _stamp(own)
+    return at if own is not None and own <= at else end
 
 
 class Table:
     """Where every row of an answer lies, whose it is and when it first ends. Positions and shared strings, never a record."""
 
-    def __init__(self, sport, body, at, reads=None):
+    def __init__(self, sport, body, at, reads=None, each=None):
         import grade_every as ge
         text = body.decode("ascii")                          # one byte per character. Anything else is not our own encoder's: no table
         value, space, self.sport, self.size = json.JSONDecoder().raw_decode, json.decoder.WHITESPACE.match, sport, len(body)
@@ -116,6 +135,8 @@ class Table:
                     self.read.append(reads.get(ge.prop_key(rec), math.inf) if reads else math.inf)
                     if s.get("listing_price"):
                         self.priced.add(n)
+                    if each is not None and name == "records":
+                        each(key, rec)
                     i = past(j, ",]")
                     if text[i] == ",":
                         i = space(text, i + 1).end()
@@ -168,12 +189,64 @@ def _facts(x):
             x.get("wh"), x.get("av"), x.get("name"))
 
 
-_LINE = re.compile(rb'"line":(-?[0-9.eE+]+)')
+def _held(x):
+    return x.get("started") or x.get("gen_hold") or x.get("wh") or x.get("av")
 
 
-def _line_of(card):
-    m = _LINE.search(card[0], max(0, card[0].find(b'"offer":{')))
-    return m and m[1]
+def _clock(v, cache):
+    if v not in cache:
+        from market_column import _stamp
+        cache[v] = v if type(v) in (int, float) else _stamp(v)
+    return cache[v]
+
+
+def _ruled_out(rec_hold):
+    """workspace_listings._apply_ruled_out: is this row's player out of the game?"""
+    import workspace_sports as ws
+    short = (rec_hold or {}).get("short")
+    return short is not None and any(short == v for c, v in ws.HOLD_SHORT.items() if c.startswith("av_"))
+
+
+def _listed(view):
+    """{(app, id): ((line, (over, under offered)), start, lock, ruled out, the id the same offer has in a primary board)} of the rows only
+    the apps' own lists have. Read once per merged list."""
+    got = view.get("nowait_rows")
+    if got is None:
+        import workspace_sports as ws
+        read, clocks, got, prefix = json.JSONDecoder().raw_decode, {}, {}, {"prizepicks": "pp:", "underdog": "ud:"}
+        for k, card in (view.get("cards") or {}).items():
+            text = card[0].decode()
+            o = read(text, text.index('"offer":{') + 8)[0]
+            e = read(text, text.index('"event":{') + 8)[0]
+            base = (k[0], ws.row_id_of(k[0], prefix.get(k[0], "") + str(card[2]))) if len(card) > 2 else None
+            i = text.find('"hold":{')
+            got[k] = (_terms(o), _clock(e.get("start_utc"), clocks), _clock(e.get("lock_utc"), clocks),
+                      i >= 0 and _ruled_out(read(text, i + 7)[0]), base)
+        view["nowait_rows"] = got
+    return got
+
+
+def _lead(view, k):
+    """The same of a row that leads a group of alternate numbers (workspace_ladders.collect), or None = no such number any more."""
+    group = (view.get("ladders") or {}).get(k[1])
+    if group is None or not isinstance(group, bytes):
+        return group
+    data = json.loads(group)
+    return data[4].get("start_utc"), data[4].get("lock_utc"), bool(data[7]), next((x[3:5] for x in data[-1] if x[0] == k[1]), None)
+
+
+def _overtaken(entry, app, index, view):
+    """Did a primary board read this offer after the app's list was, and on other terms? The next merge will leave the row out."""
+    import workspace_listings as wl
+    x = index.get(entry[4])
+    if x is None or not x.get("started") and _facts(x)[:2] == entry[0]:
+        return False
+    seen = wl._seen(x["rec"]) if "rec" in x else None
+    return bool(seen and seen[2] and seen[2] >= ((view.get("stats") or {}).get(app) or {}).get("read_at", view.get("at") or 0))
+
+
+def _terms(offer):
+    return offer.get("line"), tuple(bool((offer.get(side) or {}).get("offered")) for side in ("over", "under"))
 
 
 class Board:
@@ -185,9 +258,9 @@ class Board:
         self.clocks, self.reads = (), {}                     # [(end, never a second later)] of the whole answer; {prop: end of what its grade was read from}
         self.look_at = self.table = self.copy = None
         self.gone, self.names, self.repriced, self.no_tail = frozenset(), frozenset(), False, False   # replaced, never changed in place
+        self.uid, self.flights = next(_UID), {}
         self.serial = self.clean = 0                         # clean: the change at which the answer itself was found to hold until `first`
         self.dead = None                                     # why nothing of this answer can be sent any more
-        self.lock, self.looking = threading.Lock(), threading.Lock()
 
     def left(self, keys=(), names=()):
         """These offers left. `names`: their players, whose other rows are closed also where the row itself was not printed."""
@@ -201,132 +274,232 @@ class Board:
     def changed(self):
         self.serial += 1
 
+    def looked(self, publications, compare):
+        """compare(...) once per publication, by one reader. False = it was not over in WAIT_S: nothing of this answer may go out."""
+        end = time.monotonic() + WAIT_S
+        while True:
+            mark, *found = publications()
+            if mark == self.look_at:
+                return True
+            if time.monotonic() >= end:
+                return False
+
+            def work():
+                if mark != self.look_at:
+                    compare(*found)
+                    self.look_at = mark
+            alone(self.flights, "look", work, end)
+
 
 class Major(Board):
     """NBA / NFL: a primary board and the apps' newest list laid over it."""
 
     def __init__(self, sport, at, held, audit, panel, snap, listing, basis):
         super().__init__(sport, at, held, audit, panel)
-        import workspace_listings as wl
-        import workspace_sports as ws
         index, view = snap.get("index") or {}, listing or {}
         self.gen, self.index, self.omitted = snap["gen"], id(snap.get("index")), basis.omitted if basis else frozenset()
         self.list_at = view.get("at") or 0
+        self.read_at = {app: x.get("read_at") or 0 for app, x in (view.get("stats") or {}).items()}
         self.ids = {k: _facts(x) for k, x in index.items()}
         # Lines an app took down before this board was made: listed again since then, by the app or by the board itself?
-        self.back, again = {}, view.get("again") or {}
-        for k in list(_GONE.get(sport) or ()):
-            seen = wl._seen(index[k]["rec"]) if "rec" in index.get(k, ()) else None
-            self.back[k] = max(seen[2] if seen else 0, (again.get(k) or -1) + .5)
-        # a line only the app's list has: the id it gets once the primary board has it too, and its number
-        prefix = {"prizepicks": "pp:", "underdog": "ud:"}
-        self.listed = {k: ((k[0], ws.row_id_of(k[0], prefix.get(k[0], "") + str(c[2]))), _line_of(c))
-                       for k, c in (view.get("cards") or {}).items() if len(c) > 2}
-        self.leads = frozenset(view.get("ladder_cards") or ())
+        self.back = {k: _since(index[k], view, k) for k in list(_GONE.get(sport) or ()) if k in index}
+        self.listed = _listed(view)                          # the lines only the app's list has
+        self.leads = {k: _lead(view, k) for k in view.get("ladder_cards") or ()}
 
     def look(self, now, same):
         """Compare with the publications of this moment. Dictionary reads only, once per publication."""
-        import self_audit
         import workspace_listings as wl
         import workspace_sports as ws
-        snap, view = ws._SNAP.get(self.sport) or {}, wl.LIVE.get(self.sport)
-        mark = snap.get("gen"), id(snap.get("index")), view and (id(view), view.get("at")), same[-1], same[2][-1]
-        if mark == self.look_at:
-            return
-        with self.looking:
-            if mark == self.look_at:
-                return
-            index, keys = snap.get("index") or {}, set()
-            if (snap.get("gen") or 0) > self.gen and id(index) != self.index:
-                for k, was in self.ids.items():
-                    x = index.get(k)
-                    if x is None or _facts(x) != was:
-                        keys.add(k)
-            if view and wl.enabled() and 0 <= now - view.get("at", 0) < wl.NOW_S:
-                _took_down(self.sport, view, snap, now)
-                if view["at"] > self.list_at:
-                    cards, ladders = view.get("cards") or {}, view.get("ladders") or {}
-                    for k, (base, line) in self.listed.items():
-                        card = cards.get(k)
-                        if card is not None and _line_of(card) == line:
-                            continue
-                        x = index.get(base) if card is None else None
-                        if x is None or x.get("started") or line is None or x.get("l") != float(line):
-                            keys.add(k)
-                    keys |= {k for k in self.leads if k[1] not in ladders}
-            for k, (at, line) in list((_GONE.get(self.sport) or {}).items()):
-                # In force whatever board came after it. Only being listed again later, or at another number, ends a withdrawal.
-                was = self.ids.get(k)
-                if (was is not None and k not in self.omitted and k not in self.gone and self.back.get(k, 0) <= at
-                        and (line is None or was[0] is None or was[0] == line)):
+
+        def publications():
+            snap, view = ws._SNAP.get(self.sport) or {}, wl.LIVE.get(self.sport)
+            return (snap.get("gen"), id(snap.get("index")), view and (id(view), view.get("at")), same[-1], same[2][-1]), snap, view
+        return self.looked(publications, lambda snap, view: self._compare(snap, view, same))
+
+    def _compare(self, snap, view, same):
+        import self_audit
+        import workspace_listings as wl
+        now, index, keys = time.time(), snap.get("index") or {}, set()       # after the lists were taken: never older than they are
+        if (snap.get("gen") or 0) > self.gen and id(index) != self.index:
+            for k, was in self.ids.items():
+                x = index.get(k)
+                if x is None or _facts(x) != was:
                     keys.add(k)
-            if same[-1] != self.audit:
-                keys |= {k for k in self_audit.holds_of(self.sport) if k not in self.held}
-            self.left(keys, {self.ids[k][-1] for k in keys if k in self.ids})
-            if same[2][-1] != self.panel and not self.repriced:
-                self.repriced = True
-                self.changed()
-            self.look_at = mark
+        if view and wl.enabled() and now - view.get("at", 0) < wl.NOW_S:
+            _took_down(self.sport, view, snap, now)
+            omit = view.get("omit") or ()
+            if view.get("gen") == self.gen and view["at"] >= self.list_at:
+                keys |= {k for k in omit if k in self.ids and k not in self.omitted}      # said of these very rows
+            if view["at"] > self.list_at or id(index) != self.index:
+                rows, down = _listed(view), _GONE.get(self.sport) or {}
+                for k, was in self.listed.items():
+                    base = was[4]
+                    if k in rows:
+                        if rows[k] != was or _overtaken(was, k[0], index, view):
+                            keys.add(k)
+                        continue
+                    # Not in the list's own rows any more: only as the primary board's row of the same offer, on the same terms.
+                    x = index.get(base)
+                    if (x is None or base in omit or _held(x) or _facts(x)[:2] != was[0]
+                            or _down(down.get(base), was[0], self.read_at.get(k[0], 0))):
+                        keys.add(k)
+                keys |= {k for k, was in self.leads.items() if _lead(view, k) != was}
+        elif view is None:                                   # the last merge found no such row at all
+            keys |= {*self.listed, *self.leads}
+        for k, entry in list((_GONE.get(self.sport) or {}).items()):
+            # In force whatever board came after it. Only being listed again later, or on the terms the app then showed, ends it.
+            was = self.ids.get(k)
+            if was is not None and k not in self.omitted and k not in self.gone and _down(entry, was[:2], self.back.get(k, 0)):
+                keys.add(k)
+        if same[-1] != self.audit:
+            keys |= {k for k in self_audit.holds_of(self.sport) if k not in self.held}
+        self.left(keys, {self.ids[k][-1] for k in keys if k in self.ids})
+        if same[2][-1] != self.panel and not self.repriced:
+            self.repriced = True
+            self.changed()
 
 
-_GONE = {}               # sport -> {(app, id): (when its app's list was read, the number it had)} of lines an app took down or moved
+# sport -> {(app, id): (when its app's list was read, the terms the app showed then)} of primary rows an app took down or moved.
+# None = it showed no such line, or only something other than its number and sides had changed: no row read before that time stands.
+_GONE = {}
 GONE_S, GONE_MOST = 7200, 4000
 
 
+def _down(entry, terms, since):
+    """Did the app take this row down? `since`: when the row itself was last read or listed."""
+    return entry is not None and since <= entry[0] and (entry[1] is None or entry[1] != terms)
+
+
+def _since(x, view, k):
+    import workspace_listings as wl
+    seen = wl._seen(x["rec"]) if "rec" in x else None
+    return max(seen and seen[2] or 0, ((view.get("again") or {}).get(k) or -1) + .5)
+
+
 def _took_down(sport, view, snap, now):
+    """Note what this list took down. It may have been laid over an older primary board than the one that is current now, so the number
+    of the current one says nothing: what counts is what the app itself showed."""
     omit = view.get("omit")
     if not omit or view.get("noted") == sport:
         return
+    index = (snap.get("index") or {}) if snap.get("gen") == view.get("gen") else {}
+    stats, moved, rows, new = view.get("stats") or {}, view.get("moved") or {}, _listed(view), {}
+    for k in omit:
+        terms = (rows.get((k[0], moved.get(k))) or (None,))[0]
+        if k in index and terms == _facts(index[k])[:2]:
+            terms = None
+        new[k] = (stats.get(k[0]) or {}).get("read_at") or view["at"], terms
     with _COUNT:
         some = dict(_GONE.get(sport) or {})
-        index, stats = (snap.get("index") or {}) if snap.get("gen") == view.get("gen") else {}, view.get("stats") or {}
-        for k in omit:
-            at, old = (stats.get(k[0]) or {}).get("read_at") or view["at"], some.get(k)
+        for k, (at, terms) in new.items():
+            old = some.get(k)
             if old is None or old[0] < at:
-                some[k] = at, (index.get(k) or {}).get("l", old and old[1])
+                some[k] = at, terms
+            elif old[0] == at and old[1] != terms:
+                some[k] = at, None                           # one list, two readings of it: neither number is proved
         if len(some) > GONE_MOST or any(now - x[0] > GONE_S for x in some.values()):
             some = dict(sorted(((k, x) for k, x in some.items() if now - x[0] <= GONE_S), key=lambda y: -y[1][0])[:GONE_MOST])
         _GONE[sport] = some
         view["noted"] = sport
 
 
-class Carried(Board):
-    """A board of the last process, before this one has made its own: compared with this process's first publications as they come in."""
+def returning(sport, snap, listing):
+    """Rows of this primary board that their app took down after they were read. For an answer that is not corrected line by line (its
+    rows could not be read): it must not bring them back."""
+    if not on():
+        return ()
+    import workspace_listings as wl
+    index, view = (snap or {}).get("index") or {}, wl.LIVE.get(sport)
+    if view and wl.enabled():
+        _took_down(sport, view, snap or {}, time.time())
+    listing = listing or {}
+    omit = listing.get("omit") or ()
+    return [k for k, entry in list((_GONE.get(sport) or {}).items()) if k in index and k not in omit
+            and _down(entry, _facts(index[k])[:2], _since(index[k], listing, k))]
 
-    def __init__(self, sport, at, body):
+
+_PLAIN = [[True, True], None, None, None]
+
+
+def _state(x):
+    return [list(map(bool, x[1])), *x[5:8]]
+
+
+def odd(b):
+    """For the next process: the printed primary rows with a side that is not offered or a hold of the sports service, by that state.
+    Every other one had both sides and no hold."""
+    out = {}
+    for k, x in getattr(b, "ids", {}).items():
+        if k in b.table.where and (state := _state(x)) != _PLAIN:
+            out.setdefault(json.dumps(state, default=str), []).append(k)
+    return [[json.loads(state), ids] for state, ids in out.items()]
+
+
+class Carried(Board):
+    """A board of the last process, before this one has made its own: compared with this process's first publications as they come in.
+    `odd`: the holds and sides its rows were printed under (odd()). None = not known, then a held row may not be a pick here."""
+
+    def __init__(self, sport, at, body, odd=None):
         super().__init__(sport, at, frozenset(), None)
-        self.table = Table(sport, body, at)
+        self.ids, clocks = {}, {}
+
+        def each(k, r):
+            o, e, s = r.get("offer") or {}, r.get("event") or {}, r.get("scout") or {}
+            self.ids[k] = (_terms(o), _clock(e.get("start_utc"), clocks), _clock(e.get("lock_utc"), clocks), _ruled_out(s.get("hold")),
+                           _clock(o.get("seen_at"), clocks) or 0, s.get("side") or (s.get("grade") or s.get("units")) and "?")
+        self.table = Table(sport, body, at, each=each)
         self.first = self.table.ends[0] if self.table.ends else math.inf
-        doc, self.ids = json.loads(body), {}
-        for r in doc.get("records") or ():
-            o = r.get("offer") or {}
-            self.ids[str(o.get("platform")), str(o.get("offer_id"))] = o.get("line"), (r.get("event") or {}).get("start_utc")
+        self.odd = None if odd is None else {tuple(k): state for state, ids in odd for k in ids}
 
     def look(self, now, same=None):
         import workspace_listings as wl
         import workspace_sports as ws
-        snap, view = ws._SNAP.get(self.sport) or {}, wl.LIVE.get(self.sport)
-        mark = snap.get("gen"), id(snap.get("index")), view and id(view)
-        if mark == self.look_at:
-            return
-        with self.looking:
-            index, keys = snap.get("index") or {}, set()
-            if view and wl.enabled():
-                _took_down(self.sport, view, snap, now)
-            for k, was in self.ids.items():
-                mine = k[1].startswith("i-")
-                if mine and view:
-                    card = (view.get("cards") or {}).get(k)
-                    line = _line_of(card) if card else None
-                    if not (k[1] in (view.get("ladders") or {}) or line and was[0] is not None and float(line) == was[0]):
+
+        def publications():
+            snap, view = ws._SNAP.get(self.sport) or {}, wl.LIVE.get(self.sport)
+            return (snap.get("gen"), id(snap.get("index")), view and (id(view), view.get("at"))), snap, view
+        return self.looked(publications, self._compare)
+
+    def _other(self, k, was, x, clocks):
+        """Is this row of the new primary board another offer than the printed one, or held for another reason?"""
+        (line, _), start, lock, _, _, side = was
+        first = _clock(x.get("start"), clocks)
+        if x.get("started") or x.get("l") != line or first != start or (_clock(x.get("lock_utc"), clocks) if x.get("lock_utc") else first) != lock:
+            return True
+        state = _state(_facts(x))
+        if self.odd is not None:
+            return state != self.odd.get(k, _PLAIN)
+        return bool(side) and (bool(_held(x)) or side != "?" and not dict(zip(("over", "under"), state[0])).get(side))
+
+    def _compare(self, snap, view):
+        import workspace_listings as wl
+        index, keys, clocks, rows = snap.get("index") or {}, set(), {}, {}
+        if view and wl.enabled():
+            _took_down(self.sport, view, snap, time.time())
+            rows = _listed(view)
+        for k, was in self.ids.items():
+            if k[1].startswith("i-"):
+                if view and k in rows:
+                    if rows[k][:4] != was[:4] or _overtaken(rows[k], k[0], index, view):
                         keys.add(k)
-                elif not mine and index and k[0] in ("prizepicks", "underdog"):
-                    x = index.get(k)
-                    if x is None or x.get("started") or (x.get("l"), x.get("start")) != was:
+                elif view:
+                    lead = _lead(view, k)
+                    if lead is None or isinstance(lead, tuple) and not _same_lead(lead, was, clocks):
                         keys.add(k)
-            keys |= {k for k, (_, line) in (_GONE.get(self.sport) or {}).items() if k in self.ids and line in (None, self.ids[k][0])}
-            self.left(keys)
-            self.look_at = mark
+            elif index:
+                x = index.get(k)
+                if x is None and k[0] in ("prizepicks", "underdog") or x is not None and self._other(k, was, x, clocks):
+                    keys.add(k)
+        keys |= {k for k, entry in list((_GONE.get(self.sport) or {}).items())
+                 if k in self.ids and _down(entry, self.ids[k][0], self.ids[k][4])}
+        self.left(keys)
+
+
+def _same_lead(lead, was, clocks):
+    """A group's own number against the printed row: its line, which sides (1 over, 2 under), its start, whether the player is out."""
+    (line, (over, under)), start, lock, out, *_ = was
+    return (lead[3] is not None and lead[3][0] == line and lead[3][1] == int(over) + 2 * int(under) and lead[2] == out
+            and _clock(lead[0], clocks) == start and _clock(lead[1], clocks) == lock)
 
 
 class Sources(tuple):
@@ -518,8 +691,22 @@ def deliver(srv, e, check, now):
     import workspace_ready as wr
     b, limit = e["nowait"], e["snap_at"] + wr.BOARD_S
     grace = wr.GRACE_S if os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no") else 0.0
+    end, made = time.monotonic() + WAIT_S, [0]
+
+    def work():
+        made[0] += 1
+        at = time.time()
+        try:
+            if ready(e, at) is None and not b.dead:
+                copy = _copy(srv, b, e["body"], at, limit, grace)
+                if copy is None:
+                    b.dead = b.dead or "changed during build"
+                elif copy:
+                    b.copy = copy
+        except Exception:                                    # noqa: BLE001 - before the others are told that the work is over
+            _give_up(b)
     try:
-        for _ in range(4):
+        while True:
             why = check(now) or ("board too old" if now >= limit else None)
             if why:
                 return _refuse(why)
@@ -529,24 +716,20 @@ def deliver(srv, e, check, now):
                 return got
             if b.dead:
                 return None
-            if not b.lock.acquire(timeout=WAIT_S):
-                return _refuse("copy not ready")
-            try:
-                now = time.time()
-                if ready(e, now) is None and not b.dead:
-                    copy = _copy(srv, b, e["body"], now, limit, grace)
-                    if copy is None:
-                        b.dead = b.dead or "changed during build"
-                    elif copy:
-                        b.copy = copy
-            finally:
-                b.lock.release()
+            if made[0] >= 4 or time.monotonic() >= end:
+                return _refuse("still changing" if made[0] else "copy not ready")
+            alone(b.flights, "copy", work, end)
             now = time.time()
-        return _refuse("still changing")
     except Exception:                                        # noqa: BLE001 - not proved = not sent
-        b.dead = "changed during build"
-        STATS["errors"] += 1
+        _give_up(b)
         return None
+
+
+def _give_up(b):
+    """This board cannot be corrected, and the next one of the sport would fail in the same way: the rules of before for a while."""
+    if not b.dead:
+        b.dead = "changed during build"
+        failed(b.sport)
 
 
 def state():
@@ -556,13 +739,13 @@ def state():
 
 def ledger():
     """For the next process (board_handoff): what the apps took down, so that a restart does not forget it."""
-    return [[s, a, rid, at, line] for s, some in _GONE.items() for (a, rid), (at, line) in some.items()]
+    return [[s, a, rid, at, terms] for s, some in _GONE.items() for (a, rid), (at, terms) in some.items()]
 
 
 def recall(rows, now):
-    for s, a, rid, at, line in rows or ():
+    for s, a, rid, at, terms in rows or ():
         if 0 <= now - at < GONE_S:
-            _GONE.setdefault(s, {})[a, rid] = at, line
+            _GONE.setdefault(s, {})[a, rid] = at, terms and (terms[0], tuple(terms[1]))
 
 
 def reset():

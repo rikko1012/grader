@@ -684,10 +684,11 @@ def get(srv, sport):
 
 
 def _same(e):
-    """A combined pack may span ordinary price polls, never a changed forecast or primary removal."""
-    basis = e.get("listing_basis")
+    """A combined pack may span ordinary price polls, never a changed forecast or primary removal. NBA / NFL (board_nowait): nor another
+    board, or another change of the same one. Every board counts its changes from 0, so the number alone does not say whose it is."""
+    basis, nowait = e.get("listing_basis"), e.get("nowait")
     return (e["same"], e["have"], e.get("hold_rev", 0), basis and basis.omitted, basis and basis.analysis,
-            (e.get("nowait") or (None, None))[1])
+            nowait and (nowait[0].uid, nowait[1]))
 
 
 def get_all(srv, sports):
