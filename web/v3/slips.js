@@ -253,7 +253,7 @@
       })();
     }
     function paint(names, rows, failed) {
-      var none = failed.length ? 'No line found yet: ' + (failed.length > 3 ? 'some sports' : failed.map(sportName).join(', ')) + ' did not load. Tap Find props to try again.' : 'No open PrizePicks or Underdog line right now.';
+      var none = failed.length ? 'No line found yet: ' + (failed.length > 3 ? 'some sports' : failed.map(sportName).join(', ')) + ' did not load. Tap Find props to try again.' : 'No open PrizePicks or Underdog line ' + (window.GraderBoard ? 'right now.' : 'on the loaded boards.');
       out.innerHTML = names.map(function (raw) {
         var q = normName(raw), hits = hitsOf(rows, raw);
         hits.sort(function (a, b) { return (b.r.scout.p_side || 0) - (a.r.scout.p_side || 0); });

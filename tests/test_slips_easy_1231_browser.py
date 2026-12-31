@@ -171,6 +171,14 @@ def test_check_a_slip_finds_a_player_of_another_sport_and_adds_the_line(tab, sit
     assert p.evaluate("parseFloat(getComputedStyle(document.querySelector('.sb-check__none')).fontSize)") >= 15
 
 
+def test_check_a_slip_without_the_other_boards_says_which_ones_it_read(tab, site):  # noqa: F811
+    p = tab()
+    checker(p, site)
+    p.evaluate("delete window.GraderBoard")
+    ask(p, "Zzyzx Nobody")
+    assert "No open PrizePicks or Underdog line on the loaded boards." in p.locator(".sb-check__out").inner_text()
+
+
 def test_check_a_slip_reads_two_boards_at_a_time_and_none_when_the_name_is_here(tab, site):  # noqa: F811
     p = tab()
     checker(p, site)
@@ -249,6 +257,31 @@ def test_a_saved_sport_or_choice_that_is_not_offered_is_not_used(tab, site):  # 
         put(bad)
         again(p)
         assert p.evaluate(SETUP) == first, bad
+
+
+def test_words_typed_to_genie_do_not_change_the_kept_setup(browser, fx, monkeypatch):  # noqa: F811
+    for k in ("SCOUT_WORKSPACE_V2", "SCOUT_GENIE"):
+        monkeypatch.setenv(k, "1")
+    c, p = studio(browser, fx, monkeypatch, WIDE)
+    try:
+        kept = p.evaluate(KEPT)
+        assert kept and kept[0]["slips"] == 4
+        p.wait_for_selector("#gb-ask")
+        said = lambda: p.wait_for_function("!document.querySelector('#gb-go').hasAttribute('aria-disabled') && document.querySelector('#gb-out p')", timeout=40000)      # noqa: E731
+        p.locator("#gb-q").fill("one 3-pick CS2 slip on Underdog, unders only")
+        p.locator("#gb-go").click()
+        p.wait_for_function("document.getElementById('hub-generation-count').value === '3' && document.getElementById('hub-generation-book').value === 'underdog'", timeout=30000)
+        said()
+        assert p.evaluate(KEPT) == kept
+        p.reload()
+        p.wait_for_selector("#gb-out .gb-chip", timeout=30000)
+        assert p.evaluate(SETUP)["slips"] == "4" and p.evaluate(SETUP)["book"] == "prizepicks"
+        p.locator("#gb-out .gb-chip").first.click()                                              # an example
+        p.wait_for_function("document.getElementById('hub-generation-count').value === '3'", timeout=30000)
+        said()
+        assert p.evaluate(KEPT) == kept and not p.errors, p.errors
+    finally:
+        c.close()
 
 
 def test_a_one_tap_build_and_genie_do_not_change_the_kept_setup(browser, fx, monkeypatch):  # noqa: F811

@@ -68,12 +68,14 @@ def drop(p, name):
 
 def move(p, env, name, line):  # noqa: F811
     """the app moved the line: the same number of rows on the board, one of them new"""
+    rows = p.evaluate("Object.keys(ScoutV3.boardRecs()).length")
     r = env.by(name, "prizepicks")
     r["line"] = r["graded_line"] = line
     env.relog(r)
     fresh()
     p.evaluate("async () => { __draft.R.boards.cs2.at = 0; await GraderBoard.load('cs2'); }")
     p.wait_for_function("line => [...__draft.R.boards.cs2.recs.values()].some(r => r.player.name === 'vargo' && r.offer.platform === 'prizepicks' && r.offer.line === line)", arg=line)
+    assert p.evaluate("Object.keys(ScoutV3.boardRecs()).length") == rows
 
 
 def test_a_members_own_picks_open_in_the_app_after_a_reload(hand):  # noqa: F811
