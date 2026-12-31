@@ -379,7 +379,7 @@ def line_doc(srv, x, siblings, now=None, reader=None):
 
 # ================================================================================================================ calls (P1 index)
 
-_IDX = {"key": None, "checked": 0.0, "by_id": {}, "markets": None, "at": None, "rule": None, "lock": threading.Lock()}
+_IDX = {"key": None, "checked": 0.0, "by_id": {}, "markets": None, "at": None, "rule": None, "lock": threading.Lock(), "epoch": 0}
 _FLIGHT = {"gate": threading.Lock(), "event": None, "market": None, "retry": 0.}
 _MEMBER_WAIT = .32
 
@@ -396,7 +396,7 @@ _HLTVP = re.compile(r"hltvp-(\d+)")
 
 def reset():
     with _IDX["lock"]:
-        _IDX.update(key=None, checked=0.0, by_id={}, markets=None, at=None, rule=None)
+        _IDX.update(key=None, checked=0.0, by_id={}, markets=None, at=None, rule=None, epoch=_IDX["epoch"] + 1)
         with _FLIGHT["gate"]:
             _FLIGHT["retry"] = 0.
 
@@ -466,7 +466,7 @@ def _verified_result(m, event):
     return total if _number(m["actual"]) and total == m["actual"] else None
 
 
-def _call(r, push, m):
+def _call(r, push, m, *, pending=None, game=None, at=None):
     """One verified P1 forecast joined to its own published line and scoped result."""
     import results_stated as rs
     ref = re.fullmatch(r"hltv-([1-9][0-9]{0,14})", str(m["slug"]))
@@ -502,6 +502,11 @@ def _call(r, push, m):
     if not _number(raw) or not _number(forecast) or not 0 < raw < 1 or abs(raw - forecast) > 1e-6:
         return None
     actual = _verified_result(m, ref[1])
+    if actual is None and pending is not None:
+        pending.defer(r, push, m, ref[1])
+    if actual is None and game is not None:
+        from archive_cs2_pairs import confirmed
+        actual = confirmed(m, ref[1], game, at)
     if (actual is None or push != (actual == line) or (m["status"] == "push") != push or (not push and
             (not _number(r.get("actual")) or actual != r["actual"] or r.get("over") != int(actual > line)))):
         return None
@@ -532,7 +537,8 @@ def _meta_for(con, fids):
             "SELECT f.id AS fid,f.line,f.match_start AS forecast_start,f.logged_at AS logged,f.pick AS side,"
             "f.p_pick,f.p_more,f.grade,f.units,p.player_id,p.slug AS player_slug,p.player AS nick,p.team,p.opponent,p.book,p.id AS pick_id,"
             "p.logged_at AS first_logged,p.match_slug AS slug,p.match_start AS start,p.prop AS stat,p.scope,"
-            "p.line_type,p.line AS pick_line,p.status,p.actual,p.result AS detail,p.test,p.on_board FROM forecasts f "
+            "p.line_type,p.line AS pick_line,p.status,p.actual,p.result AS detail,p.test,p.on_board,"
+            "p.actual_maps,p.settled_at,p.lambda FROM forecasts f "
             f"JOIN picks p ON p.id=f.pick_id WHERE f.id IN ({q})", part)
         columns = [d[0] for d in cur.description]
         for row in cur:
@@ -584,6 +590,8 @@ def build_index(export, reader, *, market=None):
             if type(fid) is int and fid > 0:
                 pending[fid] = None if fid in pending else (r, push)
     units = {}
+    from archive_cs2_pairs import Index
+    by_id = Index(_stamp((export or {}).get("at")))
     con = reader()
     try:
         ids = [fid for fid, pair in pending.items() if pair and _candidate(pair[0])]
@@ -598,17 +606,19 @@ def build_index(export, reader, *, market=None):
             if not part:
                 continue
             for fid, m in _meta_for(con, part).items():
-                call = _call(*pending[fid], m)
+                call = _call(*pending[fid], m, pending=by_id)
                 if not call:
                     continue
                 key = (call["player_id"], call["match"], call["stat"], call["scope"])
                 units[key] = None if key in units else _compact(call)
     finally:
         con.close()
-    by_id = {}
-    for call in units.values():
+    for key, call in units.items():
         if call:
             by_id.setdefault(str(call.player_id), []).append(call)
+        elif key[3] == "12":
+            # Two verified calls already collide. No later proof can repair it.
+            by_id.pairs.get((str(key[0]), key[2]), {}).pop(int(key[1][5:]), None)
     for calls in by_id.values():
         calls.sort(key=lambda c: (c.start, c.logged_at), reverse=True)
     return by_id
@@ -744,7 +754,9 @@ def p1_index(srv, reader=None, now=None, *, require_generation=False, market=Non
                 _IDX.update(key=key, by_id=by_id if market is None else {}, markets=markets, at=(export or {}).get("at"),
                             rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
             del export
-        _IDX["checked"] = now
+        # The same empty export is checked every three seconds. Keep a single
+        # shared response until a real publication arrives or reset invalidates it.
+        _IDX.update(checked=now, epoch=_IDX["epoch"] + int(bool(_IDX["at"])))
         return _current_index(now, market)
     except Exception:
         # A source change or failure while adding a second market must
@@ -819,6 +831,43 @@ def _closing_by(nick, calls):
     return out
 
 
+def calls_generation(x):
+    """A cached member answer cannot outlive either source."""
+    if (x.get("scope") or "12") != "12":
+        return ()
+    epoch = _IDX["epoch"]
+    idx = _current_index(time.time(), (x.get("prop"), "12"))
+    if idx is None or not idx["at"]:
+        return ("cold", epoch)
+    from archive_cs2_pairs import snapshot
+    return "ready", idx["key"], snapshot(idx["by_id"], x.get("player_id"), x.get("prop"))[1]
+
+
+def _player_calls(index, pid, stat, scope, book):
+    direct = index.get(str(pid), [])
+    waiting = getattr(index, "pairs", {}).get((str(pid), stat))
+    if not waiting or scope != "12":
+        return direct, False, ()
+    from archive_cs2_pairs import snapshot
+    games, generation = snapshot(index, pid, stat)
+    if not generation:
+        return direct, False, ()
+    units = {c.match: c for c in direct if (c.stat, c.scope) == (stat, scope)}
+    partial = False
+    for mid, rows in waiting.items():
+        game = games.get(mid, (None, None))[1]
+        for row in rows:
+            r, push, m = json.loads(row)
+            call = _call(r, push, m, game=game, at=index.at) if game else None
+            if not call:
+                partial |= m["book"] == book
+                continue
+            key = call["match"]
+            units[key] = None if key in units else _compact(call)
+    out = sorted((c for c in units.values() if c), key=lambda c: (c.start, c.logged_at), reverse=True)
+    return out, partial, generation
+
+
 def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
     """Verified identity and exact board market only. No cross-source name aliasing."""
     import workspace_api as wa
@@ -834,7 +883,8 @@ def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
                 "reason": "No verified call history for this market."}
     idx = _member_index(srv, (stat, scope)) if bounded else p1_index(srv, reader, now)
     until = min(active.timestamp(), time.time() if now is None else now)
-    calls = [call_dict(c) for c in idx["by_id"].get(str(pid), [])
+    verified, partial, generation = _player_calls(idx["by_id"], pid, stat, scope, book)
+    calls = [call_dict(c) for c in verified
              if _norm(c.nick) == _norm(nick) and c.stat == stat and c.scope == scope
              and c.book == book and c.line_type == "standard" and _ts(c.start) < until
              and _hltv_key(c.match) != _hltv_key(x.get("match_id"))]
@@ -847,6 +897,12 @@ def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
                  opened=quote.get("opened") if quote.get("opened") != quote.get("closing") else None)
         out.append(c)
     counted = [c for c in calls if c["counted"]]
+    if generation:
+        from archive_cs2_pairs import snapshot
+        current = _current_index(time.time(), (stat, scope)) if bounded else idx
+        if (not current or current["by_id"] is not idx["by_id"]
+                or generation != snapshot(idx["by_id"], pid, stat)[1]):
+            raise CallsPending("research changed while reading")
     settled = [c for c in counted if c["result"] != "push"]
     summary = None
     if len(settled) >= SUMMARY_MIN:
@@ -856,6 +912,7 @@ def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
                    "avg_line": round(sum(c["line"] for c in settled) / n, 2),
                    "avg_result": round(sum(c["actual"] for c in settled) / n, 2)}
     return {"sport": "cs2", "version": VERSION, "tab": "calls", "as_of": idx.get("at"), "player": {"id": pid, "name": nick},
+            **({"complete": False} if partial else {}),
             "market": {"stat": stat, "scope": scope}, "rule": idx.get("rule"), "calls": out, "total": len(calls), "trimmed": max(0, len(calls) - MAX_CALLS),
             "summary": summary, "summary_min": SUMMARY_MIN, "record": {"sport": "cs2", "path": "/record"},
             "basis": "Verified calls in this app and market. Pushes are separate."}

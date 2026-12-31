@@ -1,0 +1,109 @@
+"""Recheck native schedule-only calls against existing completed player-card batches."""
+import json
+import os
+
+# Only the two Maps 1-2 indexes can hold pending rows. Count the ASCII
+# payload and a conservative allowance for the list, keys and indexes.
+PAIR_BYTES = 8 * 1024 * 1024
+
+
+class Index(dict):
+    """Only proven direct calls are dictionary entries. These private
+    candidates require a fresh scoreboard every time they are considered."""
+    def __init__(self, at):
+        super().__init__()
+        self.pairs = {}
+        self.at = at
+        self.room = PAIR_BYTES
+
+    def defer(self, r, push, m, event):
+        if self.room < 0 or os.getenv("SCOUT_CS2_PAIR_CALLS", "1") != "1":
+            return
+        from cs2_peer_legacy import unique
+        try:
+            if (m["on_board"] != 1 or m["scope"] != "12" or m["book"] not in ("underdog", "prizepicks")
+                    or not m["actual_maps"] or len(m["actual_maps"]) > 512
+                    or not m["detail"] or len(m["detail"]) > 2048
+                    or set(json.loads(m["detail"], object_pairs_hook=unique)) != {"schedule"}):
+                return
+            # A compact copy of the thin joined public row, never a full export or game.
+            keys = ("match", "p", "p_raw", "cal_v", "over", "actual", "line", "prop", "scope", "start",
+                    "logged", "forecast_id", "book")
+            data = json.dumps([{k: r[k] for k in keys if k in r}, push, m], separators=(",", ":"), allow_nan=False)
+            self.room -= len(data) + 768
+            if self.room < 0:
+                # A partial index might accept one half of a duplicate.
+                # Discard this optional layer and leave verified records alone.
+                self.pairs.clear()
+                return
+            self.pairs.setdefault((str(m["player_id"]), m["stat"]), {}).setdefault(int(event), []).append(data)
+        except (ValueError, TypeError, RecursionError):
+            return
+
+
+def snapshot(index, pid, stat):
+    rows = getattr(index, "pairs", {}).get((str(pid), stat), {})
+    if not rows or os.getenv("SCOUT_CS2_PAIR_CALLS", "1") != "1":
+        return {}, ()
+    import matchid
+    import player_research_cs2 as cards
+    import research_focus
+    if not research_focus.enabled():
+        return {}, ()
+    # team_key() can start a refresh. Use the already-built name table
+    # only as a veto, never as a substitute for a historical team.
+    names = matchid._S.get("index")
+    games = {}
+    for mid in rows:
+        gen, game = cards.call_game(mid)
+        if game and names and any(matchid._resolve(names, name)[0] != f"team:{tid}"
+                                  for name, tid in zip(game["names"], game["teams"])):
+            gen, game = None, None
+        games[mid] = gen, game
+    return games, tuple((mid, gen) for mid, (gen, _) in games.items())
+
+
+def confirmed(m, event, game, at):
+    """Same verified result, schedule and exact identity gates as Similar.
+    Keep a missing or contradictory proof out of the verified count."""
+    import research_cs2 as R
+    import research_focus as F
+    from scope import scope_total
+    try:
+        pid, mid = int(m["player_id"]), int(event)
+        start, stamp = F._utc(m["start"]), F._utc(m["settled_at"])
+        if (game.get("_completed") is not True or game["mid"] != mid or m["scope"] != "12"
+                or not stamp or not start or not start <= stamp <= at or start.date().isoformat() != game["date"]
+                or not F._num(m["lambda"]) or m["lambda"] < 0 or not F._num(m["actual"])
+                or len({row["id"] for row in game["maps"]}) != len(game["maps"])
+                or len(game["teams"]) != 2 or len(set(game["teams"])) != 2
+                or not all(type(t) is int and t > 0 for t in game["teams"])):
+            return None
+        maps, checks = [], []
+        for n, row in enumerate(game["maps"][:2], 1):
+            player = row["players"][pid]
+            team = player["team"]
+            if (type(row["n"]) is not int or row["n"] != n or type(row["id"]) is not int or row["id"] <= 0
+                    or R.map_key(row["name"]) in ("", "unknown", "default", "tbd", "forfeit")
+                    or R._norm(player["name"]) != R._norm(m["nick"])
+                    or sum(R._norm(x["name"]) == R._norm(m["nick"]) for x in row["players"].values()) != 1):
+                return None
+            i = game["teams"].index(team)
+            own, opp = game["names"][i], game["names"][1-i]
+            if (not R._norm(own) or not R._norm(opp) or R._norm(own) != R._norm(m["team"])
+                    or R._norm(opp) != R._norm(m["opponent"])):
+                return None
+            kills, hs = player["kills"], player.get("hs")
+            if type(kills) is not int or kills < 0 or (hs is not None and (type(hs) is not int or not 0 <= hs <= kills)):
+                return None
+            maps.append([n, R.map_key(row["name"]), kills, None, None, R.verified_hs(kills, hs),
+                         row["score"][i], row["score"][1-i]])
+            checks.append(dict(number=n, kills=kills, headshots=hs))
+        if len(maps) != 2 or scope_total(checks, "12", m["stat"]) != (m["actual"], [1, 2]):
+            return None
+        p = dict(m, logged_at=m["first_logged"], result=m["detail"])
+        if F._pair_evidence(R, p, event, {"maps": maps}, m["stat"], start):
+            return m["actual"]
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError, RecursionError):
+        pass
+    return None

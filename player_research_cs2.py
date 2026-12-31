@@ -7,6 +7,7 @@ historical team IDs. A current teammate never stands in for a player missing fro
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import timedelta
+from itertools import count as sequence
 import os
 import re
 import sqlite3
@@ -30,6 +31,10 @@ SLOTS = threading.BoundedSemaphore(2)
 # cards-1222: a 79-row board needs one entry per team pair and about three per player (own games, prices, lines), more than the
 # 64 entries it was held to. Same 12 MB. SCOUT_CARDS_READY=0 = 64, as before (read at start).
 _MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=64 if os.environ.get("SCOUT_CARDS_READY", "1").strip().lower() in ("0", "false", "off", "no") else 512)
+# A pointer to the newest batch that requested this event, never another
+# copy of a scoreboard. Eviction or a failed refresh leaves no proof.
+_CALL_BATCH = membudget.BudgetLRU("call_proof_refs", 1, max_items=4096)
+_GENERATIONS = sequence(1)
 _EARLY = threading.local()                    # .on: card_ready's thread, which reads an entry again EARLY_S before a member would have to
 EARLY_S = 270
 SCOPES = {"map1": 1, "maps12": 2, "maps13": 3}
@@ -43,7 +48,7 @@ SELECT mm.matchid, mo.date, mo.event, mo.lan, sq.format, mm.number, mm.mapstatsi
        (SELECT rank FROM team_rankings t WHERE t.teamid=a.teamid AND t.date<mo.date
         AND t.date>=mo.date-14 ORDER BY t.date DESC LIMIT 1),
        (SELECT rank FROM team_rankings t WHERE t.teamid=b.teamid AND t.date<mo.date
-        AND t.date>=mo.date-14 ORDER BY t.date DESC LIMIT 1)
+        AND t.date>=mo.date-14 ORDER BY t.date DESC LIMIT 1), sq.status
 FROM match_maps mm
 JOIN match_overview mo ON mo.matchid=mm.matchid
 JOIN maps mp ON mp.mapid=mm.mapid
@@ -112,6 +117,8 @@ def _games(rows):
         games[mid] = {"mid": mid, "date": str(first[1])[:10], "event": text(first[2]), "lan": first[3],
                       "teams": tuple(first[8:10]), "names": tuple(first[10:12]), "ranks": tuple(first[17:19]),
                       "score": score, "best_of": bo, "maps": maps, "veto": []}
+        if all(len(r) > 19 and r[19] == "done" and r[1] == first[1] for r in rs):
+            games[mid]["_completed"] = True
     return games
 
 
@@ -172,14 +179,33 @@ def _cached(key, ttl, read):
         return None
 
     def load():
+        if key[0] == "games":
+            marker = [next(_GENERATIONS), key, None]
+            for mid in key[1:]:
+                _CALL_BATCH.put(mid, marker, cost=240)
         result = read()
-        _MEM.put(key, (time.monotonic(), result))
+        stamp = time.monotonic()
+        _MEM.put(key, (stamp, result))
+        if key[0] == "games":
+            marker[2] = stamp
         return result
 
     hit = get()
     if hit is not None:
         return hit
     return hltv.single_flight(("player_research",) + key, load, get, wait=1)
+
+
+def call_game(mid):
+    """Cache only. Do not revive an older, overlapping team batch."""
+    ref = _CALL_BATCH.get(mid)
+    if ref and ref[2] is not None and 0 <= time.monotonic() - ref[2] < TTL:
+        batch = _MEM.get(ref[1])
+        if batch and batch[0] == ref[2] and isinstance(batch[1], dict):
+            game = batch[1].get(mid)
+            if isinstance(game, dict) and game.get("_completed") is True:
+                return ref[0], game
+    return None, None
 
 
 def _available(end):

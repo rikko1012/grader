@@ -169,10 +169,13 @@ def _cs2(h, srv, q, tab):
                       lambda: A.line_doc(srv, x, sib), TTL["line"])
     if tab == "calls":
         deferred = q.get("defer") == "1"
+        generation = A.calls_generation(x)
 
         def calls():
             try:
                 doc = A.calls_doc(srv, x, bounded=True)
+                if generation[:1] == ("ready",) and generation != A.calls_generation(x):
+                    raise A.CallsPending("changed while serving")
                 # The first board can arrive before its verified HLTV player
                 # and event keys. Never cache a cold miss as a finished sample.
                 warm = getattr(srv, "WARM_START", None)
@@ -189,7 +192,7 @@ def _cs2(h, srv, q, tab):
 
         return _serve(h, srv, ("arch_calls", str(x.get("player_id")), wa._nick(x), x.get("book"), str(x.get("id")),
                                str(x.get("match_id")), str(x.get("start")), x.get("prop"), x.get("scope"), wa.line_type_of(x),
-                               wa.offer_rev(x), deferred), calls, TTL["calls"])
+                               wa.offer_rev(x), deferred, generation), calls, TTL["calls"])
     mid, _ = wa.event_id(x)
     return _serve(h, srv, ("arch_odds", mid, tuple(rec["event"]["teams"] or ())), lambda: A.odds_doc(srv, x), TTL["odds"])
 
