@@ -765,7 +765,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             # can still take their ordinary turn under the original deadline.
             now = time.monotonic()
             archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2,
-                                               ordinary_end=end)
+                                               ordinary_end=end,
+                                               split_batch=bool(metrics and metrics.get("_nhl_pp_spare_until")))
         else:
             archived_games = nhl_pp_facts.Facts(directory, history, as_of)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
@@ -956,11 +957,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 pass
     if large_nhl and metrics is not None:
         metrics["nhl_prepare_ms"] = int(1000 * (time.monotonic() - started))
-        metrics["nhl_wait_limit_ms"] = int(1000 * (max(end, wait_end) - started))
+        # Report configured windows to the nearest millisecond. Subtracting
+        # large monotonic timestamps can put an exact 23s just below 23000.
+        metrics["nhl_wait_limit_ms"] = round(1000 * (max(end, wait_end) - started))
         if reserve:
             metrics["nhl_shared_slots"] = len(reserve)
         if finish_end > max(end, wait_end):
-            metrics["nhl_finish_limit_ms"] = int(1000 * (finish_end - started))
+            metrics["nhl_finish_limit_ms"] = round(1000 * (finish_end - started))
     # A price-only pass used to repeat hundreds of box reads before its
     # first period. Stage exact companions, reserving bytes for full games.
     staged = {}
@@ -969,6 +972,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # Offer a bounded number of already checked, pinned periods to the
     # publisher for exact sizing *after* all the established entries.
     compact = metrics.pop("_nhl_pp_compact", None) if nhl_prices and sport == "nhl" and metrics else None
+    pp_spare = metrics.pop("_nhl_pp_spare_until", None) if nhl_prices and large_nhl and metrics else None
 
     def spare_period(row, record, needed):
         if (compact is not None and len(compact) < 128 and needed <= 4096
@@ -1129,6 +1133,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     # Only the unvisited suffix. Its ordinary cold turn has
                     # already expired. The pinned source closes after sealing.
                     metrics["_nhl_pp_goalie_tail"] = (history, path, ordered, offset, nhl_tail, events, players)
+        # A large fresh PP slate can be cut short while most of its three
+        # seconds were spent waiting on disk. Finish this same productive
+        # turn within the worker's spare window. Never restart a sealed
+        # queue, extend a pinned finish or count warm companions as progress.
+        if (pp_spare is not None and cutoff <= tick < pp_spare and not mixed and not warm
+                and not waiting and room >= 4096 * (1 + len(staged)) and attached >= 40 and "forecast" not in row
+                and not metrics.get("history_read_errors") and not metrics.get("split_read_errors")
+                and not metrics.get("history_size_deferred") and process_time() - cpu_start < 2.75):
+            waiting = True
+            metrics["nhl_spare_rows"] = metrics.get("nhl_spare_rows", 0) + 1
         if (short_open is not None and not warm and metrics.get("_nhl_pp_short")
                 and not mixed and not staged and not reserves and not compact
                 and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .75)
@@ -1582,7 +1596,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 from . import nhl_pp_columns
                 metrics["_nhl_pp_pins"] = nhl_pp_columns.remaining(
                     archived_games, waited, nhl_tail, events, players, memo)
-            archived_games.detach()
+            # A cold worker can publish more logs than the quarter-second
+            # index check certifies for reuse. Finish only these same checks
+            # inside the existing PP allowance, never ahead of pending seals.
+            if (pp_spare is not None and archived_games.first_reads and not mixed and not compact
+                    and attached >= 40 and not any(metrics.get(k) for k in (
+                        "_nhl_pp_pins", "_nhl_pp_seal_periods", "history_size_deferred",
+                        "history_read_errors", "split_read_errors"))
+                    and os.getenv("SPORTS_NHL_PP_DETACH_1231", "1") == "1"):
+                archived_games.detach(spare=lambda: time.monotonic() < pp_spare and process_time() - cpu_start < 2.75)
+            else:
+                archived_games.detach()
             prepared.append(archived_games)
             if metrics is not None:
                 metrics[sport + "_fact_hits"] = archived_games.hits
@@ -1662,4 +1686,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         metrics["cbb_cutoff_ms"] = int(1000 * (limit - started))
         metrics["cbb_time_deferred"] = (metrics.get("history_time_deferred", 0)
                                         + metrics.get("cbb_pending_time_deferred", 0))
+    if sport == "nhl" and nhl_prices and metrics and "_nhl_named" in metrics and room >= 512:
+        # Preserve the ordinary reader's deadline even if another optional pass got more wall time.
+        stop = min(usual_end, end, mixed.read_until if mixed else end)
+        tick = time.monotonic()
+        if tick + .15 < stop and process_time() - cpu_start < 2.85:
+            from . import nhl_named_games
+            primary, named = metrics["_nhl_named"]
+            try:
+                nhl_named_games.collect(primary, rows, named, events, players, as_of,
+                                        prior_games, split_games, tick + .05)
+            except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+                named.clear()
     return attached

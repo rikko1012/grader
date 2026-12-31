@@ -379,6 +379,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
     doc.pop("research_prices", None)
+    doc.pop("nhl_named_games", None)  # Always give existing offers, prices and logs first claim.
     doc.pop("_nhl_full_pass", None)  # never propagate the worker's private proofs into a new generation
     # These belong to the response, not the original worker join.
     counts.pop("nhl_pp_sent_logs", None)
@@ -507,6 +508,9 @@ def current(root, sport, env, now=None):
             result = cbb_refresh.restore(directory, result, prior, now)
         if college_file and captures and result and result["counts"].get("awaiting_analysis"):
             result = college_refresh.restore(directory, result, prior, captures, now, college_file)
+        if (sport == "nhl" and histories and captures and research_on and result and base
+                and (named := base.get("nhl_named_games")) and m._size(result) + m._size(named) + 128 <= m.MAX_BYTES):
+            result["nhl_named_games"] = named  # web rechecks original offer, sources and all clocks
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:

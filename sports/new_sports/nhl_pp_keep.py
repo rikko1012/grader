@@ -23,6 +23,8 @@ SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit whe
 SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
 SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
 SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
+SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
+SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
 """
 from collections import deque
 from functools import lru_cache
@@ -178,8 +180,9 @@ class Kept(Facts):
     due_end = None
     due_stopped = False
 
-    def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None):
+    def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None, split_batch=False):
         self.stop = stop                    # end of the comparison, on this pass's own clock
+        self.split_batch = split_batch
         self.read_until = None
         self.late_left = None
         self.late_stop = None
@@ -256,6 +259,12 @@ class Kept(Facts):
         timestamp = lru_cache(maxsize=256)(wire.ts) if self.fast else wire.ts
         batch = (self.fast and self.snapshot and len(self.lines) >= 128 and self.box.stamp is None
                  and self.rink and self.rink.stamp and os.getenv("SPORTS_NHL_PP_MARKS_1231", "1") == "1")
+        # A split-only delivery can move the file stamp without changing
+        # any of these skaters. Check only the same saved split marks, on
+        # the same pin and comparison clock. Never cross a pending prefix.
+        split_batch = (self.split_batch and not pending and self.fast and self.snapshot and len(self.lines) >= 128
+                       and self.box.stamp and self.rink and self.rink.stamp and stamps and stamps[1]
+                       and os.getenv("SPORTS_NHL_PP_SPLIT_MARKS_1231", "1") == "1")
         frames = deque()
         reserve = .025
         for i, line in enumerate(self.lines):
@@ -263,12 +272,16 @@ class Kept(Facts):
                 files = stamps if i < pending or not pending else stamps[3:]
                 same_box = bool(files and files[0]) and files[0] == self.box.stamp
                 same_rink = bool(files and files[1]) and self.rink is not None and files[1] == self.rink.stamp
-            if batch and same_rink and not frames and (start := time.monotonic()) + reserve < self.stop:
+            if ((batch and same_rink or split_batch and same_box and not same_rink)
+                    and not frames and (start := time.monotonic()) + reserve < self.stop):
                 # Preserve the saved priority of skaters not reached last time.
                 # No new window, mark shortcut or extra turn after the deadline.
                 until = min(i + MARK_GROUP, pending if i < pending else len(self.lines))
                 frames.extend(_block(raw, timestamp) for raw in self.lines[i:until])
-                batch = self.box.prime_marks((frame[1] for frame in frames), self.stop)
+                if same_rink:
+                    batch = self.box.prime_marks((frame[1] for frame in frames), self.stop)
+                else:
+                    split_batch = self.rink.prime_marks((f[1] for f in frames if f[3]), self.stop)
                 # When latency is per skater rather than per statement, leave
                 # the last fraction of a group to the ordinary single checks.
                 reserve = max(reserve, time.monotonic() - start)
@@ -470,10 +483,15 @@ class Kept(Facts):
         return [dict(event_id=g[0], start=g[1], opponent=g[2], value=v)
                 for g, v in zip(games, offers[key][1]) if v is not None]
 
-    def detach(self):
+    def detach(self, *, spare=None):
         # The snapshot is opened once in a batch and never begun again. While it is still alive, every read of this pass
         # came from it, so the rows noted now are the rows that were read. No line waits for this.
         stop = time.monotonic() + TAIL
+        extended = False
+
+        def extra():
+            return time.monotonic() < stop + .5 and spare()
+
         for source, path in ((self.box, self.db), (self.rink, self.split)):
             if source:
                 source.known = (self.read(path, self.at) or (None, {}))[1]
@@ -481,11 +499,22 @@ class Kept(Facts):
             if not self.box or detail and not self.rink:
                 continue            # archived or unreadable: this kind of line is never kept
             if time.monotonic() >= stop:
-                break
+                if not spare or not extra():
+                    break
+                if not extended:
+                    # Each skater can require several index seeks. Recheck the
+                    # local, worker and CPU clocks before every one on this pin.
+                    for source in (self.box, self.rink):
+                        if source:
+                            source.alive = lambda pin=source.alive: extra() and pin()
+                    extended = True
             try:
                 old = self.marks.get(binding, (None, None))
                 marks = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
-                self.whole[binding, detail] = self.box.complete(pid) and (not detail or self.rink.complete(pid))
+                complete = self.box.complete(pid) and (not detail or self.rink.complete(pid))
+                if extended and (not self.box.alive() or detail and not self.rink.alive()):
+                    break           # a seek returned late or the snapshot ended
+                self.whole[binding, detail] = complete
                 self.marks[binding] = marks
             except BAD:
                 self.whole.pop((binding, detail), None)

@@ -371,7 +371,7 @@ def _nhl_rebase(doc, previous, block, available, room):
 
 def _extras(doc, block, room, now, previous, directory, deadline, max_rows, locks_from, nhl_handoff=None, cfb_pages=None,
             nhl_finish=None, nhl_pages=None, nhl_size_room=None, cbb_pending=None, life=wire.ANALYSIS_LIFE, held=None,
-            watched=((), None), nhl_period_room=False, nhl_goalie_room=None):
+            watched=((), None), nhl_period_room=False, nhl_goalie_room=None, nhl_spare_until=None, nhl_named=None):
     from . import member
     at, sport = block["seen"], doc["sport"]
     primary = {_group(r["offer"]) for r in doc["rows"]}
@@ -545,6 +545,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         columns = []
         if sport == "nhl" and directory is not None and "_nhl_full_proofs" in block:
             metrics["_nhl_full_proofs"] = block["_nhl_full_proofs"]
+        if sport == "nhl" and nhl_named is not None:
+            metrics["_nhl_named"] = doc["rows"], nhl_named
         seal_until = deadline
         if remember and period_count and previous is None:
             metrics["_nhl_pp_compact"] = spare_periods
@@ -560,6 +562,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             roomy = room >= len(bare) * 2048
             if roomy:
                 metrics["_nhl_pp_finish_at"] = nhl_finish
+                if (nhl_spare_until is not None and nhl_spare_until > deadline
+                        and os.getenv("SPORTS_NHL_PP_SPARE_1231", "1") == "1"):
+                    metrics["_nhl_pp_spare_until"] = nhl_spare_until
             elif (period_count and len(bare) * 2048 > wire.MAX_WIRE and room >= 400 * 2048
                   and os.getenv("SPORTS_NHL_PP_MIXED_1229", "1") == "1"):
                 # A whole-slate allowance cannot fit even on an empty wire.
@@ -680,7 +685,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                          "nhl_bulk_players", "nhl_bulk_ms", "nhl_reordered",
                          "nhl_1p_no_score_packet", "nhl_1p_warm", "nhl_fact_hits", "nhl_1p_fact_hits",
                          "nhl_facts_kept", "nhl_fact_errors", "nhl_unstamped_box", "nhl_unstamped_detail", "nhl_no_box_pin",
-                         "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried", "nhl_finish_ms"):
+                         "nhl_facts_changed", "nhl_facts_waiting", "nhl_facts_carried", "nhl_finish_ms", "nhl_spare_rows"):
                 if name in metrics:
                     counts["nhl_pp_" + name.split("_", 1)[1]] = metrics[name]
             if period_count:
@@ -814,7 +819,8 @@ def _nhl_base(doc):
 
 
 def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previous=None, max_rows=7000, locks_from=None,
-           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None, nhl_pending=None, cbb_pending=None):
+           nhl_handoff=None, cfb_pages=None, nhl_publish=None, nhl_pages=None, base_size=None, nhl_pending=None, cbb_pending=None,
+           nhl_spare_until=None, nhl_named=None):
     """Spend only the remaining room, after primary quotes and their histories."""
     doc.pop("pp_period_prices", None)
     if not sources and not (previous or {}).get("research_prices"):
@@ -823,8 +829,11 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
         started = time.monotonic()
         deadline = started + max(0.0, min(seconds, 3.0))
         # Leave at least three seconds of the caller's remaining budget for
-        # closing, serializing and publishing. Cold reads keep the old limit.
+        # closing, serializing and publishing. The sealed finish clock is
+        # independent of the worker's optional disk-wait allowance.
         nhl_finish = min(deadline + 1.25, started + seconds - 3.0) if seconds > 6 and doc["sport"] == "nhl" else None
+        if nhl_spare_until is not None:
+            nhl_spare_until = min(nhl_spare_until, started + seconds - 3.0, started + 8.0)
         available = max_bytes - (base_size or _size)(doc)
         # Only the worker owns this document. During this call the price pass
         # reads the base rows and changes only counts and the two new fields.
@@ -835,6 +844,10 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
             base = _nhl_base(doc)
             before = _size(doc["counts"])
             blocks = 0
+        if (nhl_spare_until is not None and
+                (available < wire.MAX_WIRE + 16_384 or
+                 not _nhl_size_room(available, nhl_pending, measure, {}, doc, now))):
+            nhl_spare_until = None  # keep every pending primary row ahead of optional PP reads
         room = min(wire.MAX_WIRE, available - 1024)
         result = {}
         for app in (wire.UD, wire.PP):
@@ -901,7 +914,8 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                                                **({"life": life, "held": held, "watched": watched,
                                                    "nhl_period_room": available >= wire.MAX_WIRE + 1024 * 1024}
                                                   if life > wire.ANALYSIS_LIFE else {}),
-                                               **({"nhl_goalie_room": lambda: _nhl_size_room(available, nhl_pending, measure, {}, doc, now)}
+                                               **({"nhl_goalie_room": lambda: _nhl_size_room(available, nhl_pending, measure, {}, doc, now),
+                                                   "nhl_spare_until": nhl_spare_until, "nhl_named": nhl_named}
                                                   if doc["sport"] == "nhl" and directory is not None and previous is None else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None

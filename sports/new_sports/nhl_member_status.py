@@ -9,12 +9,13 @@ COUNTS = frozenset(
     "rows rows_joined history_time_deferred history_size_deferred history_read_errors "
     "nhl_elapsed_ms nhl_cpu_ms nhl_verified_game_logs nhl_game_log_error nhl_box_reads nhl_detail_reads "
     "nhl_pending_staged nhl_pending_warm nhl_pending_box_unseen nhl_board_check_ms nhl_board_check_errors "
+    "nhl_board_mark_timeouts "
     "nhl_board_fact_hits nhl_board_fact_candidates".split()
 ) | {
     "nhl_pp_" + name for name in (
         "candidates logs sent_logs unavailable 1p_candidates 1p_attempted 1p_logs 1p_sent_logs 1p_finish_logs "
         "1p_warm 1p_time_deferred 1p_size_deferred 1p_source_deferred 1p_no_score_packet "
-        "elapsed_ms cpu_ms finish_ms time_deferred size_deferred read_errors box_reads detail_reads "
+        "elapsed_ms cpu_ms finish_ms spare_rows time_deferred size_deferred read_errors box_reads detail_reads "
         "reused_box reused_detail bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
         "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried column_logs"
     ).split()

@@ -132,6 +132,63 @@ def test_interrupted_mark_does_not_publish_a_receipt(source, monkeypatch):
     assert read(source, later(2))[1]["nhl_board_boxes_hit"] == 0
 
 
+def test_first_read_after_a_rule_change_rebuilds_without_a_check_error(source, monkeypatch):
+    with monkeypatch.context() as mp:
+        mp.setattr(pages, "VERSION", "previous-rules")
+        old, counts = read(source)
+        assert counts["nhl_board_boxes_saved"] == 1
+    rebuilt, cold = read(source, later(1))
+    fresh, warm = read(source, later(2))
+    assert rebuilt == fresh == old
+    assert cold["nhl_board_boxes_hit"] == 0 and cold["nhl_board_boxes_saved"] == 1
+    assert not cold.get("nhl_board_check_errors") and not cold.get("nhl_board_mark_timeouts")
+    assert warm["nhl_board_boxes_hit"] == 1
+
+
+@pytest.mark.parametrize("stage", ["mark", "start", "import", "unrelated"])
+def test_expired_optional_proof_stops_before_another_seek(tmp_path, monkeypatch, stage):
+    path = tmp_path / "nhl" / "history.db"
+    store.append(path, [game(PID, i) for i in range(2)])
+    sql(path, "CREATE TABLE import_availability(revision TEXT PRIMARY KEY, imported_at TEXT NOT NULL)")
+    # An unpinned file needs a separate mark, latest start and availability check.
+    # With just two observations none need reach SQLite's 512-instruction poll.
+    monkeypatch.setattr(pages.nhl_sources, "start", lambda *a, **kw: None)
+    elapsed = [0.]
+    monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: elapsed[0]))
+    statements = []
+
+    def tick(query):
+        if "COUNT(*),MAX(rowid),MAX(observed)" in query:
+            statements.append("mark")
+        elif query.startswith("SELECT MAX(start) FROM observations INDEXED"):
+            statements.append("start")
+        elif query.startswith("SELECT 1 FROM observations o INDEXED"):
+            statements.append("import")
+        if statements and statements[-1] == stage:
+            elapsed[0] = 1.256
+
+    if stage == "unrelated":
+        def failed(*args):
+            raise TimeoutError("unrelated failure")
+        monkeypatch.setattr(pages.nhl_pp_keep.Source, "mark", failed)
+
+    with store.history_batch(reuse_nhl=True) as get:
+        reader = pages.Slate(get, NOW, 17)
+        con = get.rate_snapshot(path)
+        con.set_trace_callback(tick)
+        games = reader.read(path, PID)
+        con.set_trace_callback(None)
+        assert con.execute("SELECT SUM(rowid) FROM observations").fetchone()[0] > 0
+    metrics = {}
+    reader.finish(metrics)
+    assert games == store.history(path, "nhl", PID, 40, as_of=NOW) and len(games) == 2
+    assert not path.with_name(pages.NAME).exists()
+    assert metrics["nhl_board_boxes_saved"] == 0 and metrics["nhl_board_check_errors"] == 1
+    sequence = ["mark", "start", "import"]
+    assert statements == ([] if stage == "unrelated" else sequence[:sequence.index(stage) + 1])
+    assert metrics.get("nhl_board_mark_timeouts", 0) == int(stage != "unrelated")
+
+
 @pytest.mark.parametrize("resident", [False, True])
 def test_slow_mark_is_interrupted_and_normal_reader_is_restored(source, monkeypatch, resident):
     store.append(source, [game(PID, i) for i in range(43, 180)])
@@ -156,6 +213,9 @@ def test_slow_mark_is_interrupted_and_normal_reader_is_restored(source, monkeypa
         # A leaked SQLite progress handler would abort the next ordinary query.
         assert con.execute("SELECT SUM(rowid) FROM observations").fetchone()[0] > 0
     assert games == store.history(source, "nhl", PID, 40, as_of=NOW)
+    metrics = {}
+    reader.finish(metrics)
+    assert metrics["nhl_board_mark_timeouts"] == metrics["nhl_board_check_errors"] == 1
 
 
 @pytest.mark.parametrize("seconds,expected", [(-1, 0), (1, 1), (899, 1), (900, 0)])

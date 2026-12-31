@@ -27,6 +27,14 @@ def test_compact_completed_builds_only(tmp_path):
     assert "private" not in str(view)
 
 
+def test_board_mark_deadlines_are_numeric_and_do_not_hide_other_errors(tmp_path):
+    lines = [_line(i, counts={"nhl_board_mark_timeouts": value, "nhl_board_check_errors": 2})
+             for i, value in enumerate((1, -1, True, "private"))]
+    (tmp_path / "member-runs.jsonl").write_bytes(b"".join(lines))
+    counts = [r["counts"] for r in status.recent(tmp_path)]
+    assert counts == [{"nhl_board_check_errors": 2}] * 3 + [{"nhl_board_check_errors": 2, "nhl_board_mark_timeouts": 1}]
+
+
 def test_oversized_tail_and_log_rotation(tmp_path):
     path = tmp_path / "member-runs.jsonl"
     path.write_bytes(_line(11) + b"x" * (2 * status.LIMIT) + b"\n" + _line(12))

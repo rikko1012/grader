@@ -506,9 +506,14 @@ def batch(sport,day,root,max_details=4,client=None):
 
 # One member build may cross a schedule refresh. Only remember calendar bytes
 # read by this call, never a prior board, forecast, price, game log or roster.
-class _ShortNhlPin(dict):
-    """Yesterday was never read before the eager pin deadline."""
+class _NhlPin(dict):
+    """Any rollover proof belongs only to these pages and this build."""
     paired_only = False
+    prior_pair = None
+
+
+class _ShortNhlPin(_NhlPin):
+    """Yesterday was never read before the eager pin deadline."""
 
     def __init__(self, pages, path, room):
         super().__init__(pages)
@@ -519,7 +524,7 @@ def pin_nhl(directory, at):
     """Only this build's local schedule. Never carry a roster, grade, log or price."""
     if directory.name != "nhl":
         return {}
-    pages, room, stop = {}, 65536, time.monotonic() + .025
+    pages, room, stop = _NhlPin(), 65536, time.monotonic() + .025
     for offset in (0, -1, 1):
         if room <= 0 or time.monotonic() >= stop:
             if room > 0 and offset == -1 and pages:
@@ -568,7 +573,7 @@ def _same_nhl_day(path, at, updated, stamp, pinned):
         return old, seen
 
 
-def _independent_nhl_day(ordinary, pages, at, events, backup, conflicts):
+def _independent_nhl_day(ordinary, pages, at, events, backup, conflicts, restored_path):
     """Accept one other unchanged, pinned date only if neither schedule can identify a game or club on the other."""
     if len(ordinary) != 1 or conflicts.keys() != backup.keys() or not events.keys().isdisjoint(backup):
         return False
@@ -579,12 +584,17 @@ def _independent_nhl_day(ordinary, pages, at, events, backup, conflicts):
     wall = datetime.now(timezone.utc)
     if not 0 <= (wall - at).total_seconds() <= 60:
         return False
+    # Yesterday stays an ordinary read (including its earlier-start locks).
+    # Never recover a started game or one crossing kickoff during this build.
+    past = isinstance(pages, _NhlPin) and pages.prior_pair == (path, restored_path)
     clubs, aliases = set(), set()
     for day in (events, backup):
         for eid, (stamp, event) in day.items():
             if (event is None or not eid.isascii() or not eid[8:].isdecimal() or eid[8] == "0"
-                    or instant(event["start"]) <= wall
                     or (wall - stamp).total_seconds() > 21600):
+                return False
+            start = instant(event["start"])
+            if start <= wall and not (past and day is events and start < at):
                 return False
             for team in event["teams"]:
                 tid = str(team["id"])
@@ -757,21 +767,23 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     paired = None
     retain_pair = False
     if recovered is not None:
-        pair_required = isinstance(pages, _ShortNhlPin) and pages.paired_only
-        if (len(recovered) == 1 and backup
+        pair_required = isinstance(pages, _NhlPin) and pages.paired_only
+        candidate = next(iter(recovered)) if len(recovered) == 1 else None
+        if (candidate and backup
                 and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())
                 and ((not events and not pair_required)
-                     or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts))):
+                     or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts, candidate))):
             if events:
-                paired = next(iter(recovered))
+                paired = candidate
                 events = backup | events if paired < ordinary[0][0] else events | backup
             else:
                 events = backup
         else:
             for path in recovered:
                 pages.pop(path, None)
-        retain_pair = (bool(staged) and not conflicts and not recovered and len(ordinary) == 2
-                       and ordinary[0][0] in staged and ordinary[1][0] in pages and pages[ordinary[1][0]][0] == at
+        retain_pair = (isinstance(pages, _NhlPin) and not conflicts and not recovered and len(ordinary) == 2
+                       and ordinary[0][0] in (staged or pages)
+                       and ordinary[1][0] in pages and pages[ordinary[1][0]][0] == at
                        and all(0 < n <= 32 for _, n in ordinary) and sum(n for _, n in ordinary) == len(events)
                        and all(e is not None for _, e in events.values()))
         conflicts = None  # Never change the ordinary NHL result on another date.
@@ -802,8 +814,19 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     if retain_pair and len(players) == len({pid for pid, _ in players}):
         # Never influence this lookup. Only a subsequent recheck of both
         # dates can admit a clock-only rewrite on the price pass.
-        pages.update(staged)
-        pages.paired_only = True
+        if staged:
+            pages.update(staged)
+            pages.paired_only = True
+        (prior, count), (today, _) = ordinary
+        # The pre-cutoff slate already included all of yesterday's starts.
+        # Only today's all-future schedule can be rechecked for a clock change.
+        # Paths are sorted, and the exact counts above exclude duplicates.
+        if (os.getenv("SPORTS_NHL_CALENDAR_ROLLOVER_1231", "1") == "1"
+                and prior.name == (at.date() - timedelta(days=1)).isoformat() + ".json"
+                and today.name == at.date().isoformat() + ".json" and pages[prior][0] == at
+                and all(instant(e["start"]) < at for e in live[:count])):
+            pages.prior_pair = (prior, today)
+            pages.paired_only = True
     if paired and len(players) != len({pid for pid, _ in players}):
         # The same official skater on two clubs cannot justify adding a date.
         # Keep the ordinary result exactly as it would be without the pin.

@@ -63,7 +63,7 @@ class Pages:
         self.ready = set()
         self.validated = set()  # actual reads, never populated by a planning hint
         self.direct = {}  # successful primary reads only, never persisted as pages
-        self.batched = self.read_marks = 0
+        self.batched = self.read_marks = self.mark_timeouts = 0
         self.shared = {}
         self.room = self.capacity = 0
         try:
@@ -173,11 +173,23 @@ class Pages:
     def _mark(self, pid, stop, *, prove):
         """Check only this player's revisions in the same pinned transaction."""
         con = self.source.con
-        if time.monotonic() >= stop:
+        timed_out = False
+
+        # The progress hook can go a whole short index lookup without firing.
+        # Recheck between statements too. Count only a deadline we triggered,
+        # not a lost pin, a driver timeout or an unrelated I/O error.
+        def expired():
+            nonlocal timed_out
+            if not timed_out and time.monotonic() >= stop:
+                self.mark_timeouts += 1
+                timed_out = True
+            return int(timed_out)
+
+        if expired():
             raise TimeoutError
         # The ordinary prime has finished and removed its own handler.
         # Never let a slow aggregate keep running into the next player.
-        con.set_progress_handler(lambda: int(time.monotonic() >= stop), 512)
+        con.set_progress_handler(expired, 512)
         try:
             mark = self.source.mark(pid)
             if not mark or mark[2] > self.cutoff or not self.source.alive():
@@ -186,17 +198,21 @@ class Pages:
                 # No exhaustive window (file changed during pin, or too
                 # many revisions). Require every start and every import,
                 # including revisions not present in the latest 40.
+                if expired():
+                    raise TimeoutError
                 latest = con.execute("SELECT MAX(start) FROM observations INDEXED BY player_history "
                                      "WHERE sport='nhl' AND player=?", (pid,)).fetchone()[0]
                 if not latest or latest >= self.cutoff:
                     return
+                if self.imports and expired():
+                    raise TimeoutError
                 if self.imports and con.execute(
                         "SELECT 1 FROM observations o INDEXED BY revision_latest "
                         "WHERE sport='nhl' AND player=? AND EXISTS (SELECT 1 FROM import_availability i "
                         "WHERE i.revision=o.revision AND (i.imported_at IS NULL OR i.imported_at>?)) LIMIT 1",
                         (pid, self.cutoff)).fetchone():
                     return
-            if time.monotonic() >= stop:
+            if expired():
                 raise TimeoutError
             return mark
         finally:
@@ -539,3 +555,6 @@ class Slate:
             metrics["nhl_board_check_ms"] = int(1000*(CHECK_SECONDS - self.left))
             if self.errors:
                 metrics["nhl_board_check_errors"] = self.errors
+                timeouts = sum(p.mark_timeouts for p in self.files.values() if p)
+                if timeouts:
+                    metrics["nhl_board_mark_timeouts"] = timeouts

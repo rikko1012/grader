@@ -1159,6 +1159,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             except (TypeError, ValueError, OverflowError):
                 pass  # Optional games cannot block an otherwise valid board.
 
+    named = {}
     if price_sources and env.get("SCOUT_RESEARCH_1220") != "0" and budget_s - (clock()-t0) > .25:
         from . import price_options
         directory = root / sport if src_ok and (root / sport / "history.db").exists() else None
@@ -1170,6 +1171,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             research_scope["base_size"] = measure
         if sport == "cbb" and directory is not None:
             research_scope["cbb_pending"] = pending_cbb.done if pending_cbb else ()
+        if (sport == "nhl" and directory is not None and form_deadline is not None
+                and env.get("SPORTS_NHL_PP_SPARE_1231", "1") == "1"):
+            # Only the full worker owns a shared, monotonic deadline. A
+            # repricing pass must never claim the remaining job allowance.
+            research_scope["nhl_spare_until"] = form_deadline
+        if (sport == "nhl" and directory is not None and env.get("SCOUT_QUOTE_HISTORY", "1") == "1"
+                and env.get("SPORTS_NHL_NAMED_GAMES_1231", "1") == "1"):
+            research_scope["nhl_named"] = named
         price_options.attach(doc, price_sources, now, max_bytes, directory=directory,
                              seconds=budget_s - (clock()-t0) - .15, max_rows=max_rows, **research_scope)
     if (pending_cbb and pending_cbb.done and not counts.get("research_unavailable")
@@ -1184,6 +1193,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             and budget_s - (clock() - t0) > .5):
         from . import nhl_full
         nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
+    if named and budget_s - (clock()-t0) > .5 and _size(doc) + _size(named) + 128 <= max_bytes:
+        doc["nhl_named_games"] = named
     return doc
 
 
@@ -1510,13 +1521,17 @@ def board(root, sport, env=None, now=None):
     key += physical_key
     if sport == "nhl":
         nhl_key = nsp.nhl_board_key(env)
-        key += (nhl_key,)
+        named_on = (research_on and env.get("SPORTS_NHL_NAMED_GAMES_1231", "1") == "1"
+                    and env.get("SCOUT_QUOTE_HISTORY", "1") == "1")
+        key += (nhl_key, named_on)
     from gradecore import open_grades                   # ga-1: a toggle of SCOUT_NEWSPORTS_OPEN / GRADE_ALL_OPEN re-gates
     key += (open_grades.key(env),)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     public = regate(doc, env)
     public.pop("_nhl_full_pass", None)  # detached worker seals belong to the quote reader alone
+    if sport == "nhl" and not named_on:
+        public.pop("nhl_named_games", None)
     if bands:
         # The same inputs form part of the physical/esports board keys above.
         active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
