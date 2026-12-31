@@ -244,3 +244,34 @@ def test_scoring_zero_has_no_false_deduction_and_negative_points_stay_negative(l
         if close.count():
             close.first.click()
     assert not p.errors
+
+
+@pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
+def test_captain_swap_explains_multiplier_without_inventing_a_new_player(local_member, engine, width):
+    p, _ = local_member(engine, width)
+    get = p.locator
+    if not get("[data-desk=solve]:visible").count():
+        get("[data-desk=right-pane][data-key=lineup]:visible").first.click()
+    get("[data-desk=solve]:visible").first.click()
+    slots = get("[data-desk=slot]")
+    slots.first.wait_for(state="attached")
+    assert slots.first.get_attribute("data-key") == "300"
+    assert not get(".pgd-build-diff").count()
+    get('[data-desk=slot][data-key="301"]').click()
+    get('[data-desk=captain][data-key="301"]').click()
+    get('.pgd-focus [data-desk=lineup]').last.click()
+    get("[data-desk=solve]:visible").first.click()
+    changes = get(".pgd-build-diff")
+    changes.locator("summary").click()
+    assert slots.first.get_attribute("data-key") == "301"
+    assert "1.5× change" in changes.locator("summary").inner_text()
+    assert "-0.50 pts" in changes.locator("summary").inner_text()
+    assert "Same salary" in changes.inner_text()
+    assert changes.locator("section h4").all_text_contents() == ["Current slots", "Previous slots"]
+    new, old = changes.locator("section").all()
+    for group, name, value in [(new, "Player 2", "57.00"), (old, "A. León, Jr.", "58.50")]:
+        first = group.locator("li").first.inner_text()
+        assert name in first and value in first and "CPT" in first and "$10,500" in first
+        assert group.locator("li").count() == 2
+    assert changes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.querySelector('li > span').clientWidth >= el.clientWidth * .42")
+    assert not p.errors

@@ -161,3 +161,16 @@
   #v3-tool-section .pgd .pgd-date-grid .pgd-btn{flex:1 1 42%}
   #v3-tool-section .pgd .pgd-dates .pgd-primary{width:100%}
 }
+
+/* Show just the contribution of the changed slots, current lineup first. */
+#v3-tool-section .pgd .pgd-build-diff{margin:8px 0 11px;padding:0 10px;border:1px solid var(--d-line);border-radius:12px;background:var(--d-chip);font-variant-numeric:tabular-nums}
+#v3-tool-section .pgd .pgd-build-diff summary{min-height:46px;color:var(--d-text);flex-wrap:wrap;padding:6px 0}
+#v3-tool-section .pgd .pgd-build-diff summary b{margin-inline-start:auto;color:var(--d-a)}
+#v3-tool-section .pgd .pgd-build-diff p{margin:0;line-height:1.45;font-size:inherit;color:var(--d-muted)}
+#v3-tool-section .pgd .pgd-build-diff h4{margin:10px 0 0;color:var(--d-a);font-size:inherit;font-weight:640}
+#v3-tool-section .pgd .pgd-build-diff ul{margin:0 0 8px;padding:0;list-style:none}
+#v3-tool-section .pgd .pgd-build-diff li{display:flex;align-items:center;justify-content:space-between;gap:9px;padding:7px 0;color:var(--d-text);line-height:1.35}
+#v3-tool-section .pgd .pgd-build-diff li+li{border-top:1px solid var(--d-line)}
+#v3-tool-section .pgd .pgd-build-diff li>span:first-child{flex:1;overflow-wrap:anywhere;min-width:0}
+#v3-tool-section .pgd .pgd-build-diff li>span:last-child{text-align:end;white-space:nowrap}
+#v3-tool-section .pgd .pgd-build-diff small{display:block;margin-top:2px;font-size:max(12px,var(--d-label));color:var(--d-muted)}
