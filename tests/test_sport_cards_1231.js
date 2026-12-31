@@ -216,6 +216,7 @@ const cases = {
       assert.equal(verdictText(r(kind, band, ap)), 'No grade · Over (0U)');
     }
     assert.match(gradeChip(r('standard'), true), /<b class="h-band-a">A-<\/b>/); assert.equal(verdictText(r('standard')), 'Form A- Over (0U)');
+    assert.match(gradeChip({...r('alternate'), comparison_only: true}, true), /<b class="h-band-a">A-<\/b>/);      // there "alternate" is only a placeholder
     const only = kind => verdictText({...r(kind, ''), offered: {side: 'over', model_grade: 'D'}});
     assert.equal(only('demon'), 'Over only (0U)'); assert.equal(only('standard'), 'Over only (D, 0U)');
   },

@@ -2316,8 +2316,9 @@ export function mount(C) {
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     const band=estimateBand(r);
     if(band){
-      /* audit-cards-1231: the chance and the note stay on a goblin, demon or alternate line; the letter belongs to the standard line */
-      if(/^(?:goblin|demon|alternate|alt)$/.test(r.market?.line_type||'')){
+      /* audit-cards-1231: the chance and the note stay on a goblin, demon or alternate line; the letter belongs to the standard line.
+         A comparison list writes "alternate" for want of a word (standard_line.py named) */
+      if(!r.comparison_only&&/^(?:goblin|demon|alternate|alt)$/.test(r.market?.line_type||'')){
         const note='No grade on this line. '+(s.validation?.detail||'')+' Stake 0U.';
         return '<span class="h-model-band'+(s.alternate_until!=null?' h-form-band':'')+'" title="'+esc(note)+'" aria-label="'+esc(note)+'"><span class="h-grade-text">No grade</span></span>';
       }
