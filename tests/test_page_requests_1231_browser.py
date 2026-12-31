@@ -51,7 +51,7 @@ def opened(browser, site, path, ready, stay):  # noqa: F811
         p.wait_for_selector(ready, timeout=30000)
         p.wait_for_timeout(stay * 1000)
         assert not errors, errors
-        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls, [r.json().get("discovery_pending") for r in told]
+        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls, [bool(r.json()["features"].get("discovery_pending")) for r in told]
     finally:
         c.close()
 
