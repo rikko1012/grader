@@ -271,7 +271,7 @@ def test_12_a_graded_sleeper_row_on_the_v3_board_reads_the_stake_its_card_prints
     hub = _src("upgrade-hub.js")
     recs = _slice(board, "  var RECS = Object.create(null)", "  function paintStake(tr) {")
     listen = _slice(board, "  document.addEventListener('scout-board-committed'", "  document.dispatchEvent(new CustomEvent('scout-board-subscribed'));")
-    pub = _slice(hub, "  let extraPub=null;", "  function paintBoard() {")
+    pub = _slice(hub, "  let extraPub=null;", "  function paintBoard(")
     js = r"""
 const listeners = {}, sent = [];
 globalThis.window = globalThis;
