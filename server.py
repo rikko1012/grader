@@ -587,6 +587,7 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
     """The one computation of `key` (shared's leader, or a stale-while-revalidate refresh): store a 200 / 404 answer for ttl
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
+    failure_until = None
     try:
         # The event owns the original exception for waiters. Its traceback
         # retains _build_shared and the admission context, so neither can
@@ -613,6 +614,9 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
                 failed = _REFRESH_SKIPPED if optional else out
                 return out
             failed = (status, body)
+            if (status == 503 and isinstance(key, tuple) and
+                    (key[:1] == ("ws_more_props",) or key[:2] == ("test_ns", "ws_more_props"))):
+                failure_until = asked  # absolute time for this 503 only, never a successful result TTL
         return status, body
     except BaseException as e:
         failed = e
@@ -624,7 +628,12 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
                 # Only the two denial labels travel with the existing short backoff.
                 # Keep the identical failure object, expiry and original memory charge.
                 reason = getattr(ev, "refused", None) if failed is _ADMISSION_BUSY else None
-                _store_result(("!fail", key), failed, reason, FAIL_KEEP, FAIL_KEEP,
+                # For a known price attachment hold, do not keep a late
+                # reader's 503 past the original source retry deadline.
+                backoff = FAIL_KEEP
+                if type(failure_until) in (float, int) and failure_until > 0:
+                    backoff = min(backoff, max(0., failure_until - time.time()))
+                _store_result(("!fail", key), failed, reason, backoff, backoff,
                               cost=_result_size((0, failed, None, 0)))
                 if failed is _REFRESH_SKIPPED and getattr(ev, "hint_capacity", False):
                     ev.hint_skip = _RESULTS.get(("!fail", key))

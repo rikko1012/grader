@@ -4565,6 +4565,10 @@ def _drop_untrackable(legs, why, index, by_book=None):
     return kept, why
 
 
+class _MixedSources(dict):
+    """Private cuts for one top build, before the first leg is selected."""
+
+
 def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, view_cuts=None):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
     snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30).
@@ -4580,10 +4584,11 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
     if sources is not None:
         snap["_selection"] = None
         sources[sport] = snap
+    books, aged = {}, {}
+    staged = isinstance(sources, _MixedSources) and view_cuts is None and sport in AGED_SPORTS
+    got = _slip_pool_of(snap, sport, table, books, srv, staged=staged)
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
-    books, aged = {}, {}
-    got = _slip_pool_of(snap, sport, table, books, srv)
     if sport in AGED_SPORTS and aged_out_on():
         got = _aged_out(snap, sport, *got, by_book=aged)
     elif sport in AGED_MORE and pool_age_more_on():
@@ -4765,16 +4770,67 @@ def _pool_result(sport, snap, hit):
     # while the pool lock is still held, never the live board or full pool.
     if "_selection" in snap:
         snap["_selection"] = hit[-3:]
+        if sport in AGED_SPORTS or sport in NEW_SPORTS:
+            # The current request already holds this calibration table. Do
+            # not mix its primary choices with a later table's reserve.
+            snap["_pool_table"] = hit[1]
     return _held_legs(sport, hit[2]), hit[3]
 
 
-def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
+def _staged_receipt(sport, snap, listing):
+    """Same physical sources, grade and clocks. No board or listing retained."""
+    import workspace_listings as wl
+    import workspace_sports as ws
+    live = ws._SNAP.get(sport)
+    if (not listing or not wl.enabled() or wl.LIVE.get(sport) is not listing or not live
+            or _gen_revision(live) != _gen_revision(snap) or snap.get("at") != live.get("at")
+            or snap.get("feeds") is not live.get("feeds") or not listing.get("gen")
+            or listing["gen"] != live.get("gen")):
+        return
+    now = time.time()
+    at, read, stop = live.get("at"), listing.get("at"), listing.get("stop")
+    due = (live.get("price_due"), live.get("source_due"), live.get("exchange_due"),
+           listing.get("hold"), listing.get("proof_until"))
+    if (not all(sq._num(t) for t in (at, read, stop, listing.get("full_at"))) or not 0 < listing["full_at"] <= read
+            or not 0 <= now - at < ws.BOARD_TTL
+            or not 0 <= now - read < wl.READ_TTL or now >= stop
+            or any(t is not None and (not sq._num(t) or now >= t) for t in due)):
+        return
+    return id(live), id(listing), at, read, stop, due, _gen_publication((sport,))
+
+
+def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
+    def receipt(source, listing, mark):
+        grade = grade_every._OUT.get((sport, None))
+        if (mark and grade and grade.get("id") == mark and not grade.get("failures") and listing
+                and grade.get("src") is listing.get("body") and grade_every._made(grade, grade["src"], (sport, None))):
+            return _staged_receipt(sport, source, listing)
+
     body, t_in = snap["body"], time.perf_counter()
+    prior = id(_SLIP_POOL.get(sport)) if staged else None
     laid = gen_sports.laid_over(srv, sport, snap) if gen_sports.board_on() else None      # gen-2: NBA / NFL, the lists members read (shared copy)
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
-        if _pool_matches(hit, snap, sport) and hit[1] is table:
+        matched = _pool_matches(hit, snap, sport) and hit[1] is table
+        if staged and not matched and hit and id(hit) != prior and hit[1] is table:
+            # A reader waiting on the inventory or the pool lock can wake
+            # behind a fully graded newer pool. Never grade the old board
+            # over that publication. This path only consumes a complete hit.
+            import workspace_listings as wl
+            active = _gen_slot(sport)
+            kept = _SLIP_RESERVE.get(sport)
+            if (kept and len(kept) == 3 and kept[0] is hit[2] and kept[2] is not None
+                    and type(active.get("gen")) is int and type(snap.get("gen")) is int
+                    and active["gen"] > snap["gen"] and _pool_matches(hit, active, sport)
+                    and kept[2] == receipt(active, wl.LIVE.get(sport), hit[6])):
+                snap.clear()
+                # Keep the tiny receipt by identity. A later request can
+                # publish a different ranking table for the same board.
+                # Never borrow its reserves or retain the whole old pool.
+                snap.update(active, _selection=None, _joined_receipt=kept[2])
+                matched = True
+        if matched:
             if books_out is not None:
                 books_out.update(hit[4])
             return _pool_result(sport, snap, hit)
@@ -4782,6 +4838,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
         made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else _board_mark(srv, sport, snap, laid)
+        stamp = receipt(snap, laid, made) if staged else None
         laps.append(time.perf_counter())
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
         for (book, _rid), x in list(index.items()):
@@ -4867,7 +4924,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None):
                     source_event = event_id(raw)[0]
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
-        _SLIP_RESERVE[sport] = (legs, spare)
+        _SLIP_RESERVE[sport] = (legs, spare, stamp) if stamp else (legs, spare)
         # The CS2 pool reads private fields such as graded_line. Keep only
         # the publication identity, never a previous board or its rows.
         proof = (made if sport in NEW_SPORTS else (snap.get("gen"), id(snap.get("index"))) if sport == "cs2"
@@ -4933,6 +4990,10 @@ def _reserve_legs(sources):
         snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
         if snap is None or not spare or not _pool_matches(hit, snap, sport, grades=False) or hit[2] is not spare[0]:
             continue
+        if snap.get("_pool_table", hit[1]) is not hit[1]:
+            continue
+        if "_joined_receipt" in snap and (len(spare) != 3 or spare[2] is not snap["_joined_receipt"]):
+            continue
         got = _held_legs(sport, spare[1])
         out += _aged_out(snap, sport, got, {})[0] if aged_out_on() else got
     return out
@@ -4943,7 +5004,8 @@ def _fill_legs(sources):
     out = []
     for sport in NEW_SPORTS:
         snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
-        if snap is not None and spare and _pool_matches(hit, snap, sport) and hit[2] is spare[0]:
+        if (snap is not None and spare and _pool_matches(hit, snap, sport)
+                and hit[2] is spare[0] and snap.get("_pool_table", hit[1]) is hit[1]):
             out += _aged_out(snap, sport, _held_legs(sport, spare[1]), {}, max_age=gen_sports.MAX_AGE_S)[0]
     return out
 
@@ -5580,7 +5642,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=
     if mixed:
         for sport in _gen_read_order(o["sports"], table):
             revisions[sport] = _gen_revision(_gen_slot(sport))
-            at, counts, cuts = {}, {}, {}
+            at, counts, cuts = {}, {}, _MixedSources() if sport in AGED_SPORTS and not private and not smoke_ns.active() else {}
             staged[sport] = (_slip_pool(srv, sport, table, at, counts, cuts), at, counts, cuts)
 
     for sport in o["sports"]:

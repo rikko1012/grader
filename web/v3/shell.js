@@ -437,8 +437,7 @@
     btn.setAttribute('aria-expanded', 'true');
     var a = sheet.querySelector('.sc-more__a'); if (a) a.focus();
   }
-  /* window, capture phase: registered when the shell loads, before the hub mounts its own window listener, so the sheet sees Escape
-     and Tab first and stops them there while it is open */
+  /* The hub yields Escape and Tab while More is open, even if its capture listener was registered first. */
   window.addEventListener('keydown', function (e) {
     if (!sheet || sheet.hidden) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMore(true); return; }

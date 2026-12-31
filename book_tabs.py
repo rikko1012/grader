@@ -44,11 +44,11 @@ def _sha(*parts):
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
-def _rows(srv, sport, snap, pid, now):
+def _rows(srv, sport, snap, pid, now, retry=None):
     """This book's matched rows from the board's last attach, brought up to date first (the board's own shared build). None = that
     build failed or its inputs changed: unknown now, never "no lines"."""
     import card_books
-    tail = card_books.attached(srv, sport, snap)
+    tail = card_books.attached(srv, sport, snap, retry)
     # A tab and the other books' counts can reach a cold publication together.
     # Serialize only the shared parse, never the underlying board read.
     with _READERS.setdefault(sport, threading.Lock()):
@@ -283,9 +283,10 @@ def more_props(srv, sport, now=None):
         people.setdefault((r["event"]["id"], r["player"]["key"]), r)
     for pid in BOOKS:
         if bp_enabled(pid):
-            held = _rows(srv, sport, snap, pid, now)
+            retry = {}
+            held = _rows(srv, sport, snap, pid, now, retry)
             if held is None:                   # changed input without a still-valid copy
-                return 503, {"error": "prices_unavailable"}
+                return 503, {"error": "prices_unavailable", **retry}
             rows = [q for q in held if _open(q, now, wb) and wb._prop_key(q) not in props]
             for q in _once(sport, rows, props, wb._prop_key):
                 by.setdefault(wb._prop_key(q), {})[pid, q["offer"]["line"]] = q
@@ -338,16 +339,37 @@ def send_more(h, srv, sport):
 
     def compute():
         st, doc = more_props(srv, sport)
-        return st, json.dumps(doc, separators=(",", ":")).encode()
+        body = json.dumps(doc, separators=(",", ":")).encode()
+        if st == 503 and doc.get("error") == "prices_unavailable" and "retry_until" in doc:
+            # A second visitor near the end of the source hold must not make
+            # the first visitor miss the advertised retry by another 2 s.
+            return st, body, doc["retry_until"]
+        return st, body
+    retry_s = 0
     try:
         reply = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
         st, body = reply
-        if reply is getattr(srv, "_ADMISSION_BUSY", None) and _more_pending(srv, sport):
-            st = 202
+        if reply is getattr(srv, "_ADMISSION_BUSY", None):
+            if _more_pending(srv, sport):
+                st = 202
+        elif st == 503:
+            # The shared two-second failure cache can hand this answer to
+            # several readers. Never restart the original hold on delivery.
+            import supplemental_quotes
+            import time
+            failed = json.loads(body)
+            if failed.get("error") == "prices_unavailable" and "retry_until" in failed:
+                left = failed["retry_until"] - time.time()
+                if 0 < left <= supplemental_quotes.NEGATIVE_S:
+                    retry_s = math.ceil(left)
     except getattr(srv, "SharedWaitTimeout", ()) as exc:
         st = 202 if _more_pending(srv, sport, exc) else 503
     except Exception:                            # noqa: BLE001 - the board stays usable without them
         st = 503
+    if retry_s:
+        import background_turn
+        background_turn.more_retry()
+        return h.send(503, {"error": "more_props_unavailable"}, headers={"Retry-After": str(retry_s)})
     if st == 202:
         # shared keeps only its two-second retry throttle. No successful empty
         # result, fake prices or grades while the card is being prepared.

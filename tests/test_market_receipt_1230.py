@@ -96,6 +96,34 @@ async function fetch(path){
 
 
 @node
+@pytest.mark.parametrize("delivery", ["older", "earlier-second", "newer", "missing"])
+def test_comparison_after_undated_board_cannot_reopen_a_stake(tmp_path, delivery):
+    run(CLOCK + """
+let elapsed=0,send;
+const performance={now:()=>elapsed};
+const fetch=async()=>send();
+(async()=>{
+  now=base;
+  R.me={member:'active'};
+  const kind="DELIVERY",marketAt=base+({older:2000,'earlier-second':3999,newer:5000,missing:2000})[kind];
+  now=base+4000;elapsed=4000;
+  const end=now;
+  send=()=>{const r=reply(marketAt,async()=>market);
+    if(kind==="missing"){const h=r.headers;r.headers={get:k=>k==="Date"?null:h.get(k)};}
+    return r;};
+  const view=await apiOnce("market-edge?sport=nba");
+  assert.equal(C.marketReceipt(view).served,marketAt);
+  assert.equal(serverNow(),kind==="newer"?base+5000:end);
+  // A normal server response can still correct a fast or slow phone.
+  now+=2000;elapsed+=2000;
+  send=()=>reply(kind==="newer"?base+9000:base+5000,async()=>({}));
+  await apiOnce("research-index?sport=nba");
+  assert.equal(serverNow(),kind==="newer"?base+9000:base+5000);
+})();
+""".replace("DELIVERY", delivery), tmp_path)
+
+
+@node
 @pytest.mark.parametrize('fault', ['unavailable', 'backward', 'idle'])
 def test_successful_clock_survives_retries_and_device_drift(tmp_path, fault):
     run(CLOCK + """

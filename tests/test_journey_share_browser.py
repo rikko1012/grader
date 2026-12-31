@@ -258,11 +258,24 @@ def test_undo_after_an_add_removes_that_pick(browser, site, size):
         c.close()
 
 
-def test_the_more_sheet_is_a_keyboard_dialog(browser, site):
+@pytest.mark.parametrize("hub_first", [False, True], ids=["normal", "late-shell"])
+def test_the_more_sheet_is_a_keyboard_dialog(browser, site, hub_first):
     for size in (PHONE, DESK):
         c, p = page(browser, site, size, "good-the-owner")
         try:
-            board(p, site)
+            if hub_first:
+                # The main hub can mount while the deferred navigation script is still in flight.
+                held = []
+                p.route("**/v3/member.js*", lambda route: held.append(route))
+                p.goto(site.url + "/#all-sports", wait_until="commit")
+                p.wait_for_selector("#u-hub", state="attached")
+                assert held and not p.evaluate("!!window.ScoutV3")
+                for route in held:
+                    route.continue_()
+                p.wait_for_selector(ROW)
+                p.wait_for_function("!!window.ScoutV3")
+            else:
+                board(p, site)
             more = p.locator(".sc-v3-tabs [data-v3=more]" if size is PHONE else ".sc-v3-bar [data-v3=more]")
             assert more.get_attribute("aria-controls") == "sc-v3-more"
             more.focus()
@@ -286,7 +299,11 @@ def test_the_more_sheet_is_a_keyboard_dialog(browser, site):
             p.wait_for_selector("#sc-v3-more:not([hidden])")
             p.keyboard.press("Escape")
             p.wait_for_selector("#sc-v3-more", state="hidden")
+            p.wait_for_function("!history.state?.qSheet")
             assert p.locator("#hub-card").is_visible()
+            assert more.evaluate("el => document.activeElement === el")
+            p.keyboard.press("Escape")
+            p.wait_for_selector("#hub-card", state="hidden")
             assert not p.errors, p.errors
         finally:
             c.close()

@@ -62,16 +62,18 @@ def test_expiry_during_split_paint_clears_the_source_note(phone, monkeypatch):
 
 
 @pytest.mark.parametrize("slow_start", [False, True])
-def test_late_comparison_cannot_restore_an_expired_board_stake(phone, monkeypatch, slow_start):
+@pytest.mark.parametrize("initial_time", [True, False], ids=["dated", "undated"])
+def test_late_comparison_cannot_restore_an_expired_board_stake(phone, monkeypatch, slow_start, initial_time):
     monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
-    pending, clock = [], [formatdate(NOW-2, usegmt=True)]
+    skew = 2 if initial_time else 0
+    pending, clock = [], [formatdate(NOW-2, usegmt=True) if initial_time else ""]
 
     def delayed(*args, **kw):
         original = kw["setup"]
 
         def setup(page):
             original(page)
-            # Calibrate on a real server Date before delaying a second answer.
+            # Both an initial Date and no usable Date on the original board.
             monkeypatch.setattr(server.Handler, "date_time_string",
                                 lambda self, timestamp=None: clock[0])
             page.route("**/api/upgrade/market-edge?*", lambda route: pending.append(route))
@@ -89,27 +91,39 @@ def test_late_comparison_cannot_restore_an_expired_board_stake(phone, monkeypatc
     anchor = card.locator('[data-hub="build-around"]')
     assert anchor.is_visible() and "Board stake 1U" in card.inner_text()
     until(page, lambda: pending)
-    assert page.evaluate("[Date.now(), scoutNow()]") == [NOW*1000, (NOW-2)*1000]
+    assert page.evaluate("[Date.now(), scoutNow()]") == [NOW*1000, (NOW-skew)*1000]
     if slow_start:
         # Hold the same pending response across a slow startup and an intervening
         # advance. The stake is valid before the deadline, even on this path.
         page.wait_for_timeout(1250)
         page.evaluate("t=>afterDeadline(t)", NOW*1000)
-        assert page.evaluate("[performance.now(), scoutNow()]") == [2000, NOW*1000]
+        assert page.evaluate("[performance.now(), scoutNow()]") == [1000*skew, NOW*1000]
         assert anchor.is_visible() and "Board stake 1U" in card.inner_text()
     clock[0] = ""  # No later fixture can replace the delayed response's clock.
     due = (NOW+4)*1000
     page.evaluate("t=>afterDeadline(t)", due)
-    assert page.evaluate("[performance.now(), scoutNow()]") == [6000, due]
+    assert page.evaluate("[performance.now(), scoutNow()]") == [(4+skew)*1000, due]
     assert not anchor.count() and "1U" not in card.inner_text()
+    # A second paint or a side change must not hide a brief restoration.
+    page.evaluate("""() => {
+        window.restoredGrant = false;
+        const card = document.querySelector('#hub-detail');
+        new MutationObserver(() => {
+            if (card.querySelector('[data-hub="build-around"]') || card.innerText.includes('1U'))
+                window.restoredGrant = true;
+        }).observe(card, {subtree:true, childList:true, characterData:true, attributes:true});
+    }""")
     sent = NOW+2
     stamp = datetime.fromtimestamp(sent, timezone.utc).isoformat(timespec="milliseconds")
     pending[0].fulfill(json=dict(sport="nba", as_of=stamp, min_books=2, gap_min=1, props={}, rows={}),
                        headers={"Date": formatdate(sent, usegmt=True), "X-Served-At": stamp})
     page.wait_for_function("!!window.comparisonRead")
     assert page.evaluate("[window.comparisonRead, scoutNow()]") == [due, due]
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    assert not anchor.count() and "1U" not in card.inner_text() and not page.evaluate("restoredGrant")
     for side in ("under", "over"):
         card.locator(f'[data-hub="history-side"][data-id="{side}"]').tap()
+    assert not page.evaluate("restoredGrant")
     assert not anchor.count() and "1U" not in card.inner_text() and "1U" not in line.inner_text()
     assert "74.3%" in card.inner_text() and card.locator('[data-hub="detail-add"]').is_enabled()
     assert len(pending) == 1 and not page.errors

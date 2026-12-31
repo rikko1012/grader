@@ -1578,8 +1578,11 @@ export function mount(C) {
         // A busy price or board read should not immediately launch a pair
         // of unrelated price builds. Keep one moving on All. Never queue
         // a member's selected sport, search or open card behind this pause.
-        if(!foreground&&!hints&&active&&pressure&&H.section==='board'&&H.sport==='all'&&
+        if(!foreground&&!hints&&active&&H.section==='board'&&H.sport==='all'&&
            H.book==='all'&&!H.q&&!cardOpen()){
+          // Two board reads plus one comparison already fill the three
+          // shared build slots. A focused request keeps its usual priority.
+          if(R.readBoard.active()>=2)return;
           const left=pressure-Date.now();
           if(left>0){wake=setTimeout(drain,left);return;}
         }
@@ -1614,6 +1617,7 @@ export function mount(C) {
         }).finally(()=>{
           active--;drain();
           if(foreground&&t.sport===H.sport)readHint.drain();
+          if(foreground&&active<2)readPrice.drain();
         });
       }
     }
@@ -1621,6 +1625,7 @@ export function mount(C) {
       pending.push({sport,read,resolve,reject});drain();
     });
     run.drain=drain;
+    if(foreground)run.active=()=>active;
     run.busy=e=>{
       if(e?.status!==503)return;
       const limit=Date.now()+4000;
@@ -8626,7 +8631,8 @@ export function mount(C) {
   });
   window.addEventListener('keydown',e=>{
     if(!isOpen())return;
-    if(e.key==='Escape'&&!document.querySelector('dialog[open]')){
+    // The hub can mount before the More dialog registers its own capture listener.
+    if(e.key==='Escape'&&!document.querySelector('dialog[open], .sc-v3-more:not([hidden])')){
       const pop=openPop();
       if(pop){togglePop(null);$(POPS[pop][0]).focus({preventScroll:true});e.preventDefault();return;}
       if(cardOpen()&&G.perm&&$('hub-ask-perm')){e.preventDefault();genieAllow(false);return;}   /* Escape = Not now, and the card stays open */

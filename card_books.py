@@ -367,7 +367,7 @@ def _thin(pairs):
     return pairs
 
 
-def attached(srv, sport, s):
+def attached(srv, sport, s, retry=None):
     """The bytes of every price-only row matched to this board, brought up to date first through the board's own shared attach (one
     build per sport at a time, the very body the board route passes): a card opened minutes after the last board read has them too.
     None = no row now; False = the inputs changed during that build and the next one comes in seconds."""
@@ -384,10 +384,17 @@ def attached(srv, sport, s):
             return None
         import workspace_listings
         shown = workspace_listings.view(srv, sport, s) or s
-    sq.attach(sport, s, api._member_body(sport, shown["body"], s))
+    body = api._member_body(sport, shown["body"], s)
+    sq.attach(sport, s, body)
     c = sq.CACHE.get(sport)
-    if not c or len(c) < 8 or time.time() >= c[6]:
+    now = time.time()
+    if not c or len(c) < 8 or now >= c[6]:
         return None
+    # Only the exact failed attachment has a known retry window. A published
+    # empty tail (b"") is a real answer. A replacement board may already differ.
+    if (retry is not None and c[7] is None and c[0] is body and c[5] is body
+            and c[3] <= now < c[4] <= c[3] + sq.NEGATIVE_S):
+        retry["retry_until"] = c[4]
     return c[7] if c[7] is not None else False
 
 

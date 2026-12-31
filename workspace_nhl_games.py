@@ -4,6 +4,8 @@ A canonical link alone is a hint. Require the matching live Underdog roster
 witness and an independently verified PrizePicks ladder on the same snapshot.
 Never carry a price, point estimate, hit tally, model output or decision.
 """
+import hashlib
+import json
 import os
 import re
 
@@ -19,6 +21,10 @@ _LABELS = {("full_game", "power_play_points"): ("Power Play Points", "Power Play
 _ROLE = {"C": "F", "LW": "F", "RW": "F", "D": "D"}
 _ACTOR = ("player_id", "event_id", "player", "team", "opponent", "role", "start", "match", "observed_at")
 _OFFICIAL = ("event_id", "player_id")
+_WAITING = {("full_game", "goals"): ("Anytime Goalscorer", "Goals"),
+            ("full_game", "assists"): ("Assists", "Assists"),
+            ("full_game", "points"): ("Points", "Points"),
+            ("full_game", "shots_on_goal"): ("Shots on Goal", "Shots On Goal")}
 
 
 def enabled():
@@ -84,21 +90,95 @@ def _games(log, ids, mode, checked):
     return {k:log[k] for k in ("event_id", "player_id", "games", "stat", "scope")}
 
 
-def _reference(row, peer, anchor, at, feeds, now, until):
+def _revision(o):
+    # Same parser receipt as sports.new_sports.nhl_position._revision.
+    original = {k: v for k, v in o.items() if k not in ("observed_at", "opponent_name", "revision")}
+    original["identity_status"] = "provider_only"
+    return hashlib.sha256(json.dumps(original, sort_keys=True, allow_nan=False).encode()).hexdigest() == o["revision"]
+
+
+def _waiting(checked, index, actors, anchors, offers, doc, tick):
+    """A bare quote cannot supply any link. Require a separate current join on both raw IDs."""
+    if os.getenv("SCOUT_QUOTE_HISTORY", "1") == "0":
+        return {}
+    try:
+        # A price update may reconcile the very same inventory the full pass
+        # used. In that case seen <= analysis <= built <= evaluated, while
+        # a newer inventory can have analysis <= seen <= built <= evaluated.
+        built = wire.ts(doc["built_at"])
+        source = doc["source"]["last_success"]
+        targets, ids, owners, veto, seen = [], {}, {}, set(), set()
+        for r, why in checked:
+            o = r["offer"]
+            if o["platform"] != wire.UD:
+                continue
+            pid = o["event_id"], o["player_id"]
+            mode = o["scope"], o["stat"]
+            link = r.get("identity") or r.get("link") or {}
+            # Like the full worker, reject conflicting raw ID bindings even
+            # when the other row would not survive display filtering.
+            for field in _OFFICIAL:
+                if field in link and ids.setdefault((field, o[field]), link[field]) != link[field]:
+                    ids[field, o[field]] = None
+            if "event_id" in link and "player_id" in link:
+                first = owners.setdefault((link["event_id"], link["player_id"]), pid)
+                if first != pid:
+                    veto.update((first, pid))
+            if pid not in anchors:
+                continue
+            if (why or "source_lock" in r or "inferred_roster" in r or offers.get(o["offer_id"]) is not r
+                    or (pid, mode) in seen or actors[pid][0] != _actor(o)):
+                veto.add(pid)
+            seen.add((pid, mode))
+            if ((r.get("quote") or {}).get("missing_reason") == "refresh_pending" and mode in _WAITING
+                    and set(r) == {"row_id", "offer", "no_forecast", "quote"} and r["no_forecast"] == "no_forecast"
+                    and set(r["quote"]) == {"observed_at", "evaluated_at", "expires_at", "age_s", "fresh", "missing_reason"}):
+                targets.append((pid, r))
+        result = {}
+        for pid, row in targets:
+            if pid in veto:
+                continue
+            o, q = row["offer"], row["quote"]
+            canonical = tuple(ids.get((field, o[field])) for field in _OFFICIAL)
+            if (canonical != actors[pid][1] or not o.get("team_name") or not o.get("opponent_name")
+                    or not wire.ts(o["observed_at"]) <= built <= wire.ts(q["evaluated_at"]) or not _revision(o)):
+                continue
+            for (joined, _), w in anchors[pid]:
+                other, j = w["offer"], w["join"]
+                if (joined != canonical or index.get((wire.UD, w["row_id"]), {}).get("row") is not w
+                        or any(o[k] != other[k] for k in ("team_name", "opponent_name"))
+                        or j["evaluated_at"] != q["evaluated_at"] or j["source_checked_at"] != source
+                        or wire.ts(j["forecast_confirmed_at"]) > tick
+                        or j["forecast_receipt_id"] != w["forecast"]["id"] or not _revision(other)):
+                    break
+            else:
+                result[id(row)] = canonical
+        return result
+    except _BAD:
+        return {}
+
+
+def _reference(row, peer, anchor, at, feeds, now, until, waiting=None):
     o, other, q = row["offer"], peer["offer"], row["quote"]
     mode = o["scope"], o["stat"]
     ids, stop = anchor
-    if (set(row) != {"link", "no_forecast", "quote", "offer", "row_id"}
-            or row["no_forecast"] != ("line_not_graded" if mode[0] == "first_period" else "stat_not_graded")
-            or o["platform"] != wire.UD or o["variant"] != "standard" or o["role"] not in _ROLE
+    if waiting is not None:
+        if (waiting != ids or mode not in _WAITING or q.get("missing_reason") != "refresh_pending"
+                or "period_until" in peer or "source_lock" in peer or peer["quote"].get("missing_reason")):
+            return
+    elif (set(row) != {"link", "no_forecast", "quote", "offer", "row_id"} or q.get("missing_reason")
+          or row["no_forecast"] != ("line_not_graded" if mode[0] == "first_period" else "stat_not_graded")
+          or _ids(row["link"]) != ids):
+        return
+    if (o["platform"] != wire.UD or o["variant"] != "standard" or o["role"] not in _ROLE
             or not nhl_peer.ID.fullmatch(o["player_id"]) or not re.fullmatch(r"nhl:underdog:[1-9][0-9]*", o["event_id"])
             or row["row_id"] != wire.rid(o) or not wire.valid(o) or o["observed_at"] != feeds[wire.UD]["at"]
-            or q["fresh"] is not True or q.get("missing_reason") or q["observed_at"] != o["observed_at"]
+            or q["fresh"] is not True or q["observed_at"] != o["observed_at"]
             or not wire.ts(o["observed_at"]) <= wire.ts(q["evaluated_at"]) <= now
-            or _ids(row["link"]) != ids or _ids(peer["link"]) != ids
+            or _ids(peer["link"]) != ids
             or other["platform"] != wire.PP or other["role"] != _ROLE[o["role"]]
             or any(other[k] != o[k] for k in ("player", "team", "opponent", "start", "match", "teams", "scope", "stat"))
-            or (o["label"], other["label"]) != _LABELS[mode]
+            or (o["label"], other["label"]) != (_WAITING if waiting else _LABELS)[mode]
             or not peer.get("price_ladder_only") or peer.get("source_lock")
             or other["observed_at"] != feeds[wire.PP]["at"] or peer["quote"]["fresh"] is not True
             or peer["quote"]["observed_at"] != other["observed_at"]
@@ -164,11 +244,14 @@ def references(doc, checked, index, now, until):
     # provider player/fixture or quote ID cannot establish a witness.
     actors, blocked, offers, anchors = {}, set(), {}, {}
     named_actors = {}
+    pending = False
     for r, why in checked:
         try:
             o = r["offer"]
             if o["platform"] != wire.UD:
                 continue
+            if not pending and not initial and (r.get("quote") or {}).get("missing_reason") == "refresh_pending":
+                pending = True
             pid = o["event_id"], o["player_id"]
             if names and r["row_id"] in names:
                 # Even an unlinked sibling can contradict this player's role on a reprice.
@@ -188,6 +271,7 @@ def references(doc, checked, index, now, until):
                     anchors.setdefault(pid, []).append((anchor, r))
         except _BAD:
             continue
+    waiting = _waiting(checked, index, actors, anchors, offers, doc, tick) if pending and anchors else {}
     sources = {}
     for (app, _), item in index.items():
         r = item["row"]
@@ -225,11 +309,12 @@ def references(doc, checked, index, now, until):
                 if ref:
                     yield item, ref
                 continue
-            if (app != wire.UD or (o["scope"], o["stat"]) not in _LABELS or "link" not in r
+            current = waiting.get(id(r))
+            if (app != wire.UD or (current is None and ((o["scope"], o["stat"]) not in _LABELS or "link" not in r))
                     or item["rec"]["history"].get("l10") or offers.get(o["offer_id"]) is not r):
                 continue
             pid = o["event_id"], o["player_id"]
-            peer = sources.get(_key(r))
+            peer = sources.get((current, o["scope"], o["stat"]) if current else _key(r))
             if pid in blocked or not peer or pid not in anchors:
                 continue
             other = peer["offer"]
@@ -249,7 +334,7 @@ def references(doc, checked, index, now, until):
             if not valid:
                 continue
             anchor = min(valid, key=lambda a:a[1])
-            ref = _reference(r, peer, anchor, at, feeds, now, until)
+            ref = _reference(r, peer, anchor, at, feeds, now, until, current)
             if ref:
                 yield item, ref
         except _BAD:

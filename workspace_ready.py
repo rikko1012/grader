@@ -430,13 +430,17 @@ def _why_not(srv, sport, e, now):
     return "newer prices" if now - e["at"] >= PRICES_S and prices != e["prices"] else None
 
 
+def _lead_time():
+    return min(20.0, max(LEAD_S, 1.5 * (STATS["last_s"] or 0)))
+
+
 def _due(srv, sport, e, now, age):
     """Time to make the next answer: this one has its age, or it ends before another pass would be done. One pass at most every LEAST_S,
     also when a pass could not be kept."""
     if now - _ENDED.get(sport, 0) < LEAST_S or now < _FAILED.get(sport, 0):
         return False
     old = now - e["at"]
-    return old >= age or old >= LEAST_S and now >= _end(srv, e) - min(20.0, max(LEAD_S, 1.5 * (STATS["last_s"] or 0)))
+    return old >= age or old >= LEAST_S and now >= _end(srv, e) - _lead_time()
 
 
 def _late_ok(e, why, now):
@@ -980,16 +984,35 @@ def _refresh(srv, sport, make, optional, token):
 
 
 def warm_once(srv, make, now=None):
-    now = time.time() if now is None else now
+    live = now is None
+    now = time.time() if live else now
     done = []
 
-    def needs_replacement(sport):
-        # A confirmed withdrawal disables the whole compressed board. Give it
-        # the first available turn without starting any extra work.
-        entry = _READY.get(sport)
-        return bool(entry and withdrawn(sport, entry.get("listing_basis"), now))
+    def lost_proof(sport, entry, at):
+        # A comparison can expire a second after the answer finishes. The
+        # old price cannot enter grace. Move up the first replacement only.
+        # After an attempt, keep normal backoff if the source is still late.
+        end = entry.get("proof_until") if entry else None
+        return end is not None and _ENDED.get(sport, 0) < end <= at
 
-    for sport in sorted(SPORTS, key=needs_replacement, reverse=True):
+    def refresh_order(sport):
+        # Give withdrawals the first turn. Then replace ended hard proofs
+        # and renew the nearest upcoming one before routine work. Ordering
+        # never changes which turns are due or how much room is available.
+        entry = _READY.get(sport)
+        if entry and withdrawn(sport, entry.get("listing_basis"), now):
+            return 0, 0
+        if lost_proof(sport, entry, now):
+            return 1, 0
+        end = entry.get("proof_until") if entry else None
+        if end is not None and now < end <= now + _lead_time():
+            return 2, end
+        return 3, 0
+
+    for sport in sorted(SPORTS, key=refresh_order):
+        if live:
+            # An earlier sport may have spent the entire interval in assembly.
+            now = time.time()
         e = _READY.get(sport)
         if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or now < _FAILED.get(sport, 0):
             continue
@@ -997,7 +1020,10 @@ def warm_once(srv, make, now=None):
         # A confirmed removal or new hold is a hard stop. It can retire a
         # just-built board. Keep the five-second floor and all pressure gates,
         # but don't give it the transient price failure's 15-second delay.
-        delay = LEAST_S if why in ("offer withdrawn", "forecast replaced", "switch or hold changed") else AGAIN_S
+        hard = why in ("offer withdrawn", "forecast replaced", "switch or hold changed")
+        if why == "price or list ended" and lost_proof(sport, e, now):
+            hard = True
+        delay = LEAST_S if hard else AGAIN_S
         if now - _ENDED.get(sport, 0) < delay if why else not _due(srv, sport, e, now, WARM_AGE_S):
             continue
         if not membudget.optional_room():

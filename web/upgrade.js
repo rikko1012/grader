@@ -79,7 +79,7 @@
   const elapsedFloor = tick => calibration ? calibration.time + Math.floor(tick - calibration.tick) : -Infinity;
   const serverNow = () => Math.max(Date.now() + SKEW, elapsedFloor(performance.now()));
   window.scoutNow = serverNow;                                   /* the countdowns of My slip */
-  function noteServerTime(r, requestedOrigin) {
+  function noteServerTime(r, requestedOrigin, path = "") {
     if (r && r.ok === false && r.status !== 304) return; // a gateway error is not an app clock
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
     if (!Number.isFinite(t) || (r.scoutAt && calibration && r.scoutAt <= calibration.wall)) return;
@@ -87,6 +87,10 @@
     // The first Date calibrates even a fast device. A queued answer is
     // relative to when it landed, not when the page consumed it.
     const offset = t - (r.scoutAt || wall);
+    // The member page can start without a usable Date. After it opens,
+    // a comparison may advance time, never set the first clock backwards
+    // and reopen an expired action. Keep its own price receipt separate.
+    if (!calibration && offset < 0 && path.startsWith("market-edge?") && R.me) return;
     if (calibration && offset < SKEW) {
       // A delayed Date cannot restore an expired price or stake. Correct a
       // forward device-clock change only on a request begun after that change,
@@ -168,7 +172,7 @@
       // A card or book-link response can finish after kickoff carrying a
       // pre-kickoff Date. It may advance the board clock, never rewind it.
       const lineReply = path === "book-line" || path.startsWith("line?");
-      if (!lineReply || Date.parse(r.headers.get("Date") || "") >= (r.scoutAt || Date.now()) + SKEW) noteServerTime(r, requestedOrigin);
+      if (!lineReply || Date.parse(r.headers.get("Date") || "") >= (r.scoutAt || Date.now()) + SKEW) noteServerTime(r, requestedOrigin, path);
       if (r.status === 304 && priorHits && priorHits.member === hitsMember) {
         if (SESSION.changed || R.me?.member !== hitsMember) throw accountChanged();
         if (SESSION.ended) throw sessionError();
