@@ -129,6 +129,8 @@ def test_a_batch_whose_picks_print_no_stake_says_so(browser, env, monkeypatch):
     c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "dark")
     try:
         p.route("**/api/upgrade/board**", no_stakes)
+        p.reload()                                                # a board read in the last ten seconds is not asked for again by Generate
+        p.wait_for_function("!!window.ScoutV3")
         assert generate(p, env, slips=1)["slips"][0]["decision"]["kind"] == "research"
         assert set(p.locator("#hub-generated .h-gen-stake").all_inner_texts()) <= {"Stake 0U"}
         p.locator('#hub-generated .h-batch-about > summary').click()

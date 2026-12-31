@@ -4,11 +4,11 @@ The rule of Dec 28 stays: picks Grader chose take the strict check when they are
 what until when. A changed line, an ended price or another member breaks it, and the strict check runs again. Made-up players only."""
 import pytest
 
-import server
 import workspace_api
 from tests.test_board_first_phone_1222_browser import engine, play  # noqa: F401
 from tests.test_member_entry_1229_browser import DIALOG, OPEN, hand, submit  # noqa: F401
 from tests.test_upgrade_browser import context, env  # noqa: F401
+from tests.test_workspace_api import fresh
 
 LOCK = """() => [...document.querySelectorAll('.sb-sum--slip dl > div')].find(d => d.querySelector('dt').textContent === 'First lock')?.querySelector('dd').textContent || ''"""
 
@@ -71,8 +71,7 @@ def move(p, env, name, line):  # noqa: F811
     r = env.by(name, "prizepicks")
     r["line"] = r["graded_line"] = line
     env.relog(r)
-    server._GB.clear()
-    server._RESULTS.clear()
+    fresh()
     p.evaluate("async () => { __draft.R.boards.cs2.at = 0; await GraderBoard.load('cs2'); }")
     p.wait_for_function("line => [...__draft.R.boards.cs2.recs.values()].some(r => r.player.name === 'vargo' && r.offer.platform === 'prizepicks' && r.offer.line === line)", arg=line)
 
@@ -110,14 +109,14 @@ def test_an_own_pick_on_the_side_grader_does_not_take_opens_after_a_reload(hand,
     p.wait_for_selector(DIALOG, timeout=10000)
 
 
-@pytest.mark.parametrize("change", ["generated", "line", "ended", "no_seal"])
-def test_after_a_reload_a_pick_grader_chose_a_changed_line_and_an_ended_price_take_the_strict_check(hand, change):  # noqa: F811
+@pytest.mark.parametrize("change", ["generated", "changed", "ended", "no_seal"])
+def test_after_a_reload_a_pick_grader_chose_a_changed_pick_and_an_ended_price_take_the_strict_check(hand, change):  # noqa: F811
     p = hand
     legs = saved(p)
     if change == "generated":
         legs[1]["gen"] = {"source": "batch"}
-    elif change == "line":
-        legs[1]["line"] += 1
+    elif change == "changed":
+        legs[1]["team"] = "Another team"
     elif change == "ended":
         legs[1]["hand"]["end"] = 946684800000                     # and a seal cannot be given a later end either
     else:
@@ -126,6 +125,22 @@ def test_after_a_reload_a_pick_grader_chose_a_changed_line_and_an_ended_price_ta
     again(p)
     body = submit(p)
     assert body["automated"] == [body["legs"][1]["id"]]
+
+
+def test_after_a_reload_a_pick_at_a_line_the_app_no_longer_has_is_not_opened(hand, env):  # noqa: F811
+    p = hand
+    saved(p)
+    r = env.by("vargo", "prizepicks")
+    r["line"] = r["graded_line"] = 39.5
+    env.relog(r)
+    fresh()
+    p.reload()
+    p.wait_for_function("window.__draft && document.querySelectorAll('#hub-studio-body .u-leg').length === 2", timeout=30000)
+    p.wait_for_timeout(2500)
+    if p.locator(OPEN).count():
+        p.locator(OPEN).first.click()
+        p.wait_for_timeout(2500)
+    assert not p.locator(DIALOG).count()
 
 
 def test_after_a_reload_a_slip_of_generated_picks_is_still_checked_as_one(hand):  # noqa: F811

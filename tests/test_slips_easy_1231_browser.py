@@ -6,13 +6,13 @@ import re
 
 import pytest
 
-import server
 import whop_auth
 from tests.test_autobuild_saved_status_browser import iso, state
 from tests.test_build_modes_browser import PHONE as SMALL, WIDE, button, done, fx, names, pick, studio  # noqa: F401
 from tests.test_journey_share_browser import ROW, board, page, site  # noqa: F401
 from tests.test_qol_1223_browser import tab, wait_count  # noqa: F401
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
+from tests.test_workspace_api import fresh
 
 BOX = "document.querySelector('#hub-generation-sports input[value=%s]')"
 SHOWN = "[...document.querySelectorAll('#hub-generation-sports > label')].filter(l => l.getClientRects().length).map(l => l.querySelector('input').value)"
@@ -62,7 +62,7 @@ def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site):  
     assert len(asked) == len(set(asked)), asked                                                   # each sport once
     n = len(asked)
     for t in ("slip", "build", "slip", "build"):
-        p.locator(f"[data-hub=studio-tab][data-id={t}]").click()
+        p.locator(f"[role=tab][data-hub=studio-tab][data-id={t}]").click()
     p.wait_for_timeout(700)
     assert len(asked) == n, asked                                                                 # a tap does not ask again within the minute
 
@@ -71,19 +71,19 @@ def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site):  
                          ids=["none", "other-app", "this-app", "starting", "starting-empty", "failed"])
 def test_a_sport_is_put_away_only_when_it_is_known_to_have_no_line_here(tab, site, answer, seen):  # noqa: F811
     p = tab()
-    asked = light(p, lambda s: answer if s == "nba" else ["prizepicks", "underdog"])
+    asked = light(p, lambda s: answer if s == "lol" else ["prizepicks", "underdog"])
     builder(p, site)
     for _ in range(60):
-        if "nba" in asked:
+        if "lol" in asked:
             break
         p.wait_for_timeout(100)
-    assert "nba" in asked, asked
+    assert "lol" in asked, asked
     p.wait_for_timeout(900)
-    assert ("nba" in p.evaluate(SHOWN)) is seen
+    assert ("lol" in p.evaluate(SHOWN)) is seen
     assert "No open lines" not in p.locator(".h-generator").inner_text()
     if answer == ["underdog"]:
         p.evaluate("() => { const s = document.getElementById('hub-generation-book'); s.value = 'underdog'; s.dispatchEvent(new Event('change', {bubbles: true})); }")
-        p.wait_for_function("(%s).closest('label').getClientRects().length > 0" % (BOX % "nba"))
+        p.wait_for_function("(%s).closest('label').getClientRects().length > 0" % (BOX % "lol"))
 
 
 def test_no_open_lines_is_said_when_every_sport_is_known_to_have_none(tab, site):  # noqa: F811
@@ -97,7 +97,9 @@ def test_no_open_lines_is_said_when_every_sport_is_known_to_have_none(tab, site)
 
 # ---------------------------------------------------------------------------------------------------------------- "Add 1 more pick"
 @pytest.mark.parametrize("how", ["search", "typed request"])
-def test_add_one_more_pick_shows_other_players_after_a(tab, site, how):  # noqa: F811
+def test_add_one_more_pick_shows_other_players_after_a(tab, site, monkeypatch, how):  # noqa: F811
+    for k in ("SCOUT_WORKSPACE_V2", "SCOUT_GENIE"):
+        monkeypatch.setenv(k, "1")
     p = tab()
     board(p, site, "/#/board?sport=cs2")
     first = p.evaluate("""() => { const all = ScoutV3.boardRecs(), id = Object.keys(all).find(k => all[k].offer.platform === 'prizepicks' && document.querySelector(`#hub-rows>tr[data-record="${CSS.escape(k)}"] [data-hub=add]:not(.h-add-info)`));
@@ -107,10 +109,11 @@ def test_add_one_more_pick_shows_other_players_after_a(tab, site, how):  # noqa:
         p.wait_for_function(f"document.querySelectorAll('{ROW}').length < 4")
     p.locator(f'{ROW}[data-record="{first[0]}"] [data-hub=add]').first.click()
     wait_count(p, 1)
-    if how != "search":                                          # words nothing on the board fits, sent as the member sends them
-        p.locator("#hub-q").fill("vargo rebounds under tonight")
-        p.locator("#hub-q").press("Enter")
-        p.wait_for_timeout(1500)
+    if how != "search":                                          # a request in words narrows the board too
+        p.evaluate("""n => { const q = document.getElementById('hub-q'); q.focus(); q.value = 'best ' + n + ' overs'; q.dispatchEvent(new Event('input', {bubbles: true})); }""", first[1])
+        p.wait_for_selector("#hub-genie .h-gq-ask", timeout=15000)
+        p.evaluate("document.getElementById('hub-q').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))")
+        p.wait_for_function("() => { const e = document.querySelector('#hub-genie'); return e && !e.hidden && !e.querySelector('.h-gq-ask') && /\\S/.test(e.innerText) && !/Reading/.test(e.innerText); }")
     p.evaluate("location.hash = '#/slips'")
     more = p.locator("#hub-studio-body .u-progress [data-hub=slip-more]")
     more.wait_for(timeout=20000)
@@ -304,8 +307,7 @@ def test_a_line_that_moved_between_two_quick_builds_is_never_shown_at_its_old_nu
         for r in fx.rows:
             r["line"] = r["graded_line"] = r["line"] + 20
             fx.relog(r)
-        server._GB.clear()
-        server._RESULTS.clear()
+        fresh()
         done(p, lambda: p.locator("#hub-generate").click())
         p.wait_for_timeout(500)
         text = p.locator("#hub-generated").inner_text()
