@@ -2060,7 +2060,7 @@
   const picksWord = (n, kind) => `${n} ${kind} ${n === 1 ? "pick" : "picks"}`;   /* the classic slip's wording: "Removed 1 started pick: X." */
   function removeStarted() {
     if (!T.ready || T.saving || T.checking) return;
-    const now = Date.now(), why = new Map(T.legs.map((l) => [l.id, legGone(l, now)])), gone = T.legs.filter((l) => why.get(l.id));
+    const now = serverNow(), why = new Map(T.legs.map((l) => [l.id, legGone(l, now)])), gone = T.legs.filter((l) => why.get(l.id));
     if (!gone.length) return;
     const ids = new Set(gone.map(l=>l.id));
     T.legs = T.legs.filter(l=>!ids.has(l.id));
