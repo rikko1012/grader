@@ -28,6 +28,7 @@ SPORTS_NHL_PP_COLD_DUE_1231 ("1" by default). "0" leaves larger unchecked tails 
 SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
 SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
 SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
+SPORTS_NHL_PP_TIGHT_SPLITS_1231 ("1" by default). "0" keeps split groups exclusive to the spare worker.
 """
 from collections import deque
 from functools import lru_cache
@@ -291,7 +292,11 @@ class Kept(Facts):
         # A split-only delivery can move the file stamp without changing
         # any of these skaters. Check only the same saved split marks, on
         # the same pin and comparison clock. Never cross a pending prefix.
-        split_batch = (self.split_batch and not pending and self.fast and self.snapshot and len(self.lines) >= 128
+        # A worker can afford the same index checks without reserving a
+        # full-sized envelope per offer. It gets no extra time or bytes.
+        tight_split = (self.box_batch and not self.split_batch
+                       and os.getenv("SPORTS_NHL_PP_TIGHT_SPLITS_1231", "1") == "1")
+        split_batch = ((self.split_batch or tight_split) and not pending and self.fast and self.snapshot and len(self.lines) >= 128
                        and self.box.stamp and self.rink and self.rink.stamp and stamps and stamps[1]
                        and os.getenv("SPORTS_NHL_PP_SPLIT_MARKS_1231", "1") == "1")
         # A commit to the *box* database also invalidates a physical stamp.
@@ -313,8 +318,9 @@ class Kept(Facts):
                 # No new window, mark shortcut or extra turn after the deadline.
                 # Sample half a group on committed-file misses. Scale up
                 # only with headroom, then return to individual checks.
-                # Keep split-only and unstamped reads on their prior path.
-                changing = changed_files and not same_box
+                # Probe tight split-only reads as well. Keep the existing
+                # roomy split and unstamped box ordering unchanged.
+                changing = (changed_files and not same_box) or (tight_split and same_box and not same_rink)
                 small = changing and i == 0
                 until = min(i + (MARK_GROUP // 2 if small else MARK_GROUP),
                             pending if i < pending else len(self.lines))
