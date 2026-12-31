@@ -64,10 +64,20 @@ const cases = {
     assert.equal(countLine({stat: 'sacks'}, .5), false);            // half sacks are counted
     assert.equal(countLine({stat: 'other'}, 32.25), false);
     const c = line => ({r: {sport: 'tennis', market: {stat: 'breakpoints_won', period: 'match'}, offer: {over: {offered: true}, under: {offered: true}}, event: {}}, line, doc: {}});
-    const {guide} = load(STUDY, ['guide', 'counts', 'inParts', 'countLine'], {esc, cap: s => s, text: () => ''});
+    const {guide} = load(STUDY, ['guide', 'counts', 'inParts', 'countLine', 'belowZero'], {esc, cap: s => s, text: () => ''});
     assert.match(guide(c(3.5), {}), /3 or fewer/); assert.match(guide(c(3.5), {}), /4 or more/);
     assert.doesNotMatch(guide(c(3.5), {}), /tie rules/);
     assert.match(guide(c(4), {}), /tie rules/);
+    const read = (stat, stat_label, line, x = guide(Object.assign(c(line), {r: {...c(line).r, sport: 'nfl', market: {stat, stat_label, period: 'full_game'}}}), {})) => x.slice(0, x.indexOf('<p class')).replace(/<[^>]+>/g, '|');
+    for (const label of ['Rush Yards Per Carry', '']) {                // an average: 3.7 is over 3.5
+      const t = read('yards_per_carry', label, 3.5);
+      assert.match(t, /Under\|+Below 3\.5/); assert.match(t, /Over\|+Above 3\.5/);
+    }
+    assert.match(read('plus_minus', 'Plus/Minus', .5), /Under\|+0 or fewer\|+Over\|+1 or more/);       // -1 is under too
+    assert.match(read('plus_minus', 'Plus/Minus', -.5), /Under\|+-1 or fewer\|+Over\|+0 or more/);     // both sides, always
+    assert.match(read('plus_minus', 'Plus/Minus', 1.5), /Under\|+1 or fewer\|+Over\|+2 or more/);
+    assert.match(read('rush_yds', 'Rush Yards', .5), /Under\|+0 or fewer\|+Over\|+1 or more/);
+    assert.match(read('rec', 'Receptions', .5), /Under\|+0\|+Over\|+1 or more/);
   },
   lines() {
     const row = (platform, over, under) => ({sport: 'nhl', offer: {platform, platform_label: platform, line: 5.5, over, under}, market: {line_type: 'standard'}, scout: {}, player: {}, event: {}});
@@ -122,9 +132,9 @@ const cases = {
     assert.deepEqual([other('nba', 'G', [row('TB', '', 5), row('TB', 'G', 6)]).role, other('nba', 'F', [row('TB', '', 5)]).rate], ['G', 5]);
   },
   matchup() {
-    const say = (r, doc, allowed) => load(PLAYER, ['matchRows3'], {num, esc, V: {matchFacts: () => ({allowed})}, part: () => true, lineNum: Number, stat3: x => x.market.stat_label, oppOf: x => x.player.opponent,
-      samePeriod3: () => true, fx: (v, n) => v.toFixed(n)}).matchRows3(r, doc, null, 'over').replace(/<[^>]+>/g, '|');
-    const r = sport => ({sport, player: {opponent: 'ZZZ'}, offer: {line: 60.5}, market: {stat: 'x', stat_label: 'Yards'}});
+    const html = (r, doc, allowed) => load(PLAYER, ['matchRows3'], {num, esc, V: {matchFacts: () => ({allowed})}, part: () => true, lineNum: Number, stat3: x => x.market.stat_label, oppOf: x => x.player.opponent,
+      samePeriod3: () => true, fx: (v, n) => v.toFixed(n)}).matchRows3(r, doc, null, 'over'), say = (...a) => html(...a).replace(/<[^>]+>/g, '|');
+    const r = (sport, period = 'full_game') => ({sport, player: {opponent: 'ZZZ'}, offer: {line: 60.5}, market: {stat: 'x', stat_label: 'Yards', period}});
     const mean = {rate: 25.07, mean: 24, rank: 10, total: 32, unit: 'game', role: ''};
     const doc = (value, rank, x = {}) => ({sports_card: {next_opp: 'ZZZ', ...x, engine: {rows: [{key: 'dvp_allowed_pg', value, pos: 'WR', n: 15, teams: 32}, {key: 'dvp_rank', value: rank, pos: 'WR', n: 15, teams: 32}]}}});
     let t = say(r('nfl'), doc(143.42, 12), mean);
@@ -134,6 +144,13 @@ const cases = {
     assert.match(say(r('nfl'), doc(90, 1), mean), /\|fewest of 32 teams/);
     assert.equal(say(r('nfl'), {}, mean), '');                        // nothing by position: no row at all
     assert.equal(say(r('nfl'), doc(90, 1, {next_opp: 'YYY'}), mean), '');   // the numbers are about another opponent
+    for (const p of ['q1', 'first_half']) assert.equal(say(r('nfl', p), doc(143.42, 12), mean), '', p);   // whole games say nothing about a quarter
+    // one row is a tab when it is what the opponent allows to this player's position; any other lone row is not
+    const {matchPanel} = load(PLAYER, ['matchPanel']), one = html(r('nfl'), doc(143.42, 12), mean), skater = html(r('nhl'), {}, {...mean, rate: .163, mean: .201, role: 'C'});
+    assert.equal(matchPanel(r('nfl'), one), one); assert.equal(matchPanel(r('nhl'), skater), skater);
+    assert.equal(matchPanel(r('nba'), html(r('nba'), {}, {...mean, role: 'G'})), undefined);
+    const met = html(r('nfl', 'q1'), {h2h: {opponent: 'ZZZ', n: 2, over: 1, under: 1}}, mean);
+    assert.match(met, /Last 2 meetings with ZZZ/); assert.equal(matchPanel(r('nfl', 'q1'), met), undefined); assert.equal(matchPanel(r('nfl', 'q1'), met, 'price'), met + 'price');
     t = say(r('nba'), doc(143.42, 12), {...mean, role: 'G'});
     assert.match(t, /ZZZ allow to G\|+25\.1 per player a game\|+10th most of 32 teams, average 24\.0 per player/); assert.doesNotMatch(t, /143/);
     assert.match(say(r('nhl'), {}, {...mean, rate: .163, mean: .201, rank: 30, role: 'all skaters'}), /ZZZ allow to all skaters\|+0\.16 per player a game\|+3rd fewest of 32 teams, average 0\.20 per player/);
@@ -161,12 +178,16 @@ const cases = {
   order() {
     const {leadTabs} = load(PLAYER, ['LEAD_TABS', 'leadTabs']);
     const list = ['results', 'study', 'conditions', 'game', 'matchup', 'court', 'lineups', 'role', 'history', 'evidence', 'lines'].map(k => [k, k]);
-    const say = (sport, panels = {matchupLead: true}, from = list) => leadTabs({sport}, from, panels).map(t => t[0]);
+    // Matchup leads only with rows of the player's own, so what a sport can lead with is asked of matchRows3 itself
+    const {matchRows3} = load(PLAYER, ['matchRows3'], {num, esc, part: () => true, lineNum: Number, stat3: () => 'Stat', oppOf: () => 'ZZZ', samePeriod3: () => true, fx: String,
+      V: {matchFacts: () => ({allowed: {rate: 3, mean: 2, rank: 1, total: 30, unit: 'game', role: ''}, match: {rank: 1, total: 9, basis: 'L10 avg'}})}});
+    const own = sport => ({matchupLead: !!matchRows3({sport, player: {}, offer: {line: 1.5}, market: {period: 'full_game'}}, {h2h: {opponent: 'ZZZ', n: 2, over: 1, under: 1}}, null, 'over')});
+    const say = (sport, panels = own(sport), from = list) => leadTabs({sport}, from, panels).map(t => t[0]);
     assert.deepEqual(say('nfl').slice(0, 4), ['results', 'game', 'matchup', 'study']);
     assert.deepEqual(say('nhl').slice(0, 4), ['results', 'matchup', 'role', 'study']);
     assert.deepEqual(say('soccer').slice(0, 4), ['results', 'matchup', 'lineups', 'study']);
-    assert.deepEqual(say('tennis').slice(0, 3), ['results', 'court', 'matchup']);
-    for (const s of ['nba', 'cs2', 'lol', 'dota', 'cbb']) assert.deepEqual(say(s), list.map(t => t[0]));
+    assert.deepEqual(say('tennis').slice(0, 3), ['results', 'court', 'study']);
+    for (const s of ['nba', 'cs2', 'lol', 'dota', 'cbb', 'cfb']) assert.deepEqual(say(s), list.map(t => t[0]));
     assert.deepEqual(say('nhl', {}).slice(0, 3), ['results', 'role', 'study']);                 // the match price alone does not lead
     for (const s of ['nfl', 'nhl', 'soccer', 'tennis', 'nba']) assert.deepEqual([...say(s)].sort(), list.map(t => t[0]).sort());   // none added, none lost
     assert.deepEqual(say('nhl', {matchupLead: true}, [['results', 'r'], ['evidence', 'e']]), ['results', 'evidence']);
@@ -180,6 +201,61 @@ const cases = {
     }
     v.kind = 'model';
     assert.match(gradeChip(r, true), /<b class="h-band-d">D<\/b>/);          // a standard line that offers Over only keeps its letter
+  },
+  letters() {
+    // every goblin, demon and alternate line: the chance and the note stay, no letter; the same estimate on a standard line keeps its own
+    const r = (line_type, band = 'A-', ap = 'history') => ({sport: 'nhl', market: {line_type}, offer: {}, scout: {side: 'over', ap, alternate_until: 9, band, validation: {detail: 'History estimate from 20 decided games at this line.'}}});
+    const {gradeChip} = load(HUB, ['gradeChip'], {num, esc, sideWord: s => s === 'over' ? 'Over' : 'Under', C: {offeredRead: () => null, oneSided: () => null}, personalSide: () => false, notOffered: () => false, estimateBand: x => x.scout.band});
+    const {verdictText} = load('web/upgrade.js', ['verdictText'], {cap: s => s === 'over' ? 'Over' : 'Under', offeredRead: x => x.offered || null, formBand: x => x.scout.band, oneSided: () => null});
+    for (const kind of ['goblin', 'demon', 'alternate', 'alt']) for (const band of ['A+', 'A', 'B-', 'D', 'Lean']) for (const ap of ['history', 'model']) {
+      for (const detail of [true, false]) {
+        const t = gradeChip(r(kind, band, ap), detail);
+        assert.match(t, /h-form-band/); assert.match(t, /><span class="h-grade-text">No grade<\/span></); assert.match(t, /from 20 decided games at this line\. Stake 0U\./);
+        assert.doesNotMatch(t, /<b|(?:Form|Model) (?:[ABCD]|Lean)/);
+      }
+      assert.equal(verdictText(r(kind, band, ap)), 'No grade · Over (0U)');
+    }
+    assert.match(gradeChip(r('standard'), true), /<b class="h-band-a">A-<\/b>/); assert.equal(verdictText(r('standard')), 'Form A- Over (0U)');
+    const only = kind => verdictText({...r(kind, ''), offered: {side: 'over', model_grade: 'D'}});
+    assert.equal(only('demon'), 'Over only (0U)'); assert.equal(only('standard'), 'Over only (D, 0U)');
+  },
+  wired() {
+    // the rules above, asked of the places that print them
+    const facts = {lean: 'over', side: 'over', graded: true, scout: [{html: 'x'}], for: [], risk: [], also: [], lvu: []};
+    const title = (p, ap) => load(HUB, ['whyHtml', 'leanTitle'], {num, esc, H: {}, whyFacts: () => facts, researchSport: () => false, sideWord: s => s === 'over' ? 'Over' : 'Under', C: {printedChanceOf: () => p}})
+      .whyHtml({offer: {line: 2.5}, scout: {grade: 'D', ap}}).match(/<h4[^>]*>([^<]*)/)[1];
+    assert.equal(title(.364, 'model'), 'The numbers for Over 2.5'); assert.equal(title(.6, 'payout'), 'The numbers for Over 2.5'); assert.equal(title(.6, 'model'), 'Why Grader leans Over 2.5');
+
+    const src = require('./sport_cards_harness').read('web/v3/research-card.js'), at = src.indexOf(' V.playerExtras=function'), fn = src.slice(at, src.indexOf('\n };\n', at) + 4);
+    const history = (parts, tab) => {
+      const doc = {}, V = {testLine: () => '[form]', lineReplay: () => parts.replay || '', researchTape: () => parts.tape || '', researchCalls: () => parts.calls || ''};
+      new Function('V', 'arr', 'markets', 'matchup', 'replay', 'timeline', fn)(V, x => x || [], () => '', () => '', () => '', () => '');
+      return V.playerExtras({r: {player: {key: 'p'}, event: {id: 'e'}}, doc, head: {__v3Card: {doc}, parentElement: {dataset: {v3tab: tab}}}}).history;
+    };
+    assert.equal(history({}), '');                                       // the empty form alone is no tab
+    assert.match(history({}, 'history'), /\[form\]/);                    // the member is on it: it stays
+    assert.match(history({tape: 'T'}), /\[form\]T/); assert.match(history({calls: 'K'}), /\[form\]K/); assert.match(history({replay: 'R'}), /R\[form\]/);
+
+    const D = require('../web/v3/research-defense.js'), text = v => typeof v === 'string' ? v.trim() : '';
+    const split = (sport, opponent) => load(STUDY, ['sameClub', 'groups'], {num, text, window: {ScoutDefense: D}}).groups({r: {sport, player: {opponent}}}, [{opponent: 'TBL'}, {opponent: 'BOS'}], []);
+    const g = split('nhl', 'TB')[0];
+    assert.equal(g.key, 'opponent'); assert.deepEqual([g.read({opponent: 'TBL'}), g.read({opponent: 'BOS'}), g.read({})], [true, false, null]);
+    assert.deepEqual(split('nba', 'TB'), []);
+
+    const none = {chance_withheld: true, validation: {detail: "The model used none of this player's past games at this stat"}};
+    const row = (group, label, value) => ({group, label, value}), context = {rows: [row('Match', 'Venue', 'Example Field'), row('Match', 'Sources', ' '), row('Match', 'Source', []), row('Player', 'Role', 'Player'),
+      row('Used in forecast', 'Forecast sample', '0 completed games'), row('Used in forecast', 'Projected minutes', 80)]};
+    const {statsHtml} = load(HUB, ['statsHtml'], {num, esc, HEDGE_RX: /questionable/i, factText: String, displayStake: s => s, C: {}, PX: () => ({})});
+    let t = statsHtml({scout: none}, {context}, []);
+    assert.match(t, /Example Field/); assert.doesNotMatch(t, /Sources?<|Role|Used in forecast|0 completed|Projected minutes/); assert.match(t, /1 measure ·/);
+    context.rows[4].value = '9 completed games'; context.rows[3].value = 'Forward';
+    t = statsHtml({scout: {}}, {context}, []);
+    assert.match(t, /Role/); assert.match(t, /9 completed games/); assert.match(t, /Projected minutes/);
+
+    const cells = (scout, n) => load(PLAYER, ['summaryHtml', 'ownNone', 'unitOf'], {num, esc, sampleInfo: () => ({shown: 9, model: {n, unit: 'matches'}}), statOf3: () => 'Shots', series: () => [], SCOPE_NOTE: {}, inputsOf: () => null})
+      .summaryHtml({sport: 'soccer', offer: {line: 1.5}, market: {}, scout}, {});
+    assert.match(cells(none, 0), /Recent matches shown/); assert.doesNotMatch(cells(none, 0), /Model sample|Model estimate: 0/);
+    assert.match(cells({}, 8), /Model sample.*8 matches/);
   },
   units() {
     const {unitOf, ownNone, modelSample} = load(PLAYER, ['unitOf', 'ownNone'], {});
