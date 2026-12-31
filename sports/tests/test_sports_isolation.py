@@ -24,6 +24,11 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # The two-sided NHL receipt tests exercise real sports-side snapshots and web readers.
+    "tests/test_nhl_full_both_1231.py": {
+        "sports.new_sports.member", "sports.new_sports.nhl_full",
+        "sports.tests.test_pp_nhl_period_research_1226.NOW",
+        "sports.tests.test_pp_nhl_period_research_1226.offer"},
     # The desk fixture checks the same summary parser as the sports service.
     "tests/test_desk_games_1231.py": {"sports.game_books.parse_summary"},
     # Confirm that an empty member board is complete in both services.
