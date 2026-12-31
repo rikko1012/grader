@@ -496,6 +496,8 @@ def test_each_stop_names_the_player_and_the_reason(slate, page, sport):
     slip(p)
     for turn in range(2):
         for change, why in WORDS.items():
+            if sport == "soccer" and "chance_withheld" in change:
+                why = "This line is available for research only."             # soccer's own words for it, as on its card
             p.evaluate("""([s, js]) => { const {T, R} = __draft, l = T.legs[0], b = R.boards[s], m = b.recs, k = l.book + '|' + l.row_id, was = m.get(k); window.__put = () => m.set(k, was);
               b.at = Date.now(); const r = JSON.parse(JSON.stringify(was)); m.set(k, r); Function('r', 's', 'e', 'm', 'k', js)(r, r.scout, r.event, m, k); }""", [sport, change])
             stopped(p, f"Not opened: {who[0]}. {why}")

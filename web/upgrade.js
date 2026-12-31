@@ -1113,8 +1113,8 @@
         || r.market?.stat !== l.stat || r.market?.period !== l.period || (l.side !== "over" && l.side !== "under") || l.id !== legId(r, l.side))
       return stop("moved", "Offer changed. Recheck this pick");
     if (o[l.side]?.offered !== true) return stop("side", cap(l.side) + " no longer offered");
-    // A line only the app's newest list has is no pick for Grader. The member's own one stays open while the board lets them add it.
-    const listed = r.inventory_only && (l.gen || !handProof(l) || !layerLeg(r, true));
+    // An NBA or NFL line only the app's newest list has is no pick for Grader. The member's own one stays open while the board lets them add it.
+    const listed = r.inventory_only && (l.gen || !["nba", "nfl"].includes(l.sport) || !handProof(l) || !layerLeg(r, true));
     if (o.closed || o.locked || o.suspended || o.promotional || e.started || e.locked || listed || r.sleeper_listing_only)
       return stop("retry", "Recheck this pick");
     const times = [e.lock_utc, e.start_utc, l.start_utc, o.expires_at].filter(t => t != null).map(t => Date.parse(t));
