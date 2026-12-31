@@ -1191,12 +1191,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             pass  # Never let optional logs block the current board.
     if pending_hockey:
         publish_hockey()
+    supplemental = None
     if (sport == "nhl" and price_sources.get("prizepicks") and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"
             and budget_s - (clock() - t0) > .5):
         from . import nhl_full
-        nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
-    if named and budget_s - (clock()-t0) > .5 and _size(doc) + _size(named) + 128 <= max_bytes:
-        doc["nhl_named_games"] = named
+        supplemental = nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
+    reserved = 0
+    if named and budget_s - (clock()-t0) > .5:
+        used = supplemental[0] if supplemental else _size(doc)
+        if used + (charge := _size(named) + 128) <= max_bytes:
+            doc["nhl_named_games"] = named
+            reserved = charge
+    if supplemental and budget_s - (clock()-t0) > .25:
+        supplemental[1](reserved)
     # Last of all: names of past opponents never take a byte or a moment from a line, a price or a log.
     if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
         try:
