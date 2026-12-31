@@ -49,6 +49,7 @@ import re
 import threading
 import time
 import unicodedata
+from collections import namedtuple
 from datetime import date, datetime, timezone
 from functools import lru_cache
 
@@ -871,9 +872,13 @@ def _price_clock(row, now, book="", sport=None):
     return at, now < end
 
 
-def _price_input(rec, now):
-    book = _price_source(rec)
-    at, current = _price_clock(rec.get("offer") or {}, now, book, rec.get("sport"))
+def _price_input(rec, now, observation=None):
+    if observation is None:
+        book = _price_source(rec)
+        at, current = _price_clock(rec.get("offer") or {}, now, book, rec.get("sport"))
+    else:
+        book, at = observation.book, observation.seen
+        current = now < observation.price_until
     if current and book in EXCHANGES:
         from workspace_books import _lock_epoch
         end = _lock_epoch(rec)
@@ -894,7 +899,7 @@ def _donor_blocked(row):
     return any(row.get(key) for key in _DONOR_FLAGS)
 
 
-def _donor_until(rec, now):
+def _donor_until(rec, now, observation=None):
     """Last use as evidence for another offer, independent of the target's own clocks."""
     from market_column import _stamp
     o, e, s = rec.get("offer") or {}, rec.get("event") or {}, rec.get("scout") or {}
@@ -903,11 +908,20 @@ def _donor_until(rec, now):
             or o.get("status") in ("closed", "locked", "suspended", "withdrawn", "cancelled", "canceled", "expired", "disabled")
             or e.get("status") not in (None, "scheduled", "pregame", "upcoming")):
         return 0.
-    end = math.inf
-    if o.get("seen_at") is not None or "age_s" in o:
+    if observation is not None:
+        if now >= observation.price_until:
+            return 0.
+        end = observation.until
+    elif o.get("seen_at") is not None or "age_s" in o:
         _, end = _price_deadline(o, now, _price_source(rec), rec.get("sport"))
         if now >= end:
             return 0.
+    else:
+        end = math.inf
+    if observation is None:
+        for value in (e.get("start_utc"), e.get("lock_utc"), o.get("expires_at")):
+            if value is not None:
+                end = min(end, value if _num(value) else _stamp(value) or 0.)
     history_end = rec.get("history_until")
     # Only the independently attached comparison panel expires on this clock.
     # It cannot supply form, forecasts or a stake. Keep every quote deadline.
@@ -916,8 +930,7 @@ def _donor_until(rec, now):
             and s.get("read_rev") == "no-forecast" and not rec.get("point_estimate")
             and rec.get("research_only") is True and rec.get("slip_ok") is False):
         history_end = None
-    for value in (e.get("start_utc"), e.get("lock_utc"), o.get("expires_at"),
-                  rec.get("expires_at"), rec.get("inventory_until"), history_end,
+    for value in (rec.get("expires_at"), rec.get("inventory_until"), history_end,
                   s.get("donor_until"), s.get("exchange_until"), s.get("alternate_until"), s.get("stake_until")):
         if value is not None:
             end = min(end, value if _num(value) else _stamp(value) or 0.)
@@ -1191,16 +1204,16 @@ class Read:
             return None
         return (False, 0, book), side, ratio(rec, side), _share(rec, side)
 
-    def add(self, rec, now=None, *, shared=False):
+    def add(self, rec, now=None, *, shared=False, _observation=None):
         if rec.get("sleeper_listing_only"):
             return
         now = time.time() if now is None else now
         end = None
         if shared:
-            end = _donor_until(rec, now)
+            end = _donor_until(rec, now) if _observation is None else _donor_until(rec, now, _observation)
             if now >= end:
                 # A withdrawn newer quote must still suppress an older relay.
-                book, at, _ = _price_input(rec, now)
+                book, at, _ = _price_input(rec, now, _observation)
                 if book and not (_side(rec, "over") and _side(rec, "under")):
                     self._single(rec["offer"]["line"], rec, book, at, False)
                 self._quote(rec["offer"]["line"], rec, book, at, False)
@@ -1230,7 +1243,7 @@ class Read:
         both = _side(rec, "over") and _side(rec, "under")
         if both:
             self.both.add(line)
-        book, at, current = _price_input(rec, now)
+        book, at, current = _price_input(rec, now, _observation)
         if not both and book:
             self._single(line, rec, book, at, current)
         mc = rec.get("market_chance") if current else None
@@ -1253,7 +1266,7 @@ class Read:
             if self._paired is None:
                 self._paired = {}
             self._paired[o.get("platform"), o.get("offer_id")] = self._receipt(rec)
-            self.exchange_until = _poll_horizon(rec, now, self.exchange_until)
+            self.exchange_until = _poll_horizon(rec, now, self.exchange_until, _observation)
         if p is not None:
             hold = sc.get("hold")                            # "Model estimate": the model's chance at this very line, one side offered
             sure = sc.get("grade") is not None and not hold or isinstance(hold, dict) and hold.get("short") == ESTIMATE
@@ -2435,22 +2448,62 @@ def _stake_snapshot(sport):
     return getattr(sys.modules.get(module), "_SNAP", {}).get(sport) or {}
 
 
-def _poll_horizon(rec, now, limit):
+_Observation = namedtuple("_Observation", "book seen price_until until poll_until")
+
+
+def _observation(rec, sport, now, prices):
+    """A publication repeats the same observation instant across many prices.
+    Reuse only an exact source and valid timestamp on this board at this now.
+    Ages, independent expiries, and malformed or future times keep both checks.
+    """
+    offer, event = rec.get("offer"), rec.get("event")
+    if (type(offer) is not dict or "age_s" in offer or "expires_at" in offer or rec.get("sport") != sport
+            or type(event) is not dict or type(start := event.get("start_utc")) is not str or len(start) > 48
+            or type(lock := event.get("lock_utc")) is not str or len(lock) > 48
+            or type(seen := offer.get("seen_at")) is not str or len(seen) > 48):
+        return None
+    book = _price_source(rec)
+    if len(book) > 64:
+        return None
+    key = sport, now, book, seen, start, lock
+    value = prices.get(key, _NONE)
+    if value is _NONE:
+        from market_column import _stamp
+        at, end = _price_deadline(offer, now, book, sport)
+        tip, freeze = _stamp(start), _stamp(lock)
+        value = None
+        if at and tip and freeze and now > 0:
+            # A stale quote still suppresses an older relay. Its poll can
+            # have a later future boundary even after this price expires.
+            limits = end, tip, freeze
+            future = min((v for v in limits if now < v), default=math.inf)
+            value = _Observation(book, at, end, min(limits), future)
+        if len(prices) < 256:
+            prices[key] = value
+    return value
+
+
+def _poll_horizon(rec, now, limit, observation=None):
     """A different row can expire even when the funded offers are unchanged.
     Keep the first boundary only, never the decoded record or a list of clocks."""
-    event = rec.get("event") or {}
-    for key in ("start_utc", "lock_utc"):
-        value = event.get(key)
-        if value is not None:
-            end = value if _num(value) else _epoch(value)
-            if end and now < end < limit:
-                limit = end
+    if observation is not None:
+        limit = min(limit, observation.poll_until)
+    else:
+        event = rec.get("event") or {}
+        for key in ("start_utc", "lock_utc"):
+            value = event.get(key)
+            if value is not None:
+                end = value if _num(value) else _epoch(value)
+                if end and now < end < limit:
+                    limit = end
     forecast = (rec.get("scout") or {}).get("forecast_at")
     if forecast is not None:
         observed = _epoch(forecast)
         if observed and now < observed < limit:
             limit = observed
-    for key in ("offer", "market_chance"):
+    if observation is not None and not rec.get("market_chance"):
+        return limit
+    for key in (("offer", "market_chance") if observation is None else ("market_chance",)):
         source = rec.get(key)
         if not isinstance(source, dict):
             continue
@@ -3577,6 +3630,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     primary = sport in ("nba", "nfl") and base is None
+    observations = {} if primary and drop else None
     n = len(text)
     while i < n and text[i] != "]":
         rec, j = dec(text, i)
@@ -3585,18 +3639,21 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         if checkpoint and spans and len(spans) % 512 == 0 and not checkpoint():
             return None, {}, {}
         matched = entry = None
+        observed = None
         rec = as_offered(rec) if isinstance(rec, dict) else rec
         if horizon is not None and isinstance(rec, dict):
             try:
-                horizon = _poll_horizon(rec, now, horizon)
+                if observations is not None:
+                    observed = _observation(rec, sport, now, observations)
+                horizon = _poll_horizon(rec, now, horizon, observed)
             except (ValueError, TypeError, AttributeError, OverflowError, OSError):
                 horizon = None  # malformed input cannot authorize reuse on a later poll
         try:
             if (isinstance(rec, dict) and not rec.get("price_ladder_only") and not rec.get("sleeper_listing_only")
                     and not rec.get("cs2_research_only") and not closed(rec, now)):
                 k = prop_key(rec)
-                if funding is not None and _price_source(rec) in EXCHANGES:
-                    exchange_until = _poll_horizon(rec, now, exchange_until)
+                if funding is not None and (observed.book if observed else _price_source(rec)) in EXCHANGES:
+                    exchange_until = _poll_horizon(rec, now, exchange_until, observed)
                 if k in known:
                     reads[k] = known[k]
                     end = _donor_until(rec, now)
@@ -3612,7 +3669,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                             if who:
                                 people[who] = read
                         reads[k] = read
-                    eligible = reads[k].add(rec, now, shared=True)
+                    eligible = reads[k].add(rec, now, shared=True, _observation=observed)
                     if matches is not None and eligible:
                         # The same row just cleared _donor_until at this exact now.
                         matches.collect(rec, reads[k], now, _from_shared_add=True)
