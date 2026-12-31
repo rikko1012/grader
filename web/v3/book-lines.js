@@ -158,10 +158,11 @@
     return {line: v.line, who: v.price ? v.price.label : v.kind === 'better' ? v.label + (v.books.length > 1 ? ' and ' + (v.books.length - 1) + ' more' : '') : v.kind === 'only' ? v.label + ' only' : 'Same at every book',
       price: v.price ? price({over: v.price, under: v.price, price_kind: v.price.price_kind, book: v.price.book}, side, odds) : '', books: v.books, book: v.price ? v.price.book : v.book, kind: v.price ? 'price' : v.kind};
   }
+  /* the room of the finished table, by the number of books the board names: what stands under it does not move when the answer comes */
   var waiting = function (n) {
-    var rows = '';
+    var rows = '', more = n > FIRST ? '<span class="bl-all bl-wait-all" aria-hidden="true"></span>' : '';
     for (var i = 0; i < Math.max(1, Math.min(FIRST, n || 1)); i++) rows += '<li><span class="bl-row bl-wait"></span></li>';
-    return '<section class="bl" aria-label="Lines at every book" aria-busy="true"><header><h4>Lines</h4></header><p class="bl-say bl-wait-say">Reading every book</p><ul>' + rows + '</ul></section>';
+    return '<section class="bl" aria-label="Lines at every book" aria-busy="true"><header><h4>Lines</h4></header><p class="bl-say bl-wait-say">Reading every book</p><div class="bl-cols bl-wait-cols" aria-hidden="true"><span>Book</span><span>Line</span><span>Grader</span><span>Over</span><span>Under</span></div><ul>' + rows + '</ul>' + more + '</section>';
   };
   if (typeof module === 'object' && module.exports) { module.exports = {price: price, ago: ago, say: say, html: html, tabHtml: tabHtml, tabBest: tabBest}; return; }
 
@@ -245,7 +246,7 @@
     soon(e);
     if (!e.doc && e.misses && !e.refused) return '<section class="bl" role="status"><header><h4>Lines</h4></header><p class="bl-say">' +
       (e.misses <= 3 ? 'Book lines are delayed. Checking again…' : 'Book lines are temporarily unavailable.') + '</p></section>';
-    if (!e.doc) return e.fail ? '' : waiting((model.offers || []).length);
+    if (!e.doc) return e.fail ? '' : waiting(Math.max(model.books || 0, (model.offers || []).length));
     var mine = model.mine ? model.mine() : [];
     return html(e.doc, {side: sideOn, track: ui.track, tracked: function (x, sd) {
       return mine.some(function (m) { return m.platform === x.book && m.nick === r.player.key && m.prop === r.market.stat && m.line === x.line && m.side.toLowerCase() === sd && m.match_slug === r.event.id && m.scope === r.market.period; });

@@ -613,7 +613,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=matchup]:has(.r
    summary into view. When there is a profile or ladder above the detail,
    count the heading and first row as part of the reading area. */
 @media (max-width:1023px){
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-extra,.v3p-duo),
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-maps,.v3p-extra,.v3p-duo),
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3tab="ask"],[data-v3tab="lines"],[data-v3tab="game"])>#hub-card-body{
     min-height:calc(100% - 136px - var(--v3p-prefix-height,0px))
   }
@@ -1027,12 +1027,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head :is(.h-share,
   background:var(--c-raise);
   border:1px solid var(--c-line2);
   box-shadow:0 4px 12px -8px rgba(0,0,0,.4);
-  transition:border-color .15s ease, transform .14s ease, background .15s ease;
+  transition:transform .14s ease;   /* no colours: the head takes this look as the card opens, and its old outline faded away in sight */
 }
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head :is(.h-share,.h-star):hover {
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head > .h-back {transition-property:transform}   /* the same for the grey box behind Back */
+@media (hover:hover){html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head :is(.h-share,.h-star):hover {
   border-color:var(--c-blue);
   transform:translateY(-1px);
-}
+}}
 
 /* 2. Flagship Hero Decision Card */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision {
@@ -1229,10 +1230,10 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-market-links .rx-markets butto
   border-radius:14px;
   transition:border-color .15s ease, transform .14s ease, background .15s ease;
 }
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-market-links .rx-markets button:hover {
+@media (hover:hover){html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-market-links .rx-markets button:hover {
   border-color:var(--c-blue);
   transform:translateY(-1px);
-}
+}}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__img {
   border-radius:12px;
   border:1px solid var(--c-line2);

@@ -9,11 +9,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 import server
-from tests.test_app_native_1223_browser import env, phone, webkit  # noqa: F401
+from tests.test_app_native_1223_browser import env, phone  # noqa: F401
 from tests.test_board_first_1222 import board_of
 from tests.test_contract_expiry_1229_browser import tick
 from tests.test_grade_donor_clock_1228_browser import sample
 from tests.test_grade_every_1223 import NOW
+from tests.test_launch_feel_browser import engines  # noqa: F401
 
 GAMES, PLAYERS = 6, 60                                       # players a game
 STATS = ("points", "rebounds", "assists", "steals", "blocks", "threes", "turnovers")
@@ -23,6 +24,9 @@ SPY = """
   window.paints = 0;                                         /* every paint of the board ends with writing its filters down */
   const set = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('scout-board-state:')) window.paints++; return set.call(this, k, v); };
+  window.scans = 0;                                          /* the whole board read from its start for one line */
+  const find = Array.prototype.find;
+  Array.prototype.find = function (...a) { if (this.length > 1000) window.scans++; return find.apply(this, a); };
   window.finger = () => { window.fingers = setInterval(() => document.dispatchEvent(new Event('pointerdown')), 200); };
   window.firstFrame = () => new MutationObserver((l, o) => { if (document.querySelector('#hub-card').hidden) { o.disconnect(); requestAnimationFrame(() => { window.seen = %s; }); } })
     .observe(document.querySelector('#hub-card'), {attributes: true, attributeFilter: ['hidden']});
@@ -43,6 +47,11 @@ def lines():
                 r["key"] = f"nba.made.{i}"
                 out.append(r)
     return out
+
+
+@pytest.fixture
+def webkit(engines):  # noqa: F811
+    return engines("webkit")
 
 
 @pytest.fixture
@@ -78,8 +87,8 @@ def big(phone, monkeypatch):  # noqa: F811
             return call.fallback()
         p.route("**/*", route)
 
-    def start(w=402):
-        p = phone("/#/board?sport=nba", w=w, h=860 if w > 1100 else 778, setup=serve)
+    def start(w=402, path="/#/board?sport=nba"):
+        p = phone(path, w=w, h=860 if w > 1100 else 778, setup=serve)
         p.wait_for_timeout(2500)
         p.book = book
         return p
@@ -218,9 +227,10 @@ def test_the_open_line_still_leaves_on_its_second(big):
     p.evaluate("finger()")
     p.evaluate("document.querySelector('#hub-detail').scrollTo(0, 9e3)")            # the card's own Add is out of sight: the bar is up
     p.wait_for_timeout(600)
-    before = p.evaluate("paints")
+    before = p.evaluate("(scans = 0, paints)")
     tick(p, 400)
     p.wait_for_timeout(300)
+    assert p.evaluate("scans") < 60                                                 # it was one for each of the page's lines, seven a player, twice: a freeze of seconds
     assert p.locator("#hub-decision").count() == 1 and p.evaluate("paints") == before
     now = p.evaluate(ROWS)                                                          # the other line left the board under the card at its own second, without a rebuild
     assert rows[5] not in now and now == [x for x in rows if x != rows[5]]
@@ -276,6 +286,18 @@ def test_a_read_under_the_card_brings_its_own_deadlines(big):
     assert rows[2] not in p.evaluate(ROWS) and not p.errors, p.errors
 
 
+@pytest.mark.parametrize("w", [402, 1360])
+def test_the_card_takes_the_focus_when_its_row_is_drawn_again_meanwhile(big, w):
+    """a read that lands between the press and the next frame redraws the row: the focus came back to the row's new button and stayed there"""
+    p = big(w)
+    got = p.evaluate("""async () => {
+      const b=document.querySelectorAll('#hub-rows>tr[data-record] .h-player')[1]; b.focus(); b.click();
+      document.querySelector('#hub-side').dispatchEvent(new Event('change'));
+      const drawn=!b.isConnected; await new Promise(r=>setTimeout(r,900));
+      const a=document.activeElement; return [drawn, a.id||a.className, !document.querySelector('#hub-card').hidden]; }""")
+    assert got[1:] == ["hub-card-title", True] and (got[0] or w == 402), got
+
+
 def test_the_desktop_board_beside_the_card_is_painted_at_once(big):
     p = big(1360)
     rows = p.evaluate(ROWS)
@@ -286,3 +308,121 @@ def test_the_desktop_board_beside_the_card_is_painted_at_once(big):
     read_again(p)
     assert p.evaluate("paints") > before and rows[7] not in p.evaluate(ROWS)
     assert p.locator("#hub-decision").is_visible() and not p.errors, p.errors
+
+
+BACK = "#hub-detail [data-hub=card-close]"
+SPOT = "(s => { const r = [...document.querySelectorAll(s)].find(n => n.getClientRects().length).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })"
+
+
+@pytest.mark.parametrize("w", [402, 1360])
+def test_a_shared_link_leaves_the_board_on_the_players_own_row(big, w):
+    """the page of the board he is on was drawn by opening the card; a card paints no board any more, so the link does"""
+    r = lines()[1610]
+    p = big(w, f"/?sport=nba&player={r['player']['key']}&stat={r['market']['stat']}&period={r['market']['period']}&book=underdog&line={r['offer']['line']}")
+    p.wait_for_selector("#hub-decision")
+    rid = p.evaluate("document.querySelector('#hub-detail').dataset.id")
+    assert rid.endswith("|made-1610"), rid
+    p.wait_for_timeout(1200)
+    row = f"document.querySelector('#hub-rows>tr[data-record=\"{rid}\"]')"
+    assert p.evaluate(f"!!{row}") and p.evaluate(ROWS)[0] != p.evaluate("(() => 'nba|underdog|made-0')()")
+    if w < 1100:
+        p.evaluate(f"document.querySelector('{BACK}').click()")
+        p.wait_for_function("document.querySelector('#hub-card').hidden")
+        p.wait_for_timeout(700)
+    y = p.evaluate(f"{row}.getBoundingClientRect().top")
+    assert 0 < y < p.viewport_size["height"], y
+    assert not p.errors, p.errors
+
+
+class TestChromium:
+    @pytest.fixture
+    def webkit(self, engines):  # noqa: F811
+        return engines("chromium")
+
+    def test_the_next_card_opens_at_its_top(self, big):
+        """Chromium's hidden box keeps its scroll place: the next player's card opened half-way down (WebKit's does on the phone, not here)"""
+        p = big()
+        seen = []
+        for n in (2, 9, 2):
+            p.evaluate("""(() => { window.tops = []; const d = document.querySelector('#hub-detail'), t = performance.now(), f = () => {
+                if (!document.querySelector('#hub-card').hidden) tops.push(d.scrollTop); if (performance.now() - t < 1800) requestAnimationFrame(f); }; f(); })()""")
+            open_row(p, n)
+            p.wait_for_timeout(2000)
+            seen.append(p.evaluate("tops.filter((x, i) => !i || x !== tops[i - 1])"))
+            p.evaluate("document.querySelector('#hub-detail').scrollTop = 1300")
+            p.wait_for_timeout(200)
+            assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > 300
+            p.evaluate(f"document.querySelector('{BACK}').click()")
+            p.wait_for_function("document.querySelector('#hub-card').hidden")
+            p.wait_for_timeout(400)
+        assert seen == [[0]] * 3
+        assert not p.errors, p.errors
+
+
+def test_the_second_half_of_a_double_tap_on_back_presses_nothing(big):
+    p = big()
+    open_row(p, 12)
+    x, y = p.evaluate(SPOT, BACK)
+    p.evaluate(f"document.querySelector('{BACK}').click()")
+    p.wait_for_function("document.querySelector('#hub-card').hidden")
+    p.wait_for_timeout(700)
+    # a player's row stands exactly where Back will be
+    assert p.evaluate("""([x, y]) => { const c = document.querySelector('#hub-center');
+        for (let k = 0; k < 90; k++) { c.scrollTop = 600 + k * 9; const n = document.elementFromPoint(x, y)?.closest('#hub-rows [data-hub]'); if (n && ['expand', 'books'].includes(n.dataset.hub)) return true; } return false; }""", [x, y])
+    p.wait_for_timeout(300)
+    p.evaluate("document.querySelectorAll('#hub-rows>tr[data-record]')[12].querySelector('.h-player').click()")
+    p.wait_for_selector("#hub-detail > .v3p-tabs3")
+    p.wait_for_timeout(900)
+    p.evaluate("(() => { window.opens = 0; new MutationObserver(() => { if (!document.querySelector('#hub-card').hidden) opens++; }).observe(document.querySelector('#hub-card'), {attributes: true, attributeFilter: ['hidden']}); })()")
+    p.touchscreen.tap(x, y)
+    p.touchscreen.tap(x, y)
+    p.wait_for_function("document.querySelector('#hub-card').hidden")
+    p.wait_for_timeout(900)
+    assert p.evaluate("[document.querySelector('#hub-card').hidden, opens]") == [True, 0]
+    p.touchscreen.tap(x, y)                                                          # a tap of its own is a tap
+    p.wait_for_function("!document.querySelector('#hub-card').hidden")
+    assert not p.errors, p.errors
+
+
+def test_a_double_tap_on_add_stays_on_the_card_however_late_the_page_hears_it(big):
+    p = big()
+    open_row(p, 2)
+    p.evaluate("document.querySelector('#hub-detail').scrollTo(0, 9e3)")
+    p.wait_for_timeout(700)
+    add = "#hub-detail [data-v3p=add]"
+    x, y = p.evaluate(SPOT, add)
+    p.touchscreen.tap(x, y)
+    p.evaluate("afterDeadline(scoutNow() + 900)")                                    # the page was busy: handled 0.9 s apart, tapped at once
+    p.touchscreen.tap(x, y)
+    p.wait_for_timeout(300)
+    assert not p.evaluate("document.querySelector('#hub-card').hidden") and "slips" not in p.url
+    assert "On slip" in p.locator("#hub-decision [data-hub=detail-add]").inner_text()
+    p.wait_for_timeout(800)
+    p.evaluate("afterDeadline(scoutNow() + 900)")
+    p.touchscreen.tap(x, y)                                                          # and a later tap shows the slip, as before
+    p.wait_for_function("!document.querySelector('#hub-studio-section').hidden")
+    assert not p.errors, p.errors
+
+
+def test_the_pick_is_whole_in_the_first_frame_of_a_slow_phone(big):
+    p = big()
+    p.evaluate("""(() => { window.shown = []; const f = () => { const q = document.querySelector('#hub-detail.v3p-l3 > #hub-decision'); if (q) shown.push(!!q.querySelector(':scope > .v3p-sel3') && !!q.querySelector(':scope > .h-dec-chance.v3p-cgs')); if (shown.length < 40) requestAnimationFrame(f); }; f();
+      document.addEventListener('click', () => { const t = performance.now(); while (performance.now() - t < 700); }); })()""")
+    open_row(p, 2)
+    seen = p.evaluate("shown")
+    assert len(seen) > 10 and all(seen), seen
+    assert not p.errors, p.errors
+
+
+def test_a_short_tab_leaves_the_tab_bar_where_it_was_pressed(big):
+    p = big()
+    open_row(p, 2)
+    bar = "Math.round(document.querySelector('#hub-detail > .v3p-tabs3').getBoundingClientRect().top)"
+    p.evaluate(f"document.querySelector('#hub-detail').scrollTop += {bar} - document.querySelector('#hub-detail').getBoundingClientRect().top - 52")
+    p.wait_for_timeout(400)
+    was = p.evaluate(bar)
+    for tab in ("ask", "lines", "results"):
+        p.evaluate("t => document.querySelector(`#hub-detail > .v3p-tabs3 [data-v3p-tab=${t}]`).click()", tab)
+        p.wait_for_timeout(500)
+        assert abs(p.evaluate(bar) - was) <= 2, (tab, was, p.evaluate(bar))
+    assert not p.errors, p.errors

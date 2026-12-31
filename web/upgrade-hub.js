@@ -140,7 +140,7 @@ export function mount(C) {
     deskGames:path=>api(path.slice('/api/upgrade/'.length)),
     deskOpen:(id,revision)=>{collectBoards();const row=rec(id);if(!row||row.offer.revision!==revision||C.started(row))return false;openCard(id);return true;},
     forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
-    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,settle:()=>payBoard(true),open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
+    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,settle:()=>{boardSeen();payBoard(true);},open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
@@ -3656,11 +3656,18 @@ export function mount(C) {
     const row=at&&(at.isConnected?at:$('hub-rows').querySelector(`:scope>tr[data-record="${CSS.escape(at.dataset.record)}"]`));
     if(row?.getClientRects().length){const d=row.getBoundingClientRect().top-from()-y;if(Math.abs(d)>.5)c.scrollTop+=d;}
   }
+  /* rec() for many rows in one go: each rec() reads the whole board from its start, and forty rows with all their props did that
+     thousands of times (four seconds on a phone, with nobody touching anything). One index, for this turn only; the same first match. */
+  function recsById(){
+    const at=new Map();
+    for(const list of [H.records,H.extraRecs,FAST&&H.shown||[]])for(const r of list){const k=key(r);if(!at.has(k))at.set(k,r);}
+    return id=>at.get(id)||H.cardRecs?.get(id);
+  }
   /* what ran out while the board is owed (a price, a stake, an estimate) leaves the rows drawn on this page at its own moment, as it
      leaves the card: only those rows are read and written again, the order and the rest of the board follow with the owed paint */
   function expireRows(){
     if(!owed||NEXT)return;
-    const all=!LIVE;if(all){LIVE=new Map();LIVE.wide=innerWidth;}
+    const all=!LIVE, rec=recsById();if(all){LIVE=new Map();LIVE.wide=innerWidth;}
     try{
       const gone=r=>!r||C.started(r)||!!unavailableReason(r), parts=[];
       for(const d of drawn){
@@ -3675,7 +3682,7 @@ export function mount(C) {
   function paintBoard(due) {
     if(due!==true&&boardCovered()){
       laterJobs.delete('board');publishExtra();hubTitle();
-      const open=rec(H.detail);
+      const rec=recsById(), open=rec(H.detail);
       openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))),...drawn.map(d=>d.id&&rec(d.id))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
       owedRetiring=retiringGames&&(!owed||owedRetiring);owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
       boardShown.slip=slipKeys();                              /* the picks the card now shows: an Undo is a change again, and said at once */
@@ -4773,6 +4780,23 @@ export function mount(C) {
      leaves the board and the slip column where they are; a full-screen sheet with Back on phone. The decision strip (line and book,
      Over/Under, chance, letter or Lean, projection, Add) is pinned above four tabs: Overview, Lines, Stats, Ask. ---- */
   const cardOpen = () => !$('hub-card').hidden;
+  /* When a finger went down, by the finger's own clock: after a freeze the two halves of a double tap are handled far apart, and the
+     second one was taken for a new tap. The second tap on Back, on the same spot, pressed what the board has there: another player's
+     card opened. It counts as the same tap within half a second, or while the board had not been drawn yet. Phones only. */
+  let press=null,left=null;
+  window.addEventListener('pointerdown',e=>{
+    if(!e.isTrusted)return;
+    press={at:e.timeStamp,x:e.clientX,y:e.clientY};T.press=e.timeStamp;
+    if(e.target.closest?.('#hub-card [data-hub="card-close"]'))left={...press,seen:Infinity};
+  },{capture:true,passive:true});
+  /* the card is on its way out (closed, or sliding away in the app): the board is seen from the next frame on */
+  function boardSeen(){const l=left;if(l&&!l.due){l.due=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{l.seen=performance.now();}));}}
+  window.addEventListener('keydown',()=>{press=left=null;T.press=NaN;},{capture:true,passive:true});
+  for(const type of ['mousedown','click'])window.addEventListener(type,e=>{
+    if(!e.isTrusted||!press||!left||DESKTOP.matches||e.target.closest?.('#hub-card'))return;
+    const since=press.at-left.at;
+    if(since>0&&since<3000&&(since<500||press.at<left.seen)&&Math.hypot(press.x-left.x,press.y-left.y)<48){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
   function openCard(id,tab='overview') {
     if(H.research?.exchange?.quoteSheet?.(id))return Promise.resolve();
     const r=rec(id);if(!r)return Promise.resolve();
@@ -4803,17 +4827,18 @@ export function mount(C) {
     $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
     /* smooth-1231: after the card is drawn. Focus asked for in the middle of the tap laid the page out once for a card the next line replaced. */
-    const from=document.activeElement, focus=()=>{const card=$('hub-card'),on=document.activeElement;if(cardOpen()&&H.expanded===id&&!card.contains(on)&&(!on||on===from||on===document.body))$('hub-card-title')?.focus({preventScroll:true});};   /* a field the member chose since keeps the cursor */
+    const from=document.activeElement, focus=()=>{const card=$('hub-card'),on=document.activeElement;if(cardOpen()&&H.expanded===id&&!card.contains(on)&&(!on||on===from||on===document.body||!from?.isConnected&&on.closest('#hub-rows tr')?.dataset.record===id))$('hub-card-title')?.focus({preventScroll:true});};   /* a field the member chose since keeps the cursor; the same row, drawn again meanwhile, is not one */
     if(FAST)afterFrame('cardfocus',focus);else focus();
     return done;
   }
   function closeCard(restore=true) {
-    const id=H.expanded;
+    const id=H.expanded;boardSeen();
     if(owed)payBoard(true);                                     /* what changed on the board while the card covered it: once, before it is seen, and as a board under a card (a sport left without lines goes to All, as before) */
     clearPendingLine();stopSwitch();H.propSeen=null;
     if(G.key)clearChat(null);
     if(H.shareEarly)shareOff(true);
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
+    $('hub-detail').scrollTop=0;                                /* while it is still laid out: a hidden box keeps its place, and the next player's card opened half-way down */
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
     document.documentElement.classList.remove('v3p-dock-up');                  /* no card, no bar for a message to stand on */
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
@@ -6130,6 +6155,7 @@ export function mount(C) {
         model.now=C.serverNow;
         model.ppCardPeers=myBooks(peers);
         model.markets=myBooks([...current.values()],r);
+        model.books=bestOf(r)?.n||0;                               /* how many books the board says list it: the Lines block keeps their room while it is read */
         model.offers=model.markets.filter(x=>x.market.stat===r.market.stat&&x.market.period===r.market.period);
       }
       box.querySelector('.h-card-head').__v3Card=model;
@@ -6183,7 +6209,7 @@ export function mount(C) {
   }
   /* "On slip ✓" shows where the pick is: the slip column on desktop, the Slip tab on phone. Remove lives in the slip itself. */
   function revealSlip(r) {
-    const just=T.justAdded;if(just&&just.key===r.key&&just.book===r.offer.platform&&Date.now()-just.at<700)return;   /* the second half of a double tap */
+    const just=T.justAdded;if(just&&just.key===r.key&&just.book===r.offer.platform&&(Date.now()-just.at<700||T.press>just.press&&T.press-just.press<700))return;   /* the second half of a double tap: by the clock, or by the finger when the page was busy between the two */
     const leg=T.legs.find(l=>l.key===r.key&&l.book===r.offer.platform);
     if(!DESKTOP.matches||H.section==='studio'){if(cardOpen())closeCard(false);H.studioTab='slip';section('studio');}
     const box=H.section==='studio'?$('hub-studio-body'):$('hub-slip-content');

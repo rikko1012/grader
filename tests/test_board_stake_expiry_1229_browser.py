@@ -169,6 +169,7 @@ def test_manual_draft_expires_board_size_without_removing_pick(phone, monkeypatc
     add = card.locator('[data-hub="detail-add"]')
     add.tap()
     page.evaluate("t=>afterDeadline(t)", (NOW+1)*1000)  # outside the double-tap window
+    page.wait_for_timeout(800)  # by the finger's own clock too: a busy page hears the second half of a double tap late
     add.filter(has_text="On slip").tap()
     leg = page.locator("#hub-studio-body .u-leg").first
     amount = leg.locator(".sb-stake")

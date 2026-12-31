@@ -1457,7 +1457,7 @@
     if (T.legs.some((l) => l.id === id)) return true;
     const leg = chosenLeg(rec, side, manual);
     T.legs.push(leg);
-    T.justAdded = { key: rec.key, book: rec.offer.platform, at: Date.now() };   /* hub revealSlip: a double tap is one add */
+    T.justAdded = { key: rec.key, book: rec.offer.platform, at: Date.now(), press: T.press };   /* hub revealSlip: a double tap is one add */
     slipChanged();
     const notes = legNotes(leg);
     /* journey 2026-11-30: the add carries its own Undo (8 s, the T10 toast) that removes exactly this pick. The v3 board's Undo pressed
