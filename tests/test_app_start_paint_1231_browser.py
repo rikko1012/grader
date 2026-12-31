@@ -11,9 +11,6 @@ from tests.test_app_native_1223_browser import FRAME, PAINTED, hold, phone  # no
 from tests.test_upgrade_browser import env  # noqa: F401
 
 FIRST = "performance.getEntriesByName('first-contentful-paint')[0].startTime"
-VEIL = """new MutationObserver((_, o) => { const r = document.documentElement; if (!r) return;
-  if (r.classList.contains('scout-boot')) window.__on = true; else if (window.__on && !window.__off) { window.__off = performance.now(); o.disconnect(); } })
-  .observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});"""
 
 
 @pytest.mark.parametrize("path", ["/#/board?sport=nfl", "/#/board?sport=cs2", "/#/slips?tab=build"])
@@ -29,17 +26,15 @@ def test_the_first_frame_is_on_the_glass_while_everything_is_still_on_its_way(ph
     assert seen == []
 
 
-def test_the_first_frame_comes_before_the_page_is_ready(phone):
+def test_the_first_frame_does_not_wait_for_the_scripts(phone):
+    """nothing is held, the scripts take the time of a phone line: the first frame is there before they have run, not when all is loaded"""
     def slow(p):
-        p.add_init_script(VEIL)
-
-        def late(route):                                                      # a quick phone line: everything at once, the scripts a little later
-            time.sleep(.15)
+        def late(route):
+            time.sleep(.4)
             route.fallback()
-        p.route("**/*.js*", late)
+        p.route("**/upgrade/upgrade.js*", late)
     p = phone("/#/board?sport=nfl", setup=slow)
-    p.wait_for_function(f"window.__off && {PAINTED}")
-    first, off = p.evaluate(f"[{FIRST}, window.__off]")
-    print("first paint", round(first), "ms, page ready", round(off), "ms")
-    assert first < off
+    p.wait_for_function(PAINTED)
+    first, ready = p.evaluate(f"[{FIRST}, performance.getEntriesByType('navigation')[0].domContentLoadedEventStart]")
+    assert ready > 400 and first < ready, (first, ready)
     assert not p.errors
