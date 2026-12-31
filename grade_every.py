@@ -4063,8 +4063,6 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
         last = _OUT.get(key) or {}
         failures = (last.get("failures", 0) if last.get("src") is body else 0) + 1
         out, reads, rows = body, {}, {}
-    STATS["built"] += 1
-    STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(), "lean_guard": offer_sizing.selection_enabled(),
@@ -4079,6 +4077,12 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
         # during a short retry delay even if the provider keeps returning 304.
         # Never let a failed body delay a *different* snapshot.
         result.update(failures=failures, retry_at=time.monotonic() + 2 ** min(failures - 1, 4))
+    # Deferred reference prices, curve corrections and encoding all follow
+    # the last row checkpoint. A withdrawal here must not replace the cache.
+    if checkpoint and not checkpoint():
+        return None
+    STATS["built"] += 1
+    STATS["ms"] = round((time.perf_counter() - t) * 1000, 1)
     _OUT[key] = result
     if key == ("cs2", None) and not failures:
         try:
@@ -4286,6 +4290,16 @@ def _made(hit, body, key=None):
     return key is None or hit.get("std") == _std_of(key) or key[1] in (None, "+") or time.time() - hit["at"] < TAB_STD_S
 
 
+class CardCheck:
+    """Recheck the full player pin at lock entry. During grading only poll listing metadata."""
+
+    def __init__(self, pin, listed):
+        self.pin, self.listed = pin, listed
+
+    def __call__(self):
+        return (self.pin is None or self.pin()) and self.listed()
+
+
 def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_current=None, watch=False):
     """The board answer with every prop graded: one copy per board body, shared by all members. While the next copy is made the
     last one is served (at most SERVE_OLD_S old), so nobody waits for it. wait: a pass that needs this very board.
@@ -4351,8 +4365,9 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
             # Another grading pass can publish a replacement while this card
             # waits. Never spend a full pass overwriting it with the old board.
             return None
-        # Only the ready-board caller owns a bounded replacement and a
-        # cheap withdrawal check. Never poll a pinned player or a tab here.
+        # Never poll a pinned player or a tab at every row checkpoint.
+        if isinstance(still_current, CardCheck):
+            still_current, watch = still_current.listed, True
         if watch and still_current and key in (("nba", None), ("nfl", None)) and _on("SCOUT_GRADE_INTERRUPT_1229"):
             def checkpoint():
                 try:

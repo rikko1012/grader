@@ -2938,6 +2938,47 @@ STD_AGAIN_S = 5
 _CARD_RENEWED = object()
 
 
+def _standard_grade(sport, snap, listing, pin=None):
+    """Share the board's withdrawal checks without a second player or provider read."""
+    if sport not in ("nba", "nfl") or not snap or not snap.get("gen"):
+        body = _held_body(sport, (listing or snap)["body"], snap)
+        return grade_every.board_body(sport, body, wait=True, **({"still_current": pin} if pin else {})) is not None
+
+    import workspace_listings as wl
+    import workspace_ready as wr
+    import workspace_sports as ws
+    def replacement():
+        # The inventory and the primary must still be the same publications
+        # after any wait on the grader. Never ask a provider from this lock.
+        now = time.time()
+        return (listing and listing.get("body") and wl.enabled() and wl.LIVE.get(sport) is listing
+                and ws._SNAP.get(sport) is snap and listing.get("gen") == snap["gen"]
+                and 0 <= now - snap["at"] < ws.BOARD_TTL and listing["at"] <= now < listing["stop"]
+                and all(end is None or now < end for end in (
+                    listing.get("hold"), listing.get("proof_until"), snap.get("price_due"), snap.get("exchange_due"))))
+
+    for retry in (False, True):
+        basis = wr._basis(snap, listing)
+
+        def listed():
+            return (not retry or replacement()) and not wr.withdrawn(sport, basis, time.time())
+
+        if listed():
+            body = _held_body(sport, (listing or snap)["body"], snap)
+            check = grade_every.CardCheck(pin, listed)
+            if grade_every.board_body(sport, body, wait=True, still_current=check) is not None and listed():
+                return True
+        if pin or retry or listed():
+            return False  # _line_answer owns the pinned retry, outside both locks.
+
+        # An unpinned caller has no player retry. Use only an already published
+        # replacement on this very snapshot, after releasing the grading lock.
+        live = wl.LIVE.get(sport)
+        if not live or live is listing or live.get("body") is (listing or snap)["body"]:
+            return False
+        listing = live
+
+
 def std_ready(srv, sport, newest=False, card=None, published=None):
     """std-1: which line of a prop is its standard one is known from the graded board. After a restart, before anybody read this sport's
     board, a card or a tracked pick makes that copy first: the same one, once for all, that the board's own readers get. newest: the
@@ -2964,10 +3005,9 @@ def std_ready(srv, sport, newest=False, card=None, published=None):
                     return False
                 snap, listing = published
                 _STD_FAILED[sport] = time.time()
-                body = _held_body(sport, (listing or snap)["body"], snap)
-                graded = grade_every.board_body(sport, body, wait=True, still_current=still_current)
+                graded = _standard_grade(sport, snap, listing, still_current)
                 _STD_FAILED.pop(sport, None)
-                return graded is not None
+                return graded
             _STD_FAILED[sport] = time.time()                 # until it is made, below
             # Recheck after acquiring the lock. A previous reader may have
             # spent seconds grading. Tracking still asks for its own snapshot.
@@ -2986,7 +3026,7 @@ def std_ready(srv, sport, newest=False, card=None, published=None):
                     _STD_FAILED.pop(sport, None)
                     return _CARD_RENEWED
             if listing or snap:
-                grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap), wait=True)
+                _standard_grade(sport, snap, listing)
                 _STD_FAILED.pop(sport, None)
     except Exception as e:                                   # noqa: BLE001 - a board blip: the card opens without it
         print("[std-line]", sport, "board not graded for a card:", type(e).__name__, str(e)[:120], flush=True)
