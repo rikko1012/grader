@@ -3,6 +3,7 @@ app-live.js, app-first.html). WebKit with the iPhone app's user agent and the re
 computer. "Closing the app" keeps what a phone keeps (localStorage and cookies) and loses what it loses (sessionStorage)."""
 import json
 import re
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -501,10 +502,41 @@ def test_a_server_that_answers_with_an_error_is_not_offline(phone):
     assert len(b.asked) > 1 and "Offline" not in p.evaluate(LINE)             # the page's own words for that, as on the site
 
 
+def nba_quotes_at_open(env, seconds_old=15):
+    """The shared quotes already start two minutes old. Give the three-minute
+    connection banner room to appear before the five-minute offer cutoff."""
+    board = env.sports.boards["nba"][0]
+    at = datetime.fromisoformat(board["built_at"].replace("Z", "+00:00")) - timedelta(seconds=seconds_old)
+    for market in board["markets"]:
+        for quote in market["q"]:
+            quote["t"] = at.isoformat().replace("+00:00", "Z")
+
+
+def test_held_lines_leave_at_quote_expiry_without_another_read(phone, env):
+    """A gateway error leaves research visible only as long as a quote is valid.
+    No second request should be needed to notice its five-minute expiry."""
+    nba_quotes_at_open(env, 245)
+    b = Boards()
+    p = phone("/#/board?sport=nba", setup=b)
+    quiet(p, b, 1)
+    rows = p.evaluate(ROWS)
+    assert rows
+    b.mode, b.asked = "gate", []
+    p.locator("#u-hub .h-refresh").first.dispatch_event("click")
+    quiet(p, b, 1)
+    assert p.evaluate(ROWS) == rows
+    b.mode = "slow"  # No later response or error can trigger the repaint.
+    p.clock.fast_forward(62000)
+    p.wait_for_timeout(200)
+    assert not p.evaluate(ROWS)
+    assert not p.evaluate(LINE) and not p.errors
+
+
 @pytest.mark.parametrize("how", ["slow", "lost"])
-def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, monkeypatch, how):
+def test_it_never_asks_a_struggling_server_for_more_than_the_page_itself(phone, monkeypatch, how, env):
     """five minutes with a server that takes every question for a board and does not answer, and five with one that loses them while every
     small answer still comes: the same page without the app's parts (SCOUT_APP_FEEL=0) is the measure"""
+    nba_quotes_at_open(env)
     asked, seen = {}, []
     for feel in ("0", "1"):
         monkeypatch.setenv("SCOUT_APP_FEEL", feel)
@@ -666,8 +698,9 @@ def test_the_keyboard_never_covers_the_field_it_types_into(phone, offline_before
 
 
 @pytest.mark.parametrize("mode,says", [("lost", "Offline"), ("gate", "Lines from ")])
-def test_the_keyboard_has_its_room_also_after_the_line_above_the_bar(phone, mode, says):
+def test_the_keyboard_has_its_room_also_after_the_line_above_the_bar(phone, mode, says, env):
     """the line that says "Offline" or since when the lines are has a timer of its own: it took the keyboard's place once"""
+    nba_quotes_at_open(env)
     b = Boards()
 
     def setup(p):
@@ -682,6 +715,7 @@ def test_the_keyboard_has_its_room_also_after_the_line_above_the_bar(phone, mode
             break
         seconds(p, 5, 5)
     assert p.evaluate(LINE).startswith(says)
+    assert p.evaluate(ROWS)
     types_into_a_field_low_on_the_page(p)                                     # while it stands there
     p.evaluate("document.activeElement.blur()")
     p.evaluate(KEYBOARD, 0)
