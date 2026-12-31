@@ -69,16 +69,22 @@ def prop(p, env, match, i=0, stat="kills"):  # noqa: F811
 
 
 @pytest.mark.parametrize("genie", ["0", "1"], ids=["plain", "genie"])
-@pytest.mark.parametrize("width", [1101, 1280, 1440])
-def test_desktop_row_says_add_0u(cs2, env, monkeypatch, width, genie):  # noqa: F811
+@pytest.mark.parametrize("width,theme", [(1101, "dark"), (1280, "light"), (1280, "dark"), (1440, "dark")])
+def test_desktop_row_says_add_0u(cs2, env, monkeypatch, width, theme, genie):  # noqa: F811
     monkeypatch.setenv("SCOUT_GENIE", genie)                  # Genie's own button shares the cell
-    p = cs2("/#/board?sport=cs2", width, 900)
+    p = cs2("/#/board?sport=cs2", width, 900, theme=theme)
     own = prop(p, env, MIXED).locator(".h-add")
     assert p.locator("#hub-rows td.h-c-add .h-ask-btn").count() > 0 if genie == "1" else not p.locator("#hub-rows .h-ask-btn").count()
     own.evaluate("b=>b.scrollIntoView({block:'center'})")
-    picture(p, f"desktop-{width}-board" + "-genie" * int(genie))
+    picture(p, f"desktop-{width}-{theme}-board" + "-genie" * int(genie))
     box = own.evaluate(SEEN, "td")
     assert box["text"] == "Add 0U" and box["font"] >= 11 and box["inside"] and box["fits"] and box["icon"] == "none" and box["h"] >= 32, box
+    contrast = own.evaluate("""b=>{ const g=document.createElement('canvas').getContext('2d'), px=()=>[...g.getImageData(0,0,1,1).data].slice(0,3);
+      const under=[]; for(let n=b;n;n=n.parentElement)under.unshift(getComputedStyle(n).backgroundColor);
+      const L=c=>{const f=c.map(v=>(v/=255)<=.03928?v/12.92:((v+.055)/1.055)**2.4);return .2126*f[0]+.7152*f[1]+.0722*f[2]};
+      for(const c of under){g.fillStyle=c;g.fillRect(0,0,1,1)} const back=L(px()); g.fillStyle=getComputedStyle(b).color; g.fillRect(0,0,1,1); const ink=L(px());
+      return (Math.max(back,ink)+.05)/(Math.min(back,ink)+.05); }""")
+    assert contrast >= 4.5, contrast
     room = own.evaluate("b=>{ const r=b.getBoundingClientRect(), row=b.closest('tr'); return [r.left-(row.querySelector('.h-ask-btn')||row.querySelector('.h-compare')).getBoundingClientRect().right, row.getBoundingClientRect().right-r.right]; }")
     assert min(room) >= 4, room                                                    # clear of its neighbour and of the table's edge
     sync_api.expect(own).to_have_accessible_name(OWN)
