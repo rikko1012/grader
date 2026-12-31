@@ -1539,7 +1539,7 @@
           if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
-      lab('v3p-gl', payoutOnly || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary' ? 'Grade' : ch.querySelector('.h-form-band') && r.scout.ap === 'history' ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
+      lab('v3p-gl', payoutOnly || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary' ? 'Grade' : ch.querySelector('.h-form-band b') && r.scout.ap === 'history' ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band b') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
       var sizeKind = sv && V.stakeLabel ? V.stakeLabel(r.scout, sv.replace(/U$/, '')) : 'Stake';
       lab('v3p-sk', '<span>' + sizeKind + '</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
@@ -3198,11 +3198,17 @@
   function isExtraTab(key) { return EXTRA_TABS.some(function (tab) { return tab[0] === key; }); }
   /* audit-cards-1231: right after Results stands what decides a pick in this sport, only when it has something to say. Matchup leads when
      it holds this player's own rows (matchRows3), not when it is the match price or a link alone. Other sports keep the order below. */
-  var LEAD_TABS = {nfl: ['game', 'matchup'], cfb: ['game', 'matchup'], nhl: ['matchup', 'role'], soccer: ['matchup', 'lineups'], tennis: ['court', 'matchup']};
+  var LEAD_TABS = {nfl: ['game', 'matchup'], nhl: ['matchup', 'role'], soccer: ['matchup', 'lineups'], tennis: ['court']};
   function leadTabs(r, list, panels) {
     var want = (LEAD_TABS[r.sport] || []).filter(function (k) { return k !== 'matchup' || panels.matchupLead; });
     var lead = want.map(function (k) { return list.filter(function (t) { return t[0] === k; })[0]; }).filter(Boolean);
     return list.slice(0, 1).concat(lead, list.slice(1).filter(function (t) { return lead.indexOf(t) < 0; }));
+  }
+  /* football and hockey draw Matchup for what the opponent allows alone; any other single row waits for company */
+  function matchPanel(r, facts, rest) {
+    if (rest) return facts + rest;
+    var enough = /^(nfl|nhl)$/.test(r.sport) && / allows?( to [^<]*)?<\/dt>/.test(facts) ? 1 : 2;
+    return (facts.match(/<dt>/g) || []).length >= enough ? facts : rest;
   }
   function tabs3Html(box, r, cur, g, panels) {
     var hubTabs = [].slice.call(box.querySelectorAll(':scope > .h-card-tabs [data-hub="card-tab"]')).map(function (b) { return [b.getAttribute('data-id'), b.textContent.trim()]; }).filter(function (t) { return t[0] && t[0] !== 'overview'; });
@@ -3507,7 +3513,7 @@
             research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
           var facts3 = matchRows3(r, doc, study, side);
           panels.matchupLead = !!facts3;
-          panels.matchup = extra.matchup ? facts3 + extra.matchup : (facts3.match(/<dt>/g) || []).length > (/^(nfl|nhl)$/.test(r.sport) && / allows?( to [^<]*)?<\/dt>/.test(facts3) ? 0 : 1) ? facts3 : extra.matchup;
+          panels.matchup = matchPanel(r, facts3, extra.matchup);
           panels.history = extra.history;
           /* the match price stands once: in Matchup when that tab has it, else with the lineups */
           if (panels.lineupsBare != null && /<h3>Match price</.test(extra.matchup || '')) { panels.lineups = panels.lineupsBare; panels.lineupsLabel = panels.lineupsBareLabel; }
@@ -4237,8 +4243,9 @@
     var at = function (over, under) { return side === 'under' ? 'Under ' + line + ' in ' + under + ' of ' + (over + under) : 'Over ' + line + ' in ' + over + ' of ' + (over + under); };
     try { f = V.matchFacts ? V.matchFacts(r) : null; } catch (e) { f = null; }
     /* audit-cards-1231: football counts what an opponent allows to a position in a game (the card's own matchup rows, rank 1 = fewest);
-       an average over every player who met that team mixes passers with receivers and is never printed */
-    var S = doc.sports_card, inp = r.sport === 'nfl' && opp && S && (!S.next_opp || S.next_opp === opp) && S.engine && S.engine.rows || [];
+       an average over every player who met that team mixes passers with receivers and is never printed. These are
+       whole games: a quarter or half line has no such row */
+    var S = doc.sports_card, inp = r.sport === 'nfl' && r.market.period === 'full_game' && opp && S && (!S.next_opp || S.next_opp === opp) && S.engine && S.engine.rows || [];
     var dvp = function (k) { return inp.filter(function (x) { return x && x.key === k && num(x.value) && x.pos && x.status !== 'proxy'; })[0]; }, pos = dvp('dvp_allowed_pg'), rk = dvp('dvp_rank');
     var allows = function (to) { return opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (to ? ' to ' + to : ''); };
     if (pos) {
