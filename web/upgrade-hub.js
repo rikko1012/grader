@@ -1597,12 +1597,22 @@ export function mount(C) {
   function readQueue(foreground=false,hints=false){
     const pending=[];
     let active=0, wake=0, pressure=0, reserved=null, until=0;
-    function drain(){
+    let refused='', pauseUntil=0;
+    function drain(manual=false){
       if(wake){clearTimeout(wake);wake=0;}
       while(pending.length){
         const i=pending.findIndex(t=>t.sport===H.sport);
         const tapped=foreground&&i>=0;
         if(active>=(tapped?3:2))return;
+        // Once per burst, let a slot clear after two different sports
+        // refused optional reads. Reuse the queue's timer. A gesture,
+        // retry or manual refresh still gets the ordinary queue.
+        const left=!active&&pauseUntil&&!manual?pauseUntil-Date.now():0;
+        if(left>0&&pending.every(t=>t.automatic)&&
+           H.section==='board'&&!H.q&&!H.detail&&!document.hidden&&isOpen()&&
+           (hints?H.sport!=='all'&&i<0:H.sport==='all'&&H.book==='all'&&!cardOpen())){
+          wake=setTimeout(drain,left);return;
+        }
         // A busy price or board read should not immediately launch a pair
         // of unrelated price builds. Keep one moving on All. Never queue
         // a member's selected sport, search or open card behind this pause.
@@ -1632,7 +1642,7 @@ export function mount(C) {
         Promise.resolve().then(t.read).then(t.resolve,e=>{
           // Keep inventory pressure local to the hint queue. A missing
           // board says nothing about capacity for a different sport.
-          if(hints&&e?.status===503&&e.doc?.error==='temporarily_busy')run.busy(e);
+          if(hints&&e?.status===503&&e.doc?.error==='temporarily_busy')run.busy(e,t.sport);
           // A first board's busy response also slows background price
           // starts. The caller keeps the original error and full Retry-After.
           const b=R.boards[t.sport];
@@ -1649,15 +1659,22 @@ export function mount(C) {
         });
       }
     }
-    const run=(sport,read)=>new Promise((resolve,reject)=>{
-      pending.push({sport,read,resolve,reject});drain();
+    const run=(sport,read,automatic=false)=>new Promise((resolve,reject)=>{
+      pending.push({sport,read,resolve,reject,automatic});drain();
     });
     run.drain=drain;
     if(foreground)run.active=()=>active;
-    run.busy=e=>{
+    run.busy=(e,sport)=>{
       if(e?.status!==503)return;
-      const limit=Date.now()+4000;
+      const now=Date.now(),limit=now+4000;
+      if(now>=pressure){refused='';pauseUntil=0;}
       pressure=Math.max(pressure,Math.min(e.retryAt||limit,limit));
+      if(sport&&!pauseUntil){
+        // Never delay a single remaining tab's inventory check.
+        if(refused&&refused!==sport&&pending.length>(hints?1:0))
+          pauseUntil=Math.min(pressure,now+450+Math.floor(Math.random()*300));
+        refused=sport;
+      }
     };
     return run;
   }
@@ -1839,7 +1856,7 @@ export function mount(C) {
         if(hintFailures.get(sport)!==wake)return null;
         if(wake)hintFailures.delete(sport);
         return api('sport-lines?sport='+encodeURIComponent(sport));
-      }).then(d=>{
+      },!targeted&&!wake&&!force.includes(sport)).then(d=>{
         if(d===null)return;
         if((b?.at||0)>began)return; // a newer full board owns the next check
         if(d?.sport===sport&&d.warming===true&&d.books===undefined){
@@ -2655,7 +2672,7 @@ export function mount(C) {
   }
   async function loadMarketEdge(sports,force=false){
     if(!MX)return;
-    if(H.sport!=='all'||H.q||cardOpen())readPrice.drain();
+    if(force||H.sport!=='all'||H.q||cardOpen())readPrice.drain(force);
     const tasks=[];
     for(const s of sports){
       if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)continue;
@@ -2695,14 +2712,14 @@ export function mount(C) {
           return true;
         }catch(e){
           mxNext.delete(s);
-          readPrice.busy(e);
+          readPrice.busy(e,e?.doc?.error==='market_edge_unavailable'?s:null);
           retryPrice(s,e);
           return false;
         }finally{
           mxBusy.delete(s);
           if(mxNext.delete(s)&&priceVisible(s))queueMicrotask(()=>loadMarketEdge([s]));
         }
-      }));
+      },!force&&!wait));
     }
     const res=await Promise.allSettled(tasks);
     if(H.section==='board'&&H.sport==='all'&&res.some(x=>x.value))paintBoardSoon();
