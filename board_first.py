@@ -546,6 +546,8 @@ def _usable(srv, sport, e, now):
             or s.get("hold_rev", 0) != e.get("hold_rev", 0)):
         return False
     import workspace_ready
+    if e.get("nowait"):
+        return workspace_ready.pack_ok(srv, sport, e, now)
     if workspace_ready.withdrawn(sport, e.get("listing_basis"), now):
         return False
     got = workspace_ready._sources(sport, now)
@@ -656,7 +658,7 @@ def _one(sport, srv, body, snap, same, have, until, *, cutting=None):
     first = {**block, "until": math.floor(until * 1000) / 1000, **more}
     raw = doc + json.dumps(first, separators=(",", ":"), allow_nan=False).encode() + b"}"
     e = {"raw": raw, "cut": len(doc), "block": block, "br": srv.compress_br(raw, "application/json")[1], "gz": None, "until": until,
-         "listing_basis": snap.get("listing_basis"),
+         "listing_basis": snap.get("listing_basis"), "nowait": snap.get("nowait"),
          "hold_rev": snap.get("hold_rev", 0), "rows_until": rows_until, "end": end, "digest": sign, "hits_at": hits_at, "at": now, "snap_at": snap["at"], "same": same, "have": have}
     with _LOCK:
         if cutting and _CUTTING.get(sport) is not cutting:
@@ -684,7 +686,8 @@ def get(srv, sport):
 def _same(e):
     """A combined pack may span ordinary price polls, never a changed forecast or primary removal."""
     basis = e.get("listing_basis")
-    return e["same"], e["have"], e.get("hold_rev", 0), basis and basis.omitted, basis and basis.analysis
+    return (e["same"], e["have"], e.get("hold_rev", 0), basis and basis.omitted, basis and basis.analysis,
+            (e.get("nowait") or (None, None))[1])
 
 
 def get_all(srv, sports):

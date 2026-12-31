@@ -631,7 +631,7 @@
         const comparisonRows = R.me?.features?.exchange_filters === true &&
           Array.isArray(doc.comparison_rows) && doc.comparison_rows.length <= 4096 ? doc.comparison_rows : [];
         Object.assign(b, { at: Date.now(), starting: 0, etag: invalid ? null : read.etag, invalid, exchangeRows, novigRows, comparisonRows,
-          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
+          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, partial: doc.partial === 1, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false, early: false, first: null });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;

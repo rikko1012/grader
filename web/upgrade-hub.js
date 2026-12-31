@@ -4739,15 +4739,17 @@ export function mount(C) {
     const blocked=r=>C.gaBlocked&&C.gaBlocked(r);
     if(!H.alerts.length){H.notices=[];paintAlerts();return;}
     const fresh=[], loaded=new Set(visibleSports().filter(s=>R.boards[s]?.at&&!R.boards[s].error&&!firstOf(s)));
+    /* nowait-1231: a board with lines taken out while the next one is made. What was seen before it and comes back after it is not new. */
+    const partial=[...loaded].some(s=>R.boards[s].partial), away=H.away||(H.away=new Map());
     for(let i=H.alerts.length-1;i>=0;i--) {
       const alert=H.alerts[i];
-      const now=new Set(), prev=H.seen.get(alert.id);
+      const now=new Set(), prev=H.seen.get(alert.id), kept=away.get(alert.id);
       // Only remember revisions. A busy feed must never build thousands of discarded notice objects.
       for(let j=H.records.length-1;j>=0;j--) {
         const r=H.records[j];
         if(!alertMatches(r,alert.filters)||blocked(r)||!alertCurrent(r))continue;
         const id=key(r), rev=id+'|'+r.offer.revision;
-        if(fresh.length<30 && prev && H.alertSports?.has(r.sport) && loaded.has(r.sport) && !prev.has(rev) && !now.has(rev)){
+        if(fresh.length<30 && prev && H.alertSports?.has(r.sport) && loaded.has(r.sport) && !prev.has(rev) && !kept?.has(rev) && !now.has(rev)){
           const o=r.offer, move=num(o.moved_from)&&o.moved_from!==o.line
             ? ' · '+(o.line>o.moved_from?'Up':'Down')+' from '+o.moved_from:'';
           fresh.push({id,rev,rule:alert.id,name:r.player.name,text:`${o.platform_label} · ${alert.filters.lineTarget?sideWord(r.scout.side)+' ':''}${o.line} ${r.market.stat_label}${move}`,at:Date.now(),view:alert.name});
@@ -4755,6 +4757,8 @@ export function mount(C) {
         now.add(rev);
       }
       H.seen.set(alert.id,now);
+      if(partial){const all=kept||new Set();for(const rev of prev||[])if(!now.has(rev))all.add(rev);away.set(alert.id,all);}
+      else if(kept)away.delete(alert.id);
     }
     // Retire a notice as soon as that quote is replaced, withdrawn, locked or no longer eligible.
     H.alertSports=loaded;
