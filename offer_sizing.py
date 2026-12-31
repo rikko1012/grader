@@ -5,6 +5,7 @@ particular offer. A second book at the same number can have a different
 decision. A board reference is never used to advertise EV for an entire slip.
 """
 import os
+import re
 
 from gradecore import parity
 from history_point import derived_forecast
@@ -238,6 +239,7 @@ def grade_reference(rec):
 
 PRICE_PENDING = "Check the exact entry payout before sizing this pick."
 COMPARISON = "Research estimate. The sport model has no stake for this line."
+_NAMES_A_STAKE = re.compile(r"(?<![\d.])(?!0(?:\.0+)?U)\d+(?:\.\d+)?U\b|smallest stake", re.I)
 
 
 def _entry_text(q, ref, strict):
@@ -262,7 +264,7 @@ def _blocked_text(raw, s, why, q, ref, strict):
         own = x.get("stake_reason")
         if x.get("no_stake") == why and isinstance(own, str) and "has a hold" not in own and "%" not in own:
             own = own.removesuffix("Stake 0U.").strip()
-            if own and "Stake " not in own:
+            if own and "Stake " not in own and not _NAMES_A_STAKE.search(own):          # "A Lean carries 0.5U." is no reason for 0U
                 return own if own.endswith(".") else own + "."
     return "Research only."
 

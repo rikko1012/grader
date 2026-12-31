@@ -32,6 +32,9 @@ def test_a_price_sentence_is_never_carried_to_another_offer():
     ("Too close to the line", "Too close to the line. Stake 0U."),
     ("The model has a hold on this offer. Stake 0U.", "Research only. Stake 0U."),
     (None, "Research only. Stake 0U."),
+    ("A Lean carries 0.5U. Stake 0U.", "Research only. Stake 0U."),
+    ("Grade C carries 0.5U.", "Research only. Stake 0U."),
+    ("D: the only side offered is less likely than not. Smallest stake. Stake 0U.", "Research only. Stake 0U."),
     ("Stake 0U · new model", "Research only. Stake 0U."),
 ])
 def test_its_own_reason_or_research_only(own, said):
