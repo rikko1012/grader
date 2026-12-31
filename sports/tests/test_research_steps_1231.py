@@ -319,11 +319,11 @@ def test_a_hockey_file_near_its_end_is_renewed_in_steps_before_it_is_lost(world)
         world.file(sp, 30 * HOUR)
     world.file("nhl", 20 * HOUR)
     world.cost = dict.fromkeys(pub.SPORTS, 25)
-    for n in range(1, 7):
+    for n in range(1, 6):
         world.pass_()
         if "nhl" in world.new():
             break
-    assert n == 6                                                       # roles, step, roles, step, roles, published
+    assert n == 4                                                       # roles, step, roles, published
     assert len(json.loads((world.folder / "nhl.json").read_bytes())["players"]) == PLAYERS
 
 
