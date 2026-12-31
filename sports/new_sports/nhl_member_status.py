@@ -21,7 +21,7 @@ COUNTS = frozenset(
         "candidates logs sent_logs unavailable 1p_candidates 1p_attempted 1p_logs 1p_sent_logs 1p_finish_logs "
         "1p_warm 1p_time_deferred 1p_size_deferred 1p_source_deferred 1p_no_score_packet "
         "elapsed_ms cpu_ms finish_ms spare_rows time_deferred size_deferred read_errors box_reads detail_reads "
-        "reused_box reused_detail bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
+        "reused_box reused_detail reordered bulk_players bulk_ms fact_hits 1p_fact_hits facts_kept fact_errors "
         "unstamped_box unstamped_detail no_box_pin facts_changed facts_waiting facts_carried column_logs "
         "full_seal_before full_seal_during "
         "rosters_later rosters_confirmed"

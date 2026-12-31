@@ -590,6 +590,15 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 metrics["_nhl_pp_finish_mixed"] = True
                 if nhl_size_room is not None:
                     metrics["_nhl_pp_size_room"] = nhl_size_room
+                # The worker already reserved every pending primary, the
+                # complete price wire and three seconds for publication.
+                # Offer a short cold-read allowance, separate from the
+                # mark batching and sealed finish of a warm board.
+                if (nhl_spare_until is not None and nhl_spare_until > deadline
+                        and locks_from is None and len(bare) - period_count >= 400
+                        and os.getenv("SPORTS_NHL_PP_SPARE_1231", "1") == "1"
+                        and os.getenv("SPORTS_NHL_PP_COLD_SPARE_1231", "1") == "1"):
+                    metrics["_nhl_pp_cold_spare_until"] = min(nhl_spare_until, deadline + 1.5)
             # A medium slate can clear the full-game gate yet run out of
             # time inside fewer than 400 first-period rows. Never take
             # the worker's existing, longer ordinary spare turn from it.

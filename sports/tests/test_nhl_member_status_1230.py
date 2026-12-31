@@ -27,6 +27,14 @@ def test_compact_completed_builds_only(tmp_path):
     assert "private" not in str(view)
 
 
+def test_pp_reorder_count_is_numeric_only(tmp_path):
+    path = tmp_path / "member-runs.jsonl"
+    path.write_bytes(b"".join(_line(i, counts={"nhl_pp_reordered": value, "nhl_pp_reused_box": 3})
+                              for i, value in enumerate((711, True, -2, "private"))))
+    counts = [r["counts"] for r in status.recent(tmp_path)]
+    assert counts == [{"nhl_pp_reused_box": 3}] * 3 + [{"nhl_pp_reused_box": 3, "nhl_pp_reordered": 711}]
+
+
 def test_board_mark_deadlines_are_numeric_and_do_not_hide_other_errors(tmp_path):
     lines = [_line(i, counts={"nhl_board_mark_timeouts": value, "nhl_board_check_errors": 2})
              for i, value in enumerate((1, -1, True, "private"))]

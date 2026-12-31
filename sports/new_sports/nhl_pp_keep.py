@@ -14,6 +14,7 @@ still resolves its own skater, team, role, event and start in this pass, exactly
 No quote, projection, grade or period proof is stored. A game without a value for a market stays absent, never zero.
 
 SPORTS_NHL_PP_KEEP_1227 ("1" by default). "0" = nhl_pp_facts alone.
+SPORTS_NHL_PP_KEEP_R15_1231 ("1" by default). "0" requires this reader's exact version.
 SPORTS_NHL_PP_FINISH_1229 ("1" by default). "0" = original three-second pass.
 SPORTS_NHL_PP_MIXED_1229 ("1" by default). "0" disables only the bounded large-slate finish.
 SPORTS_NHL_PP_SEAL_1229 ("1" by default). "0" ends optional period sealing at the ordinary deadline.
@@ -37,15 +38,17 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
 from offer_contracts import new_sports_prices as wire
 from .nhl_pp_facts import BAD, Facts, LIMIT, _publish, _raw, retire
 
-# A game value also depends on the rules that read it: with another reader, nothing is taken over.
-VERSION = "keep-1-" + hashlib.sha256(b"".join((Path(__file__).parent / (n + ".py")).read_bytes() for n in (
-    "splits", "nhl_first_period", "research", "store", "nhl_window", "nhl_sources"))).hexdigest()[:12]
+# The file stores a short version. Pin the full destination digest for any exception.
+_READER = hashlib.sha256(b"".join((Path(__file__).parent / (n + ".py")).read_bytes() for n in (
+    "splits", "nhl_first_period", "research", "store", "nhl_window", "nhl_sources"))).hexdigest()
+VERSION = "keep-1-" + _READER[:12]
 LIFE = 1800              # between two passes. The rows themselves are compared every time a file changed.
 MAX_LINES = wire.MAX_GROUPS + wire.MAX_PERIOD_GROUPS
 TAIL = .25               # seconds after the last line of a pass to note which rows were read
@@ -59,6 +62,17 @@ _MARK = ("COUNT(*),MAX(rowid),MAX(observed) FROM observations INDEXED BY revisio
 
 def enabled():
     return os.getenv("SPORTS_NHL_PP_KEEP_1227", "1") == "1"
+
+
+def _compatible(version):
+    # 7f1215c1a -> b5be6f99d: only same-pass scheduling hints after a
+    # cancelled primary query changed. Never inherit this exception on a
+    # later reader. The normal pins, timestamps, marks and offer checks follow.
+    return version == VERSION or (
+        version == "keep-1-078ef5c267e0" and VERSION == "keep-1-e4185c552845"
+        and _READER == "e4185c55284577b0794296aeaff5a1a9f876be90f890954020bf92590e87c268"
+        and sys.platform == "linux" and os.getenv("SPORTS_NHL_PP_KEEP_R15_1231", "1") == "1"
+    )
 
 
 class Source:
@@ -270,7 +284,7 @@ class Kept(Facts):
             return
         header, *self.lines = blob.splitlines()
         version, checked, seen, stamps = json.loads(header)
-        if version != VERSION or not 0 <= wire.ts(self.at) - wire.ts(checked) < LIFE:
+        if not _compatible(version) or not 0 <= wire.ts(self.at) - wire.ts(checked) < LIFE:
             return
         self.seen = wire.ts(seen)
         # A file nobody wrote holds the same rows, without one query. Most writes touch only the box file.
