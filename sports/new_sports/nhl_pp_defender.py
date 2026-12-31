@@ -11,8 +11,8 @@ CENTRE = "nhl:nhl:8480012"
 NAME = "Elias Pettersson"
 # Dec 30 SEA @ VAN. These additional full-game lines use the same verified
 # provider ID. The period tab has its own player ID and cannot use this map.
-HISTORY = {("shots_on_goal", "Shots On Goal", "demon", 1.5),
-           ("blocked_shots", "Blocked Shots", "goblin", .5), ("hits", "Hits", "goblin", 1.5)}
+SHOTS = ("shots_on_goal", "Shots On Goal", "demon", 1.5)
+HISTORY = {SHOTS, ("blocked_shots", "Blocked Shots", "goblin", .5), ("hits", "Hits", "goblin", 1.5)}
 
 
 def defender(row, events, players, now):
@@ -20,11 +20,14 @@ def defender(row, events, players, now):
     try:
         o, q = row["offer"], row["quote"]
         at = wire.ts(now)
+        market = o["stat"], o["label"], o["variant"], o["line"]
+        # The SEA @ VAN shots offer also arrived as PP mask 3. Keep both
+        # unpriced sides intact for the original provider revision check.
+        both = market == SHOTS and o["sides"] == {"over": {"multiplier": None}, "under": {"multiplier": None}}
         if (o["sport"] != "nhl" or o["platform"] != "prizepicks" or o["player_id"] != "nhl:prizepicks:294902"
                 or (o["team"], o["role"], o["player"]) != ("VAN", "D", NAME)
-                or o["scope"] != "full_game" or set(o["sides"]) != {"over"}
-                or ((o["stat"], o["label"], o["variant"]) != ("goals", "Goals", "demon")
-                    and (o["stat"], o["label"], o["variant"], o["line"]) not in HISTORY)
+                or o["scope"] != "full_game" or (set(o["sides"]) != {"over"} and not both)
+                or (market[:3] != ("goals", "Goals", "demon") and market not in HISTORY)
                 or not wire.valid(o) or row["row_id"] != wire.rid(o)
                 or not nhl_position._revision(dict(o, source_description=o["opponent"]))
                 or "forecast" in row or row.get("source_lock") or q.get("missing_reason") or not q["fresh"]
