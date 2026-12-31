@@ -552,7 +552,7 @@ html[data-upgrade] .h-entry{position:static;inset:auto;z-index:auto;display:inli
 .h-table th{font:500 10px 'DM Mono',monospace;color:#9fb0c7;letter-spacing:.03em;background:#1c222c;padding:10px 8px;text-align:left}
 .h-table td{padding:10px 8px;border-top:1px solid #282f38;vertical-align:top;overflow-wrap:anywhere}
 .h-table small{display:block;color:#92a1b4;font-size:10px;margin-top:3px}
-#u-hub .h-table-wrap:has(#hub-table){border:0;border-radius:0;background:transparent;overflow:visible}
+#u-hub #hub-board-section .h-table-wrap{border:0;border-radius:0;background:transparent;overflow:visible}
 #u-hub #hub-table{table-layout:fixed;width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 #u-hub #hub-table>thead>tr>th{position:sticky;top:-24px;z-index:4;background:#101216;color:#a3afbf;font:500 10.5px 'DM Mono',monospace;letter-spacing:.06em;text-transform:uppercase;padding:9px 8px;border-bottom:1px solid #3d4757;white-space:normal;line-height:1.3;vertical-align:bottom;text-align:left}
 #u-hub #hub-table .h-c-watch{width:30px}#u-hub #hub-table .h-c-player{width:21%}#u-hub #hub-table .h-c-market{width:9%}#u-hub #hub-table .h-c-line{width:7.5%}

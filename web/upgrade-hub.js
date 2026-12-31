@@ -774,6 +774,13 @@ export function mount(C) {
     t.nodeValue=t.nodeValue.replace(a,' · '+now[0]);
     return true;
   }
+  /* smooth-1231: what the board's css needs to know about the page is said on the element itself, where it changes. A :has() on the
+     hub, the board or the table made the browser style the whole page again on every tap in an open card. */
+  function rowFlags(box){
+    const t=$('hub-table'),ask=box.querySelector('td.h-c-add .h-ask-btn')?'row':box.querySelector('.h-ask-btn')?'card':null,cards=!!box.querySelector(':scope>.pg-card');
+    if(ask)t.dataset.ask=ask;else delete t.dataset.ask;
+    t.toggleAttribute('data-cards',cards);box.toggleAttribute('data-cards',cards);
+  }
   /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
   function putRows(box,parts){
     if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
@@ -3361,7 +3368,7 @@ export function mount(C) {
       last=gk;
       if(players){part(playerRow(u,cols));u.props.forEach(prop);}else prop(u);
     }
-    putRows($('hub-rows'),parts);
+    putRows($('hub-rows'),parts);rowFlags($('hub-rows'));
     $('hub-table').classList.toggle('h-by-player',players);
     const nPlayers=new Set(groups.map(g=>g.player)).size;
     $('hub-count').textContent=`${plural(nPlayers,'player')} · ${plural(groups.length,'prop')} · ${plural(list.length,'line')}`;
@@ -3619,7 +3626,7 @@ export function mount(C) {
     else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
         parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
-      putRows($('hub-rows'),parts);if(firsts)R.first.painted(visibleSports());}
+      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     const opt=$('hub-alts');
@@ -3657,6 +3664,7 @@ export function mount(C) {
       setHtml(empty,blank||'Loading the available boards…');
       empty.hidden=false;
     }
+    $('hub-board-section').toggleAttribute('data-empty-clear',!empty.hidden&&!!empty.querySelector('[data-hub="clear-filters"]'));
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
     else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,total)} of ${total} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
@@ -4636,6 +4644,7 @@ export function mount(C) {
     if(G.key)clearChat(null);
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
+    document.documentElement.classList.remove('v3p-dock-up');                  /* no card, no bar for a message to stand on */
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
@@ -6017,6 +6026,7 @@ export function mount(C) {
     const sec=$('hub-studio-section');
     sec.querySelectorAll('[data-hub="studio-tab"]').forEach(b=>{const on=b.dataset.id===H.studioTab;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;});
     sec.querySelectorAll('[data-studio-panel]').forEach(p=>{p.hidden=p.dataset.studioPanel!==H.studioTab;});
+    sec.dataset.panel=H.studioTab;
     const a=document.activeElement,u=box.contains(a)?a.dataset.u:null,id=u?a.dataset.id:null;
     box.innerHTML=C.slipTab().replace('data-u="tab" data-id="picks">View receipts','data-hub="receipts">View in My picks');
     if(!T.legs.length&&!T.tracked)box.innerHTML='<div class="h-empty"><h3>Your slip is empty</h3><p>Choose a prop from any sport, review the line, then add your side. Or let Auto-build make slips for you.</p><div class="h-empty-acts"><button data-hub="section" data-id="board">Browse player props</button><button data-hub="studio-tab" data-id="build">Auto-build slips</button></div></div>';
@@ -7686,6 +7696,7 @@ export function mount(C) {
     const games=name==='board'&&H.view==='games';if(name==='board')H.lastGames=games;
     if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
+    if(center)center.dataset.section=name;
     /* bugfix-1216: every other page opens at its top. It kept the last page's scroll, so Slips opened half-way down after a scrolled board. */
     if(from!==name&&center)center.scrollTop=0;
     const here=name==='alerts'?'tools':name;

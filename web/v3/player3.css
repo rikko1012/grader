@@ -1794,12 +1794,12 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rx-run[data-res="L"] {
   @media (max-width:359px){
     html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock{gap:4px;& .pg-book-logo{display:none}& .v3p-dock-pick i{font-size:13px}& .v3p-dock-add{min-width:78px;padding:0 10px}}
   }
-  html[data-ui-v3][data-v3-page]:not(.v3p-dock-on) #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock{
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3>.v3p-dock.v3p-dock:not(.is-up){
     visibility:hidden;clip-path:inset(100% 0 0);transition:clip-path .16s ease-in,visibility 0s .16s;   /* clipped, not moved: a moved bar would lengthen a short card */
     &>*{transform:translateY(56px);transition:transform .16s ease-in}
   }
   /* a message (Added ... Undo) stands on the bar, never over it */
-  html[data-ui-v3].v3p-dock-on:has(#u-hub.h-card-open #hub-detail>.v3p-dock:not(.is-view)) .u-toast{bottom:calc(124px + env(safe-area-inset-bottom))!important}
+  html[data-ui-v3].v3p-dock-up:not(#_#_._._._) .u-toast{bottom:calc(124px + env(safe-area-inset-bottom))!important}
   /* the two market rows run to the screen's edges and fade out inside the page margin; a swipe always rests on the start of a chip */
   html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 :is(.h-player-markets,.rx-markets){
     margin-inline:0;padding-inline:var(--c-gut);scroll-padding-inline:var(--c-gut);scroll-snap-type:x mandatory;scrollbar-width:none;

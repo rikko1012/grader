@@ -278,10 +278,10 @@
   font-size: 17px;
 }
 @media (min-width: 1101px) {
-  #u-hub #hub-table:has(.h-ask-btn) .h-c-add { width: 100px; }
-  #u-hub #hub-table:has(.h-ask-btn) .h-c-market { width: 116px; }
-  #u-hub #hub-table:has(.h-ask-btn) > tbody > tr[data-record] > td.h-c-watch { padding-inline: 0; }
-  #u-hub #hub-table:has(.h-ask-btn) > tbody > tr[data-record] > td.h-c-market { padding-inline: 2px; }
+  #u-hub #hub-table[data-ask] .h-c-add { width: 100px; }
+  #u-hub #hub-table[data-ask] .h-c-market { width: 116px; }
+  #u-hub #hub-table[data-ask] > tbody > tr[data-record] > td.h-c-watch { padding-inline: 0; }
+  #u-hub #hub-table[data-ask] > tbody > tr[data-record] > td.h-c-market { padding-inline: 2px; }
   #u-hub #hub-table > tbody > tr[data-record] > td.h-c-add:has(.h-ask-btn) { padding-inline: 2px; }
   #u-hub #hub-table .h-ask-btn + .h-add {
     display: inline-grid;
@@ -292,8 +292,8 @@
   }
 }
 @media (min-width: 1401px) and (max-width: 1439px) {
-  #u-hub.h-cols #hub-table:has(.h-ask-btn) .h-c-hits { width: 168px; }
-  #u-hub #hub-table:has(.h-ask-btn) .h-c-scout { width: 100px; }
+  #u-hub.h-cols #hub-table[data-ask] .h-c-hits { width: 168px; }
+  #u-hub #hub-table[data-ask] .h-c-scout { width: 100px; }
 }
 @media (max-width: 1100px) {
   #u-hub #hub-table > tbody > tr[data-record] > td.h-c-add:has(.h-ask-btn) { display: contents; }

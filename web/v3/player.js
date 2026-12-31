@@ -1699,7 +1699,7 @@
     if (side.length) [].forEach.call(n.querySelectorAll(rows), function (e, i) { if (side[i]) e.scrollLeft = side[i]; });
     if (id) [].some.call(n.querySelectorAll('[data-hub][data-id]'), function (b) { if (b.dataset.hub !== id[0] || b.dataset.id !== id[1]) return false; b.focus({preventScroll: true}); return true; });
   }
-  function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) n.remove(); }
+  function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) { n.remove(); if (cls === 'v3p-dock') dockFlag(box); } }
   /* Native overflow picker. Keep the tablist, pointer gestures, hub routing and
      iPhone's separate Line Lab action intact. Never refit by scrolling the page. */
   function fitTabPicker(strip) {
@@ -3862,6 +3862,7 @@
     if (cur) cur.box.removeAttribute('data-v3wait');
     if (!cur) { if (V.splits) V.splits.release(); return; }
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
+    dockFlag(box);
     if (!head || !doc) {
       if (V.splits) V.splits.release();
       drop(box, 'v3p-more-lines'); drop(box, 'v3p-ladder'); drop(box, 'v3p-cfb-prices');
@@ -3940,6 +3941,7 @@
     if (dockAdd && hubAdd) dockAdd.inert = !!hubAdd.inert;
     /* nothing to add here (a view-only line, or the reason is already printed in the card): a phone shows no bar at all */
     box.querySelector(':scope > .v3p-dock').classList.toggle('is-view', LX && (!dockAdd || (dockAdd.disabled && !!box.querySelector(':scope > .v3p-dock .v3p-dock-why'))));
+    dockFlag(box);
     watchAdd(box);
     if (chart3) chart3();
     if (box.__periodTail) box.__periodTail();
@@ -3975,6 +3977,14 @@
   /* the phone shows the combined bar only once the card's own Add button (the decision strip) has scrolled out of view: on first view
      the strip itself is the action, and the bar never sits over the pick summary (player.css, max-width 1023px) */
   var dockQ = 0;
+  /* smooth-1231: "the bar is up" is said on the bar itself, and on the page only for what stands on it (a message, the session bar):
+     as a class of the whole page it styled every element of the card again each time the bar came or went */
+  function dockFlag(box) {
+    var R = document.documentElement, dock = box.querySelector(':scope > .v3p-dock'), on = R.classList.contains('v3p-dock-on');
+    if (dock && dock.classList.contains('is-up') !== on) dock.classList.toggle('is-up', on);
+    var up = on && !!dock && !dock.classList.contains('is-view') && !!box.closest('#u-hub.h-card-open');
+    if (R.classList.contains('v3p-dock-up') !== up) R.classList.toggle('v3p-dock-up', up);
+  }
   function dockCheck() {
     dockQ = 0;
     var box = document.getElementById('hub-detail'), R = document.documentElement;
@@ -3983,6 +3993,7 @@
     /* above the v3 header's foot (56px) = scrolled away; below the viewport (not reached yet) = not */
     var on = !add || add.getBoundingClientRect().bottom < 64;
     if (R.classList.contains('v3p-dock-on') !== on) R.classList.toggle('v3p-dock-on', on);
+    dockFlag(box);
   }
   function watchAdd(box) {
     if (!box.__v3pDock) {

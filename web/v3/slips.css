@@ -31,7 +31,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{grid
 html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button:hover{background:var(--sc-s2)}
 html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 /* the band's actions belong to My slip (as today: they live in its panel); the sync line shows on every tab */
-html[data-ui-v3] #u-hub #hub-studio-section:has(>[data-studio-panel=slip][hidden]) .sb-band .h-studio-intro>button{display:none}
+html[data-ui-v3] #u-hub #hub-studio-section[data-panel]:not([data-panel=slip]) .sb-band .h-studio-intro>button{display:none}
 
 /* tabs: underline, opaque, count tile */
 html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs{display:flex;gap:0;margin:0 0 4px;padding:0;border:0;box-shadow:inset 0 -1px 0 var(--sc-hair);overflow-x:auto;background:none}

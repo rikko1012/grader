@@ -128,11 +128,11 @@ html[data-ui-v3].sc-v3-has-edge #hub-tools-body>#hub-market-tools[data-mode=all]
 /* polish2: one phone gutter (16px, --sc-gutter) on every page group; the hub's centre column pads 12px, the board and player pages
    already sit at 16, so the other sections take the 4px difference */
 @media (max-width:1023px){html[data-ui-v3] #u-hub #hub-center>:is(#hub-picks-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-record-section,#hub-alerts-section,#hub-tools-section){padding-left:calc(var(--sc-gutter) - 12px);padding-right:calc(var(--sc-gutter) - 12px)}}
-@media (max-width:1023px){html[data-ui-v3] #u-hub #hub-center:has(>#hub-board-section[hidden])>.h-top{padding-left:calc(var(--sc-gutter) - 12px);padding-right:calc(var(--sc-gutter) - 12px)}}
+@media (max-width:1023px){html[data-ui-v3] #u-hub #hub-center:is([data-section]:not([data-section=board]),#_._)>.h-top{padding-left:calc(var(--sc-gutter) - 12px);padding-right:calc(var(--sc-gutter) - 12px)}}
 /* qa 11-20: the same on the desktop, where the header, the board and Slips start at 24px: My picks, Record, EV, Arbitrage, Sportsbooks,
    Alerts and Tools (titles at 12px) take the 12px difference, so every page title lines up under the 1T mark */
 @media (min-width:1024px){html[data-ui-v3] #u-hub:not(.h-studio-mode) #hub-center>:is(#hub-picks-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-record-section,#hub-alerts-section,#hub-tools-section){padding-left:12px;padding-right:12px}
-  html[data-ui-v3] #u-hub:not(.h-studio-mode) #hub-center:has(>#hub-board-section[hidden])>.h-top{padding-left:12px;padding-right:12px}}
+  html[data-ui-v3] #u-hub:not(.h-studio-mode) #hub-center:is([data-section]:not([data-section=board]),#_._)>.h-top{padding-left:12px;padding-right:12px}}
 
 /* ------------------------------------------------------------------ journey 2026-11-30 (owner brief section 7 QoL 5, section 8)
    1. the session-ended banner (upgrade.js sessionBanner): one notice under the header, inside the hub (its fixed layers start there),

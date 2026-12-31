@@ -1,14 +1,14 @@
 /* My picks, both Public Record views and Tools. The member and public records use
    the same two measures. Only prop records with a measured gap have a pair. */
-html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-tools-section,#hub-alerts-section):not([hidden])) #hub-title {
+html[data-ui-v3][data-v3-page] #u-hub #hub-center:is([data-section=picks],[data-section=record],[data-section=tools],[data-section=alerts],#_._) #hub-title {
   font:800 30px/1.12 var(--pg-title)!important;letter-spacing:-.036em!important
 }
 @media(min-width:1024px) {
-  html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-tools-section,#hub-alerts-section):not([hidden])) #hub-title {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-center:is([data-section=picks],[data-section=record],[data-section=tools],[data-section=alerts],#_._) #hub-title {
     font-size:40px!important
   }
 }
-html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section):not([hidden]))::before {
+html[data-ui-v3][data-v3-page] #u-hub #hub-center:is([data-section=picks],[data-section=record],#_._)::before {
   height:220px;background:var(--pg-clouds);opacity:.6
 }
 html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand .v3-brand-word,

@@ -13,7 +13,7 @@ html[data-app-feel] .af-room:not([hidden]){display:block;position:fixed;z-index:
 html[data-app-feel].af-says{--sc-tab-h:104px;--sc-dock-h:168px}
 html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub #hub-center{padding-bottom:calc(128px + env(safe-area-inset-bottom))!important}
 html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub.h-studio-mode #hub-center{padding-bottom:calc(120px + env(safe-area-inset-bottom))!important}
-html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub:has(>#u-session) #hub-center{padding-bottom:calc(214px + env(safe-area-inset-bottom))!important}
+html[data-app-feel].af-says:not([data-af-kb]) #u-hub#u-hub:is(.has-session,#_) #hub-center{padding-bottom:calc(214px + env(safe-area-inset-bottom))!important}
 html[data-app-feel].af-says #u-hub#u-hub .h-card-panel{bottom:calc(104px + env(safe-area-inset-bottom))}
 html[data-app-feel].af-says #u-hub#u-hub .h-pop{bottom:calc(104px + env(safe-area-inset-bottom))!important}
 }

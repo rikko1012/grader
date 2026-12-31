@@ -336,6 +336,7 @@
     const back = (e) => { const a = e.target.closest?.('a[href^="/auth/login"]'); if (a) a.href = signInHref(); };
     for (const type of ["pointerdown", "click", "auxclick"]) box.addEventListener(type, back, true);
     const hubEl = $("u-hub");
+    if (hubEl && !hubEl.hidden) hubEl.classList.add("has-session");      /* its css keeps the bar's room free */
     (hubEl && !hubEl.hidden ? hubEl : document.body).appendChild(box);   /* inside the open hub: the hub keeps its own children live */
     try { document.dispatchEvent(new CustomEvent("scout:session-ended", { detail: { signedIn: s.signedIn } })); } catch (e) { /* old browser */ }
   }

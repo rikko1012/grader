@@ -1492,7 +1492,7 @@ html[data-ui-v3] #u-hub .rx-markets-nav button{font-weight:550;letter-spacing:-.
 html[data-ui-v3] #u-hub .rx-markets-nav .rx-markets-open{font-weight:650}
 html[data-ui-v3] #u-hub .rx-markets-nav button:active::before{background:var(--sc-s3)}
 /* In the compact board the pinned All control clears this exact filter. */
-#u-hub #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_):has(.rx-markets-nav:not([hidden]) [data-rx=market][aria-pressed=true]:not([data-rid=all]))>.h-table-title:has(#hub-chips>[data-id=stat]:only-child){display:none!important}
+#u-hub #hub-board-section:not([data-pg-tools=open],[hidden],[data-af-frame],#_#_#_#_#_)>.rx-markets-nav:not([hidden]):has([data-rx=market][aria-pressed=true]:not([data-rid=all]))~.h-table-title:has(#hub-chips>[data-id=stat]:only-child){display:none!important}
 html[data-ui-v3] body dialog.rx-sheet[data-kind=markets]{width:min(490px,100%);font-variant-numeric:tabular-nums}
 dialog.rx-sheet[data-kind=markets] .rx-market-tools{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;margin:15px 0 0}
 dialog.rx-sheet:is([data-kind=markets],[data-kind=more-lines]) input[type=search],dialog.rx-sheet[data-kind=more-lines] select{

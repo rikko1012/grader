@@ -79,7 +79,7 @@ dialog.cs-sheet{--cs-ink:var(--pg-left,var(--sc-accent))}
 #u-hub .rx-body .cs-note:has(>[hidden]){display:none}
 #u-hub .rx-body .cs-note button{display:inline;min-height:44px;padding:0 4px;border:0;background:none;color:var(--cs-ink);font:650 13px/1.5 var(--sc-font);text-decoration:underline;text-underline-offset:3px}
 /* the lines' own quick filters and filter chips do not act on members' slips; sport, app and search do, and show above */
-html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode=community]:has(.cs-feed:not([hidden])) .h-table-title{display:none!important}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode=community][data-cs-feed][data-cs-feed] .h-table-title{display:none!important}
 #u-hub .rx-body .cs-feed{position:relative}
 #u-hub .rx-body .cs-feed[data-stale] :is(.cs-grid,.cs-end){opacity:.5}
 #u-hub .rx-body .cs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:12px;align-items:start}

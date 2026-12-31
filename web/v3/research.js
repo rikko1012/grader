@@ -1881,6 +1881,7 @@
      const special=mode!=='board'&&(mode!=='games'||list.length);
      host.classList.toggle('rx-replace',!!special);
      host.dataset.rxMode=mode;
+     if(mode!=='community'||!slips)host.removeAttribute('data-cs-feed');
      host.dataset.rxDensity=density;
      draftCount();
      if(mode==='board')fitTiles();
@@ -1895,7 +1896,7 @@
          setMarkup(area,slips.frame);
          slips.paint({room:crowd.room,tracked,count:crowd.count});
          return;
-       }catch(x){slips=null;delete bar.dataset.community;console.warn('Community slips could not be drawn.');drawBar();}
+       }catch(x){slips=null;delete bar.dataset.community;host.removeAttribute('data-cs-feed');console.warn('Community slips could not be drawn.');drawBar();}
      }
      const output=({form:formView,gaps:gapsView,players:playersView,games:gamesView,defense:defenseView,community:crowdView,signals:signalView})[mode]?.(initialGaps)||'';
      if(output)setMarkup(mode==='games'?games:area,output);else removeExtras();
