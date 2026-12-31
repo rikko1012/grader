@@ -46,7 +46,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-duo .d-wrap p.d-source {padding:
   mask-image:linear-gradient(90deg,#000,transparent 46%,transparent 54%,#000)}
 #hub-detail .v3p-duo .d-stage:after {content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,#52baff,transparent 46%,transparent 54%,#ff9b54)}
 #hub-detail .v3p-duo .d-tag {position:absolute;top:19px;left:50%;transform:translateX(-50%);text-align:center;z-index:2;
-  font:700 10px/1.4 var(--d-font);letter-spacing:.11em;text-transform:uppercase;color:#d4dce7;white-space:nowrap}
+  font:700 11px/1.35 var(--d-font);letter-spacing:.08em;text-transform:uppercase;color:#d4dce7;white-space:nowrap}
 #hub-detail .v3p-duo .d-faceoff {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center}
 #hub-detail .v3p-duo .d-person {display:flex;position:relative;align-items:center;justify-content:flex-start;gap:clamp(12px,2.6cqi,28px);min-height:188px;padding:16px clamp(18px,4cqi,44px)}
 #hub-detail .v3p-duo .d-person.d-away {flex-direction:row-reverse;text-align:right}
@@ -73,7 +73,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-duo .d-wrap p.d-source {padding:
 #hub-detail .v3p-duo .d-score i {font:600 23px/1 var(--d-head);color:#939cac}
 #hub-detail .v3p-duo .d-chooser {border-radius:0 0 16px 16px;background:var(--d-bg);padding:8px var(--d-pad) var(--d-pad);margin-bottom:18px}
 #hub-detail .v3p-duo .d-chooser .d-between {min-height:44px}
-#hub-detail .v3p-duo .d-chooser .d-roster + .d-note {margin-top:10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-duo .d-chooser .d-roster + .d-note {margin-top:10px}
 #hub-detail .v3p-duo .d-roster {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
 #hub-detail .v3p-duo .d-roster button {position:relative;display:flex;align-items:center;flex-direction:column;padding:9px 4px 10px;gap:4px;overflow-wrap:anywhere;background:var(--c-bg);border:1px solid transparent;transition:border-color .16s,background-color .16s}
 #hub-detail .v3p-duo .d-roster button:hover {border-color:var(--c-line2)}
@@ -107,19 +107,16 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-duo .d-wrap p.d-source {padding:
 #hub-detail .v3p-duo .d-history strong {font:750 19px/1.4 var(--d-head)}
 #hub-detail .v3p-duo .d-mapart img {display:block;width:80px;max-width:100%;height:38px;object-fit:cover;border-radius:6px;margin-bottom:3px}
 #hub-detail .v3p-duo .d-controls {margin-top:28px;padding-inline:var(--d-pad);scroll-margin-top:124px}
-/* The compact iPhone viewport displays 59 CSS pixels as 44 points. */
-@container duos (min-width:410px) and (max-width:630px) {
-  html[data-app-feel] #hub-detail .v3p-duo .d-controls :is(button,select) {min-height:59px;font-size:15px}
-  html[data-app-feel] #hub-detail .v3p-duo .d-controls button {min-width:59px}
-}
 #hub-detail .v3p-duo .d-filter {display:flex;gap:8px;margin-top:12px}
 #hub-detail .v3p-duo .d-select {position:relative;flex:1}
 #hub-detail .v3p-duo .d-select:after {position:absolute;top:calc(50% - 6px);right:12px;pointer-events:none}
 #hub-detail .v3p-duo .d-select select {width:100%;display:block;background:var(--d-bg);border:1px solid var(--d-line);padding:8px 32px 8px 12px}
 /* Keep both form controls on the card surface when the hub forces dark selects. */
 html[data-theme=light] #hub-detail .v3p-duo .d-select select {background-color:var(--d-bg)!important;color:var(--c-text)!important;border-color:var(--c-line2)!important}
+html[data-theme=light] #hub-detail .v3p-duo .d-select:after {border-color:var(--d-dim)}
 @media (prefers-color-scheme:light) {
   html:not([data-theme]) #hub-detail .v3p-duo .d-select select {background-color:var(--d-bg)!important;color:var(--c-text)!important;border-color:var(--c-line2)!important}
+  html:not([data-theme]) #hub-detail .v3p-duo .d-select:after {border-color:var(--d-dim)}
 }
 #hub-detail .v3p-duo .d-seg {display:flex;align-items:center;gap:1px;padding:3px;background:var(--d-bg);border-radius:12px}
 #hub-detail .v3p-duo .d-seg button {font-size:13px;color:var(--d-dim);padding:0 12px;min-width:44px}
@@ -180,7 +177,7 @@ html[data-theme=light] #hub-detail .v3p-duo .d-select select {background-color:v
   #hub-detail .v3p-duo .d-bio {max-width:100%;padding:0 5px}
   #hub-detail .v3p-duo .d-score {align-self:flex-start;padding:51px 0 0;min-width:88px}
   #hub-detail .v3p-duo .d-score > div {font-size:34px;gap:6px}
-  #hub-detail .v3p-duo .d-tag {font-size:9px;white-space:normal;max-width:92px;top:10px}
+  #hub-detail .v3p-duo .d-tag {white-space:normal;max-width:clamp(100px,32cqi,144px);top:10px}
   #hub-detail .v3p-duo .d-plot {grid-template-columns:minmax(0,1fr);gap:0}
   #hub-detail .v3p-duo .d-radar {max-width:344px;margin:auto}
   #hub-detail .v3p-duo .d-plot .d-bar {min-height:36px}
@@ -214,7 +211,6 @@ html[data-theme=light] #hub-detail .v3p-duo .d-select select {background-color:v
   #hub-detail .v3p-duo .d-roster b {font-size:15px}
   #hub-detail .v3p-duo .d-mini {width:40px}
   #hub-detail .v3p-duo .d-roster small {font-size:13px}
-  #hub-detail .v3p-duo .d-tag {font-size:11px;max-width:120px}
 }
 @container duos (max-width:510px) {
   #hub-detail .v3p-duo h4 {font-size:18px}
@@ -244,6 +240,26 @@ html[data-theme=light] #hub-detail .v3p-duo .d-select select {background-color:v
   #hub-detail .v3p-duo .d-roster b {font-size:12px}
   #hub-detail .v3p-duo .d-team {font-size:11px}
   #hub-detail .v3p-duo .d-pool button b {font-size:16px}
+}
+/* The text inside each SVG scales with its viewBox. Keep the smaller
+   phone charts legible without enlarging labels on the full-width plots. */
+@container duos (max-width:370px) {
+  #hub-detail .v3p-duo .d-radar text {font-size:13px}
+  #hub-detail .v3p-duo .d-trend text {font-size:12px}
+}
+/* Installed iPhones scale the viewport to 75%. Size both the text and
+   touch targets in this tab, including the 320 pt phone and open details. */
+html[data-pg-iphone][data-fe-fit] #u-hub #hub-detail.v3p-l3 > .v3p-duo {
+  font-size:15px;
+  & :is(button,select,summary,input[type=range]) {min-height:60px;min-width:60px}
+  & :is(button,select,summary,small,.d-role,.d-team,.d-tag,.d-score>span,.d-between,.d-note,.d-source,
+        .d-roster b,.d-minirow,.d-history,.d-history b,.d-history strong,.d-legend div span,.d-bar>span,
+        .d-poolhead,.d-empty p) {font-size:15px}
+  & .d-tag {max-width:min(37cqi,170px);line-height:1.2;letter-spacing:.035em}
+  & .d-score {padding-top:54px}
+  & .d-radar {max-width:370px}
+  & .d-radar text {font-size:14px}
+  & .d-trend text {font-size:12px}
 }
 @media (prefers-reduced-motion:no-preference) {
   #hub-detail .v3p-duo .d-polygon {transform-origin:165px 123px;animation:d-grow .28s ease-out}
