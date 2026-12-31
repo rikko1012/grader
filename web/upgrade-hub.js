@@ -70,6 +70,20 @@ export function mount(C) {
   const SORT_LS=()=>'scout-board-sort:'+(R.me?.member||'me');
   function adoptSort(v){if(!v||typeof v!=='object'||!SORT_KEYS.includes(v.key))return false;H.sort=v.key;H.sortDir=v.dir==='asc'||v.dir==='desc'?v.dir:sortDirOf(v.key);H.sortChosen=true;return true;}
   try{adoptSort(JSON.parse(localStorage.getItem(SORT_LS())||'null'));}catch(e){/* no saved sort on this device */}
+  /* the member's own Auto-build setup on this device: app, slips, picks per slip, and each sport they ticked or unticked themselves. Only their
+     own change is kept (keepSetup). One-tap builds, Genie, a saved batch and the fixes set the controls through setQuiet and never write it.
+     A sport they never touched keeps its default, and a value the page no longer offers is not used. */
+  const SETUP_LS=()=>'scout-build-setup:'+(R.me?.member||'me');
+  const GEN_SLIPS=[1,2,4,8,12], GEN_PICKS=[2,3,4,5,6];
+  H.setup={sports:{}};
+  try{const v=JSON.parse(localStorage.getItem(SETUP_LS())||'null');
+    if(v&&typeof v==='object'){
+      if(['prizepicks','underdog'].includes(v.book))H.setup.book=v.book;
+      if(GEN_SLIPS.includes(v.slips))H.setup.slips=v.slips;
+      if(GEN_PICKS.includes(v.count))H.setup.count=v.count;
+      if(v.sports&&typeof v.sports==='object')for(const [s,on] of Object.entries(v.sports))if(/^[a-z0-9]{2,12}$/.test(s)&&typeof on==='boolean')H.setup.sports[s]=on;
+    }}catch(e){/* no saved setup on this device */}
+  const setQuiet=el=>{H.quiet=true;try{el.dispatchEvent(new Event('change',{bubbles:true}));}finally{H.quiet=false;}};
   /* my-sports-1223 (SCOUT_MY_SPORTS, features.my_sports): the sports a member follows, in their order. H.my = {v: ids, at: when it was
      saved}; at 0 = never answered. This device's copy is read first, so the first row drawn is already theirs (and the page head opens
      their first sport, server.MY_SPORTS_HEAD); the account copy is prefs.researchHub.sports and the newer of the two wins. With nothing
@@ -416,7 +430,7 @@ export function mount(C) {
     if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
     /* now the controls, all together */
     if(BM()){bmPick({id:'top'});const pn=$('hub-build-panel');pn.hidden=true;pn.innerHTML='';paintModes('');}
-    for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}}
+    for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;setQuiet(x);}}
     slipCount(count);
     const set=bmSet('hub-generation-book',book)&&(size<3?bmSet('hub-generation-type',type)&&bmSet('hub-generation-count',size):bmSet('hub-generation-count',size)&&bmSet('hub-generation-type',type))
       &&bmSet('hub-generation-slips',count)&&bmSet('hub-generation-mix',mixed?'mixed':'any')&&bmSet('hub-generation-side',c.side||'any');
@@ -1837,7 +1851,7 @@ export function mount(C) {
           return;
         }
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        slateHints.set(sport,{books:d.books,at:began});
+        slateHints.set(sport,{books:d.books,at:began,...(d.warming===true?{warming:true}:{})});
         observeWarmup(sport,d.warming===true);
         hintFailures.delete(sport);
         if(!d.warming)hintAttempts.delete(sport);
@@ -6170,18 +6184,34 @@ export function mount(C) {
       /* the request is what the controls say at the tap: a setting changed while the boards load belongs to the next build */
       options=generationOptions(sports);const off=new Set(H.genMarketsOff), held=!narrow&&GENIE()?H.held:null;
       if(held&&options.mode){dropped=`Your typed words are not part of this build: ${heldSaid(held)}.`;H.held=null;window.dispatchEvent(new CustomEvent('grader:words-dropped',{detail:dropped}));}
-      await Promise.allSettled(sports.map(s=>C.loadBoard(s,true)));
-      H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
-      const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
-      if(options.mode==='around'&&!canAnchor(named))throw new Error(anchorUnavailable);
-      if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
+      /* a board read in the last ten seconds is not asked for again: the server checks every slip before it is shown, and a line that moved in
+         between still brings the boards back once (C.generateBatch) */
+      const justRead=b=>{const age=Date.now()-(b?.at||0);return !!b?.at&&!b.error&&!b.refreshFailed&&!b.early&&age>=0&&age<10000;};
+      const readBoards=async again=>{
+        await Promise.allSettled(sports.map(s=>C.loadBoard(s,again||!justRead(R.boards[s]))));
+        H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
+        const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
+        if(options.mode==='around'&&!canAnchor(named))throw new Error(anchorUnavailable);
+        if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
+      };
+      await readBoards(false);
       if(held&&!dropped)narrow=heldNarrow(sports);
-      const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
       const stats=chosenStats(sports,off);
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
       if(stats)options.stats=stats;
       await bmReady(options.mode);
-      const batch=narrow?.test?await narrowBatch(pool,options,narrow,text=>{status.textContent=text;}):await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
+      const build=async()=>{
+        const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r)), told=text=>{status.textContent=text;};
+        return narrow?.test?narrowBatch(pool,options,narrow,told):C.generateBatch(pool,options,told,await C.trackedProps());
+      };
+      let batch;
+      try{batch=await build();}catch(e){
+        if(e.status!==503||e.doc?.code!=='lines_changed')throw e;
+        /* the lines moved while it was built: the same build once more on the boards as they are now. Once only, each one is a build of its own */
+        status.textContent='Lines moved. Building again…';
+        await readBoards(true);
+        batch=await build();
+      }
       const say=dropped||narrow?.said;
       if(say&&batch.slips.length){batch.said=[say,batch.said].filter(Boolean).join(' ');batch.note=[say,batch.note].filter(Boolean).join(' ');}
       H.bmOther=batch.otherApp||'';
@@ -6323,7 +6353,7 @@ export function mount(C) {
     if(o&&o.source!=='ev'&&el?.closest?.('#hub-generated')&&!await applyBatch(o))return;
     if(BM()&&bmFix(k,v))return;
     const set=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
-      if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
+      if(el.value!==w){el.value=w;setQuiet(el);}return true;};
     const ok=k==='size'?set('hub-generation-count',v):k==='platform'?C.PLATFORMS[v]&&set('hub-generation-book',v):k==='repeats'?set('hub-generation-repeats','allow'):k==='norepeat'?set('hub-generation-repeats','none'):k==='unique-players'?set('hub-generation-repeats','players'):false;
     if(!ok)return;
     $('hub-generate')?.scrollIntoView?.({block:'nearest'});
@@ -6334,8 +6364,40 @@ export function mount(C) {
   /* audit-ev-1210: the live audit saw the Source updates line leave NBA / NFL lines out of slips while these boxes still printed
      thousands of lines. Each box now counts what THIS request can use - the selected platform's open lines from a feed the server
      calls current (sourceDelays' own rule) - and the board's research inventory (every open pick'em line) apart, only when it differs. */
+  /* a sport's box is put away only when this app is known to have no open line there: by its own board, or, while that is not read, by the
+     light line check. Not read yet, still starting or failed is not empty (data-empty, read by the page's own script), and neither is a read
+     board whose feed for this app is starting, late or failed: its lines are not current, which is not the same as none. The line check counts
+     when it was at most two minutes old as Auto-build came on screen (genSince), and an older one until the answer to the new check is here: a box
+     does not come back by itself while the page is open. */
+  const feedUnknown=(b,plat)=>!!b.refreshFailed||!['ok','empty'].includes(b.feeds?.[plat]?.state||'ok');
+  let genSince=0;
+  function genEmpty(s,plat){
+    const b=R.boards[s],h=slateHints.get(s);
+    if(b?.at&&!b.error&&!b.early){for(const r of b.recs.values())if(r.offer?.platform===plat&&!C.started(r)&&!unavailableReason(r))return false;return !feedUnknown(b,plat);}
+    return !!h&&!h.warming&&(genSince-h.at<120000||hintBusy.has(s))&&!h.books.includes(plat);
+  }
+  /* Auto-build opened, or back in view: which apps have lines in the sports this page has not read, by the board's own light check. Two at a time (readHint),
+     each sport at most once a minute, never repeated by a timer; an answer that does not come leaves the box as it is. */
+  const genHintAt=new Map();
+  function genHints(){
+    if(!isOpen()||document.hidden||H.section!=='studio'||H.studioTab!=='build')return;
+    genSince=Date.now();
+    for(const s of allowed()){
+      const b=R.boards[s],began=Date.now();
+      if(!b||b.busy||(b.at&&!b.error)||b.retryAt>began||hintBusy.has(s)||hintFailures.get(s)?.at>began||began-Math.max(slateHints.get(s)?.at||0,genHintAt.get(s)||0)<60000)continue;
+      hintBusy.add(s);genHintAt.set(s,began);
+      readHint(s,()=>!isOpen()||H.section!=='studio'||b.busy||(b.at&&!b.error)?null:api('sport-lines?sport='+encodeURIComponent(s)))
+        .then(d=>{if(d?.sport===s&&Array.isArray(d.books)&&!d.warming)slateHints.set(s,{books:d.books,at:began});}).catch(()=>{})
+        .finally(()=>{hintBusy.delete(s);slipsBoardCame();if(H.section==='board')refreshHints();});      /* back on the board before its turn came: the board's own check, with its own spacing */
+    }
+    generationSummary();
+  }
+  document.addEventListener('visibilitychange',genHints);
   function paintGenCounts(){
     H.genOpen={};
+    const app=$('hub-generation-book')?.value;
+    document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{const x=lab.querySelector('input'),none=!!x&&genEmpty(x.value,app);
+      if(none!==lab.hasAttribute('data-empty')){if(none)lab.setAttribute('data-empty','true');else lab.removeAttribute('data-empty');}});
     if(!U9A())return;
     const plat=$('hub-generation-book')?.value,pl=C.PLATFORMS[plat]?.label||'',long=[],box=$('hub-generation-sports');
     document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{
@@ -6344,6 +6406,7 @@ export function mount(C) {
       const late=new Set(Object.entries(b.feeds||{}).filter(([,f])=>f&&FEED_LATE.has(f.state)).map(([k])=>k));
       const open=[...b.recs.values()].filter(r=>C.PLATFORMS[r.offer?.platform]&&!C.started(r)&&!unavailableReason(r));
       const c=open.filter(r=>r.offer.platform===plat&&!late.has(plat)).length,inv=open.length;
+      if(!c&&feedUnknown(b,plat)){if(n)n.remove();return;}      /* not read is not 0 */
       H.genOpen[x.value]=c;
       if(!n){n=document.createElement('small');n.className='h-gen-n';(lab.querySelector('span')||lab).appendChild(n);}
       /* gen-1: the newer sports' boxes say it short, so two or three fit a phone's row and the page stays as calm as with seven sports */
@@ -6666,8 +6729,8 @@ export function mount(C) {
     if(o?.mode&&!(BM()&&bmHas(o.mode))){const t=$('hub-generation-status');if(t)t.textContent=`${bmTitle(o)} is not available right now, so nothing was built. Choose another build.`;return false;}   /* never another build in its place */
     if(o){
       const mix=$('hub-generation-mix').value, back=H.bmMix||(mix==='mixed'?'any':mix);
-      const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
-      if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
+      const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;setQuiet(el);};
+      if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;setQuiet(x);}});
       pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);if(GENIE())slipCount(o.count);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
       pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatPlayers?'players':o.noRepeatProps?'none':'allow');
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
@@ -6721,8 +6784,8 @@ export function mount(C) {
     generationSummary();
   }
   const bmSet=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
-    if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
-  function bmTick(sports){for(const s of sports){const x=document.querySelector(`#hub-generation-sports input[value="${CSS.escape(s)}"]`);if(!x)return false;if(!x.checked){x.checked=true;x.dispatchEvent(new Event('change',{bubbles:true}));}}return true;}
+    if(el.value!==w){el.value=w;setQuiet(el);}return true;};
+  function bmTick(sports){for(const s of sports){const x=document.querySelector(`#hub-generation-sports input[value="${CSS.escape(s)}"]`);if(!x)return false;if(!x.checked){x.checked=true;setQuiet(x);}}return true;}
   /* the app a same-game build needs, set on the Platform control and said in the note */
   function bmPairTo(){
     const by=BM()?.pair_sports||{},p=$('hub-generation-book').value,on=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(x=>x.value);
@@ -6890,17 +6953,25 @@ export function mount(C) {
   /* the listed pairs of one slip in words, and who sets its payout */
   const bmPairsHtml=s=>!s.pairs?.length?'':`<div class="bm-pairs"><b>Why these go together</b>${s.pairs.map(t=>`<p>${esc(t)}</p>`).join('')}${s.pair_n>s.pairs.length?`<small>${s.pair_n-s.pairs.length} more ${s.pair_n-s.pairs.length===1?'pair':'pairs'} on this slip move together too.</small>`:''}${s.payout_note?`<small>${esc(s.payout_note)}</small>`:''}</div>`;
   /* a sport's box: soccer, tennis and the sports that joined later start unticked, so a default batch stays what it was */
-  const genSport=s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)||R.me.features?.new_sports?.[s]?'':' checked'}><span>${SPORTS[s]}</span></label>`;
+  const genTicked=s=>!(['soccer','tennis'].includes(s)||R.me.features?.new_sports?.[s]);
+  const genOwn=s=>H.setup.sports[s]??genTicked(s);           /* the member's own tick for that sport, else the default */
+  const genSport=(s,on=genOwn(s))=>`<label><input type="checkbox" value="${s}"${on===true?' checked':''}><span>${SPORTS[s]}</span></label>`;
   function addGenSports(added){                              /* a sport that came onto the board after the page was built */
     const box=$('hub-generation-sports');if(!box||!genAll())return;
     for(const s of added)if(!box.querySelector(`input[value="${CSS.escape(s)}"]`))box.insertAdjacentHTML('beforeend',genSport(s));
+    if(H.setupWaits&&added.some(s=>genOwn(s))){                    /* the sport the member had chosen is here now: their own ticks instead of the defaults */
+      H.setupWaits=false;
+      for(const x of box.querySelectorAll('input'))if(x.checked!==genOwn(x.value)){x.checked=genOwn(x.value);setQuiet(x);}
+    }
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${mineFirst(allowed()).filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(genSport).join('')}</fieldset><div class="h-generator-controls">
-      <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
+    const sports=mineFirst(allowed()).filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s]));
+    const kept=sports.some(s=>genOwn(s));H.setupWaits=!kept;      /* none of the sports the member chose is offered now: the defaults, never an empty form */
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${sports.map(s=>genSport(s,kept?genOwn(s):genTicked(s))).join('')}</fieldset><div class="h-generator-controls">
+      <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog"${H.setup.book==='underdog'?' selected':''}>Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
-      <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
-      <label>Picks per slip<select id="hub-generation-count">${[2,3,4,5,6].map(n=>`<option value="${n}">${n} picks</option>`).join('')}</select></label>
+      <label>Number of slips<select id="hub-generation-slips">${GEN_SLIPS.map(n=>`<option value="${n}" ${n===(H.setup.slips||8)?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
+      <label>Picks per slip<select id="hub-generation-count">${GEN_PICKS.map(n=>`<option value="${n}"${n===H.setup.count?' selected':''}>${n} picks</option>`).join('')}</select></label>
       <div class="h-generator-step"><span>02</span><h3>Selection rules</h3></div><label>Sport mix<select id="hub-generation-mix"><option value="any">Any mix</option><option value="mixed">Mixed sports</option><option value="single">One sport</option></select></label>
       ${genAll()?'<select id="hub-generation-lines" hidden style="display:none"><option value="standard">Standard lines only</option></select>':`<label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>`}
       ${allowed().includes('cs2')?`<label class="h-goblin-rule h-awp-rule" id="hub-generation-awphs-wrap">AWPer headshots<select id="hub-generation-awphs" aria-describedby="hub-generation-awphs-help"><option value="out"${H.awpHs==='out'?' selected':''}>Leave out</option><option value="allow"${H.awpHs==='allow'?' selected':''}>Allow</option></select><small id="hub-generation-awphs-help">CS2 headshot lines for AWPers. Grader leaves them out of your slips and suggested swaps unless you allow them.</small></label>`:''}
@@ -7812,7 +7883,7 @@ export function mount(C) {
     $('u-hub').classList.toggle('h-studio-mode',name==='studio');document.documentElement.classList.toggle('sc-studio',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
-    if(name==='board'){paintBoard();queueMicrotask(()=>edgeIfStale());if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
+    if(name==='board'){paintBoard();queueMicrotask(()=>edgeIfStale());if(from!=='board'&&H.boardScroll!=null&&center){if(!!H.boardScrollGames===games)center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();genHints();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
       /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
       Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});
       const rich=allowed().filter(s=>['nba','nfl'].includes(s)),panel=$('hub-book-board');
@@ -8020,7 +8091,9 @@ export function mount(C) {
     // By game keeps the board's filters: the games listed are the ones those filters show
     'game-board'(id){H.research?.home();H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
     /* qol-1223: "Add 1 more pick" on an entry: the board on that app, and on that sport when the entry has one */
-    'slip-more'(id){const [app,sport]=id.split('|');H.research?.home();if(sport&&allowed().includes(sport)&&H.sport!==sport)Object.assign(H,{sport,stat:'all',league:'all',game:'all'});
+    'slip-more'(id){const [app,sport]=id.split('|');H.research?.home();
+      /* a search, a typed request or one game would list the pick that is already on the slip */
+      askDrop();A.offer=H.asking=H.q='';$('hub-q').value='';H.game='all';paintAsk();if(sport&&allowed().includes(sport)&&H.sport!==sport)Object.assign(H,{sport,stat:'all',league:'all',game:'all'});
       if(boardBook(app))H.book=app;H.view='list';H.page=0;section('board');scrollTop();load(false);},
     /* qol-1223: a pick on the slip opens its card; closing the card goes back to the slip where the member was */
     async 'slip-card'(id){
@@ -8075,7 +8148,7 @@ export function mount(C) {
     'manage-alerts'(){togglePop(null);section('tools');H.alertsJump=Date.now();jumpAlerts(true);},
     section(id){if(id==='board')H.view='list';if(id==='studio'&&!slipsStay())H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
-    'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
+    'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build'){paintBatch();genHints();}if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
     'genie-board'(){askBoard(H.asking||A.offer);},
     'genie-option'(i){
       const x=A.options?.[Number(i)];if(!x)return;
@@ -8427,6 +8500,20 @@ export function mount(C) {
     const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);paintGenMarkets();
     await Promise.allSettled(sports.map(s=>C.loadBoard(s)));paintGenMarkets();});
   $('hub-generation-sports').addEventListener('change',()=>paintGenMarkets());
+  /* the four settings a member sets again on every visit: what they changed themselves is there next time (H.setup) */
+  let ticksWere=new Map();
+  function keepSetup(e){
+    const f={'hub-generation-book':'book','hub-generation-slips':'slips','hub-generation-count':'count'}[e.target.id];
+    if(!f&&!e.target.closest?.('#hub-generation-sports'))return;
+    const boxes=[...$('hub-generation-sports').querySelectorAll('input')], was=ticksWere;
+    ticksWere=new Map(boxes.map(x=>[x.value,x.checked]));
+    if(H.quiet)return;
+    if(f)H.setup[f]=f==='book'?e.target.value:Number(e.target.value);
+    else if(H.setupWaits){H.setupWaits=false;H.setup.sports=Object.fromEntries(ticksWere);}      /* chosen anew, from the defaults on screen */
+    else for(const x of boxes)if(x.checked!==(was.get(x.value)??x.defaultChecked))H.setup.sports[x.value]=x.checked;      /* All and Clear change many boxes with one event */
+    try{localStorage.setItem(SETUP_LS(),JSON.stringify(H.setup));}catch(err){/* this visit only */}
+  }
+  $('hub-studio-section').addEventListener('change',keepSetup);
   $('hub-studio-section').addEventListener('change',e=>{
     const set=e.target!==$('hub-studio-section')&&!e.target.closest?.('#hub-build-panel');
     if(set&&!H.generating)$('hub-generation-status').textContent='';       /* the last result is not what Generate sends now */

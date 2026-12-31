@@ -173,8 +173,10 @@
       var b = leg.querySelector('.sb-read > b'), nm = leg.querySelector('.u-leg-name');
       var pct = b ? parseFloat(b.textContent) : NaN;
       if (isFinite(pct) && (!lowest || pct < lowest.pct)) lowest = {pct: pct, name: textOf(nm) || 'Pick'};
-      var x = leg.querySelector('[data-u="leg-x"]'), r = x && ix[x.getAttribute('data-id')];
-      var lk = r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
+      /* the pick's own time, as its pill says it (legStake). The index knows Grader's side at the line of the last board only: a pick on
+         the other side, or one whose line or start moved, was left out and a later game was named. */
+      var x = leg.querySelector('[data-u="leg-x"]'), checked = leg.dataset.draftTerms === '1', r = !checked && x && ix[x.getAttribute('data-id')];
+      var lk = checked ? fmtLock(leg.dataset.draftLock) : r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
       if (lk) {
         if (lk.ms <= 0) startedN++;
         else if (!soonest || lk.ms < soonest.ms) soonest = lk;
@@ -212,20 +214,50 @@
       '</div>';
     aside.appendChild(box);
     var inp = box.querySelector('.sb-check__in'), out = box.querySelector('.sb-check__out');
-    function search() {
-      var names = String(inp.value || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 6);
-      if (!names.length) { out.innerHTML = ''; return; }
-      var recs = V.boardRecs ? V.boardRecs() : {}, keys = Object.keys(recs);
-      var rows = keys.map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
+    /* every open line this page has read so far */
+    function openRows() {
+      var recs = V.boardRecs ? V.boardRecs() : {};
+      return Object.keys(recs).map(function (k) { return {k: k, r: recs[k]}; }).filter(function (x) {
         var r = x.r;
         return r && r.player && r.offer && (r.offer.platform === 'prizepicks' || r.offer.platform === 'underdog') &&
           r.market && r.market.line_type === 'standard' && r.scout && r.scout.side;
       });
+    }
+    function hitsOf(rows, raw) {
+      var q = normName(raw);
+      return q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
+    }
+    function sportName(id) {
+      var i = document.querySelector('#hub-generation-sports input[value="' + id + '"]'), n = i && i.parentNode.querySelector('span');
+      return n && n.firstChild && n.firstChild.nodeType === 3 && n.firstChild.nodeValue.trim() || id.toUpperCase();
+    }
+    /* the page reads one board at first: a name it does not hold is looked for on the others too, two boards at a time, and no
+       further than the last name found. A board read in the last 45 s is not asked for again. */
+    var asked = 0;
+    function search() {
+      var names = String(inp.value || '').split(/[\n,;]+/).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 6);
+      var tok = ++asked, B = window.GraderBoard, rows = openRows(), failed = [];
+      if (!names.length) { out.innerHTML = ''; return; }
+      var missing = function () { return names.some(function (n) { return normName(n).length >= 2 && !hitsOf(rows, n).length; }); };
+      var left = B && missing() ? B.sports().slice() : [];
+      if (!left.length) { paint(names, rows, failed); return; }
+      out.innerHTML = '<p class="sb-check__none">Looking\u2026</p>';
+      (function next() {
+        Promise.all(left.splice(0, 2).map(function (s) {
+          return B.load(s).then(function (ok) { if (!ok) failed.push(s); }, function () { failed.push(s); });
+        })).then(function () {
+          if (tok !== asked) return;                                  /* another search, or Clear, came after this one */
+          rows = openRows();
+          if (left.length && missing()) next(); else paint(names, rows, failed);
+        });
+      })();
+    }
+    function paint(names, rows, failed) {
+      var none = failed.length ? 'No line found yet: ' + (failed.length > 3 ? 'some sports' : failed.map(sportName).join(', ')) + ' did not load. Tap Find props to try again.' : 'No open PrizePicks or Underdog line ' + (window.GraderBoard ? 'right now.' : 'on the loaded boards.');
       out.innerHTML = names.map(function (raw) {
-        var q = normName(raw);
-        var hits = q.length >= 2 ? rows.filter(function (x) { return normName(x.r.player.name).indexOf(q) >= 0; }) : [];
+        var q = normName(raw), hits = hitsOf(rows, raw);
         hits.sort(function (a, b) { return (b.r.scout.p_side || 0) - (a.r.scout.p_side || 0); });
-        if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">No open PrizePicks or Underdog line on the loaded boards.</p></div>';
+        if (!hits.length) return '<div class="sb-check__grp"><strong>' + esc(raw) + '</strong><p class="sb-check__none">' + esc(none) + '</p></div>';
         /* one group per player: a surname can be two people, and each line stands under the name it belongs to */
         var who = [], at = {};
         hits.forEach(function (x) {
@@ -249,7 +281,7 @@
       }).join('');
     }
     box.querySelector('.sb-check__go').addEventListener('click', search);
-    box.querySelector('.sb-check__clr').addEventListener('click', function () { inp.value = ''; out.innerHTML = ''; inp.focus(); });
+    box.querySelector('.sb-check__clr').addEventListener('click', function () { asked++; inp.value = ''; out.innerHTML = ''; inp.focus(); });
   }
 
   /* ---------------------------------------------------------------- Auto-build: quick presets, sport shortcuts & segmented controls */
@@ -300,39 +332,24 @@
       }
     });
   }
-  function boardCounts() {
-    var strip = document.getElementById('hub-sports');
-    var btns = strip ? [].slice.call(strip.querySelectorAll('button[data-hub="sport"][data-id]')) : [];
-    var map = {}, hasSport = false;
-    btns.forEach(function (b) {
-      var id = b.getAttribute('data-id');
-      if (!id || id === 'all') return;
-      hasSport = true;
-      var sp = b.querySelector('span');
-      if (!sp || sp.classList.contains('h-n-wait')) { map[id] = null; return; }
-      var num = parseInt(sp.textContent.replace(/,/g, ''), 10);
-      map[id] = isFinite(num) ? num : 1;
-    });
-    return {ready: !!(strip && strip.getAttribute('aria-busy') !== 'true' && hasSport), map: map};
-  }
   function syncSportBar(sec) {
     var sp = document.getElementById('hub-generation-sports');
     var bar = sp && sp.querySelector('.sb-sport-bar');
-    var bc = boardCounts();
-    var visible = [], changed = false;
+    var visible = [], shown = 0, all = 0, changed = false;
     if (sp) {
       [].slice.call(sp.querySelectorAll(':scope > label')).forEach(function (lab) {
         var cb = lab.querySelector('input[type="checkbox"]');
         if (!cb) return;
         var n = lab.querySelector('.h-gen-n');
-        var zeroN = !!(n && n.getAttribute('data-zero') === 'true');
-        var noBoard = !n && bc.ready && bc.map[cb.value] !== null && !(bc.map[cb.value] > 0);
-        var hide = zeroN || noBoard;
+        /* put away only when it is known to have nothing here: its own count says 0, or the hub marked it (data-empty). A sport this page
+           has not read is not an empty one, and the board's own row of sports says nothing about it: Slips can be opened first. */
+        var hide = !!(n && n.getAttribute('data-zero') === 'true') || lab.getAttribute('data-empty') === 'true';
+        all++; if (!hide) shown++;
         if (lab.classList.contains('sb-sport-empty') !== hide) { lab.classList.toggle('sb-sport-empty', hide); changed = true; }
         if (!hide && !cb.disabled) visible.push(cb);
       });
       var noneEl = sp.querySelector('.sb-sport-none');
-      var showNone = visible.length === 0 && (bc.ready || !!sp.querySelector('.h-gen-n'));
+      var showNone = all > 0 && !shown;
       if (showNone && !noneEl) {
         noneEl = document.createElement('p');
         noneEl.className = 'sb-sport-none';
@@ -441,6 +458,7 @@
         '</div>' +
         '<button type="button" class="sb-qs-jump"><span class="sb-qs-jump-n sc-num"></span><span class="sb-qs-jump-t">Customize</span></button>' +
       '</div>' +
+      '<p class="sb-qs-h">Quick setup</p>' +
       '<div class="sb-presets" role="group" aria-label="Quick slip presets">' +
         PRESETS.map(function (p) {
           return '<button type="button" class="sb-preset" data-preset="' + esc(p.id) + '" aria-pressed="false"><b>' + esc(p.label) + '</b><small>' + esc(p.sub) + '</small></button>';
@@ -464,9 +482,7 @@
           var t = m.target;
           return !(t && t.nodeType === 1 && ((t.closest && t.closest('.sb-sport-bar')) || t.classList.contains('sb-sport-none') || m.attributeName === 'class'));
         })) syncSportBar(sec);
-      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero']});
-      var strip = document.getElementById('hub-sports');
-      if (strip) new MutationObserver(function () { syncSportBar(sec); }).observe(strip, {childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy']});
+      }).observe(sports, {childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'checked', 'data-zero', 'data-empty']});
     }
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);
@@ -545,6 +561,7 @@
         var cSel = document.getElementById('hub-generation-count');
         var tSel = document.getElementById('hub-generation-type');
         var sSel = document.getElementById('hub-generation-slips');
+        if (p.entry === 'power') setSelectValue(tSel, entryValFor(tSel, p.entry));      /* Flex has no 2 picks: leave it first */
         setSelectValue(cSel, p.count);
         setSelectValue(tSel, entryValFor(tSel, p.entry));
         setSelectValue(sSel, p.slips);
@@ -564,7 +581,8 @@
         var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
         var sp = document.getElementById('hub-generation-sports');
         if (!sp) return;
-        var cbs = [].slice.call(sp.querySelectorAll(':scope > label:not(.sb-sport-empty) input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
+        /* both mean every sport, also one put away for now: Clear would leave it to come back ticked, and All after Clear would leave it out for good */
+        var cbs = [].slice.call(sp.querySelectorAll(':scope > label input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
         var last = null;
         cbs.forEach(function (cb) {
           if (cb.checked === wantAll) return;

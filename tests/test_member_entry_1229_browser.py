@@ -33,7 +33,7 @@ def hand(engine, env, monkeypatch, request):
         response = route.fetch()
         marker = "const handPicked = new WeakMap();"
         assert response.text().count(marker) == 1
-        route.fulfill(response=response, body=response.text().replace(marker, marker + "window.__draft={T,R,openGenerated};"))
+        route.fulfill(response=response, body=response.text().replace(marker, marker + "window.__draft={T,R,openGenerated,handSeal:typeof handSeal==='function'?handSeal:null};"))
 
     ctx.route("**/upgrade/upgrade.js*", expose)
     try:
@@ -49,7 +49,7 @@ def hand(engine, env, monkeypatch, request):
         p.wait_for_selector(OPEN, timeout=10000)
         assert p.evaluate("__draft.T.legs.map(l=>l.player)") == ["vargo", "orlo"]
         yield p
-        assert not p.errors
+        assert not [e for e in p.errors if "due to access control checks" not in e], p.errors      # WebKit words for a request a reload cut off
     finally:
         ctx.close()
 
@@ -88,8 +88,9 @@ def test_underdog_rechecks_both_manual_markets_and_returns_their_exact_links(han
     assert not p.locator(DIALOG).count()
 
 
-@pytest.mark.parametrize("change", ["generated", "copy", "altered", "restored", "in_place"])
+@pytest.mark.parametrize("change", ["generated", "copy", "altered", "altered_copy", "unsealed", "restored", "in_place"])
 def test_only_proven_hand_picks_take_the_manual_path(hand, change):
+    """a saved or copied pick is the member's own by its seal; a generated, changed or unsealed one takes the stricter check"""
     p = hand
     ids = p.evaluate("""change => {
       const legs=__draft.T.legs;
@@ -97,11 +98,13 @@ def test_only_proven_hand_picks_take_the_manual_path(hand, change):
       if (change==='generated') legs[1]={...legs[1],gen:{source:'batch'}};
       if (change==='copy') legs[1]={...legs[1]};
       if (change==='altered') legs[1].team='Another team';
+      if (change==='altered_copy') legs[1]={...legs[1],team:'Another team'};
+      if (change==='unsealed') { legs[1]={...legs[1]}; delete legs[1].hand; }
       if (change==='in_place') legs[1].gen={source:'batch'};
       return legs.map(l=>l.id);
     }""", change)
     body = submit(p)
-    assert body["automated"] == (True if change == "restored" else [ids[1]])
+    assert body["automated"] == (False if change in ("restored", "copy") else [ids[1]])
     assert [leg["id"] for leg in body["legs"]] == ids
 
 
