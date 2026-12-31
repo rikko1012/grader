@@ -36,6 +36,7 @@ rows.push(game(40000,30000));
 const H={detail:rows[0],extraRecs:[],section:'board'};
 const rec=x=>x, cardOpen=()=>!!H.detail, closeCard=()=>{H.detail=null;};
 function paintBoard(){paints++;showing=openLines(rows);}
+function expireRows(){}
 function paintDetail(){}
 function loadBookLines(){reads++;}
 """ + part("upgrade.js", "  const locks = new WeakMap();", "  const startWord") + """
