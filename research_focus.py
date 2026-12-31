@@ -282,6 +282,7 @@ def _peer_doc(api, srv, x, started=None):
     if not data or not data.get("series"):
         return None
     pending = False
+    archive_deadline = time.monotonic() + .8
     try:
         # Keep the whole performance history. Only search the archive for
         # matches which can actually pass the pregame and identity checks.
@@ -292,13 +293,25 @@ def _peer_doc(api, srv, x, started=None):
         options = {"peer_started": started} if 2 <= len(ids) <= 10 and 2 <= len(players) <= 50 else {}
         rows = _picks(ids, market=(x.get("prop"), str(x.get("scope"))),
                       player_ids=players, **options) if eligible else []
-        verified = _verified(R, x, data, rows, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        verified = _verified(R, x, data, rows, now)
     except (sqlite3.OperationalError, OSError):
         # A transient disk/lock timeout is not proof that no book listed a prop.
         # Render the official results immediately and let a visible tab retry.
         pending, verified = True, {}
     except (ValueError, OverflowError, TypeError, KeyError, sqlite3.Error):
         verified = {}
+    else:
+        # The ordinary resolver must never accept pre-switch IDs. Only check
+        # independent historical references with time left on this read.
+        if data.get("team_id") and any(str(v.get("date") or "")[:10] < since for v in data["series"]):
+            try:
+                import cs2_peer_legacy
+                extras, pending = cs2_peer_legacy.restore(R, x, data, now, archive_deadline)
+                for key, pick in extras.items():
+                    verified.setdefault(key, pick)
+            except ImportError:
+                pass  # An older package can still show ordinary verified lines.
     # This tab publishes historical row prices only. Tonight's separate team
     # price feeds a top-level field discarded by _public, never these rows.
     doc = R.similar(x, data, R.prices(), list(verified.values()))
