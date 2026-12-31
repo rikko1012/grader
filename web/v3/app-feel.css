@@ -217,3 +217,57 @@ html[data-app-feel][data-fe-fit] #u-hub #hub-picks-section :is(.rt-head,.h-empty
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back{color:var(--sc-accent)!important}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail .v3p-head>.h-back>span[aria-hidden]{display:inline-block;width:.69em;height:.69em;font-size:inherit;border:solid currentColor;border-width:0 0 2.5px 2.5px;transform:rotate(45deg);overflow:hidden;text-indent:-999px;vertical-align:.02em;margin:0 .15em}
 }
+
+@media (max-width:1023px){
+/* At the installed iPhone scale 60 CSS px gives a 45 pt target. */
+html[data-pg-iphone][data-fe-fit] #u-hub #hub-detail.v3p-l3[data-v3tab=ask] .h-guide{
+  &>summary{min-height:60px;padding-block:13px;font-size:22px;font-weight:600;line-height:1.4}
+  &>h5{border-top:1px solid var(--c-line);padding-top:13px;margin:12px 0 5px;color:var(--c-text);font-size:20px;line-height:1.35}
+  &>p.h-history-note{font-size:16px!important;color:var(--c-muted)!important;margin-top:3px}
+  &>h5+p{font-size:18px;line-height:1.45;white-space:normal;overflow-wrap:anywhere}
+  &>h5+p>.h-link[data-hub=card-tab]{
+    display:flex;align-items:center;gap:12px;width:fit-content;max-width:100%;min-height:60px;
+    padding:6px 16px;margin-top:8px;border:1px solid var(--c-line);border-radius:12px;
+    font-size:18px;font-weight:600;line-height:1.35;color:var(--c-blue);background:var(--c-raise)
+  }
+  &>h5+p>.h-link[data-hub=card-tab]::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+}
+/* Use the real header cells as row labels for one or two books. Longer lists keep their table order. */
+html[data-pg-iphone][data-fe-fit] #u-hub #hub-detail.v3p-l3[data-v3tab=lines] .h-line-shop:not(.h-compare-sources){
+  &>.h-sec-head:first-child{flex-wrap:wrap;gap:4px 12px;margin-bottom:14px}
+  &>.h-sec-head:first-child h4{font-size:22px;line-height:1.3}
+  &>.h-sec-head:first-child small{font-size:16px;line-height:1.3}
+  &>.h-history-note{font-size:17px!important;line-height:1.45;margin:13px 0;color:var(--c-muted)!important}
+  &>.h-scroll-x:nth-child(2) table:has(>thead>tr>th:nth-child(5):last-child):not(:has(td[colspan],tbody>tr>td:last-child:not(:nth-child(5)))){
+    width:100%;min-width:0;font-variant-numeric:tabular-nums;
+    & th,& td{vertical-align:middle;white-space:normal;overflow-wrap:anywhere;border:0;border-bottom:1px solid var(--c-line);line-height:1.35;padding:12px 5px}
+    & th{color:var(--c-muted);font-size:16px!important;font-weight:500}
+    & td{font-size:18px;font-weight:600;color:var(--c-text);text-wrap:balance}
+    & td:first-child{padding:5px 2px}
+    & td:first-child b{display:block;font:600 21px/1.3 var(--c-body);color:var(--c-text);white-space:nowrap}
+    & td:last-child{color:var(--c-muted);font-size:16px;font-weight:400}
+    & [data-hub=detail-line]{display:block;text-align:center;min-height:60px;padding:5px 0;line-height:1.3;font-size:inherit;font-weight:600;white-space:normal;color:var(--c-text)}
+    & [data-hub=detail-line] small{display:block;font-size:15px;color:var(--c-muted)}
+    & tr.is-selected td{background:var(--c-side-selected);box-shadow:none}
+    & [data-hub=detail-line]:focus-visible{outline:2px solid var(--c-blue);outline-offset:-3px}
+    &:has(tbody>tr:nth-child(3)){
+      & th,& td{text-align:center;padding-inline:2px}
+      & td{font-size:clamp(15px,3.5vw,18px);overflow-wrap:normal;padding-inline:4px}
+      & td:first-child{font-size:clamp(15px,3.6vw,18px)}
+      & tr.is-selected td:first-child{box-shadow:inset 3px 0 var(--c-blue)}
+    }
+    &:not(:has(tbody>tr:nth-child(3))){
+      display:grid;grid-template-columns:fit-content(30%) minmax(0,1fr);grid-template-rows:repeat(5,auto);
+      border-radius:14px;background:var(--c-raise);border:1px solid var(--c-line2);overflow:hidden;
+      & thead,& tbody,& tr{display:grid;grid-template-rows:subgrid;grid-row:1/-1;min-width:0}
+      & thead{grid-column:1}
+      & tbody{grid-column:2;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+      & th,& td{display:block;min-width:0;align-content:center;text-align:center}
+      & th{text-align:left;padding-inline:12px}
+      & td{border-left:1px solid var(--c-line)}
+      & th:last-child,& td:last-child{border-bottom:0}
+      & tr.is-selected td:first-child{box-shadow:inset 0 3px var(--c-blue)}
+    }
+  }
+}
+}

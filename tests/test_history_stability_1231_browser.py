@@ -66,3 +66,17 @@ def test_switch_to_line_history_keeps_tabs_in_place(webkit, app, monkeypatch, na
         rail.locator('select').select_option(view)
         p.wait_for_function("t => document.querySelector('#hub-detail').dataset.v3tab === t", arg=view)
         assert abs(rail.bounding_box()['y'] - y) < 4, view
+        if native:
+            assert box.evaluate("el=>el.scrollWidth<=el.clientWidth+1"), view
+            if view == "ask":
+                guide = box.locator('.h-guide > summary').first
+                guide.wait_for(state="attached", timeout=5000)
+                assert guide.evaluate("el=>el.getBoundingClientRect().height*visualViewport.scale >= 44")
+            else:
+                table = box.locator('.h-line-shop:not(.h-compare-sources) table').first
+                table.wait_for(state="attached", timeout=5000)
+                assert table.evaluate("""el => {
+                    const count=el.tBodies[0].rows.length;
+                    return count > 0 && (count > 2 || getComputedStyle(el).display === 'grid') &&
+                        el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1;
+                }""")
