@@ -62,13 +62,27 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   assert.match(await panel.innerText(),/29 saved lines/);
   assert.ok(await page.evaluate(y=>document.activeElement===region&&row.isConnected&&Math.abs(row.getBoundingClientRect().top-y)<=1,y));
   assert.deepEqual(await schedule(),[]);
-  for(const mode of ['stale','empty','partial','busy']){
+  // A successful archive can also supply previously missing team prices.
+  // It may add information but never reprice a result already on screen.
+  await start(true,17);
+  await page.evaluate(()=>{
+    jobs.shift().fn();
+    const next=reply(29);
+    next.data.rows[0].line=9.5;
+    answer(next);
+  });
+  assert.match(await panel.innerText(),/17 saved lines/);
+  assert.deepEqual(await schedule(),[3000]);
+  for(const mode of ['stale','empty','partial','busy','odds','book','projection']){
     await start(true,17);
     await page.evaluate(mode=>{
       jobs.shift().fn();
       const next=reply(mode==='partial'?1:29);
       if(mode==='stale')next.anchor={...next.anchor,revision:'stale'};
       if(mode==='empty')next.data.rows=[];
+      if(mode==='odds')next.data.rows[0].win_p=.5;
+      if(mode==='book')next.data.rows[0].book='prizepicks';
+      if(mode==='projection')next.data.rows[0].projection=18;
       if(mode==='busy')busy();else answer(next);
     },mode);
     assert.match(await panel.innerText(),/17 saved lines/);
