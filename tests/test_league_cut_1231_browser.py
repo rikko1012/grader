@@ -30,7 +30,7 @@ def test_a_short_board_asks_again_until_the_complete_one_is_there(phone, monkeyp
                 calls.append(time.monotonic())
                 tags.append(route.request.headers.get("if-none-match"))
                 if len(calls) == 2:
-                    return route.fulfill(status=304, headers={"ETag": '"short"'})
+                    return route.fulfill(status=200, headers={"ETag": '"short"', "X-Same": "1"}, body="")
                 rows = [line(n, time.time(), "nba", ln=n + .5) for n in ((4,) if len(calls) == 1 else (4, 7))]
                 tag = '"short"' if len(calls) == 1 else '"whole"'
             body = json.loads(board_of(rows, sport, board_at=stamp(time.time())))
@@ -47,7 +47,13 @@ def test_a_short_board_asks_again_until_the_complete_one_is_there(phone, monkeyp
             return route.fallback()
         return route.fulfill(status=404, json={})
 
-    p = phone(path="/#/board?sport=nba", setup=lambda p: p.route("**/api/upgrade/**", serve), wait=None, until="domcontentloaded")
+    def setup(p):
+        # The browser tool cannot answer 304 itself: the page's own fetch gets one where the fixture says "same".
+        p.add_init_script("""(() => { const f = window.fetch.bind(window); window.fetch = async (...a) => { const r = await f(...a);
+            return r.headers.get("x-same") ? new Response(null, {status: 304, headers: {ETag: r.headers.get("etag")}}) : r; }; })()""")
+        p.route("**/api/upgrade/**", serve)
+
+    p = phone(path="/#/board?sport=nba", setup=setup, wait=None, until="domcontentloaded")
     p.wait_for_function("document.querySelector('#hub-rows tr[data-record]')?.innerText.includes('4.5')", timeout=20000)
     p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].some(r => r.innerText.includes('7.5'))", timeout=25000)
     print("asked again after", [round(b - a, 1) for a, b in zip(calls, calls[1:])], tags)
