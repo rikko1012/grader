@@ -492,12 +492,12 @@ def _first(srv, sport, make, now, *, repair=False):
 def _make(srv, sport, make):
     """(the league's lock is held)"""
     src = _sources(sport, time.time())                              # read before the build: a change meanwhile is a mismatch later
-    t0 = time.monotonic()
+    t0 = time.time()
     body, snap = make(srv, sport)
     wr.phase("publication")
     e = None if body is None else _keep(srv, sport, body, snap, src)
     if e is not None and league_cut.on(sport):
-        league_cut.built(sport, time.monotonic() - t0)
+        league_cut.built(sport, time.time() - t0)
     return e
 
 
