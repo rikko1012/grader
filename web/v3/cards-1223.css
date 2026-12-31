@@ -208,9 +208,6 @@ html[data-theme=light] tr.pg-card:not(#_#_#_#_#_) .h-add.is-on{color:#fff!import
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) .h-toolbar>.rx-sport-list[hidden]~#hub-sports{grid-column:1/3!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button{position:relative;z-index:0;height:46px!important;min-height:46px!important;padding:0 10px!important;border:0!important;background:none!important;box-shadow:none!important;color:var(--ph-soft)!important;font:600 13.5px/1 var(--ph-b)!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button[aria-pressed=true]{color:var(--ph-hi)!important}
-@media (max-width:780px){
-#hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button[data-rx-fragment]:not([aria-pressed=true],:focus-visible){opacity:0!important;pointer-events:none}
-}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button::before{content:none!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button::after{content:none!important}
 #hub-board-section:not([hidden],[data-af-frame],#_#_#_#_#_) #hub-sports>button[aria-pressed=true]::before{content:""!important;position:absolute;inset:6px 1px;z-index:-1;border-radius:10px;background:var(--ph-on)}

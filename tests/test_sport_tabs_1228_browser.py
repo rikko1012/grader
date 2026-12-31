@@ -129,29 +129,56 @@ def test_startup_taps_refresh_and_member_scroll(slate):
     assert not p.errors
 
 
-def test_clipped_sport_labels_are_quiet_and_swipe_back_into_use(slate):
+def test_no_sport_disappears_while_the_strip_is_swiped(slate):
+    """Owner's recording of Dec 31: a sport half past the edge was made invisible and stayed invisible after the swipe
+    back (All, an empty hole, NBA). Every sport in the strip is drawn at every position; only the edge fades."""
     launch, _ = slate
     p = launch('nhl', 390)
     selected(p, 'nhl')
-    # Leave half of NBA at the left edge. A partial label must not take
-    # taps, and its space must still be there when the user swipes back.
-    tab = p.locator(STRIP + ' [data-id=nba]')
-    tab.evaluate("""el => {
-      const bar = el.parentElement, box = el.getBoundingClientRect();
-      bar.scrollLeft += box.left - bar.getBoundingClientRect().left + box.width / 2;
+    seen = p.evaluate("""async () => {
+      const bar = document.querySelector('#hub-sports'), bad = [], end = bar.scrollWidth - bar.clientWidth;
+      const look = async at => {
+        bar.scrollLeft = at;
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+        for (const b of bar.querySelectorAll('button[data-hub=sport]')) {
+          const s = getComputedStyle(b);
+          if (s.opacity !== '1' || s.visibility !== 'visible' || s.pointerEvents === 'none') bad.push([Math.round(at), b.dataset.id]);
+        }
+      };
+      for (let at = 0; at <= end; at += 17) await look(at);
+      for (let at = end; at >= 0; at -= 23) await look(at);
+      await look(0);
+      return {bad, end};
     }""")
-    p.wait_for_function("""() => {
-      const el = document.querySelector('#hub-sports [data-id=nba]');
-      const s = getComputedStyle(el);
-      return s.opacity === '0' && s.pointerEvents === 'none' && el.offsetWidth > 0;
-    }""")
-    p.locator(STRIP).evaluate('bar => bar.scrollLeft = 0')
-    p.wait_for_function("""() => {
-      const s = getComputedStyle(document.querySelector('#hub-sports [data-id=nba]'));
-      return s.opacity === '1' && s.pointerEvents !== 'none';
-    }""")
-    tab.tap()
+    assert seen['end'] > 40 and seen['bad'] == []
+    p.locator(STRIP + ' [data-id=nba]').tap()
     selected(p, 'nba')
+
+
+def test_numbers_and_the_sort_note_wait_for_the_board(slate):
+    """The same recording: '1 sport', '3 sports', '8 sports' and 'No line on screen has an edge' over an empty board."""
+    launch, _ = slate
+    p = launch('nhl', 390)
+    selected(p, 'nhl')
+    p.wait_for_function("n => document.querySelector('.rx-sport-list').textContent.trim() === n + ' sports'", arg=len(GAMES))
+    full = p.locator('.rx-sport-list').inner_text().strip()
+    p.evaluate("""() => {
+      window.said = []; window.notes = [];
+      const look = () => {
+        const n = document.querySelector('.rx-sport-list').textContent.trim(), note = document.querySelector('#hub-sort-note').textContent;
+        if (said.at(-1) !== n) said.push(n);
+        if (note && !document.querySelector('#hub-rows tr[data-record]')) notes.push(note);
+        requestAnimationFrame(look);
+      };
+      look();
+    }""")
+    p.locator('#hub-sports [data-id=cfb]').tap()
+    selected(p, 'cfb')
+    p.locator(f'{ROW}[data-record^="cfb|"]').first.wait_for()
+    p.wait_for_timeout(600)
+    assert p.evaluate('said') == [full]
+    assert p.evaluate('notes') == []
+    assert not p.errors
 
 
 def test_favorites_leave_hidden_sports_available_in_picker(slate):

@@ -769,26 +769,18 @@
        .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',note:el.dataset.inventory,
          amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
    }
-   // The strip can stop halfway through a word when the final item is
-   // selected. Observe its own viewport, without measuring on each swipe.
-   // Keep the full tab in the layout and available to keyboard navigation.
-   const sportEdges=sportsBar&&typeof IntersectionObserver!=='undefined'
-     ?new IntersectionObserver(changes=>{
-       for(const change of changes){
-         change.target.toggleAttribute('data-rx-fragment',
-           change.isIntersecting&&change.intersectionRatio<.9);
-       }
-     },{root:sportsBar,threshold:[0,.9]}):null;
-   let observedSports=[];
-   function watchSportEdges(){
-     if(!sportEdges)return;
-     const buttons=Array.from(sportsBar.querySelectorAll('button[data-hub=sport][data-id]'));
-     if(buttons.length===observedSports.length&&buttons.every((b,i)=>b===observedSports[i]))return;
-     for(const b of observedSports)if(!buttons.includes(b))sportEdges.unobserve(b);
-     for(const b of buttons)if(!observedSports.includes(b))sportEdges.observe(b);
-     observedSports=buttons;
-   }
-   let lastSport='', alignFrame=0;
+   // While a board or the list of sports is still arriving both numbers climb
+  // ("1 sport", "3 sports", "8 sports"). Show the last complete number, or
+  // none, until the answer is there. Never wait longer than eight seconds.
+  let arrivingSince=0,settleTimer=0,settledSports='',settledApps=null;
+  function arriving(){
+    if(!H.loading&&!sportsBar?.querySelector('[data-reserving]')){arrivingSince=0;return false;}
+    if(!arrivingSince)arrivingSince=Date.now();
+    if(Date.now()-arrivingSince>8000)return false;
+    if(!settleTimer)settleTimer=setTimeout(()=>{settleTimer=0;paintSports();paintApps();},250);
+    return true;
+  }
+  let lastSport='', alignFrame=0;
    // A count update is not a request to move the strip. Avoid measuring layout
    // during mutation delivery, especially while a board is still being built.
    function anchorSport(shown,resized=false){
@@ -833,10 +825,10 @@
      sportMenu.setAttribute('aria-expanded',String(open));
      const label=count+(count===1?' sport':' sports');
      sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
-     const content='<span>'+(count?label:'Sports')+'</span>'+icon('down',15);
+     if(!arriving())settledSports=count?label:'Sports';
+    const content='<span>'+(settledSports||'Sports')+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
-     watchSportEdges();
-     anchorSport(all);
+      anchorSport(all);
      if(!open)return;
      const pick=({id,on,amount,note})=>{
        const [title,sub,symbol]=id==='all'?['All sports','','board']:competitions[id]||[SPORTS[id]||id.toUpperCase(),'','board'];
@@ -892,7 +884,10 @@
      appMenu.hidden=!count&&!hide.length;
      appMenu.setAttribute('aria-expanded',String(dlg.open&&dlg.dataset.kind==='books'));
      appMenu.setAttribute('aria-label','Choose an app, '+label+' selected, '+count+' available');
-     const html=(picked?bookLogo(picked.id)+'<b>'+e(labelOf(picked.id))+'</b>':'Apps <b>'+count+'</b>')+icon('down',14);
+     if(!arriving())settledApps={sport:H.sport,count};
+    // Another sport's number keeps its room but is not shown as this one's.
+    const known=settledApps?.sport===H.sport;
+    const html=(picked?bookLogo(picked.id)+'<b>'+e(labelOf(picked.id))+'</b>':'Apps <b'+(known?'':' style="visibility:hidden"')+'>'+(settledApps?.count??count)+'</b>')+icon('down',14);
      if(appMenu.dataset.value!==html){appMenu.innerHTML=html;appMenu.dataset.value=html;}
      if(dlg.open&&dlg.dataset.kind==='books'){
        const cells=rows.map(({id,el,n})=>{
