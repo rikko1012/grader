@@ -386,8 +386,9 @@
           cell(e(fmtMove(r.edge,2)),e(sideName(r.side)),'is-good');
       }else{
         right=(finite(prob)?cell(e(arrow(a)+' '+pct(prob)),e(sideName(a))):cell('No match',type==='model'?'Model':'Market'))+
-          cell(finite(ev.be)?e(pct(ev.be)):'Held',type==='model'?'Model':'Market','pgd-count')+
-          (finite(ev.edge)?cell(e(fmtMove(ev.edge)),e(q.label),positive(ev.edge)):cell(q.held||q.side&&a!==q.side?'0U':!finite(prob)?'No price':'View',q.held||q.side&&a!==q.side?e(holdInfo(q,a)[0]):!finite(prob)?'Compare':'Terms'));
+          cell(finite(ev.be)?e(pct(ev.be)):'N/A',type==='model'?'Model':'Market','pgd-count')+
+          (finite(ev.edge)?cell(e(fmtMove(ev.edge)),e(q.label),positive(ev.edge)):
+            q.held||q.side&&a!==q.side?cell('0U'):!finite(prob)?cell('No price','Compare'):cell('View','Terms'));
       }
       const line=cell(e(short(g.line)),!v.std?'Alt':'','pgd-mark');
       const model=p==='odds'&&modelFor(g);

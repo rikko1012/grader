@@ -120,6 +120,8 @@ def test_zero_units_support_manual_payout_checks_without_recommendations(desk):
     for n in (1, 2):
         card = player(p, n)
         assert "0U" in card.inner_text()
+        assert card.locator(".pgd-cell").last.text_content().strip() == "0U"
+        assert "Held" not in card.inner_text()
         card.click()
         assert "complete entry" in p.locator(".pgd-focus .pgd-proof").inner_text()
         assert not p.locator("[data-desk=add]").count()
