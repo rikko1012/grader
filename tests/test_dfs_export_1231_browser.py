@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import workspace_api
+import workspace_desk
 from tests.test_board_first_1222 import board_of, line, stamp
 from tests.test_dfs_dk_1231 import row, sheet
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
@@ -43,6 +44,8 @@ def fixture(now, partial=False, *, deductions=False):
 
 @pytest.fixture
 def local_member(env, monkeypatch, request):  # noqa: F811
+    # Each browser fixture has its own server but uses the same synthetic member.
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     for k, v in {"SCOUT_UI_V3": "1", "SCOUT_TOOLS_NEW": "1", "SCOUT_BOARD_FIRST": "0"}.items():
         monkeypatch.setenv(k, v)
     mode = getattr(request, 'param', False)
@@ -275,3 +278,27 @@ def test_captain_swap_explains_multiplier_without_inventing_a_new_player(local_m
         assert group.locator("li").count() == 2
     assert changes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.querySelector('li > span').clientWidth >= el.clientWidth * .42")
     assert not p.errors
+
+
+@pytest.mark.parametrize("limit,wait,reason", [(1, "60", "in a minute"), (12, "2", "are busy")])
+def test_throttled_import_distinguishes_capacity_from_bad_csv(local_member, monkeypatch, limit, wait, reason):
+    import threading
+    p, file = local_member("chromium", 1440)
+    # The first upload already succeeded. Make a second upload compete
+    # with that user or with the server's simultaneous parser cap.
+    monkeypatch.setattr(workspace_desk, "UPLOADS_PER_MINUTE", limit)
+    if wait == "2":
+        monkeypatch.setattr(workspace_desk, "_IMPORTS", threading.BoundedSemaphore(0))
+    assert p.locator("[data-desk=forget]").is_visible()
+    count = len(p.posts)
+    p.locator(".pgd-dfs-head [data-desk=import]").click()
+    with p.expect_response(lambda r: "/api/upgrade/desk?" in r.url and r.request.method == "POST") as res:
+        p.locator("[data-field=file]").set_input_files(file)
+    assert res.value.status == 429 and res.value.headers["retry-after"] == wait
+    warning = p.locator(".pgd-warn").first
+    warning.wait_for()
+    assert reason in warning.inner_text()
+    assert "sport, contest file" not in warning.inner_text()
+    assert p.locator("[data-desk=forget]").is_visible()
+    assert p.locator("[data-field=file]").is_enabled()
+    assert len(p.posts) == count + 1 and not p.errors

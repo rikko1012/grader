@@ -6,12 +6,15 @@ from urllib.parse import urlsplit
 import pytest
 
 import workspace_api
+import workspace_desk
 from tests.test_desk_hub_1231_browser import sample
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 
 @pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
 def test_new_best_center_invalidates_before_copy_or_auto_rebuild(env, monkeypatch, engine, width):
+    # Each browser fixture has its own server but uses the same synthetic member.
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "1")
     monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")

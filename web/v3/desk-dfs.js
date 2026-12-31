@@ -234,7 +234,10 @@
         notify('Imported '+value.players.length+' players from '+brand()+'.');
       }catch(err){
         if(!valid())return;
-        msg=[400,413,415,422].includes(err.status)&&typeof err.doc?.error==='string'?err.doc.error:
+        // A rejected upload did not invalidate the existing slate. Do not
+        // blame the salary file or silently re-send it on capacity limits.
+        msg=[400,413,415,422,429].includes(err.status)&&typeof err.doc?.error==='string'&&err.doc.error?err.doc.error:
+          err.status===429?'Salary imports are busy. Try again in a moment.':
           err.message==='encoding'?'Choose a UTF-8 salary CSV.':'Check the sport, contest file and start time, then try again.';
       }finally{if(req===request){transferring=false;if(valid())draw();}}
     }
