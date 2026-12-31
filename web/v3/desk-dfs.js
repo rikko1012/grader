@@ -8,7 +8,8 @@
   const label=a=>a?.positions?.join('/')||a?.role||'Position unlisted';
   const full=(s,r)=>r?.positions?.length?r.positions:String(r?.role||'').split(/[-/]/).filter(Boolean);
   const byName=(a,b)=>a.name.localeCompare(b.name,'en');
-  const pts=(n,d=1)=>finite(n)?num(n,d):'N/A';
+  // Avoid a minus sign when a deduction rounds to zero at the displayed precision.
+  const pts=(n,d=1)=>finite(n)?num(Math.abs(n)<.5*10**-d?0:n,d):'N/A';
   const headline=name=>'<h3>'+e(name)+'</h3>';
   const stamp=x=>'<span class="pgd-pill">'+e(x)+'</span>';
   function compact(g){return g.away+' @ '+g.home;}

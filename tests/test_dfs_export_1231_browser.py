@@ -15,7 +15,7 @@ from tests.test_dfs_dk_1231 import row, sheet
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 
-def fixture(now, partial=False):
+def fixture(now, partial=False, *, deductions=False):
     start = datetime.fromtimestamp(now + 7200, tz=ZoneInfo("America/New_York"))
     game = "DEN@MIN " + start.strftime("%m/%d/%Y %I:%M%p %Z")
     names = ["A. León, Jr.", *(f"Player {i}" for i in range(2, 7))]
@@ -30,10 +30,12 @@ def fixture(now, partial=False):
                            ("steals", .5), ("blocks", .5), ("turnovers", 4)):
             if partial and i==5 and stat in ("steals","blocks","turnovers"):
                 continue
+            if deductions and stat == 'turnovers':
+                mean = [0, .006, .01, 1, 2, 4][i]
             records.append(line(i+1, now, game="nba:espn:345", event__id_kind="canonical",
                                 event__label="DEN @ MIN", player__name=name, player__role="PG",
                                 player__team=team, player__opponent=opp, player__id=f"nba:player:espn:{700+i}",
-                                stat=stat, period="full_game", ln=mean-.5, scout__projection=mean,
+                                stat=stat, period="full_game", ln=max(.5, mean-.5) if deductions else mean-.5, scout__projection=mean,
                                 offer__platform_label=sources[i], offer__revision="private-revision",
                                 offer__offer_id=f"underdog-{i}-{stat}"))
     return board_of(records, board_at=stamp(now)), sheet(*rows).encode()
@@ -43,7 +45,8 @@ def fixture(now, partial=False):
 def local_member(env, monkeypatch, request):  # noqa: F811
     for k, v in {"SCOUT_UI_V3": "1", "SCOUT_TOOLS_NEW": "1", "SCOUT_BOARD_FIRST": "0"}.items():
         monkeypatch.setenv(k, v)
-    board, salary = fixture(int(time.time())//60*60, partial=getattr(request, "param", False))
+    mode = getattr(request, 'param', False)
+    board, salary = fixture(int(time.time())//60*60, partial=mode is True, deductions=mode == 'deductions')
     original = workspace_api.GET["board"]
 
     def answer(h, srv, q, *rest):
@@ -225,3 +228,19 @@ def test_partial_needs_individual_average_approval_and_preserves_subtotal(local_
     focus.locator('[data-desk=approve]').click()
     assert row.locator('[data-desk=lock]').is_disabled()
     assert not get('[data-desk=save-csv]').count() and not p.errors
+
+
+@pytest.mark.parametrize("local_member", ["deductions"], indirect=True)
+@pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
+def test_scoring_zero_has_no_false_deduction_and_negative_points_stay_negative(local_member, engine, width):
+    p, _ = local_member(engine, width)
+    for key, shown in [(300, "0.00"), (301, "0.00"), (302, "-0.01"), (303, "-0.50")]:
+        row = p.locator(f'.pgd-pool-player:has([data-desk=lock][data-key="{key}"])')
+        row.locator('[data-desk=athlete]').click()
+        focus = p.locator('.pgd-focus:visible')
+        amount = focus.locator('.pgd-component').filter(has_text="Turnovers").locator('strong')
+        assert amount.inner_text() == shown
+        close = p.locator('.pgd-sheet-top [data-desk=hide]:visible')
+        if close.count():
+            close.first.click()
+    assert not p.errors
