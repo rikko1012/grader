@@ -16,9 +16,14 @@ SRC = (Path(__file__).resolve().parent.parent / "web" / "upgrade.js").read_text(
 
 
 def _generate_batch_source():
-    start = SRC.index("  const GEN_ROUNDS")
-    end = SRC.index("  async function useGenerated")
-    return SRC[start:end]
+    # generateBatch also checks the service clock and event lock when a
+    # board-priced stake has a deadline. Include the shipped checks in Node.
+    return "\n".join(SRC[SRC.index(start):SRC.index(end)] for start, end in (
+        ("  let SKEW = 0;", "  window.scoutNow = serverNow;"),
+        ("  const locks = new WeakMap();", "  const startWord ="),
+        ("  function stakeExpired(", "  const gaRow ="),
+        ("  const GEN_ROUNDS", "  async function useGenerated"),
+    ))
 
 
 HARNESS = r"""

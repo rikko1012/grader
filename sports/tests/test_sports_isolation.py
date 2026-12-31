@@ -24,6 +24,13 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # Run the named NHL research receipts through the actual web reader.
+    "tests/test_nhl_named_games_1231.py": {
+        "sports.new_sports.current_quotes", "sports.new_sports.forecast", "sports.new_sports.identity",
+        "sports.new_sports.member", "sports.new_sports.member_research", "sports.new_sports.nhl_named_games",
+        "sports.new_sports.splits", "sports.new_sports.store", "sports.tests.test_nhl_pending_form_1226.NOW",
+        "sports.tests.test_nhl_pending_form_1226.at", "sports.tests.test_nhl_pending_form_1226.facts",
+        "sports.tests.test_nhl_position_1227.seal"},
     # Replay a verified box score through the member adapter and exercise
     # the college quote refresh. Only these test symbols may cross services.
     "tests/test_research_joins_1229.py": {

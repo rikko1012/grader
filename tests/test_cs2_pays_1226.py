@@ -26,7 +26,9 @@ const real=[
     assert(start>=0,n);
     return hub.slice(start).match(/^[\s\S]*?;\n(?=  [^\s}])/)[0];
   }),
-  ...['displayStake','quoteSide','bookPriceSummary','cardBooks','tennisBase','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
+  block(hub,'  const isExchange = ',';\n'),
+  ...['contractLife','retiredContract'].map(n=>block(hub,'  const '+n+'=',';\n')),
+  ...['displayStake','contractEnd','expiredOffer','visibleSiblings','quoteSide','bookPriceSummary','cardBooks','tennisBase','decisionHtml','readRow','legRead1209','paintBatch','slipAnswer'].map(n=>fn(hub,n))
 ].join('\n');
 eval('('+check.toString().replace('function check(){',()=> 'function check(){\n'+real+'\n')+')()');
 function check(){
@@ -34,6 +36,7 @@ function check(){
   const R={boards:{},me:{features:{}}},T={legs:[]}, H={batchCheck:{},batchMsg:{},detailState:'ready',research:{}};
   const C={cs2Pays,offerKey,legWithheld,batchStatus,printedChanceOf,siblings:r=>[r],started:()=>false,onSlip:()=>false,
     oneSided:()=>false,chanceNote:()=>'',PLATFORMS:{underdog:{label:'Underdog'}}};
+  const exchanges=new Map();
   const SPORTS={cs2:'CS2'}, FACE_LG={}, HUB={noteDeadline:t=>assert(t>now)}, X_ICON='', BOOK_SHORT={},PICKEM=['underdog'];
   const ageCut=null,compareCell=()=>'<button class="h-compare"><b>1 app</b></button>',bestOf=()=>null,
         nfSide=r=>r.scout.side,age=()=>'',emOf=x=>x.length*.5;
@@ -42,7 +45,7 @@ function check(){
   const legNotes=()=>[],launched=()=>false,legFace=()=>'',safeBookLink=()=>false,U9A=()=>true,offFact=()=>false,bumpHtml=()=>'',qol=()=>false;
   const myBooks=x=>x,unavailableReason=()=>'',pairedForm=()=>null,historyProjection=()=>'',gradeChip=()=>'',notOffered=()=>false,
     key=r=>r.offer.offer_id,kindOf=()=>'',estimateBand=()=>false,belowChip=()=>'',P=()=>false,bookOnly=()=>false,BM=()=>false,rotationHtml=()=>'';
-  const typeLabel=()=>'',batchWhy=()=>'',statsText=()=>'',exposureHtml=()=>'',bmPairsHtml=()=>'',paintGenCounts=()=>{},
+  const typeLabel=()=>'',batchWhy=()=>'',statsText=()=>'',exposureHtml=()=>'',teamNotice=()=>'',bmPairsHtml=()=>'',paintGenCounts=()=>{},
     eligibilityHtml=()=>'',BATCH_STATE={},setTimeout=()=>0;
   let verified=0,blocked=0,ordinary=0;
   for(const base of data.rows) for(const sd of ['over','under']){

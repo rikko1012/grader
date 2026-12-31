@@ -85,6 +85,7 @@ field goals: field goals made, fgs, fg made, fgm
 kicking points: kicker points
 sacks: sack
 goals: goal
+goals allowed
 shots
 shots on goal: sog, sogs
 shots on target: sot, shots on net

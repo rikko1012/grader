@@ -51,9 +51,12 @@ def test_an_older_index_date_cannot_replace_the_comparison_clock_while_decoding(
         page.goto(v3.url + '/sports#/board?sport=nba', wait_until='domcontentloaded')
         until(page, lambda: pending and page.evaluate('!!window.finishComparison'))
         page.wait_for_timeout(180)
+        calibrated = page.evaluate('window.scoutNow()')
+        assert calibrated >= made[0] * 1000
         pending.pop().fulfill(json={'sport': 'nba', 'at': time.time(), 'players': [], 'defense': []},
                               headers={'Date': formatdate(made[0] - 1, usegmt=True)})
-        page.wait_for_function('made=>window.indexRead&&window.scoutNow()<made', arg=made[0] * 1000, timeout=2500)
+        page.wait_for_function('window.indexRead === true', timeout=2500)
+        assert page.evaluate('window.scoutNow()') >= calibrated
         page.evaluate('window.finishComparison()')
         player = card(page, 'Marlon Reyes')
         player.get_by_text('56.1%', exact=True).first.wait_for(timeout=3000)

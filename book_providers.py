@@ -957,7 +957,14 @@ DABBLE_RETRY_S = 5.0                # a failed background build is not restarted
 
 def _dabble_refresh(srv, key, compute, stamp, options):
     try:
-        srv.shared(key + stamp, compute, **options)
+        if key[:2] == ("ws_market_edge", "nba"):
+            # This poll already has a usable answer. Leave the last slot for
+            # members and let them retry a skipped refresh as soon as it expires.
+            import background_turn
+            with background_turn.discovery():
+                srv.shared(key + stamp, compute, **options)
+        else:
+            srv.shared(key + stamp, compute, **options)
     except Exception:               # noqa: BLE001 - a failed refresh keeps the last answer until its window ends
         pass
     finally:

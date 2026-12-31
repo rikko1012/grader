@@ -121,9 +121,40 @@ def _reference(row, peer, anchor, at, feeds, now, until):
             return data, stop, wire.digest([row["row_id"], o["revision"], other["revision"], at, stop, data])
 
 
+def _named(item, packet, checked, feeds, now, until):
+    """A worker-only name receipt binds this exact offer, independent of any other book's line."""
+    from offer_contracts import nhl_names
+    o, row = item["offer"], item["row"]
+    stamp, proof = packet
+    at, seen, expiry, event, player, log = proof
+    tick, offered = wire.ts(at), wire.ts(seen)
+    earliest = min(wire.ts(event), wire.ts(player))
+    ids = _ids(log)
+    if (at != checked or not nhl_names.target(row) or stamp != nhl_names.seal(o, proof)
+            or ids[1] != nhl_names.PAIRS[o["player_id"]][3] or row.get("link", {}).get("event_id", ids[0]) != ids[0]
+            or o["observed_at"] != feeds[o["platform"]]["at"] or item["rec"]["history"].get("l10")
+            or not offered <= tick <= now or max(wire.ts(event), wire.ts(player)) > tick
+            or not offered <= wire.ts(o["observed_at"]) <= wire.ts(row["quote"]["evaluated_at"]) <= now
+            or set(log) != {"player_id", "event_id", "stat", "scope", "games"}):
+        return
+    stop = min(until(row), tick + wire.ANALYSIS_LIFE, offered + wire.LIFE, wire.ts(expiry), earliest + 21600)
+    if now < stop:
+        data = _games(log, ids, (o["scope"], o["stat"]), tick)
+        if data and (o["stat"] != "first_goal_scorer" or all(g[3] <= 1 for g in data["games"])):
+            data["nhl_named_games"] = True
+            return data, stop, stamp
+
+
 def references(doc, checked, index, now, until):
     """Input consists of already-accepted offers. Reject ambiguous bindings before deduplication."""
-    at, feeds = doc["analysis_at"], doc["feeds"]
+    names = doc.get("nhl_named_games")
+    # member.build emits the original analysis directly. A quote refresh
+    # always adds analysis_at, including an explicit null for prices alone.
+    initial = "analysis_at" not in doc
+    at = doc["built_at"] if initial else doc["analysis_at"]
+    if at is None:
+        return
+    feeds = doc["feeds"]
     tick = wire.ts(at)
     if (not 0 <= now - tick < wire.ANALYSIS_LIFE or tick > wire.ts(doc["built_at"])
             or any(feeds[p]["state"] != "ok" or not 0 <= now - wire.ts(feeds[p]["at"]) < wire.LIFE
@@ -132,12 +163,18 @@ def references(doc, checked, index, now, until):
     # Bound by the member publication limits. A duplicate or conflicting
     # provider player/fixture or quote ID cannot establish a witness.
     actors, blocked, offers, anchors = {}, set(), {}, {}
+    named_actors = {}
     for r, why in checked:
         try:
             o = r["offer"]
             if o["platform"] != wire.UD:
                 continue
             pid = o["event_id"], o["player_id"]
+            if names and r["row_id"] in names:
+                # Even an unlinked sibling can contradict this player's role on a reprice.
+                signature = _actor(o), o.get("team_name"), o.get("opponent_name"), r.get("link")
+                if named_actors.setdefault(pid, signature) != signature or why:
+                    blocked.add(pid)
             if offers.setdefault(o["offer_id"], r) != r:
                 offers[o["offer_id"]] = None
             if why or not ("link" in r or "identity" in r):
@@ -176,6 +213,18 @@ def references(doc, checked, index, now, until):
     for (app, _), item in index.items():
         try:
             r, o = item["row"], item["offer"]
+            if isinstance(names, dict) and len(names) <= 5 and r["row_id"] in names:
+                if app == wire.PP:
+                    group = tuple(o[k] for k in ("event_id", "player_id", "scope", "stat"))
+                    raw = raw_ids.get(o["offer_id"])
+                    if not r.get("price_ladder_only") or not raw or raw_groups.get(group) != raw:
+                        continue
+                elif offers.get(o["offer_id"]) is not r or (o["event_id"], o["player_id"]) in blocked:
+                    continue
+                ref = _named(item, names[r["row_id"]], at, feeds, now, until)
+                if ref:
+                    yield item, ref
+                continue
             if (app != wire.UD or (o["scope"], o["stat"]) not in _LABELS or "link" not in r
                     or item["rec"]["history"].get("l10") or offers.get(o["offer_id"]) is not r):
                 continue
@@ -184,6 +233,12 @@ def references(doc, checked, index, now, until):
             if pid in blocked or not peer or pid not in anchors:
                 continue
             other = peer["offer"]
+            # On the original pass both UD evaluations and the sealed PP
+            # log (checked in _reference) must use this exact build clock.
+            if initial and (r["quote"]["evaluated_at"] != at or wire.ts(other["observed_at"]) > tick
+                            or any(w["join"]["evaluated_at"] != at or wire.ts(w["join"]["forecast_confirmed_at"]) > tick
+                                   for _, w in anchors[pid])):
+                continue
             group = tuple(other[k] for k in ("event_id","player_id","scope","stat"))
             raw = raw_ids.get(other["offer_id"])
             if not raw or raw_groups.get(group) != raw:

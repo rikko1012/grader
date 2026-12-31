@@ -182,6 +182,9 @@ def test_rollback_reads_by_etag_and_keeps_the_letter(feed, monkeypatch):
 
 def test_700_members_after_the_crossing_share_one_rebuild(feed, monkeypatch):
     import server
+    # The independent book-lines refresh can come due during the crossing.
+    # Its request has no board part and this board-only feed would count it as primary.
+    monkeypatch.setenv("SCOUT_SUPPLEMENTAL_BOOKS", "0")
     builds, lock, real = [0], threading.Lock(), ws._build
 
     def counted(srv, lg):

@@ -5,7 +5,12 @@ String checks on the shipped file (the browser behaviour is tests/test_tour_1221
 - every card tab the tour names has its own text (no generic fallback);
 - a shared research view (/?research=...#/board?...) is a deep link the tour never opens over;
 - the member copy rules hold for everything in the file."""
+import json
 import re
+import shutil
+import subprocess
+
+import pytest
 
 from tests.test_tour_1220 import ROOT, TOUR_JS
 
@@ -38,8 +43,16 @@ def test_new_guide_sections_exist_and_are_gated():
 
 
 def test_at_most_three_new_tour_steps_and_their_anchors():
-    ids = re.findall(r"\{id: '([a-z]+)', title: '", CODE)
+    def steps(name):
+        block = re.search(r"var " + name + r" = \[(.*?)\n  \];", CODE, re.S).group(1)
+        return re.findall(r"\{id: '([a-z]+)', title: '", block)
+
+    ids = steps("STEPS")
     assert ids == ["sports", "row", "chips", "research", "card", "tabs", "slip", "edge", "potd", "picks", "record", "notify", "more"], ids
+    short = steps("STEPS5")
+    assert short == ["sports", "read", "open", "slip", "picks"]
+    assert re.findall(r"\{id: '([a-z]+)', title: '", CODE) == ids + short
+    assert "FIVE ? STEPS5 : STEPS" in CODE
     assert "first(['#hub-board-section .rx-bar .rx-explore', '#hub-board-section .rx-bar .rx-tabs'])" in CODE
     assert "D.querySelector('.sc-v3-bar [data-v3-bell]')" in CODE and ".sc-v3-bar [data-v3-help]" in CODE
     assert "{id: 'research', title: 'Research views', has: researchOn," in CODE
@@ -51,10 +64,42 @@ def test_every_named_card_tab_has_its_own_text():
     keys = set(re.findall(r"^\s*(\w+):", block, re.M))
     player = (ROOT / "web" / "v3" / "player.js").read_text(encoding="utf-8")
     extra = set(re.findall(r"\['(\w+)', '[^']+'\]", re.search(r"var EXTRA_TABS = \[(.*?)\];", player, re.S).group(1)))
-    assert extra == {"matchup", "shooting", "weather", "court", "lineups", "odds", "role", "history"}, extra
+    assert extra == {"study", "conditions", "matchup", "shooting", "weather", "court", "lineups", "odds", "role", "history"}, extra
     assert extra <= keys and {"results", "maps", "duo", "evidence", "lines", "stats", "ask", "game", "overview"} <= keys
     assert "TAB_TEXT[k] || TAB_TEXT.game" not in CODE                       # no generic text for a tab it does not know
     assert "if (name && t && !items.some(" in CODE
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node")
+def test_player_research_tour_names_the_visible_tabs_and_gates_the_guide():
+    words = re.search(r"var TAB_TEXT = \{.*?\n  \};", CODE, re.S).group()
+    tabs = CODE[CODE.index("{id: 'tabs', title:"):CODE.index("{id: 'slip', title:")]
+    more = CODE[CODE.index("    var more = !l3"):CODE.index("    S.push({id: 'card'")]
+    study = (ROOT / "web" / "v3" / "player-study.js").read_text(encoding="utf-8")
+    sports = re.search(r"const sports = new Set\((\[.*?\])\);", study).group(1)
+    js = words + "\nconst tabs = [" + tabs + "][0], sports = " + sports + ";\n" + """
+const me = () => ({features:{}}), txt = b => b.name, esc = x => x;
+function render(a,b) {
+  const tab = (id,name) => ({name, getAttribute: () => id});
+  return tabs.body({querySelectorAll: () => [tab('study',a),tab('conditions',b),tab('unknown','Mystery')]});
+}
+function guide(l3,rx,tools,sport) {
+  const calls = false, has = s => s === sport, V = {playerStudy: tools, splits: tools};
+""" + more + """
+  return more.map(x => x[1]).filter(x => x === TAB_TEXT.study || x === TAB_TEXT.conditions);
+}
+console.log(JSON.stringify([render('Trends','Compare'),render('Line guide','Team form'),
+  sports.map(s => guide(true,true,true,s)),guide(false,true,true,'nhl'),guide(true,false,true,'nhl'),
+  guide(true,true,false,'nhl'),guide(true,true,true,'cs2')]));
+"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True)
+    normal, alternate, guides, *hidden = json.loads(out.stdout)
+    texts = guides[0]
+    assert len(texts) == 2 and all(texts) and texts[0] != texts[1]
+    assert all(rows == texts for rows in guides) and hidden == [[], [], [], []]
+    for html, labels in ((normal, ["Trends", "Compare"]), (alternate, ["Line guide", "Team form"])):
+        assert "Mystery" not in html
+        assert all(f"<b>{label}</b> {text}" in html for label, text in zip(labels, texts))
 
 
 def test_shared_research_view_is_a_deep_link():

@@ -274,6 +274,8 @@ def test_12_a_graded_sleeper_row_on_the_v3_board_reads_the_stake_its_card_prints
     pub = _slice(hub, "  let extraPub=null;", "  function paintBoard() {")
     js = r"""
 const listeners = {}, sent = [];
+globalThis.window = globalThis;
+window.scoutCardUI = {};
 globalThis.CustomEvent = class { constructor(t, o) { this.type = t; this.detail = (o || {}).detail; } };
 globalThis.document = {addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
                        dispatchEvent: e => { sent.push(e.type); (listeners[e.type] || []).forEach(f => f(e)); }};
@@ -292,6 +294,7 @@ publishExtra(); H.extraRecs = []; publishExtra();                // first paint 
 out.emptyEvents = sent.filter(t => t === 'scout-board-committed').length;
 H.extraRecs = [row('s1', true, 1), row('s2', false, 1)];
 publishExtra(); publishExtra();                                  // once per new list
+out.labelPublished = window.scoutCardUI.stakeLabel === V.stakeLabel && typeof V.stakeLabel === 'function';
 out.graded = stakeOf(V.rowRecord(tr('s1')), null);
 out.ungraded = stakeOf(V.rowRecord(tr('s2')), null);
 out.slipKeys = Object.keys(V.boardRecs());                       // slips / Lines differ: the main board only, as before
@@ -303,6 +306,7 @@ console.log(JSON.stringify(out));
 """
     got = _node(js)
     assert got["before"] is None
+    assert got["labelPublished"] is True
     assert got["graded"] == "1" and got["ungraded"] is None, got
     assert got["slipKeys"] == ["nba|prizepicks|p1"], got
     assert got["events"] == 2 and got["after"] is None, got

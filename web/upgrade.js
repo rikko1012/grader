@@ -73,11 +73,32 @@
   /* R1 2026-11-30: the server's clock, read from the Date header every API answer already carries (no extra request). A saved Auto-build
      batch is judged against it (batchStatus), so a device whose clock is wrong never shows a passed batch as current. */
   let SKEW = 0;
-  const serverNow = () => Date.now() + SKEW;
+  let calibration = null;
+  // Elapsed time still counts if the phone's wall clock gets set back.
+  // Keep the wall clock too, since some devices pause the timer in sleep.
+  const elapsedFloor = tick => calibration ? calibration.time + Math.floor(tick - calibration.tick) : -Infinity;
+  const serverNow = () => Math.max(Date.now() + SKEW, elapsedFloor(performance.now()));
   window.scoutNow = serverNow;                                   /* the countdowns of My slip */
-  function noteServerTime(r) {
+  function noteServerTime(r, requestedOrigin) {
+    if (r && r.ok === false && r.status !== 304) return; // a gateway error is not an app clock
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
-    if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
+    if (!Number.isFinite(t) || (r.scoutAt && calibration && r.scoutAt <= calibration.wall)) return;
+    const wall = Date.now(), tick = performance.now(), origin = wall - tick;
+    // The first Date calibrates even a fast device. A queued answer is
+    // relative to when it landed, not when the page consumed it.
+    const offset = t - (r.scoutAt || wall);
+    if (calibration && offset < SKEW) {
+      // A delayed Date cannot restore an expired price or stake. Correct a
+      // forward device-clock change only on a request begun after that change,
+      // and never by more than the jump relative to monotonic elapsed time.
+      const jump = Math.floor(Math.min(requestedOrigin ?? calibration.origin, origin) - calibration.origin);
+      // A short pause plus a slow response is not evidence of a device
+      // correction. Only rebase a substantial forward clock change.
+      if (jump < 60000) return;
+      SKEW = Math.max(offset, SKEW - jump);
+    } else SKEW = offset;
+    SKEW = Math.max(SKEW, elapsedFloor(tick) - wall);
+    calibration = { wall, tick, time: wall + SKEW, origin: r.scoutAt ? Math.min(origin, r.scoutAt) : origin };
   }
   function withRetryTime(r, err, gateway = false) {
     if (r.status === 429 || r.status === 503 || (gateway && (r.status === 502 || r.status === 504))) {
@@ -142,11 +163,12 @@
       }
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
       if (path === "slip-advice") adviceReads.add(ctl);
+      const requestedOrigin = pre ? null : Date.now() - performance.now();
       const r = pre || await fetch(API + path, opt);
       // A card or book-link response can finish after kickoff carrying a
       // pre-kickoff Date. It may advance the board clock, never rewind it.
       const lineReply = path === "book-line" || path.startsWith("line?");
-      if (!lineReply || Date.parse(r.headers.get("Date") || "") >= (r.scoutAt || Date.now()) + SKEW) noteServerTime(r);
+      if (!lineReply || Date.parse(r.headers.get("Date") || "") >= (r.scoutAt || Date.now()) + SKEW) noteServerTime(r, requestedOrigin);
       if (r.status === 304 && priorHits && priorHits.member === hitsMember) {
         if (SESSION.changed || R.me?.member !== hitsMember) throw accountChanged();
         if (SESSION.ended) throw sessionError();

@@ -71,8 +71,17 @@ def _open(browser, env, size, flag, monkeypatch, tag):  # noqa: F811
     monkeypatch.setattr(server.Handler, "send_response", status)
     env.at = env.now + 5
     p.clock.set_fixed_time(env.at)
+    # Compare both rendering paths at the identical, explicitly advanced
+    # clock. Browser rendering time cannot advance a quote's minute label.
+    p.add_init_script("""
+        const memberClockOrigin = Date.now();
+        Object.defineProperty(performance, 'now', {
+            configurable: true, value: () => Date.now() - memberClockOrigin
+        });
+    """)
     p.goto(env.url + "/#scout/board?sport=cs2")
     p.wait_for_selector("#hub-rows tr[data-record][data-sc]", state="attached", timeout=30000)
+    p.wait_for_selector('#hub-sports[aria-busy="false"]', state="attached", timeout=15000)
     p.wait_for_timeout(2500)
     return c, p, reads
 

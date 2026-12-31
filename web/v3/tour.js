@@ -142,6 +142,8 @@
     game: 'Splits and setting for this sport: sides, roles, lanes or game parts.',
     /* tour-update-1221: the card's extra tabs (player.js EXTRA_TABS; research-card.js, research-focus.js, line-replay.js,
        research-tape.js, research-calls.js, splits.js panels). Each shows only when the card has data for it; none changes the grade. */
+    study: 'Review recent results for this stat. When no results are available, Line guide shows which numbers fall over or under the line.',
+    conditions: 'Compare two groups of past results by a stat or game condition. Team form shows recent averages for both teams when available.',
     matchup: 'Tonight\u2019s opponent: team and map form, what this opponent allows and how similar players did against it, plus Series length, Against this team and Role & results where offered. Research only.',
     history: 'Line Replay compares two lines over the same past results, Line movement shows how the line moved on each app, and for CS2 Past calls lists Grader\u2019s earlier calls on this exact line with the line then, Grader\u2019s read then and the result.',
     odds: 'Past results grouped by the team\u2019s pregame win chance, with tonight\u2019s group marked. Context only; the grade is unchanged.',
@@ -508,13 +510,16 @@
     var vw = innerWidth, vh = innerHeight, pad = 6;
     /* After a resize the same table can become stacked player cards. Keep the *row*
        in the viewport before calculating its spotlight, even when the old rect has
-       only a sliver left on screen. Do not scroll when the row is already visible. */
-    if (r && vw >= 640 && step.id === 'row') {
+       only a sliver left on screen. A visible row can still leave too little
+       space on either side for the explanations and their actions. */
+    var isKey = vw >= 640 && step && step.id === 'row' && !!r, keyMin = 238;
+    if (isKey) {
       var safe = bars(), room = safe.bottom - safe.top - 24;
-      if (r.bottom - r.top <= room && (r.bottom > safe.bottom - 8 || r.top < safe.top + 8)) {
+      var tight = !sideways() && Math.max(vh - r.bottom, r.top) < keyMin + 32;
+      if (r.bottom - r.top <= room && (tight || r.bottom > safe.bottom - 8 || r.top < safe.top + 8)) {
         var pane = scroller(t);
         if (pane) {
-          pane.scrollTop += Math.ceil(r.bottom - (safe.bottom - 12));
+          pane.scrollTop += tight ? Math.floor(r.top - (safe.top + 12)) : Math.ceil(r.bottom - (safe.bottom - 12));
           r = rectOf(t);
         }
       }
@@ -524,13 +529,17 @@
       T.spot.hidden = B <= Tp || R <= L;
       T.spot.style.cssText = 'left:' + L + 'px;top:' + Tp + 'px;width:' + Math.max(0, R - L) + 'px;height:' + Math.max(0, B - Tp) + 'px';
     } else T.spot.hidden = true;
-    var low = sideways(), c = T.card, cw = low ? Math.min(760, vw - 32) : Math.min(400, vw - 24), b = bars();
+    // This key changes width immediately. Sliding from its previous left or
+    // top can put the actions offscreen or over the player during a resize.
+    // Move the full-width key and the spotlight together, as on small screens.
+    var low = sideways(), c = T.card, cw = low ? Math.min(760, vw - 32) : Math.min(400, vw - 24);
+    c.style.transition = T.spot.style.transition = isKey && !low ? 'none' : '';
+    var b = bars();
     c.toggleAttribute('data-low', low);
     /* The first row usually spans the whole board. Lay its key across the available width,
        then keep only the explanations scrollable when a short viewport has less room. */
-    var isKey = vw >= 640 && step && step.id === 'row' && !!r;
     if (isKey) cw = Math.min(1096, vw - 48);
-    c.style.maxHeight = isKey ? Math.max(238, Math.floor(Math.max(vh - r.bottom, r.top) - 32)) + 'px' : '';
+    c.style.maxHeight = isKey ? Math.max(keyMin, Math.floor(Math.max(vh - r.bottom, r.top) - 32)) + 'px' : '';
     c.style.width = cw + 'px';
     var ch = c.offsetHeight, left, top;
     if (vw < 640 || low) {
@@ -843,6 +852,9 @@
       has('soccer') ? [['Lineups, Teams or Shots (soccer)', TAB_TEXT.lineups]] : [], has('nba') ? [['Shooting or Tracking (NBA)', TAB_TEXT.shooting]] : [],
       has('tennis') ? [['Opponent or Profile (tennis)', TAB_TEXT.court]] : [], has('nfl') || has('cfb') ? [['Weather (' + (has('nfl') && has('cfb') ? 'NFL and college football' : has('nfl') ? 'NFL' : 'college football') + ')', TAB_TEXT.weather]] : [],
       [['Splits and Test line', 'On Results, Splits narrows the past results by setting, such as tonight\u2019s. Test line shows the model\u2019s estimate at another number (Test line estimate), or on the results you picked (Sample estimate). The letter and stake stay with the line the app offers.']]);
+    if (more.length && V.splits && V.playerStudy && ['nba', 'wnba', 'cbb', 'nfl', 'cfb', 'nhl', 'mlb', 'tennis', 'soccer'].some(has)) {
+      more.unshift(['Trends or Line guide', TAB_TEXT.study], ['Compare or Team form', TAB_TEXT.conditions]);
+    }
     S.push({id: 'card', h: 'Player card', show: true, html: '<p>Tap a player on the board to open the card: the match and start time, the line on each app, Grader\u2019s side, chance, letter or Lean, stake and projection.</p>' + dl([
       ['Add', 'Puts the side on screen on your slip.'],
       ms.indexOf('around') >= 0 ? ['Build around this', 'Builds slips that all include this pick.'] : null,

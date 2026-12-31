@@ -464,7 +464,15 @@
      W.ScoutV3.teamPrices.changed=(sp,e)=>{
        const path=oddsPath(sp);
        if(!cache.has(path)||pending.has(path))return;
+       const before=cache.get(path);
        cache.set(path,{data:e.doc,error:!!e.error,retry:e.due});
+       // A shared card poll can finish after the board has already painted.
+       // Two successful empty answers have no price or loading state to
+       // repaint. Still advance the retry clock. A withdrawal, new quote
+       // or recovery from an error must repaint as usual.
+       const empty=doc=>doc?.sport===sp&&doc.events&&typeof doc.events==='object'&&
+         !Array.isArray(doc.events)&&!Object.keys(doc.events).length;
+       if(!before?.error&&!e.error&&empty(before?.data)&&empty(e.doc))return;
        if(watching(sp)){clearTimeout(timeout);timeout=setTimeout(()=>{if(watching(sp))refresh();},80);}
      };
    }

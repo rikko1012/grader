@@ -11,6 +11,24 @@ from tests.test_gen_sports_1223_browser import build, tick
 from tests.test_upgrade_browser import env as page_env, no_h_scroll  # noqa: F401
 
 
+def install_slip_clock(page):
+    # Advance elapsed time and wall time together. A wall-only jump over 60s
+    # looks like a device clock correction when a foreground read completes.
+    page.add_init_script("""{
+      const origin = Date.now();
+      Object.defineProperty(performance, 'now', {
+        configurable: true, value: () => Date.now() - origin
+      });
+      window.advanceTo = at => {
+        let wall = Date.now();
+        Date.now = () => wall;
+        wall += at - window.scoutNow();
+        document.dispatchEvent(new Event('visibilitychange'));
+        return window.scoutNow();
+      };
+    }""")
+
+
 @pytest.mark.parametrize("draft_terms", ["0", "1"])
 @pytest.mark.parametrize("open_slip", [False, True], ids=["generated", "my-slip"])
 def test_generated_board_stake_and_research_entry_remain_distinct(phone, nba, monkeypatch, open_slip, draft_terms):
@@ -34,11 +52,7 @@ def test_generated_board_stake_and_research_entry_remain_distinct(phone, nba, mo
 
     def setup(page):
         page.route("**/api/upgrade/board?sport=nba*", lambda route: route.fulfill(json=data))
-        page.add_init_script("""window.advanceTo = at => {
-          const t = Date.now() + at - window.scoutNow();
-          Date.now = () => t;
-          document.dispatchEvent(new Event('visibilitychange'));
-        }""")
+        install_slip_clock(page)
 
     page = phone("/#/slips?tab=build", w=320, setup=setup, wait='.sb-seg[data-for="hub-generation-book"]')
     tick(page, "nba")
@@ -58,9 +72,9 @@ def test_generated_board_stake_and_research_entry_remain_distinct(phone, nba, mo
         picks = made.locator("li")
         stakes = picks.locator(".h-gen-stake")
     page.wait_for_load_state("networkidle")
-    page.evaluate("at => advanceTo(at)", end * 1000 - 1)
+    assert page.evaluate("at => advanceTo(at)", end * 1000 - 1) == end * 1000 - 1
     assert stakes.all_inner_texts() == ["Board stake 1U"] * 2
-    page.evaluate("at => advanceTo(at)", end * 1000)
+    assert page.evaluate("at => advanceTo(at)", end * 1000) == end * 1000
     assert not stakes.count(), picks.all_inner_texts()
     assert picks.count() == 2
     assert not any("1U" in text for text in picks.all_inner_texts())

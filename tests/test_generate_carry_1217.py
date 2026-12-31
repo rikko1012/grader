@@ -4,14 +4,14 @@ already tracks. The real function runs in node against a stub server whose batch
 import json
 import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 
+from tests.test_audit1128_generate_client import _generate_batch_source
+
 NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
-SRC = (Path(__file__).resolve().parent.parent / "web" / "upgrade.js").read_text(encoding="utf-8")
-SOURCE = SRC[SRC.index("  const GEN_ROUNDS"):SRC.index("  async function useGenerated")]
+SOURCE = _generate_batch_source()
 
 HARNESS = r"""
 const S = %s;

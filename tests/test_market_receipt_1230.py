@@ -83,7 +83,8 @@ async function fetch(path){
   now=base+30;const check=loadMarketEdge(['nba']);await flush();
   now=base+85;indexReply();await index;
   now=base+175;edgeBody();await check;
-  assert.equal(serverNow(),base-910);
+  // First Date was base at +30 ms. The late index must not rewind the board.
+  assert.equal(serverNow(),base+145);
   assert.equal(mxDoc({sport:'nba'}),market);
   assert.equal(mxDoc({sport:'nba',started:true}),null);
   assert.equal(mxDoc({sport:'nba',expired:true}),null);
@@ -92,6 +93,94 @@ async function fetch(path){
   assert.deepEqual(calls,['market-edge?sport=nba']);
 })();
 """, tmp_path)
+
+
+@node
+@pytest.mark.parametrize('fault', ['unavailable', 'backward', 'idle'])
+def test_successful_clock_survives_retries_and_device_drift(tmp_path, fault):
+    run(CLOCK + """
+let elapsed=0,send;
+const performance={now:()=>elapsed};
+const fetch=async()=>send();
+const get=()=>apiOnce('research-index?sport=nba');
+const date=at=>reply(at,async()=>({}),null);
+(async()=>{
+  send=()=>date(base);
+  await get();elapsed=3000;now+=3000;
+  if (FAULT==='unavailable') {
+    send=()=>({...date(base+120000),status:503,ok:false});
+    await assert.rejects(get());
+    send=()=>date(base+3000);
+    await get();assert.equal(serverNow(),base+3000);
+  } else {
+    // Some devices suspend the elapsed timer while asleep.
+    now+=2000;
+    if (FAULT==='backward') elapsed+=2000;
+    assert.equal(serverNow(),base+5000);
+    if (FAULT==='backward') now-=120000;
+    assert.equal(serverNow(),base+5000);
+    send=()=>date(base+3000);
+    await get();assert.equal(serverNow(),base+5000);
+    elapsed+=1000;now+=1000;
+    send=()=>date(base+6000);
+    await get();assert.equal(serverNow(),base+6000);
+  }
+})();
+""".replace('FAULT', repr(fault)), tmp_path)
+
+
+@node
+@pytest.mark.parametrize('skew', [-420000, 420000])
+def test_server_calibration_survives_late_reads_and_a_device_clock_change(tmp_path, skew):
+    run(CLOCK + """
+let elapsed=0,send;
+const performance={now:()=>elapsed};
+const fetch=async()=>send();
+const get=()=>apiOnce('research-index?sport=nba');
+const date=at=>reply(at,async()=>({}),null);
+const early=async()=>date(base+1000);
+const askPrefs=()=>{};
+const advance=ms=>{now+=ms;elapsed+=ms;};
+(async()=>{
+  // Neither a slow nor a fast device can supply the initial server time.
+  now=base+DEVICE;
+  send=()=>date(base);
+  await get();assert.equal(serverNow(),base);
+  advance(4500);
+  send=()=>date(base+2000);
+  await get();assert.equal(serverNow(),base+4500);
+  // The membership reply can arrive behind a more recent quote as well.
+  await apiOnce('me');assert.equal(serverNow(),base+4500);
+  // A held first-page response used its original receipt, not the decode time.
+  noteServerTime({...date(base+1000),scoutAt:base+DEVICE+1000});
+  assert.equal(serverNow(),base+4500);
+  // Device jumps forward while this request is outstanding. Its old reply
+  // cannot calibrate the changed device. A subsequent request can.
+  send=()=>{advance(1500);now+=3600000;return date(base+4000);};
+  await get();
+  // A delayed sample can correct only the wall jump, not erase elapsed time.
+  send=()=>date(base+4000);
+  await get();assert.equal(serverNow(),base+6000);
+  send=()=>date(base+6000);
+  await get();assert.equal(serverNow(),base+6000);
+  // An earlier response waiting for its consumer used the old device clock.
+  noteServerTime({...date(base+1000),scoutAt:base+DEVICE+1000});
+  assert.equal(serverNow(),base+6000);
+  // A delayed 304 still returns the originally validated body, without
+  // moving the calibrated clock back or giving the body more time.
+  window.scoutFast=true;R.me={member:'local'};R.hits={};
+  const kept={rows:R.hits};hitCopies.set(R.hits,{member:'local',doc:kept,tag:'test'});
+  advance(3000);
+  send=()=>({...date(base+7000),status:304,ok:false});
+  assert.equal(await apiOnce('hits'),kept);
+  assert.equal(serverNow(),base+9000);
+  now-=3600000;
+  send=()=>date(base+9000);
+  await get();assert.equal(serverNow(),base+9000);
+  send=()=>date(base+12000);
+  await get();assert.equal(serverNow(),base+12000);
+})();
+""".replace('DEVICE', str(skew)), tmp_path)
 
 
 @node

@@ -559,6 +559,12 @@ def _loop():
                 _THREAD["scanning"] = True
                 with _LOCK:
                     e = _PARTS.get(key)
+                    # serve() records demand before it starts the member build.
+                    # A denied optional scan would cache a failure even when
+                    # the member slot is free. Leave a missing part to that
+                    # request and its retries, then let the worker recover it.
+                    if e is None and key in _USED and 0 <= time.time() - _USED[key] < MAX_DEFER_S:
+                        continue
                 until = e["tried"] + SERVE_MAX_S - 10 if e else 0.0      # stop waiting before members would need this build
                 _ensure(srv, key, force=True, pace=_pacer(srv, until))
                 _THREAD["cycles"] += 1

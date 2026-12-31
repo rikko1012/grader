@@ -899,6 +899,24 @@ def _donor_blocked(row):
     return any(row.get(key) for key in _DONOR_FLAGS)
 
 
+def _comparison_only_goals(rec, o, e, s):
+    # This extra panel cannot establish a player link, supply an estimate
+    # or authorize a stake. A price keeps every one of its own deadlines.
+    m, p = rec.get("market") or {}, rec.get("player") or {}
+    return (o.get("platform") == "prizepicks" and rec.get("price_ladder_only") is True
+            and (rec.get("history") or {}).get("nhl_named_games") is True and rec.get("view_only") is True
+            and e.get("id_kind") == "provider" and str(e.get("id")).startswith("nhl:prizepicks:")
+            and str(p.get("id")).startswith("nhl:prizepicks:") and p.get("id") == p.get("key")
+            and (m.get("stat"), m.get("period"), m.get("line_type")) == ("goals", "full_game", "demon")
+            and o.get("line") == .5 and (o.get("over") or {}).get("offered") is True
+            and (o.get("under") or {}).get("offered") is False and rec.get("market_chance") is None
+            and rec.get("point_estimate") is None and _num(rec.get("history_until"))
+            and all((o.get(side) or {}).get(k) is None for side in SIDES for k in ("price", "payout"))
+            and all(s.get(k) is None for k in ("grade", "side", "projection", "p_side", "p_over", "p_under",
+                                               "forecast_at", "model_version", "ap"))
+            and all(s.get(k) in (None, 0) for k in ("units", "units_model")))
+
+
 def _donor_until(rec, now, observation=None):
     """Last use as evidence for another offer, independent of the target's own clocks."""
     from market_column import _stamp
@@ -925,11 +943,12 @@ def _donor_until(rec, now, observation=None):
     history_end = rec.get("history_until")
     # Only the independently attached comparison panel expires on this clock.
     # It cannot supply form, forecasts or a stake. Keep every quote deadline.
-    if (history_end is not None and rec.get("sport") == "nhl" and o.get("platform") == "underdog"
+    if (history_end is not None and rec.get("sport") == "nhl"
             and (rec.get("history") or {}).get("nhl_linked_games") is True
             and s.get("read_rev") == "no-forecast" and not rec.get("point_estimate")
             and rec.get("research_only") is True and rec.get("slip_ok") is False):
-        history_end = None
+        if o.get("platform") == "underdog" or _comparison_only_goals(rec, o, e, s):
+            history_end = None
     for value in (rec.get("expires_at"), rec.get("inventory_until"), history_end,
                   s.get("donor_until"), s.get("exchange_until"), s.get("alternate_until"), s.get("stake_until")):
         if value is not None:
@@ -3638,6 +3657,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
     primary = sport in ("nba", "nfl") and base is None
+    reuse_entry = drop and (primary or (sport == "nhl" and base is None))
     observations = {} if primary and drop else None
     n = len(text)
     while i < n and text[i] != "]":
@@ -3688,7 +3708,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                     group = found.setdefault(id(matched), (matched, []))[1]
                     item = standard_line.entry(rec)
                     group.append(item)
-                    if primary and drop:
+                    if reuse_entry:
                         entry = item
         except Exception:                                    # noqa: BLE001 - one odd row never stops the other apps' lines on its prop
             STATS["errors"] += 1
@@ -4270,7 +4290,7 @@ def _tail(text, sport, base, now, funding=None, *, checkpoint=None):
     out, last, n = [], 0, 0
     positions = None
     if standard_line.on():
-        if sport in ("nba", "nfl"):
+        if sport in ("nba", "nfl", "nhl"):
             positions = {}
         rows = _listed(text, dec, positions=positions is not None, checkpoint=checkpoint)
         base = _joined(rows, base, sport, now, positions=positions)

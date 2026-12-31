@@ -359,6 +359,8 @@ def test_narrow_bell_ignores_quote_sheet_only_contracts(request, engine, seeded,
 def test_bell_rejects_cookie_switch_in_an_open_tab(request, engine, seeded, monkeypatch):
     import whop_auth
     flags(monkeypatch)
+    # A background team-odds 409 would lock the tab before the bell can recheck /mine.
+    monkeypatch.setenv("SCOUT_TEAM_ODDS", "0")
     seed_settled("other-member")
     c, p = member(request.getfixturevalue(engine), seeded, PHONE, phone=True)
     try:

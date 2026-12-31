@@ -776,6 +776,15 @@ def shown(browser, site, me, sport, body, now, locale="en-US"):
     p = c.new_page()
     try:
         p.clock.set_fixed_time(now)
+        # Both sides of this comparison use one exact instant. Otherwise
+        # rendering one path can cross a subsecond quote boundary before
+        # we even read its rows. The next offset tests the other side.
+        p.add_init_script("""
+            const firstPageOrigin = Date.now();
+            Object.defineProperty(performance, 'now', {
+                configurable: true, value: () => Date.now() - firstPageOrigin
+            });
+        """)
         p.goto(f"http://127.0.0.1:{site.port}/#/board?sport={sport}")
         p.wait_for_selector("#hub-rows tr[data-record]", state="attached", timeout=60000)
         p.wait_for_function("!document.querySelector('#hub-count').textContent.includes('Loading')")

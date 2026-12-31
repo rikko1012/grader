@@ -16,9 +16,13 @@ from tests.test_upgrade_browser import browser, env  # noqa: F401
 
 N = 260
 SNAP = """()=>{const g=s=>document.querySelector(s)?.outerHTML||'', v=s=>document.querySelector(s)?.value??'';
+ // Hidden can be set before or after the skeleton marker. Compare the
+ // complete element and every value, independent of attribute order.
+ const empty=()=>{const n=document.querySelector('#hub-empty');if(!n)return '';
+   return JSON.stringify([n.tagName,n.getAttributeNames().sort().map(k=>[k,n.getAttribute(k)]),n.innerHTML]);};
  return {rows:g('#hub-rows'),count:document.querySelector('#hub-count').textContent,tabs:g('#hub-sports'),chips:g('#hub-chips'),quick:g('#hub-quick9'),
   pages:g('#hub-pagination'),head:g('#hub-table thead'),books:g('#hub-platform'),stat:g('#hub-stat'),views:g('#hub-views'),
-  note:g('#hub-sort-note'),health:g('#hub-health'),empty:g('#hub-empty'),values:['side','stat','minGrade','sort','views','q'].map(k=>v('#hub-'+k)).join('|')}}"""
+  note:g('#hub-sort-note'),health:g('#hub-health'),empty:empty(),values:['side','stat','minGrade','sort','views','q'].map(k=>v('#hub-'+k)).join('|')}}"""
 
 
 def pick(i, v):
@@ -112,8 +116,17 @@ def run(browser, env, size, flag, monkeypatch):  # noqa: F811
     p.on("response", lambda r: reads.append(r.status) if "/api/upgrade/board" in r.url and "sport=" not in r.url else None)
     env.at = env.now + 5
     p.clock.set_fixed_time(env.at)
+    # Compare the same instant in both runs. Only the explicit LATER step
+    # advances time in this fixture. Real rendering time must not age quotes.
+    p.add_init_script("""
+        const testClockEpoch = Date.now() - 5000;
+        Object.defineProperty(performance, 'now', {
+            configurable: true, value: () => Date.now() - testClockEpoch
+        });
+    """)
     p.goto(env.url + "/#scout/board?sport=cs2")
     p.wait_for_selector("#hub-rows tr[data-record][data-sc]", state="attached", timeout=30000)
+    p.wait_for_selector('#hub-sports[aria-busy="false"]', state="attached", timeout=15000)
     assert p.evaluate("window.scoutFast===true") == (flag != "0")
     p.wait_for_timeout(1500)
     try:
@@ -174,14 +187,14 @@ def test_an_early_answer_that_waited_never_sets_the_clock_back(browser, big, mon
     p.clock.set_fixed_time(big.at)
     p.goto(big.url + "/#scout/board?sport=cs2")
     js = (Path(server.__file__).parent / "web" / "upgrade.js").read_text(encoding="utf8")
-    fn = js[js.index("function noteServerTime(r) {"):js.index("function withRetryTime(")]
+    fn = js[js.index("  let SKEW = 0;"):js.index("  function withRetryTime(")]
     try:
         for path in ("me", "board"):
             p.clock.set_fixed_time(big.at)
             p.wait_for_function("!!window.scoutEarly")
             p.evaluate("path=>{window.got=window.scoutEarly(path);return window.got.then(r=>r.ok)}", path)
             p.clock.set_fixed_time(big.at + 40)
-            skew = p.evaluate("([fn])=>window.got.then(r=>{let SKEW=0;eval(fn+';noteServerTime(r)');return SKEW})", [fn])
+            skew = p.evaluate("([fn])=>window.got.then(r=>eval(fn+';noteServerTime(r);SKEW'))", [fn])
             assert abs(skew) <= 1000, (path, skew)
     finally:
         c.close()

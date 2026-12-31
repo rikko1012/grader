@@ -1221,6 +1221,8 @@ def _nhl_linked_games(index, now, doc, checked):
             if series and len(series) == len(games["games"]):
                 tally = _past_tally(series, item["offer"])
                 tally["nhl_linked_games"] = True
+                if games.get("nhl_named_games") is True:
+                    tally["nhl_named_games"] = True
                 item["row"] = source
                 item["rec"].update(history=tally, history_until=stop)
     except BAD:
@@ -1306,6 +1308,15 @@ def _bind_research(previous, publication):
                 dirty = True
                 break
     publication["hold_rev"] = (abs(revision) + 1 if dirty else revision)
+
+
+def _publish_snapshot(sport, publication):
+    """Only signal a changed hockey revision after it is visible to readers."""
+    previous = _SNAP.get(sport)
+    _SNAP[sport] = publication
+    if sport == "nhl" and previous and previous.get("hold_rev", 0) != publication.get("hold_rev", 0):
+        import league_ready
+        league_ready.hockey_published(publication)
 
 
 def _history_end(index):
@@ -1412,7 +1423,7 @@ def _retire_quotes(srv, sport):
         _bind_research(s, fresh)
         _bind_portraits(sport, fresh)
         _swap_shared(srv, sport, s["body"], body)
-        _SNAP[sport] = fresh
+        _publish_snapshot(sport, fresh)
         return fresh
 
 
@@ -1458,7 +1469,7 @@ def _retire_periods(srv):
         _bind_research(s, fresh)
         _bind_portraits("nhl", fresh)
         _swap_shared(srv, "nhl", s["body"], body)
-        _SNAP["nhl"] = fresh
+        _publish_snapshot("nhl", fresh)
         return fresh
 
 
@@ -1607,7 +1618,7 @@ def _build(srv, sport):
     _bind_portraits(sport, publication)
     with _PERIOD_LOCK:
         _bind_research(_SNAP.get(sport), publication)
-        _SNAP[sport] = publication
+        _publish_snapshot(sport, publication)
     if not (prev and prev["body"] is body):
         import workspace_api
         workspace_api.pools_due()                       # gen-1: Auto-build's picks of this board are made behind the readers
@@ -1755,8 +1766,9 @@ def line_doc(srv, sport, book, rid, snap=None):
             except (ValueError,KeyError,TypeError,IndexError,AttributeError,OverflowError):
                 pass
         if games and sport == "nhl" and row.get("_linked_games"):
+            platform = "PrizePicks" if book == prices.PP else "Underdog"
             context.append({"label":"NHL game log", "group":"Game log",
-                            "value":"Official results counted at this Underdog line. The game log is shown for comparison."})
+                            "value":f"Official results counted at this {platform} line. The game log is shown for comparison."})
         elif games and sport in ("cfb","nhl") and (row.get("_nhl_reference") or row["research_log"].get("verified_splits")):
             market = row["offer"]["stat"]
             if sport=="cfb":

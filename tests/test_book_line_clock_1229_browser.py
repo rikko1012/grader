@@ -41,6 +41,15 @@ def board(phone, monkeypatch, ua=APP, earlier_lock=False, closed=False, delay_ca
 
     def setup(p):
         p.clock.set_fixed_time(clock[0] + device)
+        # The device and server clocks advance together only on lock().
+        # Keep elapsed time in that same fixture, including the seven
+        # minute device skew and the original Date on a late reply.
+        p.add_init_script("""
+            const lineClockOrigin = Date.now();
+            Object.defineProperty(performance, 'now', {
+                configurable: true, value: () => Date.now() - lineClockOrigin
+            });
+        """)
         p.add_init_script("Object.defineProperty(navigator, 'connection', {value:{saveData:true}})")
         p.route('**/api/upgrade/line?*', lambda r: calls.append(r) if delay_card else
                 r.fulfill(json=dict(record=target, history={}, books=[])))

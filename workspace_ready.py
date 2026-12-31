@@ -264,6 +264,82 @@ class Superseded(Exception):
     """A confirmed removal, funding price or hold retired a build in progress."""
 
 
+class _PanelRead:
+    """One assembly only. No cross-request proof or extra board copies."""
+    guard = grade = tail = None
+
+    def __init__(self, sport, src, retry=False):
+        self.sport, self.src, self.retry = sport, src, retry
+        self.previous = id(_READY.get(sport))
+
+    def start(self, guard, panel, snap, listing):
+        # The snapshot can start a price refresh. Only the panel captured
+        # BEFORE grading may differ from the original switch/hold receipt.
+        same, have, prices = self.src
+        # A missing panel can mean a disabled source or a withdrawal.
+        if (not panel or not listing or len(same) != 6 or not same[2][-1]
+                or (not self.retry and same[2][-1] == panel)):
+            return
+        # Joined readers must check their own delivery even on a timed-out
+        # wait. Keep no board or price data on the event.
+        flight = getattr(_BEHIND, "flight", None)
+        if flight is not None:
+            flight.panel_changed = True
+        import grade_every
+        self.guard, self.panel = guard, panel
+        self.snap, self.listing = snap, listing
+        self.raw = id(snap.get("body")), id(listing.get("body"))
+        self.stamp = grade_every._proof_stamp(self.sport)
+        self.src = (same[:2] + (same[2][:-1] + (panel,),) + same[3:], have, prices)
+
+    def check(self, snap, listing, base, body, now):
+        import grade_every
+        import supplemental_quotes as sq
+        import workspace_listings as wl
+        import workspace_sports as ws
+        key = self.sport, None
+        hit = grade_every._OUT.get(key)
+        if (not self.grade or not hit or self.grade != (id(hit), hit.get("id"), id(hit.get("src")), id(base))
+                or hit.get("body") is not base or hit.get("failures") or hit.get("listing_panel") != self.panel
+                or hit.get("listing_sport") != self.sport
+                or snap is not self.snap or ws._SNAP.get(self.sport) is not snap
+                or listing is not self.listing or wl.LIVE.get(self.sport) is not listing
+                or self.raw != (id(snap.get("body")), id(listing.get("body")))
+                or not wl.enabled() or listing.get("gen") != snap.get("gen") or now >= listing["stop"]
+                or not 0 <= now - listing["at"] < wl.READ_TTL
+                or not 0 <= now - snap["at"] < ws.BOARD_TTL
+                or any(d is not None and now >= d for d in (listing.get("hold"), listing.get("proof_until"),
+                                                            snap.get("price_due"), snap.get("exchange_due")))
+                or not self.guard() or self.stamp != grade_every._proof_stamp(self.sport)
+                or not grade_every.enabled() or not grade_every._made(hit, hit["src"], key)
+                or grade_every._OUT.get(key) is not hit):
+            raise Superseded()
+        if body is not base:
+            cur, tail = sq.CACHE.get(self.sport), grade_every._OUT.get((self.sport, "+"))
+            if (not cur or cur[0] is not base or cur[5] is not grade_every.origin(self.sport, body)
+                    or not tail or tail.get("id") is None or tail.get("body") is not body
+                    or tail.get("failures") or not grade_every._proof_fresh(tail)):
+                raise Superseded()
+            receipt = id(tail), tail.get("id"), id(tail.get("src"))
+            if self.tail is not None and self.tail != receipt:
+                raise Superseded()
+            self.tail = receipt
+
+
+def panel_grade(guard, held, body):
+    """Pin the exact successful grade before comparison work starts."""
+    read = getattr(_BEHIND, "check_listing", None)
+    if not isinstance(read, _PanelRead) or read.guard is not guard:
+        return
+    import grade_every
+    hit = grade_every._OUT.get((read.sport, None))
+    if (not hit or hit.get("failures") or hit.get("id") is None or hit.get("src") is not held
+            or hit.get("body") is not body or hit.get("listing_panel") != read.panel
+            or hit.get("listing_sport") != read.sport):
+        raise Superseded()
+    read.grade = id(hit), hit["id"], id(held), id(body)
+
+
 def listing_guard(sport, listing, snap):
     """Only the ready-board path can abandon an obsolete pass and retry.
 
@@ -290,16 +366,46 @@ def listing_guard(sport, listing, snap):
             return False
         return True
 
+    read = _BEHIND.check_listing
+    if isinstance(read, _PanelRead) and read.sport == sport:
+        read.start(current, panel, snap, listing)
     return current
 
 
-def _make_checked(srv, sport, make):
+def _make_checked(srv, sport, make, read=True):
     previous = getattr(_BEHIND, "check_listing", False)
-    _BEHIND.check_listing = True
+    _BEHIND.check_listing = read
     try:
         return make(srv, sport)
     finally:
         _BEHIND.check_listing = previous
+
+
+def _assembly(srv, sport, make, panel_retry=False):
+    src = _sources(sport, time.time())
+    if os.environ.get("SCOUT_BOARD_PANEL_PROOF_1231", "1") != "1":
+        return (*_make_checked(srv, sport, make), src)
+    read = _PanelRead(sport, src, panel_retry)
+    try:
+        answer = _make_checked(srv, sport, make, read)
+    except Superseded as exc:
+        exc.panel_changed = bool(read.guard)
+        raise
+    return (*answer, read if read.guard else src)
+
+
+def _panel_answer(srv, sport, previous=None):
+    """Only a newly published, independently current answer. No stale grace or transient bytes."""
+    import workspace_sports as ws
+    e = _READY.get(sport)
+    if e is None or id(e) == previous:
+        return None
+    now = time.time()
+    if (_why_not(srv, sport, e, now) or e["gen"] != (ws._SNAP.get(sport) or {}).get("gen")
+            or (e.get("proof_until") is not None and now >= e["proof_until"])
+            or withdrawn(sport, e.get("listing_basis"), now) or _READY.get(sport) is not e):
+        return None
+    return e
 
 
 def _why_not(srv, sport, e, now):
@@ -423,6 +529,11 @@ def _replacement(srv, sport, make, why, old):
                 STATS["errors"] += 1
                 break
         done = token.wait(max(0.0, end - time.monotonic()))
+        if getattr(token, "panel_changed", False):
+            current = _panel_answer(srv, sport, id(old))
+            if current is not None:
+                return current
+            break  # no superseded generation, expired grace or third pass
         latest = _READY.get(sport)
         if latest is old and done:
             # An index may reset after a restart. No cached or transient result from a superseded generation.
@@ -443,17 +554,29 @@ def _replacement(srv, sport, make, why, old):
 def _inline(srv, sport, make, why):
     STATS["inline"] += 1
     WAITED[why] = WAITED.get(why, 0) + 1
+    previous = id(_READY.get(sport))
+    changed = False
     for _ in range(2):                              # a withdrawal can arrive during grading or compression
-        src = _sources(sport, time.time())
         try:
-            body, snap, listing = _make_checked(srv, sport, make)
-        except Superseded:
+            body, snap, listing, src = _assembly(srv, sport, make, changed)
+            changed = changed or isinstance(src, _PanelRead)
+            if body is None:
+                return None
+            phase("publication")
+            got = keep(srv, sport, body, snap, listing, src)
+        except Superseded as exc:
+            changed = changed or getattr(exc, "panel_changed", False)
+            if not changed:
+                STATS["superseded"] += 1
+                continue
+        if changed:
+            # A losing pass may already have a valid successor. A missing
+            # comparison deadline still requires a kept answer on turn two.
+            current = _panel_answer(srv, sport, previous)
+            if current is not None:
+                return current
             STATS["superseded"] += 1
             continue
-        if body is None:
-            return None
-        phase("publication")
-        got = keep(srv, sport, body, snap, listing, src)
         # A snapshot read can publish a new price panel before grading,
         # or a hold can arrive during compression. Use the same two tries
         # as a withdrawal. Never relabel the first body with newer inputs.
@@ -486,10 +609,16 @@ def _first(srv, sport, make, now):
         except board_handoff.NotYet:
             # Publication precedes housekeeping. A timed-out wait can
             # already have a current, independently valid answer.
-            current = _READY.get(sport)
-            if current is not None and not _why_not(srv, sport, current, time.time()) and _READY.get(sport) is current:
-                return current
-            raise
+            if not getattr(run, "panel_changed", False):
+                current = _READY.get(sport)
+                if current is not None and not _why_not(srv, sport, current, time.time()) and _READY.get(sport) is current:
+                    return current
+                raise
+    if getattr(run, "panel_changed", False):
+        current = _panel_answer(srv, sport)
+        if current is None:
+            raise board_handoff.NotYet("changed during build")
+        return current
     e = _READY.get(sport)
     if e is not None:
         return e if _why_not(srv, sport, e, time.time()) is None else None
@@ -546,6 +675,11 @@ def keep(srv, sport, body, snap, listing, src):
         return None                                     # rows whose deadline is no longer known: never kept
     import member_coverage
     base = cur[0] if cur and cur[5] is grade_every.origin(sport, body) else None
+    read = src if isinstance(src, _PanelRead) else None
+    if read:
+        assembled = body  # identical bytes may reuse an older compressed object below
+        read.check(snap, listing, base or body, body, now)
+        src = read.src
     retry, proof_until = grade_every.cache_limits(sport, body, base, (listing or {}).get("proof_until"))
     coverage = member_coverage.bind(sport, snap, listing, base or body, now, grade_every)
     until = min(min(ends, default=float("inf")), retry)
@@ -554,6 +688,11 @@ def keep(srv, sport, body, snap, listing, src):
         if withdrawn(sport, basis, time.time()):
             return None
         old = _READY.get(sport)
+        if read and old and ((old["gen"], old["at"]) > (snap["gen"], now)
+                             or _panel_answer(srv, sport, read.previous) is not None):
+            # Lost the publication race. Never replace the winner's preview
+            # or report a warm success for the losing body.
+            raise Superseded()
         if old and (old["body"] is body or old["body"] == body):
             body, etag, br = old["body"], old["etag"], old["br"]
             STATS["same"] += 1
@@ -576,6 +715,12 @@ def keep(srv, sport, body, snap, listing, src):
                     snap = dict(snap, portraits=pictures)
             except Exception:                           # optional pictures never delay or invalidate a board
                 pass
+            if read:
+                # Compression and portraits may overlap a new publication.
+                # A later token is never evidence for this answer.
+                if _why_not(srv, sport, e, time.time()):
+                    raise Superseded()
+                read.check(read.snap, listing, base or assembled, assembled, time.time())
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
@@ -590,8 +735,11 @@ def keep(srv, sport, body, snap, listing, src):
 def _start(srv, sport, make, first=False):
     with _GUARD:
         if sport in _RUNNING:
+            if first:
+                _RUNNING[sport].first = True
             return _RUNNING[sport] if first else False
         _RUNNING[sport] = token = threading.Event()     # set when the pass is over (_run)
+        token.first = first
     try:
         ctx = contextvars.copy_context()
         threading.Thread(target=ctx.run, args=(_run, srv, sport, make, token, first), name="board-ready", daemon=True).start()
@@ -739,12 +887,16 @@ def _warm_attempt(srv, sport, make, optional, token, missing, retry):
             if not on() or background_turn.discovery_deferred() or _RUNNING.get(sport) is not token:
                 return None
             now, current = time.time(), _READY.get(sport)
-            why = _why_not(srv, sport, current, now)
-            if not why or not current or _late_ok(current, why, now):
-                return None
-        src = _sources(sport, time.time())  # lock wait is not part of the price/hold snapshot
+            if getattr(token, "panel_changed", False):
+                if ((not current and not getattr(token, "first", False))
+                        or _panel_answer(srv, sport) is not None):
+                    return None
+            else:
+                why = _why_not(srv, sport, current, now)
+                if not why or not current or _late_ok(current, why, now):
+                    return None
         _BEHIND.miss = (srv, sport) if missing else None
-        body, snap, listing = _make_checked(srv, sport, make)
+        body, snap, listing, src = _assembly(srv, sport, make, getattr(token, "panel_changed", False))
         if background_turn.discovery_deferred():
             return None
         if token is not None and snap is None and missing_primary(srv, sport):
@@ -758,6 +910,8 @@ def _warm_attempt(srv, sport, make, optional, token, missing, retry):
             raise Superseded()
         if got is None or _READY.get(sport) is not got:
             STATS["unkept"] += 1
+            if isinstance(src, _PanelRead) and (getattr(token, "demanded", False) or getattr(token, "first", False)):
+                raise Superseded()
             return None
         if (not retry and getattr(token, "demanded", False)
                 and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
@@ -808,7 +962,8 @@ def _refresh(srv, sport, make, optional, token):
                 return True
             except Superseded:
                 STATS["superseded"] += 1
-                if retry or not getattr(token, "demanded", False):
+                first = getattr(token, "first", False) and getattr(token, "panel_changed", False)
+                if retry or not (first or getattr(token, "demanded", False)):
                     return None                    # ordinary warm cancellation, no feed backoff
                 # Finish the one requested repair here, even after a timeout.
                 # Joined readers cannot schedule a third attempt on completion.

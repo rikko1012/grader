@@ -4,6 +4,7 @@ import time
 import pytest
 
 from tests.test_app_native_1223_browser import phone, webkit  # noqa: F401
+from tests.test_board_stake_1227_browser import install_slip_clock
 from tests.test_every_track_1223_browser import env  # noqa: F401
 from tests.test_gen_board_letters_1224 import get, put, rows
 from tests.test_gen_board_letters_1224_browser import nba  # noqa: F401
@@ -43,11 +44,7 @@ def test_shared_chance_and_stake_retire_in_open_slips(phone, nba, monkeypatch, o
 
     def setup(page):
         page.route("**/api/upgrade/board?sport=nba*", lambda route: route.fulfill(json=data))
-        page.add_init_script("""window.advanceTo = at => {
-          const t = Date.now() + at - window.scoutNow();
-          Date.now = () => t;
-          document.dispatchEvent(new Event('visibilitychange'));
-        }""")
+        install_slip_clock(page)
 
     page = phone("/#/slips?tab=build", w=320, setup=setup, wait='.sb-seg[data-for="hub-generation-book"]')
     tick(page, "nba")
@@ -67,10 +64,10 @@ def test_shared_chance_and_stake_retire_in_open_slips(phone, nba, monkeypatch, o
         picks = made.locator("li")
         stakes = picks.locator(".h-gen-stake")
     page.wait_for_load_state("networkidle")
-    page.evaluate("at => advanceTo(at)", end * 1000 - 1)
+    assert page.evaluate("at => advanceTo(at)", end * 1000 - 1) == end * 1000 - 1
     assert stakes.count() == 2 and all("1U" in text for text in stakes.all_inner_texts())
     assert "72.0%" in picks.first.inner_text()
-    page.evaluate("at => advanceTo(at)", end * 1000)
+    assert page.evaluate("at => advanceTo(at)", end * 1000) == end * 1000
     assert not stakes.count(), picks.all_inner_texts()
     assert picks.count() == 2
     assert not any("72.0%" in text or "1U" in text for text in picks.all_inner_texts())

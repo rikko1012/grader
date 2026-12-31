@@ -3060,10 +3060,12 @@ def _league_board(srv, sport):
     # for another grader. Only the caller owns the bounded replacement read.
     if not still_current():
         raise workspace_ready.Superseded()
-    body = grade_every.board_body(sport, _held_body(sport, (listing or snap)["body"], snap),
-                                  wait=True, still_current=still_current, watch=True)
+    held = _held_body(sport, (listing or snap)["body"], snap)
+    body = grade_every.board_body(sport, held, wait=True, still_current=still_current, watch=True)
     if body is None or not still_current():  # A cache hit can skip the callback.
         raise workspace_ready.Superseded()
+    workspace_ready.panel_grade(still_current, held, body)
+    del held
     import member_coverage
     workspace_ready.phase("comparison")
     with member_coverage.preparing(sport, snap, listing, body, grade_every):

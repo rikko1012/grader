@@ -3853,7 +3853,15 @@
       }
       tapAt = 0;
     }
-    if (head.__v3pStep === 2) return;
+    if (head.__v3pStep === 2) {
+      // A deadline can fall between frames. Keep the source note in sync
+      // with the live stake without waiting for charts or disturbing focus.
+      var decision = box.querySelector('#hub-decision');
+      if (decision && decision.querySelector(':scope > .v3p-cmp3 [data-size-source]')) {
+        addIn(decision, 'v3p-cmp3', cmp3Html(r, doc, st), decision.querySelector(':scope > .h-dec-act'), false);
+      }
+      return;
+    }
     var chart3 = null;
     if (L3) { chart3 = paint3(box, r, doc, st, id, head); if (!chart3) return; }     /* null: painted in full once its research is read (this same turn) */
     else if (L2) paint2(box, r, doc, st, id, head);

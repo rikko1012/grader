@@ -25,12 +25,16 @@ API = "/preview/workspace/api/"
 @pytest.fixture(autouse=True)
 def still(monkeypatch):
     """No thread unless a test starts one: the tests make copies themselves."""
+    # reset() clears the queue but leaves any earlier /lines daemon alive.
+    # Disable its loop only. Requests and each test's own worker keep the real switch and step.
+    on = cr.on
+    monkeypatch.setattr(cr, "on", lambda: threading.current_thread() is not cr._THREAD[0] and on())
+    monkeypatch.setattr(cr, "start", lambda srv: None)
     cr.reset()
     import card_books
     for d in (card_books._IDX, card_books._EXTRA, card_books._BOARD, card_books._TAIL):      # the index kept from another file's board
         d.clear()
     monkeypatch.setenv("SCOUT_UI_V3", "1")
-    monkeypatch.setattr(cr, "start", lambda srv: None)
     yield
     cr.reset()
 

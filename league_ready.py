@@ -810,6 +810,16 @@ def _open(sport):
     return sport in wn.enabled()
 
 
+def hockey_published(snap):
+    """Wake the existing serial warmer. Never fetch, grade or wait on the publisher."""
+    current = _READY.get("nhl")
+    if (current is not None and warm_on() and os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1"
+            and snap.get("body") is not None and snap.get("at", 0) >= current["snap_at"]
+            and snap.get("hold_rev", 0) != current.get("hold_rev", 0)
+            and time.time() - _ASKED.get("nhl", 0) < ASKED_S):
+        _WAKE.set()
+
+
 def _new_hockey_read(sport, e, now):
     # A line or card can publish verified research long before the scheduled
     # remake. The old compressed answer cannot be served after this change.
@@ -839,20 +849,37 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
     now = time.time() if now is None else now
     own = lambda s: now - _ASKED.get(s, 0) < ASKED_S
     todo = [s for s in SPORTS if _wanted(s, now) and _open(s) and _next(s, now) <= now and now >= _LATER.get(s, 0) and (own(s) or ready())]
-    def priority(s):
+    def priority(s, at=now):
         # Keep the same single pass. Don't put a requested league which is
         # about to go blank behind routine work on a usable board.
         current = _READY.get(s)
-        return (not own(s), bool(current and current["hard"] > now + wr.LEAD_S and not _new_hockey_read(s, current, now)))
+        return (not own(s), bool(current and current["hard"] > at + wr.LEAD_S and not _new_hockey_read(s, current, at)))
 
     todo.sort(key=priority)
-    for i, sport in enumerate(todo):
+    done = []
+    while todo:
+        # A card or independent price read can replace the hockey board
+        # during another league's turn. Don't leave that now-unservable
+        # board behind the whole background queue. Keep the usual spacing,
+        # one turn per sport, active reader priority and pressure checks.
+        if (done and "nhl" not in done and todo[0] != "nhl" and _WAKE.is_set()
+                and warm_on() and os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1"):
+            tick = time.time()
+            current = _READY.get("nhl")
+            if (_new_hockey_read("nhl", current, tick) and _open("nhl")
+                    and tick >= max(_LATER.get("nhl", 0), current["at"] + wr.LEAST_S)
+                    and priority(todo[0], tick) != (False, False)):
+                if "nhl" in todo:
+                    todo.remove("nhl")
+                todo.insert(0, "nhl")
+        sport = todo.pop(0)
         result = refresh(srv, sport, make, snapshot, scheduled=True)
         if result is None:
-            return todo[:i]                         # next normal pass, no failure penalty
+            return done                             # next normal pass, no failure penalty
+        done.append(sport)
         if not result:
             _LATER[sport] = time.time() + FAIL_S * (1 if own(sport) else 15)
-    return todo
+    return done
 
 
 def warm_forever(srv, make, snapshot, ready=lambda: True):

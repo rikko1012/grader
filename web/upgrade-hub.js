@@ -794,12 +794,18 @@ export function mount(C) {
       const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
       let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
     }
+    const view=box.__holdInventory?JSON.stringify(filters()):null,previousView=box.__inventoryView;
+    box.__inventoryView=view;
     if(switching){
       box.replaceChildren(...next.flatMap(q=>q.nodes));
       box.__parts=next;
       box.__sport=H.sport;
       return;
     }
+    // A full page keeps the same count when another player fills a vacated row.
+    const moved=view&&view===previousView&&(next.length!==box.__parts?.length||
+      next.some((q,i)=>q.nodes[0]?.dataset.record!==box.__parts[i].nodes[0]?.dataset.record));
+    const restore=moved?box.__holdInventory():null;
     const keep=new Set(next.flatMap(q=>q.nodes));
     /* a card whose figures changed keeps its loaded photo: drawn anew it shows the initials again until the picture is put back */
     const faces=new Map();
@@ -809,6 +815,7 @@ export function mount(C) {
     let at=box.firstChild;
     for(const q of next)for(const n of q.nodes){if(n===at)at=at.nextSibling;else box.insertBefore(n,at);}
     box.__parts=next;
+    if(restore)restore();
     if(aged.length)document.dispatchEvent(new CustomEvent('scout-row-age',{detail:{rows:aged}}));   /* v3 prints its own copy of that text */
   }
   const num = n => typeof n === 'number' && Number.isFinite(n);
@@ -3856,28 +3863,47 @@ export function mount(C) {
     if(H.sport!==sp||H.book!=='all'||owner!==R.me?.member||!R.me?.features?.more_props?.includes(sp)){
       moreDue=null;return;
     }
-    if(!boardRequests.has(sp))loadMore();
+    loadMore(); // Also handles a new board that replaced the one we waited for.
   }
   async function loadMore() {
     const sp=H.sport;if(H.book!=='all'||!R.me.features?.more_props?.includes(sp))return;
-    if(moreLoading.has(sp)||(H.extraRecs.some(isMore)&&Date.now()-(moreAt[sp]||0)<120000))return;
+    const owner=R.me?.member, due=moreDue?.sp===sp&&moreDue.owner===owner?moreDue:null;
+    const pendingBoard=()=>typeof boardRequests==='undefined'?null:boardRequests.get(sp);
+    if(moreLoading.has(sp)||(due?.board&&due.board===pendingBoard()))return;
     // More props require a main-board player. Only skip a confirmed empty
     // board, and still recheck any sportsbook rows already on display.
     const b=R.boards?.[sp];
-    if(b?.at&&!b.error&&!b.refreshFailed&&!b.early&&!b.first&&!b.retry&&!b.busy&&b.recs?.size===0&&
-       !b.exchangeRows?.length&&!b.novigRows?.length&&!b.comparisonRows?.length&&!H.extraRecs.some(isMore))return;
-    const owner=R.me?.member;
+    const shown=H.extraRecs.some(isMore);
+    const empty=b?.at&&!b.error&&!b.refreshFailed&&!b.early&&!b.first&&!b.retry&&!b.busy&&b.recs?.size===0&&
+      !b.exchangeRows?.length&&!b.novigRows?.length&&!b.comparisonRows?.length;
+    if(shown?Date.now()-(moreAt[sp]||0)<120000:empty){
+      if(due)moreDue=null;
+      return;
+    }
     const same=()=>H.book==='all'&&H.sport===sp&&owner===R.me?.member&&R.me?.features?.more_props?.includes(sp);
     const visible=()=>isOpen()&&H.section==='board'&&!document.hidden;
     if(!visible())return;
-    const start=moreDue?.sp===sp&&moreDue.owner===owner?moreDue.next:0;
+    const start=due?.next??0;
     moreDue=null;
     moreLoading.add(sp);
     try{
       for(let n=start;same();n++){
-        // If the timer fires while covered, keep only the next attempt
-        // for this member and sport. Resume once on return.
-        if(!visible()){moreDue={sp,owner,next:n};return;}
+        // Do not compete with the same sport's board or wait inside its
+        // reader. Keep this attempt and release moreLoading immediately.
+        const board=pendingBoard();
+        if(!visible()||board){
+          const next=moreDue={sp,owner,next:n};
+          if(board?.then){
+            next.board=board;
+            const wake=()=>{
+              if(moreDue!==next||pendingBoard()===board)return;
+              delete next.board;
+              resumeMore();
+            };
+            board.then(wake,wake);
+          }
+          return;
+        }
         let d,retryAt=0;
         try{d=await api('more-props?sport='+encodeURIComponent(sp));}
         catch(e){

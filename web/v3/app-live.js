@@ -281,10 +281,17 @@
   V.onHub(function () {
     var list = $('hub-center'), sec = $('hub-board-section'), rows = $('hub-rows'), seen = null, stood = 0, due = 0, acted = 0, finger = false, roll = false;
     if (!list || !sec || !rows || !W.MutationObserver) return;
-    /* the browser's own scroll anchoring stays on: it holds the row where hold() must not act (a finger down, a rolling list, just after a press) */
-    function look() {
+    /* iOS cannot be relied on to anchor a changing card list during a gesture.
+       Re-read the position immediately before a same-view inventory change.
+       No touch or scroll handler needs to measure the moving cards. */
+    rows.__holdInventory = function () {
+      if (!finger && !roll && Date.now() - acted >= 700) return;
+      look(true);
+      if (seen) return function () { hold(true); };
+    };
+    function look(inventory) {
       clearTimeout(due); due = 0; seen = null;
-      if (finger || sec.hidden || list.scrollTop < 40) return;
+      if ((finger && inventory !== true) || sec.hidden || list.scrollTop < 40) return;
       var box = list.getBoundingClientRect(), x = box.left + box.width / 2, n = null, out = [], part = [];
       function at(y) { var e = D.elementFromPoint(x, y); return e && e.closest('#hub-rows>tr[data-record]'); }
       for (var y = box.top + 8; !n && y < box.bottom; y += 60) n = at(y);
@@ -304,10 +311,10 @@
     list.addEventListener('touchstart', function () { finger = roll = true; }, {passive: true});
     ['touchend', 'touchcancel'].forEach(function (k) { list.addEventListener(k, function (e) { finger = e.touches.length > 0; later(); }, {passive: true}); });
     ['pointerdown', 'click', 'keydown', 'input', 'change'].forEach(function (k) { D.addEventListener(k, function (e) { if (e.isTrusted) acted = Date.now(); }, {capture: true, passive: true}); });
-    function hold() {
+    function hold(inventory) {
       if (sec.hidden || !list.clientHeight) { seen = null; return; }      /* another page stands in the list: it is not ours to move */
-      if (!seen || finger) return;
-      if (Date.now() - acted < 700) { later(); return; }
+      if (!seen || (finger && inventory !== true)) return;
+      if (inventory !== true && Date.now() - acted < 700) { later(); return; }
       /* sent somewhere else, and its scroll is told only after this: what stood where is old, it is not pulled back. (A list that got
          shorter than the place it stood at is put at its new end by the browser: nobody sent it there, the row is held.) */
       var end = list.scrollHeight - list.clientHeight;

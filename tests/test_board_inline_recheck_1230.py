@@ -34,8 +34,10 @@ def expired(monkeypatch, request):
     return p
 
 
-def test_new_panel_before_grading_finishes_on_one_demanded_read(monkeypatch, expired):
+@pytest.mark.parametrize("proof", ["0", "1"])
+def test_new_panel_before_grading_finishes_on_one_demanded_read(monkeypatch, expired, proof):
     p = expired
+    monkeypatch.setenv("SCOUT_BOARD_PANEL_PROOF_1231", proof)
 
     def snapshot(*_):
         p.token = "after"
@@ -45,7 +47,7 @@ def test_new_panel_before_grading_finishes_on_one_demanded_read(monkeypatch, exp
     before = grade_every.STATS["built"]
     got = p.answer()
     assert p.answer() is got and ready._READY[p.lg] is got
-    assert p.made == [p.lg, p.lg]
+    assert p.made == [p.lg] * (1 if proof == "1" else 2)
     assert grade_every.STATS["built"] == before + 1
     assert got["same"][2][-1] == grade_every._OUT[p.lg, None]["listing_panel"] == ("after",)
     assert ready._why_not(p.srv, p.lg, got, time.time()) is None

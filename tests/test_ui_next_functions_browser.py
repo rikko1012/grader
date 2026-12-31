@@ -71,7 +71,7 @@ class Hub:
         self.c = context(browser, env, size)
         # Both price reads can repaint the rows. Wait for their bodies and the usable board independently of background preloads.
         def prices(path):
-            return self.c.expect_event("requestfinished", predicate=lambda req: req.url == env.url + "/api/upgrade/" + path, timeout=30000)
+            return self.c.expect_event("requestfinished", predicate=lambda req: req.url == env.url + "/api/upgrade/" + path or path == "book-lines" and req.url.startswith(env.url + "/api/upgrade/book-lines?"), timeout=30000)
         with prices("book-lines") as books, prices("market-edge?sport=cs2") as edge:
             self.p = p = open_page(self.c, env, path, size)
         assert books.value.response().ok and edge.value.response().ok

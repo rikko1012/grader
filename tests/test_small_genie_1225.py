@@ -192,13 +192,39 @@ def test_board_and_auto_build_read_every_printed_name():
     assert not bad, bad
 
 
+@pytest.mark.parametrize("surface", ask.SURFACES)
+def test_goals_allowed_keeps_the_goalie_name_and_stat_separate(surface):
+    r = ask.read("NHL Avery North Goals Allowed unders", surface)
+    assert r["sure"] and not r["unknown"] and r["names"] == [{"text": "avery north", "out": False}]
+    assert r["command"] == {"sports": ["nhl"], "stats": ["goals allowed"], "side": "under"}
+    assert ask.from_google(r, surface)["command"] == r["command"]
+    assert ask.read("NHL goals overs", surface)["command"]["stats"] == ["goals"]
+    assert ask.read("NHL goals+assists overs", surface)["command"]["stats"] == ["goals+assists"]
+
+
+def _stat_matcher():
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    return "const fold=s=>String(s).toLowerCase();\n" + hub[hub.index("  const STAT_WORD={"):hub.index("  const statTest=stats=>")]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node")
 def test_the_page_finds_the_market_of_every_printed_name():
     rows = [(key, label, ask.read(f"{label} overs")["command"]["stats"]) for _, label, key in printed()]
-    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    js = "const fold=s=>String(s).toLowerCase();\n" + hub[hub.index("  const STAT_WORD={"):hub.index("  const statTest=stats=>")]
+    js = _stat_matcher()
     js += f"console.log(JSON.stringify({json.dumps(rows)}.filter(([k,l,c])=>!c.some(w=>statFits({{sport:'x',market:{{stat:k,stat_label:l}}}},w)))))"
     assert json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True).stdout) == []
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node")
+def test_goals_allowed_and_goals_never_select_each_other():
+    rows = [("goals", "Goals"), ("goals_allowed", "Goals Allowed"), ("shots_on_goal", "Shots on Goal")]
+    stats = [ask.read(f"NHL {label} overs")["command"]["stats"] for _, label in rows]
+    js = _stat_matcher() + f"const rows={json.dumps(rows)}, stats={json.dumps(stats)};\n" + """
+console.log(JSON.stringify(stats.map(words => rows.filter(([stat, stat_label]) =>
+    words.some(w => statFits({sport:'nhl', market:{stat, stat_label}}, w))).map(([stat]) => stat))));
+"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", check=True)
+    assert json.loads(out.stdout) == [[key] for key, _ in rows]
 
 
 # ---------------------------------------------------------------- a start in the member's own time

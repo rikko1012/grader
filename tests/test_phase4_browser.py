@@ -136,6 +136,7 @@ def test_book_toggle_follows_the_sport_tab(browser, env, sleeper, monkeypatch, s
     try:
         p = page(c, env)
         lines_read(p, '/')
+        p.wait_for_function(f"{SHOWN_BOOKS}.includes('sleeper')", timeout=20000)    # painted after the answer has arrived
         assert p.evaluate(SHOWN_BOOKS) == ['all', 'prizepicks', 'underdog', 'sleeper']
         shot(p, 'toggle_cs2', size, '#u-hub .h-toolbar')
         in_sheet(p, '#hub-platform [data-id="sleeper"]').click(); close_sheet(p)
@@ -179,6 +180,7 @@ def test_member_without_nba_nfl_never_sees_fanduel_or_betrivers(browser, env, sl
         lines_read(p, '/#all-sports')
         tabs = set(p.locator('#hub-sports [data-hub="sport"]').evaluate_all('bs=>bs.map(b=>b.dataset.id)'))
         assert not {'nba', 'nfl'} & tabs, tabs
+        p.wait_for_function(f"{SHOWN_BOOKS}.includes('sleeper')", timeout=20000)    # painted after the answer has arrived
         assert p.evaluate(SHOWN_BOOKS) == ['all', 'prizepicks', 'underdog', 'sleeper']
         for path in ('/', '/lol'):
             lines_read(p, path)

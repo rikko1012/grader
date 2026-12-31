@@ -698,6 +698,7 @@ def test_the_answers_are_the_ones_without_the_mark(phone, env, monkeypatch):
     old = ask(p, "What is the projection?")
     # Plain answers now lead with a sentence and show the projection again on
     # the chart. Match the actual projected value, never the map or the line.
-    value = re.search(r"projected for (\d+(?:\.\d+)?)\b", new).group(1)
-    assert re.search(r"saved projection of " + re.escape(value) + r"\b", old)
+    value = re.search(r"projected for (\d+(?:\.\d+)?)\s", new).group(1)
+    saved = re.search(r"saved projection of (\d+(?:\.\d+)?)\s", old).group(1)
+    assert saved == value
     assert "Grader forecast" + value + "projected" in new and "lamp" not in new.lower()

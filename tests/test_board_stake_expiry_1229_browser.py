@@ -1,13 +1,18 @@
 """Auto-build must recheck the active allocation on a tap, even before a repaint."""
+from datetime import datetime, timezone
+from email.utils import formatdate
+
 import pytest
 
+import server
 from tests.test_app_native_1223_browser import env, phone, webkit  # noqa: F401
 from tests.test_grade_donor_clock_1228_browser import open_read, sample
 from tests.test_grade_every_1223 import NOW
+from tests.test_member_fetch_1226_browser import until
 from tests.test_upgrade_browser import no_h_scroll
 
 
-def board_read(phone, monkeypatch, sport, pricing):
+def board_read(phone, monkeypatch, sport, pricing, seconds=28):
     for key in ("SCOUT_GEN_BOARD_LETTERS", "SCOUT_GEN_ALL_SPORTS", "SCOUT_GRADE_EVERY", "SCOUT_EVERY_TRACK",
                 "SCOUT_DRAFT_TERMS", "SCOUT_BUILD_MODES", "SCOUT_GA_CLIENT_GUARD"):
         monkeypatch.setenv(key, "1")
@@ -16,10 +21,98 @@ def board_read(phone, monkeypatch, sport, pricing):
     monkeypatch.setenv("SCOUT_GRADE_VALUE", pricing)
     row = sample(2, "prizepicks", .743, 600)
     row.update(sport=sport, research_only=True, slip_ok=False, manual_track=sport == "nba")
-    row["scout"].update(ga="ga-1", units_model=0, stake_basis="board", stake_until=NOW+28,
+    row["scout"].update(ga="ga-1", units_model=0, stake_basis="board", stake_until=NOW+seconds,
                         stake_reason="Board stake 1U. The sport model assigned 0U.")
-    page, line, card, _ = open_read(phone, monkeypatch, row, NOW)
+    def paired_clock(*args, **kw):
+        original = kw["setup"]
+
+        def setup(page):
+            original(page)
+            # render() freezes Date.now and advances it on afterDeadline().
+            # Feed performance.now the very same elapsed time in this fixture.
+            # Otherwise a slow runner simulates a device-clock adjustment.
+            page.add_init_script("""
+                Object.defineProperty(performance, 'now', {
+                    configurable: true, value: () => Date.now() - %d
+                });
+            """ % (NOW * 1000))
+        return phone(*args, **dict(kw, setup=setup))
+
+    page, line, card, _ = open_read(paired_clock, monkeypatch, row, NOW)
+    # The shell and its stake paint before /line verifies the actionable offer.
+    card.locator('[data-hub="detail-add"]:enabled').wait_for()
     return page, line, card
+
+
+def test_expiry_during_split_paint_clears_the_source_note(phone, monkeypatch):
+    page, line, card = board_read(phone, monkeypatch, "nba", "0")
+    page.locator("#hub-detail > .v3p-tabs3").wait_for(state="attached")
+    note = card.locator("[data-size-source]")
+    assert "Board stake 1U" in note.inner_text()
+    # Exercise the interval before a slow second paint without relying on
+    # how many milliseconds a given runner spends opening the card.
+    head = page.locator("#hub-detail > .h-card-head")
+    head.evaluate("h=>h.__v3pStep=2")
+    page.evaluate("t=>afterDeadline(t)", (NOW+28)*1000)
+    assert head.evaluate("h=>h.__v3pStep") == 2
+    assert not card.locator('[data-hub="build-around"]').count()
+    assert "1U" not in line.inner_text()
+    assert not note.count(), note.inner_text()
+    assert "74.3%" in card.inner_text() and not page.errors
+
+
+@pytest.mark.parametrize("slow_start", [False, True])
+def test_late_comparison_cannot_restore_an_expired_board_stake(phone, monkeypatch, slow_start):
+    monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
+    pending, clock = [], [formatdate(NOW-2, usegmt=True)]
+
+    def delayed(*args, **kw):
+        original = kw["setup"]
+
+        def setup(page):
+            original(page)
+            # Calibrate on a real server Date before delaying a second answer.
+            monkeypatch.setattr(server.Handler, "date_time_string",
+                                lambda self, timestamp=None: clock[0])
+            page.route("**/api/upgrade/market-edge?*", lambda route: pending.append(route))
+            page.add_init_script("""{
+              const read = Response.prototype.json;
+              Response.prototype.json = async function(...args) {
+                const value = await read.apply(this, args);
+                if (this.url.includes('/api/upgrade/market-edge?')) window.comparisonRead = window.scoutNow();
+                return value;
+              };
+            }""")
+        return phone(*args, **dict(kw, setup=setup))
+
+    page, line, card = board_read(delayed, monkeypatch, "nba", "0", seconds=4)
+    anchor = card.locator('[data-hub="build-around"]')
+    assert anchor.is_visible() and "Board stake 1U" in card.inner_text()
+    until(page, lambda: pending)
+    assert page.evaluate("[Date.now(), scoutNow()]") == [NOW*1000, (NOW-2)*1000]
+    if slow_start:
+        # Hold the same pending response across a slow startup and an intervening
+        # advance. The stake is valid before the deadline, even on this path.
+        page.wait_for_timeout(1250)
+        page.evaluate("t=>afterDeadline(t)", NOW*1000)
+        assert page.evaluate("[performance.now(), scoutNow()]") == [2000, NOW*1000]
+        assert anchor.is_visible() and "Board stake 1U" in card.inner_text()
+    clock[0] = ""  # No later fixture can replace the delayed response's clock.
+    due = (NOW+4)*1000
+    page.evaluate("t=>afterDeadline(t)", due)
+    assert page.evaluate("[performance.now(), scoutNow()]") == [6000, due]
+    assert not anchor.count() and "1U" not in card.inner_text()
+    sent = NOW+2
+    stamp = datetime.fromtimestamp(sent, timezone.utc).isoformat(timespec="milliseconds")
+    pending[0].fulfill(json=dict(sport="nba", as_of=stamp, min_books=2, gap_min=1, props={}, rows={}),
+                       headers={"Date": formatdate(sent, usegmt=True), "X-Served-At": stamp})
+    page.wait_for_function("!!window.comparisonRead")
+    assert page.evaluate("[window.comparisonRead, scoutNow()]") == [due, due]
+    for side in ("under", "over"):
+        card.locator(f'[data-hub="history-side"][data-id="{side}"]').tap()
+    assert not anchor.count() and "1U" not in card.inner_text() and "1U" not in line.inner_text()
+    assert "74.3%" in card.inner_text() and card.locator('[data-hub="detail-add"]').is_enabled()
+    assert len(pending) == 1 and not page.errors
 
 
 @pytest.mark.parametrize("sport,pricing", [("nba", "0"), ("cfb", "0"), ("cfb", "1"), ("nhl", "1")])
@@ -44,6 +137,7 @@ def test_expired_board_stake_cannot_anchor_from_open_card(phone, monkeypatch, sp
     assert card.is_visible()
     for at in (due, due+1):
         page.evaluate("t=>afterDeadline(t)", at)
+        assert page.evaluate("[performance.now(), scoutNow()]") == [at-NOW*1000, at]
         assert not anchor.count()
         assert "1U" not in card.inner_text() and "1U" not in line.inner_text()
         assert "74.3%" in card.inner_text()
