@@ -119,6 +119,9 @@ def test_sleeper_current_card_keeps_its_own_line_through_research(browser, setup
     hltv_fixture(monkeypatch)
     # Setting two games to exactly 38 instead of 30 makes an accidental
     # jump to Underdog 38.5 observable. Only Sleeper 37.5 clears 8 of 10.
+    for promo in setup.rows:
+        if promo.get("odds_type") in ("goblin", "demon"):
+            promo.update(grade=None, model_grade=None, units=0., under_available=False)
     recent = hltv.recent_series
     def varied(*args, **kwargs):
         return [dict(game, kills=19) if game["match_id"] in ("hltv-3", "hltv-8") else game
