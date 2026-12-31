@@ -16,7 +16,7 @@ const C={lineLabel:()=>'Standard',priceText:()=>{throw Error('raw app odds');},s
 const R={boards:{nba:{},cs2:{}}},expiredOffer=r=>r.held==='Price expired';
 const compareCell=()=>'<button class="h-compare"><b>1 app</b></button>',bestOf=r=>r.best||null,nfSide=r=>r.scout.side,sideWord=s=>s==='over'?'Over':'Under';
 const placeCount=n=>n+' books',listedPrices=()=>[];
-const [phone,desktop,summary]=eval([arrow('fmtDec'),arrow('priceRow'),arrow('cardPrice'),arrow('unavailableReason'),fn('quoteSide'),fn('appPriceTerm'),fn('priceSummary'),fn('cardBooks'),fn('bookPriceSummary'),'[cardBooks,bookPriceSummary,priceSummary]'].join('\n'));
+const [phone,desktop,summary]=eval([arrow('contractLife'),arrow('retiredContract'),fn('visibleSiblings'),arrow('fmtDec'),arrow('priceRow'),arrow('cardPrice'),arrow('unavailableReason'),fn('quoteSide'),fn('appPriceTerm'),fn('priceSummary'),fn('cardBooks'),fn('bookPriceSummary'),'[cardBooks,bookPriceSummary,priceSummary]'].join('\n'));
 const row=(id='fanduel',side='over')=>({sport:'nba',state:{kind:'ok'},market:{line_type:'standard'},scout:{side},offer:{platform:id,platform_label:id,line:2.5,over:{offered:true,price:1.85},under:{offered:true,price:2.3}}});
 const text=(r,fn=phone)=>fn(r).replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 """

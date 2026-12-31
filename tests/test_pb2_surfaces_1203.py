@@ -247,6 +247,7 @@ def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypat
         if not s.get("no_stake"):
             continue
         n += 1
+        rec = dict(rec, offer=dict(rec["offer"], seen_at=NOW.isoformat()))          # a price of now: an old one is refused first
         lettered = dict(rec, scout=dict(s, grade="B"))
         assert slip_quality.exclusion(lettered, NOW, None, True) == "no_stake", c["name"]
         assert slip_quality.exclusion(dict(rec, scout=dict(s, grade="B", no_stake=None)), NOW, None, True) is None, c["name"]

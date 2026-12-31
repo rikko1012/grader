@@ -197,14 +197,14 @@
           ' class="pgs-open-games" aria-label="View ' + esc(names[i] + ', ' + context + ', ' + g.text) + '"') : '') +
         (rates ? '<div class="pgs-total" aria-label="' + esc(names[i] + ' average ' + one(d.avg)) + '">' + average + '</div>' : '') + '</div>';
     }).join('');
-    const header = rates ? 'Past hit rate' : (compare ? 'Past results' : 'Recorded averages');
+    const header = rates ? 'Share of past games' : (compare ? 'Past results' : 'Recorded averages');
     const splitLabel = !compare ? '' : (c.line !== c.offeredLine ? 'Test line ' : s ? cap(s) + ' ' : 'Line ') + c.line;
     const info = '<div class="pgs-caption"><span>' + header + '</span>' +
       (splitLabel ? '<span class="pgs-threshold">' + esc(splitLabel) + '</span>' : '') + '</div>';
     const range = d => d.max === d.min ? pretty(d.min,5) : pretty(d.min,5) + ' to ' + pretty(d.max,5);
     const table = (label,read) => '<div><b class="pgs-0">' + read(ds[0]) + '</b><span>' + label + '</span>' +
       (single ? '' : '<b class="pgs-1">' + read(ds[1]) + '</b>') + '</div>';
-    const notes = hasTies && s && samples.some(g=>g.total) ? '<p class="pgs-basis">Results on the line are excluded from the hit rate.</p>' : '';
+    const notes = hasTies && s && samples.some(g=>g.total) ? '<p class="pgs-basis">Results exactly on the line are not counted in the share.</p>' : '';
     return '<div class="pgs-hero' + (single ? ' pgs-solo' : '') + (rates ? ' pgs-hits' : '') + '">' + info +
       '<div class="pgs-side">' + summary + (rates ? '<span class="pgs-avg-label">Average</span>' : '') + '</div>' +
       '<div class="pgs-stats">' + table('Median',d=>pretty(d.median,6)) + table('Range',range) + '</div>' +

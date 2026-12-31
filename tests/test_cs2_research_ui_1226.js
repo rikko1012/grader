@@ -14,17 +14,21 @@ const CLASSIC=false,own=()=>true,sportKey=(...p)=>p.join('|'),isExchange=()=>fal
 let nextGameExpiry=Infinity, nextPriceExpiry=Infinity; const armExpiry=()=>{};
 const markOpen=()=>true,paintDetail=()=>{},clearPendingLine=()=>{},hubTitle=()=>{},noteDeadline=()=>{},setTimeout=()=>{},offFact=()=>false,layerLeg=()=>false,notOffered=()=>false;
 const cardsReady=()=>true,BOARD_KEEP=10000,HOLD_SHORT_OF={},CARD_TABS=[['overview','Overview']];
-${lines(U,'offerKey','propKey','gaGuards','gaRow','gaBlocked','newerGen','autoBlocked')}
+${fn(U,'stakeExpired')}
+${lines(U,'offerKey','propKey','gaGuards','gaRow','gaBlocked','newerGen','adviceBlocked','autoBlocked')}
 ${span(U,'const boardGen =','; };')}
 ${span(U,'const started = ({event}) => {','\n  };')}
 ${fn(U,'indexBoard')+fn(U,'addRefusal')+fn(U,'formExpiry')}
 ${span(U,'const rowSig = (r)', 'return doc;\n  }')}
+${line(H,'const contractLife=')+line(H,'const retiredContract=')}
 ${lines(H,'key','playerKey','holdText','holdChip','sideWord','cardOpen','detailRev')}
 ${fn(H,'noteGameClocks')+fn(H,'openLines')+line(H,'const waitingHistory=')+line(H,'const askWithTap=')+line(H,'function myBooks(')}
 ${span(H,'const rec = id => {','get(id);};')}
 ${span(H,'const infoOnly=', ';\n')}
 ${span(H,'const unavailableReason = r => {','\n  };')}
 ${['expiredOffer','tennisBase','scoutCell','displayStake','cardStake','cardSeal','addControl','openCard','selectDetail','cardRead','decisionHtml','researchIssue'].map(n=>fn(H,n)).join('')}
+${fn(H,'visibleSiblings')}
+${fn(H,'altCheck')}
 ${line(H,'const leanRow=')}
 ${['hmUrlOf','hmUrl','hltvOnly','tallyOf'].map(n=>fn(V,n)).join('')}
 ${line(V,'function series(')}

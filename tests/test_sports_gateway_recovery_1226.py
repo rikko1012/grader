@@ -156,7 +156,7 @@ def test_validation_admin_post_and_access_refusal_cannot_use_the_turn(routes, mo
     assert [x[0] for x in routes.seen] == [False] * 3
     routes.seen.clear()
     posted = []
-    h = SimpleNamespace(path="/api/slip_studio/submit", headers={"Content-Length":"2"},
+    h = SimpleNamespace(path="/api/slip_studio/submit", headers={"Content-Length":"2"}, cookie=lambda name: None,
                         studio_post=lambda p, n: posted.append((p, n)))
     server.Handler._do_post(h)
     assert posted == [(h.path, 2)] and not routes.seen
