@@ -1831,7 +1831,7 @@ export function mount(C) {
           return;
         }
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
-        slateHints.set(sport,{books:d.books,at:began,warming:d.warming===true});
+        slateHints.set(sport,{books:d.books,at:began,...(d.warming===true?{warming:true}:{})});
         observeWarmup(sport,d.warming===true);
         hintFailures.delete(sport);
         if(!d.warming)hintAttempts.delete(sport);
