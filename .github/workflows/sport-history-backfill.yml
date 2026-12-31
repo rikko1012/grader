@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 55
     strategy:
       fail-fast: false
-      max-parallel: 11
+      max-parallel: 5   # 20 machines serve this whole repository: 11 of them were taken 40 minutes of every hour
       matrix:
         sport: [nba, nfl, soccer, tennis, mlb, nhl, wnba, cbb, cfb, valorant, cod]
     concurrency:
