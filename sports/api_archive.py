@@ -133,7 +133,7 @@ def _indexed(con):
 
 def _newest(con, kind, pid, stat, ev, cap, late, until):
     """Yields (known_at, source_key, late, payload) newest first, at most cap rows; late False = without late rows (they do not
-    count towards the cap). Its return value (yield from) = every row was read: neither the cap nor the time ran out."""
+    count towards the cap). Its return value (_drain) = what ended the read: None = every row was read, "cap" or "time"."""
     only = "" if late else " AND late = 0"
     n = 0
     if not _indexed(con):
@@ -141,21 +141,21 @@ def _newest(con, kind, pid, stat, ev, cap, late, until):
                              f"AND event_id = ?{only} ORDER BY known_at DESC, rid DESC LIMIT ?", (kind, pid, stat, ev, cap)):
             n += 1
             yield tuple(r)
-        return n < cap
+        return None if n < cap else "cap"
     ids = con.execute(_PICK, {"kind": kind, "pid": pid, "stat": stat, "ev": ev})
     while n < cap:
         if n and time.monotonic() > until:              # never before the first rows: no time = an error, not "nothing there"
-            return False
+            return "time"
         part = [r[0] for r in ids.fetchmany(BATCH)]
         if not part:
-            return True
+            return None
         got = {r[0]: tuple(r)[1:] for r in con.execute(
             f"SELECT rid, known_at, source_key, late, payload FROM records WHERE rid IN ({','.join('?' * len(part))}){only}", sorted(part))}
         for rid in part:
             if rid in got and n < cap:
                 n += 1
                 yield got[rid]
-    return False
+    return "cap"
 
 
 def read(con, league, event_id, player_id, stat, scope):
@@ -196,7 +196,10 @@ def _read(con, league, event_id, player_id, stat, scope, t0):
             return
         o = board_read.record(d)
         groups.setdefault((o.platform, v), []).append((known, key, o))
-    complete = _drain(_newest(con, "offer", player_id, stat, event_id, OFFER_ROWS, True, t0 + OFFERS_S), offer)
+    ended = _drain(_newest(con, "offer", player_id, stat, event_id, OFFER_ROWS, True, t0 + OFFERS_S), offer)
+    if ended == "time" and not groups:                  # only lines that are not shown were reached: an error, never an empty history
+        raise web.Busy("line history not read in time")
+    complete = ended is None
     series = []
     for (platform, variant), revs in sorted(groups.items()):
         pts = series_of(revs[::-1])
@@ -207,8 +210,9 @@ def _read(con, league, event_id, player_id, stat, scope, t0):
         series.append({"platform": platform, "kind": _kind(platform), "variant": variant, "opened": opened,
                        "moves": sum(1 for p in pts if p["kind"] == "move"), "points": downsample(pts)})
     fc = []
-    complete = _drain(_newest(con, "forecast", player_id, stat, event_id, FC_ROWS, False, t0 + READ_S),
-                      lambda row: fc.append(store._unpack(row[3]))) and complete
+    ended = _drain(_newest(con, "forecast", player_id, stat, event_id, FC_ROWS, False, t0 + READ_S),
+                   lambda row: fc.append(store._unpack(row[3])))
+    complete = complete and ended is None
     by_line = {}
     for f in reversed(fc):
         if f.get("scope") != scope:

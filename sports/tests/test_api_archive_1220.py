@@ -210,6 +210,22 @@ def test_out_of_time_answers_with_the_newest_rows_and_says_part(con, monkeypatch
     assert pp["points"][-1]["line"] == 22.5
 
 
+def test_out_of_time_with_nothing_to_show_is_an_error(con, monkeypatch):
+    """Only alternate lines were reached in time: 503 and a Retry (web.dispatch), never "no history" - and nothing is cached."""
+    _seed(con)
+    for i in range(4):
+        store.put(con, _book(f"fd:alt{i}", 30.5 + i, 200 + i, 3.1, 1.3, variant="alternate"))
+    con.commit()
+    a = ("nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    monkeypatch.setattr(AR, "BATCH", 3)
+    assert AR.read(con, *a)["complete"] is True
+    clock = iter(range(0, 10_000, 10))
+    monkeypatch.setattr(AR, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    with pytest.raises(web.Busy):
+        AR.read(con, *a)
+    assert not con.in_transaction
+
+
 def test_a_failed_read_is_an_error_never_an_empty_history(con, monkeypatch):
     _seed(con)
 

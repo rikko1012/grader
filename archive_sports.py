@@ -26,9 +26,10 @@ NO_CALLS = "The Grader's past NBA / NFL calls are not listed player by player."
 # an "i-" id is a line only the app's newest list has (workspace_listings): it is on no full board, and its history is not looked up
 NO_HISTORY = "Line history is not available for this line."
 # at most this many history reads on the sports service at once (it has one CPU and SPORTS_DB_POOL = 4 store connections, which
-# the slip checks need too): a crowd on many different cards waits here, SLOT_WAIT_S at most, then gets the 503 with its Retry
-READS = threading.BoundedSemaphore(2)
-SLOT_WAIT_S = 3.0
+# the slip checks need too): a crowd on many different cards waits here, SLOT_WAIT_S at most, then gets the 503 with its Retry.
+# Three: one connection stays free for the slip checks, and two slow histories still leave a place for everybody else's.
+READS = threading.BoundedSemaphore(3)
+SLOT_WAIT_S = 6.0
 NO_ODDS = "No series or exact-score price history is stored for NBA / NFL games; tonight's team odds are on the card."
 
 
@@ -98,6 +99,8 @@ def build(srv, lg, x, now=None):
         return 503, {"error": "archive_unavailable"}
     finally:
         READS.release()
+    if not doc.get("series") and not doc.get("complete", True):          # the row cap was used up by lines that are not shown here
+        return 200, {"sport": lg, "tab": "line", "available": False, "reason": NO_HISTORY}
     fcs = doc.get("forecasts") or []
     ok = verify(rec, x, fcs)
     model = (rec.get("scout") or {}).get("model_version")

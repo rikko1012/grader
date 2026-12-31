@@ -146,7 +146,7 @@ def service(monkeypatch):
     import time
     from types import SimpleNamespace
     ws.reset()
-    s = SimpleNamespace(bad=set(), all_bad=False, reads=[], now=0, most=0, took=0.0, lock=threading.Lock())
+    s = SimpleNamespace(bad=set(), all_bad=False, reads=[], now=0, most=0, took=0.0, bad_took=0.0, lock=threading.Lock())
     monkeypatch.setattr(ws, "_token", lambda srv: ("t", "https://example.invalid"))
     monkeypatch.setattr(ws, "_hook", lambda srv, path, query: (404, b'{"error":"not_here"}', None, {}))
 
@@ -158,7 +158,7 @@ def service(monkeypatch):
             s.now += 1
             s.most = max(s.most, s.now)
         try:
-            time.sleep(s.took)
+            time.sleep(s.bad_took if pid in s.bad else s.took)
             if s.all_bad or pid in s.bad:
                 raise TimeoutError
             r = io.BytesIO(json.dumps(DOC).encode())
@@ -197,21 +197,41 @@ def test_two_different_slow_histories_in_a_row_pause_the_league(service):
 
 @pytest.mark.parametrize("down", [True, False])
 def test_a_crowd_on_different_cards_never_piles_up_on_the_sports_service(service, down):
-    """120 members on 120 different cards at once: at most two history reads run there, and a service that answers nobody gets
+    """120 members on 120 different cards at once: at most three history reads run there, and a service that answers nobody gets
     a handful of reads, not one per member."""
     from concurrent.futures import ThreadPoolExecutor
     service.all_bad, service.took = down, 0.05 if down else 0.01
     with ThreadPoolExecutor(120) as pool:
         got = list(pool.map(_open, [f"p{i}" for i in range(120)]))
-    assert service.most <= 2
+    assert service.most <= 3
     if down:
-        assert set(got) == {503} and len(service.reads) <= 4
+        assert set(got) == {503} and len(service.reads) <= 6
     else:
         assert set(got) == {200} and len(service.reads) == 120
 
 
+def test_two_slow_histories_leave_a_place_for_the_other_cards(service):
+    """Both slow reads are still running while ten other cards open: every one of them is answered, none waits for the slow ones."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    service.bad, service.bad_took, service.took = {"s1", "s2"}, 1.5, 0.02
+    with ThreadPoolExecutor(12) as pool:
+        slow = [pool.submit(_open, p) for p in ("s1", "s2")]
+        while len(service.reads) < 2:
+            time.sleep(0.005)
+        assert [f.result() for f in [pool.submit(_open, f"p{i}") for i in range(10)]] == [200] * 10
+        assert not any(f.done() for f in slow)
+        assert [f.result() for f in slow] == [503, 503]
+
+
+def test_a_cap_used_up_by_other_lines_is_not_an_empty_history(monkeypatch):
+    monkeypatch.setattr(ws, "call", lambda *a, **k: ({"series": [], "forecasts": [], "complete": False}, None))
+    st, doc = S.build(None, "nfl", _x(_rec()))
+    assert st == 200 and doc["available"] is False and doc["reason"] == S.NO_HISTORY
+
+
 def test_no_free_place_is_a_retry_and_never_a_pause(service, monkeypatch):
     monkeypatch.setattr(S, "SLOT_WAIT_S", 0.01)
-    with S.READS, S.READS:
+    with S.READS, S.READS, S.READS:
         assert _open("p1") == 503
     assert not service.reads and _open("p1") == 200
