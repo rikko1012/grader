@@ -1576,21 +1576,26 @@ export function mount(C) {
           const left=pressure-Date.now();
           if(left>0){wake=setTimeout(drain,left);return;}
         }
-        // Keep one request moving. Defer only the second unrelated cold read
-        // during a direct open or while its sport is still missing from /me.
+        // Reserve a turn for a cold board during a direct open or discovery.
         if(active&&!tapped&&(foreground||hints)&&H.section==='board'){
           const next=R.boards[pending[Math.max(0,i)].sport], b=R.boards[H.sport];
           const missing=foreground&&H.sport==='all'&&waitingSport&&waitingSport!=='all'&&R.me?.features?.discovery_pending;
           const target=missing?waitingSport:b&&!b.at&&!b.early?H.sport:null;
           const now=Date.now();
           if(reserved!==target){reserved=target;until=target?now+(missing?5000:2000):0;}
-          const wait=Math.max(pressure,until)-now;
-          if(wait>0&&!next?.at&&!next?.early){wake=setTimeout(drain,wait);return;}
+          // A queued hint may need a build even after a full board was
+          // read. Its timestamp can also be from a failed first attempt.
+          const cold=!next?.at&&!next?.early;
+          const wait=Math.max(cold?until:0,cold||hints?pressure:0)-now;
+          if(wait>0){wake=setTimeout(drain,wait);return;}
         }
         const t=pending.splice(Math.max(0,i),1)[0];
         active++;
         Promise.resolve().then(t.read).then(t.resolve,e=>{
-          // Only a first board's explicit pressure response can slow other
+          // Keep inventory pressure local to the hint queue. A missing
+          // board says nothing about capacity for a different sport.
+          if(hints&&e?.status===503&&e.doc?.error==='temporarily_busy')run.busy(e);
+          // A first board's busy response also slows background price
           // starts. The caller keeps the original error and full Retry-After.
           const b=R.boards[t.sport];
           if(foreground&&!b?.at&&!b?.early&&e?.status===503&&['board_starting','temporarily_busy'].includes(e.doc?.error)){
@@ -1717,7 +1722,7 @@ export function mount(C) {
       state.due=true;
       if(!isOpen()||H.section!=='board'||document.hidden)return;
       if(visibleSports().includes(s))load(true,[s]);
-      else refreshHints([s]);
+      else recheckHint(s);
     },[5300,11000,23000][n]+Math.random()*500);
   }
   const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
@@ -1741,12 +1746,16 @@ export function mount(C) {
       if(hintFailures.get(sport)!==wake)return;
       // Keep a due retry until the queued read actually starts. The page
       // can be hidden or covered when this timer fires.
-      refreshHints([sport]);
+      recheckHint(sport);
     },Math.min(2147480000,wait+20));
   }
-  function refreshHints(force=[]){
+  // A single recovery must not give other sports fresh attempts after
+  // their retry budgets run out. Discovery and normal polls still scan all.
+  function recheckHint(sport){refreshHints([sport],true);}
+  function refreshHints(force=[],targeted=false){
     if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
     for(const sport of allowed()){
+      if(targeted&&!force.includes(sport))continue;
       const began=Date.now(), b=R.boards[sport], last=slateHints.get(sport);
       if(sport===H.sport||hintBusy.has(sport))continue;
       if(b?.busy){
@@ -1761,7 +1770,7 @@ export function mount(C) {
             syncSportTabs();
             if(b.error&&b.retry&&H.sport!==sport){
               if(b.retryAt>Date.now())retryHint(sport,b);
-              else refreshHints([sport]);
+              else recheckHint(sport);
             }
           };
           flight.then(done,done);
