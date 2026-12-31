@@ -70,6 +70,20 @@ export function mount(C) {
   const SORT_LS=()=>'scout-board-sort:'+(R.me?.member||'me');
   function adoptSort(v){if(!v||typeof v!=='object'||!SORT_KEYS.includes(v.key))return false;H.sort=v.key;H.sortDir=v.dir==='asc'||v.dir==='desc'?v.dir:sortDirOf(v.key);H.sortChosen=true;return true;}
   try{adoptSort(JSON.parse(localStorage.getItem(SORT_LS())||'null'));}catch(e){/* no saved sort on this device */}
+  /* the member's own Auto-build setup on this device: app, slips, picks per slip, and each sport they ticked or unticked themselves. Only their
+     own change is kept (keepSetup). One-tap builds, Genie, a saved batch and the fixes set the controls through setQuiet and never write it.
+     A sport they never touched keeps its default, and a value the page no longer offers is not used. */
+  const SETUP_LS=()=>'scout-build-setup:'+(R.me?.member||'me');
+  const GEN_SLIPS=[1,2,4,8,12], GEN_PICKS=[2,3,4,5,6];
+  H.setup={sports:{}};
+  try{const v=JSON.parse(localStorage.getItem(SETUP_LS())||'null');
+    if(v&&typeof v==='object'){
+      if(['prizepicks','underdog'].includes(v.book))H.setup.book=v.book;
+      if(GEN_SLIPS.includes(v.slips))H.setup.slips=v.slips;
+      if(GEN_PICKS.includes(v.count))H.setup.count=v.count;
+      if(v.sports&&typeof v.sports==='object')for(const [s,on] of Object.entries(v.sports))if(/^[a-z0-9]{2,12}$/.test(s)&&typeof on==='boolean')H.setup.sports[s]=on;
+    }}catch(e){/* no saved setup on this device */}
+  const setQuiet=el=>{H.quiet=true;try{el.dispatchEvent(new Event('change',{bubbles:true}));}finally{H.quiet=false;}};
   /* my-sports-1223 (SCOUT_MY_SPORTS, features.my_sports): the sports a member follows, in their order. H.my = {v: ids, at: when it was
      saved}; at 0 = never answered. This device's copy is read first, so the first row drawn is already theirs (and the page head opens
      their first sport, server.MY_SPORTS_HEAD); the account copy is prefs.researchHub.sports and the newer of the two wins. With nothing
@@ -405,7 +419,7 @@ export function mount(C) {
     if(bmBusy()||H.generating)return no('A build is running. Wait for it to finish.');
     /* now the controls, all together */
     if(BM()){bmPick({id:'top'});const pn=$('hub-build-panel');pn.hidden=true;pn.innerHTML='';paintModes('');}
-    for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}}
+    for(const x of boxes){const on=sports.includes(x.value);if(x.checked!==on){x.checked=on;setQuiet(x);}}
     slipCount(count);
     const set=bmSet('hub-generation-book',book)&&(size<3?bmSet('hub-generation-type',type)&&bmSet('hub-generation-count',size):bmSet('hub-generation-count',size)&&bmSet('hub-generation-type',type))
       &&bmSet('hub-generation-slips',count)&&bmSet('hub-generation-mix',mixed?'mixed':'any')&&bmSet('hub-generation-side',c.side||'any');
@@ -6222,7 +6236,7 @@ export function mount(C) {
     if(o&&o.source!=='ev'&&el?.closest?.('#hub-generated')&&!await applyBatch(o))return;
     if(BM()&&bmFix(k,v))return;
     const set=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
-      if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
+      if(el.value!==w){el.value=w;setQuiet(el);}return true;};
     const ok=k==='size'?set('hub-generation-count',v):k==='platform'?C.PLATFORMS[v]&&set('hub-generation-book',v):k==='repeats'?set('hub-generation-repeats','allow'):k==='norepeat'?set('hub-generation-repeats','none'):k==='unique-players'?set('hub-generation-repeats','players'):false;
     if(!ok)return;
     $('hub-generate')?.scrollIntoView?.({block:'nearest'});
@@ -6589,8 +6603,8 @@ export function mount(C) {
     if(o?.mode&&!(BM()&&bmHas(o.mode))){const t=$('hub-generation-status');if(t)t.textContent=`${bmTitle(o)} is not available right now, so nothing was built. Choose another build.`;return false;}   /* never another build in its place */
     if(o){
       const mix=$('hub-generation-mix').value, back=H.bmMix||(mix==='mixed'?'any':mix);
-      const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
-      if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
+      const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;setQuiet(el);};
+      if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;setQuiet(x);}});
       pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);if(GENIE())slipCount(o.count);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
       pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatPlayers?'players':o.noRepeatProps?'none':'allow');
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
@@ -6644,8 +6658,8 @@ export function mount(C) {
     generationSummary();
   }
   const bmSet=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
-    if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
-  function bmTick(sports){for(const s of sports){const x=document.querySelector(`#hub-generation-sports input[value="${CSS.escape(s)}"]`);if(!x)return false;if(!x.checked){x.checked=true;x.dispatchEvent(new Event('change',{bubbles:true}));}}return true;}
+    if(el.value!==w){el.value=w;setQuiet(el);}return true;};
+  function bmTick(sports){for(const s of sports){const x=document.querySelector(`#hub-generation-sports input[value="${CSS.escape(s)}"]`);if(!x)return false;if(!x.checked){x.checked=true;setQuiet(x);}}return true;}
   /* the app a same-game build needs, set on the Platform control and said in the note */
   function bmPairTo(){
     const by=BM()?.pair_sports||{},p=$('hub-generation-book').value,on=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(x=>x.value);
@@ -6813,17 +6827,25 @@ export function mount(C) {
   /* the listed pairs of one slip in words, and who sets its payout */
   const bmPairsHtml=s=>!s.pairs?.length?'':`<div class="bm-pairs"><b>Why these go together</b>${s.pairs.map(t=>`<p>${esc(t)}</p>`).join('')}${s.pair_n>s.pairs.length?`<small>${s.pair_n-s.pairs.length} more ${s.pair_n-s.pairs.length===1?'pair':'pairs'} on this slip move together too.</small>`:''}${s.payout_note?`<small>${esc(s.payout_note)}</small>`:''}</div>`;
   /* a sport's box: soccer, tennis and the sports that joined later start unticked, so a default batch stays what it was */
-  const genSport=s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)||R.me.features?.new_sports?.[s]?'':' checked'}><span>${SPORTS[s]}</span></label>`;
+  const genTicked=s=>!(['soccer','tennis'].includes(s)||R.me.features?.new_sports?.[s]);
+  const genOwn=s=>H.setup.sports[s]??genTicked(s);           /* the member's own tick for that sport, else the default */
+  const genSport=(s,on=genOwn(s))=>`<label><input type="checkbox" value="${s}"${on===true?' checked':''}><span>${SPORTS[s]}</span></label>`;
   function addGenSports(added){                              /* a sport that came onto the board after the page was built */
     const box=$('hub-generation-sports');if(!box||!genAll())return;
     for(const s of added)if(!box.querySelector(`input[value="${CSS.escape(s)}"]`))box.insertAdjacentHTML('beforeend',genSport(s));
+    if(H.setupWaits&&added.some(s=>genOwn(s))){                    /* the sport the member had chosen is here now: their own ticks instead of the defaults */
+      H.setupWaits=false;
+      for(const x of box.querySelectorAll('input'))if(x.checked!==genOwn(x.value)){x.checked=genOwn(x.value);setQuiet(x);}
+    }
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${mineFirst(allowed()).filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s])).map(genSport).join('')}</fieldset><div class="h-generator-controls">
-      <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
+    const sports=mineFirst(allowed()).filter(s=>s!=='dota'||dotaSlips()).filter(s=>genAll()||!(R.me.features&&R.me.features.new_sports&&R.me.features.new_sports[s]));
+    const kept=sports.some(s=>genOwn(s));H.setupWaits=!kept;      /* none of the sports the member chose is offered now: the defaults, never an empty form */
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p>${modesHtml()}<fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${sports.map(s=>genSport(s,kept?genOwn(s):genTicked(s))).join('')}</fieldset><div class="h-generator-controls">
+      <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog"${H.setup.book==='underdog'?' selected':''}>Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
-      <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
-      <label>Picks per slip<select id="hub-generation-count">${[2,3,4,5,6].map(n=>`<option value="${n}">${n} picks</option>`).join('')}</select></label>
+      <label>Number of slips<select id="hub-generation-slips">${GEN_SLIPS.map(n=>`<option value="${n}" ${n===(H.setup.slips||8)?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
+      <label>Picks per slip<select id="hub-generation-count">${GEN_PICKS.map(n=>`<option value="${n}"${n===H.setup.count?' selected':''}>${n} picks</option>`).join('')}</select></label>
       <div class="h-generator-step"><span>02</span><h3>Selection rules</h3></div><label>Sport mix<select id="hub-generation-mix"><option value="any">Any mix</option><option value="mixed">Mixed sports</option><option value="single">One sport</option></select></label>
       ${genAll()?'<select id="hub-generation-lines" hidden style="display:none"><option value="standard">Standard lines only</option></select>':`<label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>`}
       ${allowed().includes('cs2')?`<label class="h-goblin-rule h-awp-rule" id="hub-generation-awphs-wrap">AWPer headshots<select id="hub-generation-awphs" aria-describedby="hub-generation-awphs-help"><option value="out"${H.awpHs==='out'?' selected':''}>Leave out</option><option value="allow"${H.awpHs==='allow'?' selected':''}>Allow</option></select><small id="hub-generation-awphs-help">CS2 headshot lines for AWPers. Grader leaves them out of your slips and suggested swaps unless you allow them.</small></label>`:''}
@@ -8350,6 +8372,20 @@ export function mount(C) {
     const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);paintGenMarkets();
     await Promise.allSettled(sports.map(s=>C.loadBoard(s)));paintGenMarkets();});
   $('hub-generation-sports').addEventListener('change',()=>paintGenMarkets());
+  /* the four settings a member sets again on every visit: what they changed themselves is there next time (H.setup) */
+  let ticksWere=new Map();
+  function keepSetup(e){
+    const f={'hub-generation-book':'book','hub-generation-slips':'slips','hub-generation-count':'count'}[e.target.id];
+    if(!f&&!e.target.closest?.('#hub-generation-sports'))return;
+    const boxes=[...$('hub-generation-sports').querySelectorAll('input')], was=ticksWere;
+    ticksWere=new Map(boxes.map(x=>[x.value,x.checked]));
+    if(H.quiet)return;
+    if(f)H.setup[f]=f==='book'?e.target.value:Number(e.target.value);
+    else if(H.setupWaits){H.setupWaits=false;H.setup.sports=Object.fromEntries(ticksWere);}      /* chosen anew, from the defaults on screen */
+    else for(const x of boxes)if(x.checked!==(was.get(x.value)??x.defaultChecked))H.setup.sports[x.value]=x.checked;      /* All and Clear change many boxes with one event */
+    try{localStorage.setItem(SETUP_LS(),JSON.stringify(H.setup));}catch(err){/* this visit only */}
+  }
+  $('hub-studio-section').addEventListener('change',keepSetup);
   $('hub-studio-section').addEventListener('change',e=>{
     const set=e.target!==$('hub-studio-section')&&!e.target.closest?.('#hub-build-panel');
     if(set&&!H.generating)$('hub-generation-status').textContent='';       /* the last result is not what Generate sends now */

@@ -580,7 +580,8 @@
         var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
         var sp = document.getElementById('hub-generation-sports');
         if (!sp) return;
-        var cbs = [].slice.call(sp.querySelectorAll(':scope > label:not(.sb-sport-empty) input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
+        /* Clear means every sport, also one put away for now: it would come back ticked with its first line */
+        var cbs = [].slice.call(sp.querySelectorAll(':scope > label' + (wantAll ? ':not(.sb-sport-empty)' : '') + ' input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
         var last = null;
         cbs.forEach(function (cb) {
           if (cb.checked === wantAll) return;
