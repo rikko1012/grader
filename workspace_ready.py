@@ -452,13 +452,11 @@ def _against(srv, sport, e, now):
     same, have, _ = _sources(sport, now)
     if board_nowait.standing(same) != board_nowait.standing(e["same"]):
         return "switch or hold changed"
+    if b.dead or now - e["snap_at"] >= BOARD_S:              # nothing is compared for a board that cannot go out
+        return b.dead or "board too old"
     if not e["have"] <= have:
         board_nowait.drop_tail(b)
-    if not b.look(now, same):
-        return "changed during build"
-    if now - e["snap_at"] >= BOARD_S:
-        return "board too old"
-    return b.dead
+    return b.dead if b.look(now, same) else "changed during build"
 
 
 def _deliver(srv, sport, e, first=True):
@@ -494,11 +492,17 @@ def preview(srv, sport):
 def pack_ok(srv, sport, pack, now):
     """May the first page made from (Board, change) still be shown? Any later change of a line = no: its counts are of the whole board."""
     b, serial = pack["nowait"]
-    same, have, _ = _sources(sport, now)
-    if (board_nowait.standing(same) != board_nowait.standing(pack["same"]) or not pack["have"] <= have
-            or _earlier(sport, pack.get("listing_basis"), now)):
+    if b.dead:
         return False
-    return b.look(now, same) and not b.dead and (b.serial == serial if serial is not None else b.clean == b.serial and now < b.first)
+    try:
+        same, have, _ = _sources(sport, now)
+        if (board_nowait.standing(same) != board_nowait.standing(pack["same"]) or not pack["have"] <= have
+                or _earlier(sport, pack.get("listing_basis"), now)):
+            return False
+        return b.look(now, same) and not b.dead and (b.serial == serial if serial is not None else b.clean == b.serial and now < b.first)
+    except Exception:                                   # noqa: BLE001 - not proved = not shown
+        STATS["errors"] += 1
+        return False
 
 
 def _lead_time():
@@ -524,6 +528,14 @@ def _late_ok(e, why, now):
 
 def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
+    if not board_nowait.on():
+        return _any_answer(srv, sport, make)
+    import board_handoff
+    with board_nowait.within(board_handoff.FIRST_WAIT_S):    # all waits of this reader together: for a comparison, a copy and a build
+        return _any_answer(srv, sport, make)
+
+
+def _any_answer(srv, sport, make):
     e = _READY.get(sport)
     if e is None or not e.get("nowait"):
         got = _answer(srv, sport, make)
@@ -536,7 +548,14 @@ def answer(srv, sport, make):
                 _start(srv, sport, make)
             STATS["served"] += 1
             return got
-        got = _replacement(srv, sport, make, _why_not(srv, sport, e, time.time()) or "changed during build", e)
+        import board_handoff
+        try:
+            got = _replacement(srv, sport, make, _why_not(srv, sport, e, time.time()) or "changed during build", e)
+        except board_handoff.NotYet:
+            got = _deliver(srv, sport, e)                    # its copy may have become ready meanwhile
+            if got is None:
+                raise
+            return got
         _cards(srv, sport)
     sent = _deliver(srv, sport, got)
     if sent is None and got is not None:
@@ -605,7 +624,7 @@ def _replacement(srv, sport, make, why, old):
     """A busy or withdrawn board must not tie up a handler through serial rebuilds. Readers share the existing
     warm pass or one demanded repair per sport. Total waiting time fits the same retry contract as cold start."""
     import board_handoff
-    end = time.monotonic() + board_handoff.FIRST_WAIT_S
+    end = time.monotonic() + board_nowait.time_left(board_handoff.FIRST_WAIT_S)
     for _ in range(2):                             # a warm pass may finish without publishing
         with _GUARD:
             token = _RUNNING.get(sport)
@@ -678,6 +697,7 @@ def _inline(srv, sport, make, why):
         # or a hold can arrive during compression. Use the same two tries
         # as a withdrawal. Never relabel the first body with newer inputs.
         if got is not None and got.get("nowait"):
+            _prepare(srv, sport, got)
             return got                              # checked line by line before it is sent (_deliver)
         if got is None and board_nowait.on(sport) and (_sources(sport, time.time())[0] != src[0]
                                                   or (_current_gen(sport) or 0) > ((snap or {}).get("gen") or 0)):
@@ -691,6 +711,13 @@ def _inline(srv, sport, make, why):
             return got or {"body": body, "etag": None, "br": None}
     import board_handoff
     raise board_handoff.NotYet("changed during build")  # never send superseded bytes or spin on a changing board
+
+
+def _prepare(srv, sport, e):
+    """Compared and corrected by the one who made it, before the readers who wait for it are told: their time may be nearly over."""
+    if e is not None and e.get("nowait"):
+        with board_nowait.afresh():
+            _deliver(srv, sport, e)
 
 
 def _current_gen(sport):
@@ -900,7 +927,10 @@ def _run(srv, sport, make, token, first=False):
         with background_turn.turn(patience, **waking):
             if not first and not membudget.optional_room():
                 return False
-            return refresh(srv, sport, make, not first, token) is not None
+            done = refresh(srv, sport, make, not first, token) is not None
+            if first or getattr(token, "demanded", False):
+                _prepare(srv, sport, _READY.get(sport))
+            return done
     finally:
         if first:                                       # not a refresh: the next one is due by the answer's own age
             _ENDED.pop(sport, None)
@@ -1151,13 +1181,18 @@ def warm_once(srv, make, now=None):
             return 2, end
         return 3, 0
 
-    for sport in sorted(SPORTS, key=refresh_order):
-        if live:
-            # An earlier sport may have spent the entire interval in assembly.
-            now = time.time()
+    def order(sport):
+        try:
+            return refresh_order(sport)
+        except Exception:                                           # noqa: BLE001
+            STATS["errors"] += 1
+            return 3, 0
+
+    def one(sport, now):
+        """None = nothing is due, False = no room for a pass now, True = made."""
         e = _READY.get(sport)
         if now - _ASKED.get(sport, -ASKED_S) >= ASKED_S or now < _FAILED.get(sport, 0):
-            continue
+            return None
         why = _why_not(srv, sport, e, now)
         # A confirmed removal or new hold is a hard stop. It can retire a
         # just-built board. Keep the five-second floor and all pressure gates,
@@ -1167,17 +1202,29 @@ def warm_once(srv, make, now=None):
             hard = True
         delay = LEAST_S if hard else AGAIN_S
         if now - _ENDED.get(sport, 0) < delay if why else not _due(srv, sport, e, now, WARM_AGE_S):
-            continue
+            return None
         if not membudget.optional_room():
-            break
+            return False
         with _GUARD:
             if sport in _RUNNING:
-                continue
+                return None
             _RUNNING[sport] = token = threading.Event()
             token.scheduled = True
-        if not _run(srv, sport, make, token):
+        return bool(_run(srv, sport, make, token))
+
+    for sport in sorted(SPORTS, key=order):
+        if live:
+            # An earlier sport may have spent the entire interval in assembly.
+            now = time.time()
+        try:
+            made = one(sport, now)
+        except Exception:                                           # noqa: BLE001 - one league never takes the other one's turn
+            STATS["errors"] += 1
+            continue
+        if made is False:
             break
-        done.append(sport)
+        if made:
+            done.append(sport)
     for sport in done:                                              # after every board: pictures, then the cards opened from one
         try:
             import img_index
@@ -1199,9 +1246,15 @@ def state(srv):
     now = time.time()
     with _PANEL_LOCK:
         panels = {s: {"changes": x[3], "last_gap_s": x[4]} for s, x in _PANELS.items()}
+
+    def servable(s, e):
+        try:
+            return _why_not(srv, s, e, now) or "yes"
+        except Exception as x:                                      # noqa: BLE001 - the admin page stays readable
+            return "error " + type(x).__name__
     return {"on": on(), "warm": warm_on(), **STATS, "nowait": board_nowait.state(), "waited": dict(WAITED), "without_prices": dict(sq.BARE), "panels": panels,
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
-                         "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
+                         "servable": servable(s, e)} for s, e in list(_READY.items())}}
 
 
 def first_made(srv):

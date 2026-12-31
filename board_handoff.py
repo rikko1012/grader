@@ -133,13 +133,16 @@ def _answers(srv, now):
     out = []
     for sport, e in list(wr._READY.items()):
         if e.get("nowait"):                              # as members read it at this moment, or not at all
-            sent = None if wr._why_not(srv, sport, e, now) else board_nowait.ready(e, now)
-            if sent and sent.get("br"):
-                until, proof = min(e["nowait"].first, e["until"]) if sent is e else sent["until"], e.get("proof_until")
-                if sent is not e:                        # what ended before is out of it: the copy's own end is the hard one
-                    proof = sent["until"]
-                out.append((sport, {"body": sent["body"], "br": sent["br"], "etag": sent["etag"], "at": e["at"], "snap_at": e["snap_at"],
-                                    "until": until if until < 1e12 else None, "proof_until": proof, "odd": board_nowait.odd(e["nowait"])}))
+            try:
+                sent = None if wr._why_not(srv, sport, e, now) else board_nowait.ready(e, now)
+                if sent and sent.get("br"):
+                    until, proof = min(e["nowait"].first, e["until"]) if sent is e else sent["until"], e.get("proof_until")
+                    if sent is not e:                    # what ended before is out of it: the copy's own end is the hard one
+                        proof = sent["until"]
+                    out.append((sport, {"body": sent["body"], "br": sent["br"], "etag": sent["etag"], "at": e["at"], "snap_at": e["snap_at"],
+                                        "until": until if until < 1e12 else None, "proof_until": proof, "odd": board_nowait.odd(e["nowait"])}))
+            except Exception:                            # noqa: BLE001 - this one is not carried over
+                _refuse("not saved")
             continue
         if e.get("br") and not wr.withdrawn(sport, e.get("listing_basis"), now):
             until = e["until"]
@@ -299,34 +302,49 @@ def _why_not(sport, e, now):
 
 
 def _checked(srv, sport, e, now):
-    """nowait-1231: as soon as this process has read a board or an app list itself, the carried answer goes out without what left since."""
+    """nowait-1231: as soon as this process has read a board or an app list itself, the carried answer goes out without what left since.
+    When that fails it is dropped for everybody: no answer goes out uncorrected because its correction failed."""
     import board_nowait
     import workspace_listings as wl
     import workspace_ready as wr
     import workspace_sports as ws
-    if srv is None or sport not in wr.SPORTS or not board_nowait.on(sport):
+    if srv is None or sport not in wr.SPORTS or not board_nowait.on():
         return e
+    if e.get("lost") or not board_nowait.on(sport):
+        return _lose(sport, e)
     if not e.get("nowait"):
         if not (ws._SNAP.get(sport) or {}).get("body") and not wl.LIVE.get(sport) and not board_nowait._GONE.get(sport):
             return e
 
         def work():                                      # reads the whole answer once: up to a second, for everybody who came meanwhile
-            if not e.get("nowait"):
-                e["nowait"] = board_nowait.Carried(sport, e["at"], e["body"], e.get("odd"))
-        board_nowait.alone(e.setdefault("flights", {}), "rows", work, time.monotonic() + board_nowait.WAIT_S)
+            if not e.get("nowait") and not e.get("lost"):
+                try:
+                    e["nowait"] = board_nowait.Carried(sport, e["at"], e["body"], e.get("odd"))
+                except Exception:                        # noqa: BLE001 - before the others are told that the work is over
+                    _lose(sport, e)
+        board_nowait.alone(e.setdefault("flights", {}), "rows", work, time.monotonic() + board_nowait.time_left(board_nowait.WAIT_S))
         if not e.get("nowait"):
             return None
         now = time.time()
 
     def check(at):
         return _why_not(sport, e, at) if e["nowait"].look(at) else "changed during build"
-    return board_nowait.deliver(srv, e, check, now)
+    got = board_nowait.deliver(srv, e, check, now)
+    return _lose(sport, e) if got is None and e["nowait"].dead else got
+
+
+def _lose(sport, e):
+    e["lost"] = True                                     # also for whoever holds it already
+    if _KEPT.get(sport) is e and _KEPT.pop(sport, None):
+        _refuse("cannot be corrected")
+    return None
 
 
 def first(sport, now=None, srv=None):
     """The carried answer {"body", "etag", "br"} of a sport this process has no board of yet, or None."""
     if not _READ.is_set():
-        _READ.wait(READ_WAIT_S)
+        import board_nowait
+        _READ.wait(board_nowait.time_left(READ_WAIT_S))
     e = _KEPT.get(sport)
     if e is None:
         return None
@@ -345,7 +363,7 @@ def first(sport, now=None, srv=None):
                     e["body"] = body
                 except Exception:                        # noqa: BLE001
                     e["damaged"] = True
-        board_nowait.alone(e.setdefault("flights", {}), "body", unpack, time.monotonic() + board_nowait.WAIT_S)
+        board_nowait.alone(e.setdefault("flights", {}), "body", unpack, time.monotonic() + board_nowait.time_left(board_nowait.WAIT_S))
         if e["body"] is None and not e.get("damaged"):
             return None                                  # it took too long: this reader waits for the first own board
         why = "damaged" if e["body"] is None else None
@@ -394,7 +412,8 @@ def note_retry(sport, pending):
 
 
 def wait_first(ev):
-    if ev is not None and not ev.wait(FIRST_WAIT_S):
+    import board_nowait
+    if ev is not None and not ev.wait(board_nowait.time_left(FIRST_WAIT_S)):
         STATS["asked_again"] += 1
         raise NotYet()
 

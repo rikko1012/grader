@@ -674,8 +674,11 @@ def get(srv, sport):
     e, now = _KEPT.get(sport), time.time()
     if e is None:
         return None
-    if _usable(srv, sport, e, now):
-        return e
+    try:
+        if _usable(srv, sport, e, now):
+            return e
+    except Exception:                                   # noqa: BLE001 - this sport's page only, the others are shown
+        STATS["errors"] += 1
     with _LOCK:                                         # past its limits for good: free it, and let the same body be made again
         if _KEPT.get(sport) is e:
             del _KEPT[sport]

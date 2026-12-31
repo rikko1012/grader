@@ -22,8 +22,12 @@ What was taken out of an answer never comes back into it: `gone` only grows, wha
 next complete build, which reads the publications itself. An answer is refused whole, as before, when a switch or the forecast changed,
 when its board is older than workspace_ready.BOARD_S, when a proof ended that belongs to no row here, or when most of it would be cut.
 
+One card, group or row that cannot be read counts as gone. When the comparison itself fails, or more than a few cannot be read, the board
+is given up once for everybody (_give_up) and the sport goes by the rules of before for OFF_S.
+
 No number is worked out here, no clock is moved, nothing is asked. The rows are read from the answer's own bytes once, by the pass that made it; one
 cut copy per answer and change is made by one reader and shared by all. The copy dies with its answer."""
+import contextlib
 import itertools
 import json
 import math
@@ -38,10 +42,38 @@ MOST = 0.75              # more than this share of the rows cut: a member is bet
 ROWS = ("records", "exchange_rows", "novig_rows", "comparison_rows")
 TAIL = ROWS[2:]
 STANDARD = ("prizepicks", "underdog")                        # standard_line.Lines.at: whose number names the prop, before the books by name
-STATS = {"whole": 0, "cut": 0, "made": 0, "tables": 0, "refused": {}, "removed": 0, "closed": 0, "last_ms": None, "table_ms": None, "errors": 0}
+STATS = {"whole": 0, "cut": 0, "made": 0, "tables": 0, "refused": {}, "removed": 0, "closed": 0, "last_ms": None, "table_ms": None, "errors": 0, "unreadable": 0}
 _COUNT = threading.Lock()
 _UID = itertools.count(1)                                    # a number of its own for every Board: "change 1" of two boards is not the same change
 OFF_S, _OFF = 600.0, {}
+FEW, FEW_SHARE = 20, .05     # so many cards or rows that cannot be read are skipped. More: the format is another one, and the old rules hold
+_BAD = False                 # in place of what a card or a group says: it cannot be read
+_TIME = threading.local()
+
+
+@contextlib.contextmanager
+def within(seconds):
+    """Everything this reader waits for in here ends after `seconds`, or sooner when an outer one says so. -> that moment."""
+    old = getattr(_TIME, "end", math.inf)
+    _TIME.end = end = min(old, time.monotonic() + seconds)
+    try:
+        yield end
+    finally:
+        _TIME.end = old
+
+
+@contextlib.contextmanager
+def afresh():
+    """For work that others wait for: the time of the reader who happens to do it does not count."""
+    old, _TIME.end = getattr(_TIME, "end", math.inf), math.inf
+    try:
+        yield
+    finally:
+        _TIME.end = old
+
+
+def time_left(seconds):
+    return max(0.0, min(seconds, getattr(_TIME, "end", math.inf) - time.monotonic()))
 
 
 class _Flight:
@@ -93,6 +125,15 @@ def failed(sport):
     _OFF[sport] = time.monotonic() + OFF_S
 
 
+def _skipped(bad, of):
+    """`bad` of `of` cards or rows could not be read. Raises when that is no longer a single odd one."""
+    if bad:
+        with _COUNT:
+            STATS["unreadable"] += bad
+        if bad > max(FEW, FEW_SHARE * of):
+            raise ValueError(f"{bad} of {of} cannot be read")
+
+
 def _refuse(why):
     with _COUNT:
         STATS["refused"][why] = STATS["refused"].get(why, 0) + 1
@@ -135,7 +176,7 @@ class Table:
             return i
         self.fields, self.key, self.span, self.end, self.who, self.prop, self.read = [], [], [], [], [], [], []
         self.priced, self.where, self.up = {}, {}, {}        # priced: {row: (name, line)} of the rows graded from the price panel
-        people, self.names, lines = {}, [], []
+        people, self.names, lines, bad = {}, [], [], 0
         i = past(past(0, "{") + 1, '"}')
         while text[i] != "}":
             a = i
@@ -148,9 +189,21 @@ class Table:
                 i, first = space(text, past(i, "[") + 1).end(), len(self.key)
                 while text[i] != "]":
                     rec, j = value(text, i)
-                    o, p, m, s = rec.get("offer") or {}, rec.get("player") or {}, rec.get("market") or {}, rec.get("scout") or {}
-                    n, key = len(self.key), (str(o.get("platform")), str(o.get("offer_id")))
-                    person = str(p.get("name") or ""), str(p.get("key") or ""), str(p.get("id") or "")
+                    n = len(self.key)
+                    try:
+                        o, p, m, s = rec.get("offer") or {}, rec.get("player") or {}, rec.get("market") or {}, rec.get("scout") or {}
+                        key = str(o.get("platform")), str(o.get("offer_id"))
+                        if name == "records" and (o.get("platform") is None or o.get("offer_id") is None):
+                            raise ValueError("no offer")     # nobody could tell when it is withdrawn
+                        person = str(p.get("name") or ""), str(p.get("key") or ""), str(p.get("id") or "")
+                        end, line = _end(rec, at), (ge._stat_key(rec, m), o.get("line"), s.get("std"))
+                        read = reads.get(ge.prop_key(rec), math.inf) if reads else math.inf
+                        hash((*line[:2], line[2] and line[2].get("line"), m.get("stat"), m.get("period")))
+                        if each is not None and name == "records":
+                            each(key, rec)
+                    except Exception:                        # noqa: BLE001 - it was over before the board was made: never sent
+                        bad += 1
+                        key, person, m, s, end, line, read = ("", ""), ("", "", ""), {}, {}, 0.0, (None, None, None), math.inf
                     who = people.get(person)
                     if who is None:
                         who = people[person] = len(self.names)
@@ -158,15 +211,13 @@ class Table:
                     self.key.append(key)
                     self.where.setdefault(key, []).append(n)
                     self.span.append((i, j))
-                    self.end.append(_end(rec, at))
+                    self.end.append(end)
                     self.who.append(who)
                     self.prop.append((who, m.get("stat"), m.get("period")))
-                    self.read.append(reads.get(ge.prop_key(rec), math.inf) if reads else math.inf)
+                    self.read.append(read)
                     if s.get("listing_price"):
                         self.priced[n] = person[0], o.get("line")
-                    lines.append((ge._stat_key(rec, m), o.get("line"), s.get("std")))
-                    if each is not None and name == "records":
-                        each(key, rec)
+                    lines.append(line)
                     i = past(j, ",]")
                     if text[i] == ",":
                         i = space(text, i + 1).end()
@@ -177,6 +228,7 @@ class Table:
                 i = past(i + 1, '"')
         if text[i + 1:].strip():
             raise ValueError("not a board")
+        _skipped(bad, len(self.key))
         self.names = [frozenset(self._find(x) for x in tokens) for tokens in self.names]
         self.points = self._standards(lines)
         self.ends = sorted({x for x in (*self.end, *(reads or {}).values()) if x < math.inf})
@@ -256,30 +308,39 @@ def _ruled_out(rec_hold):
 
 def _listed(view):
     """{(app, id): ((line, (over, under offered)), start, lock, ruled out, the id the same offer has in a primary board)} of the rows only
-    the apps' own lists have. Read once per merged list."""
+    the apps' own lists have. Read once per merged list. _BAD = its card cannot be read."""
     got = view.get("nowait_rows")
     if got is None:
         import workspace_sports as ws
         read, clocks, got, prefix = json.JSONDecoder().raw_decode, {}, {}, {"prizepicks": "pp:", "underdog": "ud:"}
         for k, card in (view.get("cards") or {}).items():
-            text = card[0].decode()
-            o = read(text, text.index('"offer":{') + 8)[0]
-            e = read(text, text.index('"event":{') + 8)[0]
-            base = (k[0], ws.row_id_of(k[0], prefix.get(k[0], "") + str(card[2]))) if len(card) > 2 else None
-            i = text.find('"hold":{')
-            got[k] = (_terms(o), _clock(e.get("start_utc"), clocks), _clock(e.get("lock_utc"), clocks),
-                      i >= 0 and _ruled_out(read(text, i + 7)[0]), base)
+            try:
+                text = card[0].decode()
+                o = read(text, text.index('"offer":{') + 8)[0]
+                e = read(text, text.index('"event":{') + 8)[0]
+                base = (k[0], ws.row_id_of(k[0], prefix.get(k[0], "") + str(card[2]))) if len(card) > 2 else None
+                i = text.find('"hold":{')
+                got[k] = (_terms(o), _clock(e.get("start_utc"), clocks), _clock(e.get("lock_utc"), clocks),
+                          i >= 0 and _ruled_out(read(text, i + 7)[0]), base)
+            except Exception:                                # noqa: BLE001 - this one is gone, the others are compared as always
+                got[k] = _BAD
+        _skipped(sum(x is _BAD for x in got.values()), len(got))
         view["nowait_rows"] = got
     return got
 
 
 def _lead(view, k):
-    """The same of a row that leads a group of alternate numbers (workspace_ladders.collect), or None = no such number any more."""
+    """The same of a row that leads a group of alternate numbers (workspace_ladders.collect), or None = no such number any more. _BAD =
+    the group cannot be read."""
     group = (view.get("ladders") or {}).get(k[1])
     if group is None or not isinstance(group, bytes):
         return group
-    data = json.loads(group)
-    return data[4].get("start_utc"), data[4].get("lock_utc"), bool(data[7]), next((x[3:5] for x in data[-1] if x[0] == k[1]), None)
+    try:
+        data = json.loads(group)
+        return data[4].get("start_utc"), data[4].get("lock_utc"), bool(data[7]), next((x[3:5] for x in data[-1] if x[0] == k[1]), None)
+    except Exception:                                        # noqa: BLE001
+        _skipped(1, 1)
+        return _BAD
 
 
 def _overtaken(entry, app, index, view, clocks):
@@ -364,20 +425,30 @@ class Board:
         self.serial += 1
 
     def looked(self, publications, compare):
-        """compare(...) once per publication, by one reader. False = it was not over in WAIT_S: nothing of this answer may go out."""
-        end = time.monotonic() + WAIT_S
-        while True:
-            mark, *found = publications()
+        """compare(...) once per publication, by one reader. False = it was not over in WAIT_S, or it failed: then this answer is dead for
+        every reader. Nothing of it may go out. (Whoever finds nobody at work compares, also with no time left to wait.)"""
+        end, tried = time.monotonic() + time_left(WAIT_S), False
+        while not self.dead:
+            try:
+                mark, *found = publications()
+            except Exception:                                # noqa: BLE001
+                _give_up(self)
+                return False
             if mark == self.look_at:
                 return True
-            if time.monotonic() >= end:
+            if tried and time.monotonic() >= end:
                 return False
 
             def work():
-                if mark != self.look_at:
-                    compare(*found)
+                if mark != self.look_at and not self.dead:
+                    try:
+                        compare(*found)
+                    except Exception:                        # noqa: BLE001 - before the others are told that the work is over
+                        _give_up(self)
                     self.look_at = mark
             alone(self.flights, "look", work, end)
+            tried = True
+        return False
 
 
 class Major(Board):
@@ -389,12 +460,24 @@ class Major(Board):
         self.gen, self.index, self.omitted = snap["gen"], id(snap.get("index")), basis.omitted if basis else frozenset()
         self.list_at = view.get("at") or 0
         self.read_at = {app: x.get("read_at") or 0 for app, x in (view.get("stats") or {}).items()}
-        self.ids = {k: _facts(x) for k, x in index.items()}
-        self.stat_of = {k: x.get("st") for k, x in index.items()}
+        self.ids, self.stat_of, bad = {}, {}, set()          # bad: nobody could tell when they leave, so they never go out
+        for k, x in index.items():
+            try:
+                self.ids[k], self.stat_of[k] = _facts(x), x.get("st")
+            except Exception:                                # noqa: BLE001
+                self.ids.pop(k, None)
+                bad.add(k)
+        _skipped(len(bad), len(index))
         # Lines an app took down before this board was made: listed again since then, by the app or by the board itself?
-        self.back = {k: _since(index[k], view, k) for k in list(_GONE.get(sport) or ()) if k in index}
+        self.back = {k: _since(index[k], view, k) for k in list(_GONE.get(sport) or ()) if k in self.ids}
         self.listed = _listed(view)                          # the lines only the app's list has
         self.leads = {k: _lead(view, k) for k in view.get("ladder_cards") or ()}
+        for some in (self.listed, self.leads):
+            bad.update(k for k, x in some.items() if x is _BAD)
+        if bad:
+            self.listed = {k: x for k, x in self.listed.items() if x is not _BAD}
+            self.leads = {k: x for k, x in self.leads.items() if x is not _BAD}
+            self.left(bad)
 
     def look(self, now, same):
         """Compare with the publications of this moment. Dictionary reads only, once per publication."""
@@ -410,15 +493,19 @@ class Major(Board):
         import self_audit
         import workspace_listings as wl
         now, index = time.time(), snap.get("index") or {}    # after the lists were taken: never older than they are
-        keys, whole, clocks = set(), set(), {}               # whole: what left says something about the player, not about one line
+        keys, whole, clocks, bad = set(), set(), {}, 0       # whole: what left says something about the player, not about one line
         if (snap.get("gen") or 0) > self.gen and id(index) != self.index:
             for k, was in self.ids.items():
-                x = index.get(k)
-                new = x and _facts(x)
-                if new != was:
+                try:
+                    x = index.get(k)
+                    new = x and _facts(x)
+                    if new != was:
+                        keys.add(k)
+                        if new and new[2:] != was[2:]:
+                            whole.add(k)
+                except Exception:                            # noqa: BLE001 - what cannot be read is gone, here and below
                     keys.add(k)
-                    if new and new[2:] != was[2:]:
-                        whole.add(k)
+                    bad += 1
         if view and wl.enabled() and now - view.get("at", 0) < wl.NOW_S:
             _took_down(self.sport, view, snap, now)
             omit = view.get("omit") or ()
@@ -427,20 +514,24 @@ class Major(Board):
             if view["at"] > self.list_at or id(index) != self.index:
                 rows, down = _listed(view), _GONE.get(self.sport) or {}
                 for k, was in self.listed.items():
-                    base = was[4]
-                    if k in rows:
-                        if rows[k] != was or _overtaken(was, k[0], index, view, clocks):
+                    try:
+                        base = was[4]
+                        if k in rows:
+                            if rows[k] != was or _overtaken(was, k[0], index, view, clocks):
+                                keys.add(k)
+                                if rows[k] is not _BAD and rows[k][1:4] != was[1:4]:      # start, lock, ruled out
+                                    whole.add(k)
+                            continue
+                        # Not in the list's own rows any more: only as the primary board's row of the same offer, on the same terms.
+                        x = index.get(base)
+                        if (x is None or base in omit or _held(x) or _facts(x)[:2] != was[0]
+                                or _down(down.get(base), was[0], self.read_at.get(k[0], 0))):
                             keys.add(k)
-                            if rows[k][1:4] != was[1:4]:     # start, lock, ruled out
+                            if x is not None and _held(x):
                                 whole.add(k)
-                        continue
-                    # Not in the list's own rows any more: only as the primary board's row of the same offer, on the same terms.
-                    x = index.get(base)
-                    if (x is None or base in omit or _held(x) or _facts(x)[:2] != was[0]
-                            or _down(down.get(base), was[0], self.read_at.get(k[0], 0))):
+                    except Exception:                        # noqa: BLE001
                         keys.add(k)
-                        if x is not None and _held(x):
-                            whole.add(k)
+                        bad += 1
                 for k, was in self.leads.items():
                     lead = _lead(view, k)
                     if lead != was:
@@ -454,6 +545,7 @@ class Major(Board):
             was = self.ids.get(k)
             if was is not None and k not in self.omitted and k not in self.gone and _down(entry, was[:2], self.back.get(k, 0)):
                 keys.add(k)
+        _skipped(bad, len(self.ids) + len(self.listed))
         if same[-1] != self.audit:
             held = {k for k in self_audit.holds_of(self.sport) if k not in self.held}
             keys |= held
@@ -492,10 +584,18 @@ def _took_down(sport, view, snap, now):
     if not omit or view.get("noted") == sport:
         return
     index = (snap.get("index") or {}) if snap.get("gen") == view.get("gen") else {}
-    stats, moved, rows, new = view.get("stats") or {}, view.get("moved") or {}, _listed(view), {}
+    stats, moved, new = view.get("stats") or {}, view.get("moved") or {}, {}
+    try:
+        rows = _listed(view)
+    except Exception:                                        # noqa: BLE001 - noted all the same: no row read before this list stands
+        rows = {}
+        STATS["errors"] += 1
     for k in omit:
-        terms = (rows.get((k[0], moved.get(k))) or (None,))[0]
-        if k in index and terms == _facts(index[k])[:2]:
+        try:
+            terms = (rows.get((k[0], moved.get(k))) or (None,))[0]
+            if k in index and terms == _facts(index[k])[:2]:
+                terms = None
+        except Exception:                                    # noqa: BLE001
             terms = None
         new[k] = (stats.get(k[0]) or {}).get("read_at") or view["at"], terms
     with _COUNT:
@@ -514,17 +614,30 @@ def _took_down(sport, view, snap, now):
 
 def returning(sport, snap, listing):
     """Rows of this primary board that their app took down after they were read. For an answer that is not corrected line by line (its
-    rows could not be read): it must not bring them back."""
+    rows could not be read): it must not bring them back. Never raises: a row that cannot be judged counts as one of them."""
     if not on():
         return ()
-    import workspace_listings as wl
-    index, view = (snap or {}).get("index") or {}, wl.LIVE.get(sport)
-    if view and wl.enabled():
-        _took_down(sport, view, snap or {}, time.time())
-    listing = listing or {}
-    omit = listing.get("omit") or ()
-    return [k for k, entry in list((_GONE.get(sport) or {}).items()) if k in index and k not in omit
-            and _down(entry, _facts(index[k])[:2], _since(index[k], listing, k))]
+    try:
+        import workspace_listings as wl
+        index, view, some = (snap or {}).get("index") or {}, wl.LIVE.get(sport), {}
+        if view and wl.enabled():
+            try:
+                _took_down(sport, view, snap or {}, time.time())
+            except Exception:                                # noqa: BLE001 - not noted: what this list took down counts here at least
+                STATS["errors"] += 1
+                some = {k: (math.inf, None) for k in view.get("omit") or ()}
+        listing = listing or {}
+        omit = listing.get("omit") or ()
+
+        def down(k, entry):
+            try:
+                return _down(entry, _facts(index[k])[:2], _since(index[k], listing, k))
+            except Exception:                                # noqa: BLE001
+                return True
+        return [k for k, entry in {**(_GONE.get(sport) or {}), **some}.items() if k in index and k not in omit and down(k, entry)]
+    except Exception:                                        # noqa: BLE001 - nothing is known about any row: this answer is not kept
+        STATS["errors"] += 1
+        return [None]
 
 
 _PLAIN = [[True, True], None, None, None]
@@ -585,30 +698,37 @@ class Carried(Board):
 
     def _compare(self, snap, view):
         import workspace_listings as wl
-        index, keys, whole, clocks, rows = snap.get("index") or {}, set(), set(), {}, {}
+        index, keys, whole, clocks, rows, bad = snap.get("index") or {}, set(), set(), {}, {}, 0
         if view and wl.enabled():
             _took_down(self.sport, view, snap, time.time())
             rows = _listed(view)
         for k, was in self.ids.items():
-            if k[1].startswith("i-"):
-                if view and k in rows:
-                    if rows[k][:4] != was[:4] or _overtaken(rows[k], k[0], index, view, clocks):
+            try:
+                if k[1].startswith("i-"):
+                    if view and k in rows:
+                        if rows[k] is _BAD:
+                            keys.add(k)
+                        elif rows[k][:4] != was[:4] or _overtaken(rows[k], k[0], index, view, clocks):
+                            keys.add(k)
+                            if rows[k][1:4] != was[1:4]:
+                                whole.add(k)
+                    elif view:
+                        lead = _lead(view, k)
+                        if lead is None or lead is _BAD or isinstance(lead, tuple) and not _same_lead(lead, was, clocks):
+                            keys.add(k)
+                            if lead and (_clock(lead[0], clocks), _clock(lead[1], clocks), lead[2]) != was[1:4]:
+                                whole.add(k)
+                elif index:
+                    x = index.get(k)
+                    other = k[0] in ("prizepicks", "underdog") if x is None else self._other(k, was, x, clocks)
+                    if other:
                         keys.add(k)
-                        if rows[k][1:4] != was[1:4]:
+                        if x is not None and other == 2:
                             whole.add(k)
-                elif view:
-                    lead = _lead(view, k)
-                    if lead is None or isinstance(lead, tuple) and not _same_lead(lead, was, clocks):
-                        keys.add(k)
-                        if lead and (_clock(lead[0], clocks), _clock(lead[1], clocks), lead[2]) != was[1:4]:
-                            whole.add(k)
-            elif index:
-                x = index.get(k)
-                other = k[0] in ("prizepicks", "underdog") if x is None else self._other(k, was, x, clocks)
-                if other:
-                    keys.add(k)
-                    if x is not None and other == 2:
-                        whole.add(k)
+            except Exception:                                # noqa: BLE001 - what cannot be read is gone
+                keys.add(k)
+                bad += 1
+        _skipped(bad, len(self.ids))
         keys |= {k for k, entry in list((_GONE.get(self.sport) or {}).items())
                  if k in self.ids and _down(entry, self.ids[k][0], self.ids[k][4])}
         self.left(keys, whole=whole)
@@ -683,7 +803,12 @@ def _scan(b, body):
 def first_start(index, at):
     """The first lock or start among these rows after `at`: a few dozen different texts over thousands of rows."""
     from market_column import _stamp
-    texts = {v for x in (index or {}).values() for v in (x.get("start"), x.get("lock_utc")) if v}
+    texts = set()
+    for x in (index or {}).values():
+        try:
+            texts.update(v for v in (x.get("start"), x.get("lock_utc")) if v)
+        except Exception:                                    # noqa: BLE001 - this row is not on the board (Major)
+            continue
     return min((t for v in texts if (t := v if type(v) in (int, float) else _stamp(v)) and t > at), default=math.inf)
 
 
@@ -824,7 +949,7 @@ def deliver(srv, e, check, now):
     import workspace_ready as wr
     b, limit = e["nowait"], e["snap_at"] + wr.BOARD_S
     grace = wr.GRACE_S if os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no") else 0.0
-    end, made = time.monotonic() + WAIT_S, [0]
+    made = [0]
 
     def work():
         made[0] += 1
@@ -839,20 +964,21 @@ def deliver(srv, e, check, now):
         except Exception:                                    # noqa: BLE001 - before the others are told that the work is over
             _give_up(b)
     try:
-        while True:
-            why = check(now) or ("board too old" if now >= limit else None)
-            if why:
-                return _refuse(why)
-            got = ready(e, now)
-            if got is not None:
-                STATS["whole" if got is e else "cut"] += 1
-                return got
-            if b.dead:
-                return None
-            if made[0] >= 4 or time.monotonic() >= end:
-                return _refuse("still changing" if made[0] else "copy not ready")
-            alone(b.flights, "copy", work, end)
-            now = time.time()
+        with within(WAIT_S) as end:
+            while True:
+                why = check(now) or ("board too old" if now >= limit else None)
+                if why:
+                    return _refuse(why)
+                got = ready(e, now)
+                if got is not None:
+                    STATS["whole" if got is e else "cut"] += 1
+                    return got
+                if b.dead:
+                    return None
+                if made[0] >= 4 or time.monotonic() >= end:
+                    return _refuse("still changing" if made[0] else "copy not ready")
+                alone(b.flights, "copy", work, end)
+                now = time.time()
     except Exception:                                        # noqa: BLE001 - not proved = not sent
         _give_up(b)
         return None
@@ -872,7 +998,13 @@ def state():
 
 def ledger():
     """For the next process (board_handoff): what the apps took down, so that a restart does not forget it."""
-    return [[s, a, rid, at, terms] for s, some in _GONE.items() for (a, rid), (at, terms) in some.items()]
+    def plain(terms):                                        # terms no file can hold: no row read before that time stands
+        try:
+            json.dumps(terms)
+            return terms
+        except (TypeError, ValueError):
+            return None
+    return [[s, a, rid, at, plain(terms)] for s, some in list(_GONE.items()) for (a, rid), (at, terms) in list(some.items())]
 
 
 def recall(rows, now):
@@ -885,4 +1017,4 @@ def reset():
     _GONE.clear()
     _OFF.clear()
     with _COUNT:
-        STATS.update(whole=0, cut=0, made=0, tables=0, refused={}, removed=0, closed=0, last_ms=None, table_ms=None, errors=0)
+        STATS.update(whole=0, cut=0, made=0, tables=0, refused={}, removed=0, closed=0, last_ms=None, table_ms=None, errors=0, unreadable=0)
