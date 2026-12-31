@@ -1,4 +1,5 @@
 """The offered side's own estimate on college lines survives the board's end-of-offer stamp, and ends with it."""
+import json
 from copy import deepcopy
 
 import pytest
@@ -29,3 +30,28 @@ def test_the_stamp_neither_hides_nor_extends_the_estimate(monkeypatch, sport):
     moved = deepcopy(rec)
     moved["offer"]["line"] += 1
     assert not g.view(moved, now=NOW)["scout"].get("offered_estimate")
+
+
+@pytest.mark.parametrize("sport", ["cfb", "cbb"])
+def test_a_kept_board_ends_the_estimate_with_an_offer_shorter_than_its_proof(monkeypatch, sport):
+    got = []
+    monkeypatch.setattr(base, "check_views", lambda rec, *a, **k: got.append(deepcopy(rec)) or g.view(rec, now=NOW))
+    try:
+        base.test_worker_policy_chance_must_agree_with_joined_forecast(monkeypatch, sport)
+    except (AssertionError, KeyError, IndexError):
+        pass
+    rec, clock = got[0], [NOW]
+    proof = rec["offered_proof"][2]
+    assert proof > NOW + 3
+    rec["offer"]["expires_at"] = stamp(NOW + 3)
+    monkeypatch.setattr(g.time, "time", lambda: clock[0])
+    raw = base.body(rec, sport=sport)                        # the same bytes every time: the kept answer is asked again
+
+    def shown():
+        return json.loads(g.board_body(sport, raw))["records"][0]["scout"]
+    first = shown()
+    assert first["offered_estimate"]["until"] == first["alternate_until"] == NOW + 3
+    clock[0] = NOW + 2.9
+    assert shown()["offered_estimate"]["p"] == .37
+    for clock[0] in (NOW + 3, NOW + 3.1, proof - .1, proof):
+        assert not shown().get("offered_estimate")

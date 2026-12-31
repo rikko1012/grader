@@ -2064,8 +2064,9 @@ def _offered_estimate(r, now):
                 return
         prob = round(prob, 6)
         if 0 < prob < 1 and prob != .5:
-            estimate = dict(kind=kind, side="over", p=prob, model_grade=letter(sport, prob, 1.), until=until, n=n)
-            return dict(r, scout=dict(s, offered_estimate=estimate, alternate_until=until))
+            end = min(until, _price_deadline(o, now)[1])     # a kept answer ends with the offer too, not only with its proof
+            estimate = dict(kind=kind, side="over", p=prob, model_grade=letter(sport, prob, 1.), until=end, n=n)
+            return dict(r, scout=dict(s, offered_estimate=estimate, alternate_until=end))
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError):
         return
 
