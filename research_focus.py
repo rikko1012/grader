@@ -15,10 +15,12 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+from time import thread_time
 
 _ALLOW = {"cs2": {"similar", "matchup", "role"}, "lol": {"similar", "matchup", "role"}, "dota": {"role"}}
 _BUDGET = 125 * 1024
 _LOAD = threading.BoundedSemaphore(2)
+_PEER_IO = threading.BoundedSemaphore(1)
 _HITS = {}
 _PROVENANCE = re.compile(r"^hltv-([1-9][0-9]{0,14})$")
 _HLTV_START = datetime(2026, 12, 5, tzinfo=timezone.utc)  # archive_cs2.SOURCE_SWITCH, pre-cutover IDs can be BO3.gg
@@ -57,7 +59,7 @@ def _tag(rec, q):
     return tag
 
 
-def _picks(ids, *, market=None, player_ids=()):
+def _picks(ids, *, market=None, player_ids=(), peer_started=None):
     """Read one complete indexed board sample. Keep timeouts distinct from a valid empty sample."""
     if not ids:
         return []
@@ -86,12 +88,36 @@ def _picks(ids, *, market=None, player_ids=()):
     path = Path(picklog.DB).resolve()
     if not path.is_file():
         return []
+    extended = False
     db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.08)
     try:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
-        deadline = time.monotonic() + (.8 if market is not None else .35)
-        db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1500)
+        started = time.monotonic()
+        deadline = started + (.8 if market is not None else .35)
+        # Only a quickly opened, small Similar sample may finish the same
+        # productive SELECT on slow storage. Never spend extra time after a
+        # slow opponent lookup, on the general archive, or on a stalled scan.
+        small = (market is not None and peer_started is not None and 0 <= started - peer_started <= .25
+                 and 2 <= len(keys) <= 10 and 2 <= len(players) <= 50
+                 and os.getenv("SCOUT_CS2_PEER_IO_1231", "1") == "1")
+        rows, size = [], 0
+        cpu = thread_time() if small else None
+        last = started
+
+        def expired():
+            nonlocal extended
+            tick = time.monotonic()
+            if tick < deadline:
+                return False
+            if (not small or not 2 <= len(rows) <= 200 or size > 512 * 1024
+                    or tick - last > .4 or tick - started >= 2.0 or thread_time() - cpu >= .15):
+                return True
+            if not extended:
+                extended = _PEER_IO.acquire(blocking=False)
+            return not extended
+
+        db.set_progress_handler(lambda: int(expired()), 1500)
         # A member opening a published grade sets test=0 but preserves recorded board provenance.
         # Inferred (on_board=2), private and owner test entries are not public evidence.
         names = ",CASE WHEN length(CAST(actual_maps AS BLOB)) BETWEEN 2 AND 1024 THEN actual_maps END AS actual_maps"
@@ -101,7 +127,6 @@ def _picks(ids, *, market=None, player_ids=()):
                "AND (test=2 OR (test=0 AND on_board=1)) AND book IN ('prizepicks','underdog') "
                "AND prop IN ('kills','hs') AND scope IN ('1','12','123') AND line_type='standard' "
                "AND status IN ('settled','push') AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
-        rows, size = [], 0
         try:
             records = db.execute(sql, params)
         except sqlite3.OperationalError as exc:
@@ -113,10 +138,12 @@ def _picks(ids, *, market=None, player_ids=()):
             size += len(r["result"]) + (len(str(r["actual_maps"])) if "actual_maps" in r.keys() else 0)
             if len(rows) == 5000 or size > 4 * 1024 * 1024:
                 return []   # Never report a clipped sample.
-            if time.monotonic() >= deadline:
+            if expired():
                 raise sqlite3.OperationalError("CS2 picks archive timed out")
             rows.append(dict(r))
-        if time.monotonic() >= deadline:
+            if small:
+                last = time.monotonic()
+        if expired():
             raise sqlite3.OperationalError("CS2 picks archive timed out")
         return rows
     except sqlite3.OperationalError as exc:
@@ -124,6 +151,8 @@ def _picks(ids, *, market=None, player_ids=()):
             raise sqlite3.OperationalError("CS2 picks archive timed out") from exc
         raise
     finally:
+        if extended:
+            _PEER_IO.release()
         db.close()
 
 
@@ -244,7 +273,9 @@ def _verified(R, x, od, rows, now):
     return {k: item[1] for k, item in chosen.items()}
 
 
-def _peer_doc(api, srv, x):
+def _peer_doc(api, srv, x, started=None):
+    if started is None:
+        started = time.monotonic()
     import research_cs2 as R
     opponent = x.get("opp_name") or x.get("opponent")
     data = R.opponent_rows(opponent) if opponent else {}
@@ -256,9 +287,11 @@ def _peer_doc(api, srv, x):
         # matches which can actually pass the pregame and identity checks.
         since = _HLTV_START.date().isoformat()
         eligible = [v for v in data["series"] if v.get("player_id") and str(v.get("date") or "")[:10] >= since]
-        rows = _picks({str(v["id"]) for v in eligible},
-                      market=(x.get("prop"), str(x.get("scope"))),
-                      player_ids={v["player_id"] for v in eligible}) if eligible else []
+        ids = {str(v["id"]) for v in eligible}
+        players = {v["player_id"] for v in eligible}
+        options = {"peer_started": started} if 2 <= len(ids) <= 10 and 2 <= len(players) <= 50 else {}
+        rows = _picks(ids, market=(x.get("prop"), str(x.get("scope"))),
+                      player_ids=players, **options) if eligible else []
         verified = _verified(R, x, data, rows, datetime.now(timezone.utc))
     except (sqlite3.OperationalError, OSError):
         # A transient disk/lock timeout is not proof that no book listed a prop.
@@ -266,8 +299,9 @@ def _peer_doc(api, srv, x):
         pending, verified = True, {}
     except (ValueError, OverflowError, TypeError, KeyError, sqlite3.Error):
         verified = {}
-    price = api._cs2_tonight(srv, x)
-    doc = R.similar(x, data, R.prices(), list(verified.values()), (price or {}).get("p_team"))
+    # This tab publishes historical row prices only. Tonight's separate team
+    # price feeds a top-level field discarded by _public, never these rows.
+    doc = R.similar(x, data, R.prices(), list(verified.values()))
     if pending:
         doc["archive_pending"] = True
     import hltv_maps
@@ -293,9 +327,9 @@ def _peer_doc(api, srv, x):
     return doc
 
 
-def _source(api, srv, sport, tab, x, rec, entry):
+def _source(api, srv, sport, tab, x, rec, entry, started=None):
     if sport == "cs2":
-        return _peer_doc(api, srv, x) if tab == "similar" else api._cs2_tab(srv, x, tab)
+        return _peer_doc(api, srv, x, started) if tab == "similar" else api._cs2_tab(srv, x, tab)
     if sport == "lol":
         return api._lol_tab(srv, x, tab)
     import research_dota as dt
@@ -364,6 +398,7 @@ def _anchor_source(h, srv, q, api, wa):
 
 
 def get_focus(h, srv, q, member, scratch, name):
+    started = time.monotonic()
     import workspace_api as wa
     import research_api as api
 
@@ -386,7 +421,7 @@ def get_focus(h, srv, q, member, scratch, name):
             if not _LOAD.acquire(blocking=False):
                 return 503, b'{"error":"busy"}'
             try:
-                doc = _public(_source(api, srv, sport, tab, x, rec, entry), sport, tab, tag)
+                doc = _public(_source(api, srv, sport, tab, x, rec, entry, started), sport, tab, tag)
                 if not doc:
                     return 200, b'{"available":false}'
                 body = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()

@@ -162,9 +162,12 @@
    if(!selected.length)return header+note('No appearances match these filters.')+button('reset','Clear filters');
    const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
    const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
+   const archive=s.cache?.get('similar');
+   const recheck=r.sport==='cs2'&&d.archive_pending===true&&archive?.exhausted?
+     button('archive',archive.checking?'Checking saved lines…':'Check saved lines','',archive.checking?'disabled':''):'';
    const stats=group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
      priced.length?metric(over+' O · '+under+' U',priced.length+' saved lines · '+(priced.length-under-over)+' pushes'):'',
-     delta!=null?metric(signed(delta),'Avg. result − projection'):'');
+     delta!=null?metric(signed(delta),'Avg. result − projection'):'',recheck);
    const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
      (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):
        scored.length?note('The average projection difference appears after five matched results.'):'';
@@ -264,10 +267,14 @@
    return '<h4>'+e(first.join(' · ')||'Role in the lineup')+'</h4>'+
      note([n(games)?games+(r.sport==='cs2'?' maps':' games'):'',stat(r),r.market.period_label||r.market.period].filter(Boolean).join(' · '))+head+content+log;
  }
- function visible(s){
+ function currentCard(s){
    const {head,r,doc}=s.ctx;
-   if(!head.isConnected||head.__v3Card?.doc!==doc||head.__v3Card.member!==s.member||
-      states.get(doc)!==s||JSON.stringify(identity(r))!==s.id||head.parentElement?.dataset.v3tab!=='matchup')return null;
+   return head.isConnected&&head.__v3Card?.doc===doc&&head.__v3Card.member===s.member&&
+     states.get(doc)===s&&JSON.stringify(identity(r))===s.id;
+ }
+ function visible(s){
+   const {head}=s.ctx;
+   if(!currentCard(s)||head.parentElement?.dataset.v3tab!=='matchup')return null;
    return head.parentElement.querySelector('[data-rf-panel="'+s.token+'"]');
  }
  // Only archive cells and their summary change. Leave the active controls,
@@ -326,6 +333,7 @@
      const x=b.dataset.rf;
      if(x==='tab'&&s.names.includes(b.value)){s.tab=b.value;open(s);return;}
      if(x==='retry'){s.cache.delete(s.tab);open(s);return;}
+     if(x==='archive'){checkArchive(s,s.cache.get('similar'),true);return;}
      if(x==='more')s.count+=15;
      if(x==='reset')s.filters=Object.create(null);
      paint(s);
@@ -349,19 +357,26 @@
  }
  // A partial archive is still a verified result list. Never clear it while
  // checking, mix two sources, or poll just because a line is absent.
- function checkArchive(s,c){
+ function checkArchive(s,c,manual=false){
    const k='similar';
-   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||c.checks>=2)return;
-   c.checking=true;
-   setTimeout(async()=>{
+   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||
+      (manual?!c.exhausted:c.checks>=2))return;
+   const active=()=>s.tab===k&&s.cache.get(k)===c&&visible(s);
+   // Cache an answer that arrived off-tab, but only paint or request while
+   // the same card is open. Resume a suspended timer once on foreground.
+   const finish=()=>{
+     if(active()&&document.hidden){document.addEventListener('visibilitychange',finish,{once:true});return;}
      c.checking=false;
-     const live=()=>!document.hidden&&s.tab===k&&s.cache.get(k)===c&&visible(s);
-     if(!live())return;
+     if(active()){paint(s,true);checkArchive(s,c);}
+   };
+   c.checking=true;
+   if(manual)paint(s,true);
+   setTimeout(async()=>{
+     if(!active()||document.hidden){finish();return;}
      c.checks=(c.checks||0)+1;
-     c.checking=true;
      try{
        const doc=await s.ctx.header.api(focusURL(s.ctx.r,k));
-       if(!live()||!same(s,doc,k))return;
+       if(s.cache.get(k)!==c||!currentCard(s)||!same(s,doc,k))return;
        const before=list(c.data.rows), after=list(doc.data.rows);
        if(!after.length||after.length!==before.length||!before.every((x,i)=>{
          const y=after[i];
@@ -370,10 +385,9 @@
            (!n(x.line)||n(y.line))&&(!n(x.projection)||n(y.projection));
        }))return;
        c.data=doc.data;
-       paint(s,true);
      }catch{/* Keep the verified rows on a failed background read. */}
-     finally{c.checking=false;if(live())checkArchive(s,c);}
-   },c.checks?3000:1500);
+     finally{c.exhausted=c.checks>=2;finish();}
+   },manual?0:c.checks?3000:1500);
  }
  async function open(s){
    if(!visible(s))return;

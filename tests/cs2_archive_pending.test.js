@@ -77,6 +77,34 @@ test('CS2 archive retries leave the verified table usable',async t=>{
     assert.deepEqual(await schedule(),[]);
     assert.equal(await page.evaluate(()=>calls.length===3&&new Set(calls).size===1),true);
   }
+  // Exhaustion leaves an explicit check, never an extra automatic request.
+  await page.evaluate(()=>{build();build();});
+  assert.deepEqual(await schedule(),[]);
+  await panel.locator('[data-rf=archive]').click();
+  assert.deepEqual(await schedule(),[0]);
+  await page.evaluate(()=>{jobs.shift().fn();answer(reply(29));});
+  assert.equal(await panel.locator('[data-rf=archive]').count(),0);
+  assert.match(await panel.innerText(),/29 saved lines/);
+  for(const mode of ['tab','hidden','reopen','member','revision']){
+    await start(true,17);
+    await page.evaluate(()=>{jobs.shift().fn();answer(reply(17,true));});
+    await page.evaluate(mode=>{
+      jobs.shift().fn();
+      const head=document.querySelector('header').__v3Card;
+      if(mode==='tab')document.querySelector('main').dataset.v3tab='role';
+      if(mode==='hidden')Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      if(mode==='member')head.member='another';
+      if(mode==='revision')head.doc.record.offer.revision='r2';
+      if(mode==='reopen')build();
+      answer(reply(29));
+    },mode);
+    if(mode!=='reopen')assert.match(await panel.innerText(),/17 saved lines/);
+    if(mode==='hidden')await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+    if(mode==='tab')await page.evaluate(()=>{document.querySelector('main').dataset.v3tab='matchup';build();});
+    if(!['member','revision'].includes(mode))assert.match(await panel.innerText(),/29 saved lines/);
+    assert.deepEqual(await schedule(),[]);
+    assert.equal(await page.evaluate(()=>calls.length),3);
+  }
   await start();
   await page.evaluate(()=>{document.querySelector('main').dataset.v3tab='role';jobs.shift().fn();});
   assert.equal(await page.evaluate(()=>calls.length),1);
