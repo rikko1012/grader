@@ -273,14 +273,18 @@ def held(leg, snap):
 
 
 def _app_now(srv, x, feeds, now):
-    """None while the app's own newest list has both sides of this line open, else the problem. The board copy can be a few seconds older,
-    and the ordinary check reads the member's own side only. feeds: the lists this request has read already."""
+    """None while the app's own newest list has this very offer: its id, this line, the standard kind and both sides open. Else the problem.
+    The board copy can be a few seconds older. The ordinary check reads the member's own side only, matches the player and the line and not
+    the id, and counts a promo as standard. feeds: the lists this request has read already."""
     import workspace_api as api
     for side in ("over", "under"):
-        c = srv.slip_leg_check(api._feed_leg(x, side), feeds, now=now)
-        if c:
-            again = c.get("code") in ("retry", "regrade")
-            return api._pr(2, "personal_updating", UPDATING, retry=True) if again else api._pr(2, "personal_side", NOT_NOW)
+        hit = {}
+        c = srv.slip_leg_check(api._feed_leg(x, side), feeds, now=now, hit=hit)
+        if c and c.get("code") in ("retry", "regrade"):
+            return api._pr(2, "personal_updating", UPDATING, retry=True)
+        same = [r for r in hit.get("rows") or () if str(r.get("id")) == str(x.get("id"))]
+        if c or not same or any(r.get("odds_type") not in (None, "", "standard") for r in same):
+            return api._pr(2, "personal_side", NOT_NOW)
     return None
 
 

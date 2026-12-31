@@ -378,12 +378,15 @@ def keep_the_board_copy(fx, monkeypatch, *rows):
     return picked, snap["index"]
 
 
-def refused(fx, a, b, code, retry=False):
+ENTRY = {"underdog": "standard", "prizepicks": "power"}
+
+
+def refused(fx, a, b, code, retry=False, book="underdog"):
     doc = check(fx, [a, b])[1]
     got = doc["legs"][a["id"]]
     assert got["ok"] is False and problems(doc, a) == [code] and bool(got["problems"][0].get("retry")) is retry, got
-    assert doc["legs"][b["id"]]["ok"] and doc["entries"]["underdog"]["trackable"] is False
-    st, doc = track(fx, [a, b])
+    assert doc["legs"][b["id"]]["ok"] and doc["entries"][book]["trackable"] is False
+    st, doc = track(fx, [a, b], key=book, entry_type=ENTRY[book])
     assert st == 409 and problems(doc, a) == [code] and not get(fx, "mine")[1]["receipts"]
 
 
@@ -395,6 +398,44 @@ def test_the_other_side_gone_from_the_app_under_a_kept_board_copy_refuses(cs2, m
     x.update(gone)
     assert all(api._offered(index["underdog", x["id"]], k) for k in ("over", "under"))      # the copy still says both
     refused(cs2, a, b, "personal_side")
+
+
+def on_prizepicks(fx, monkeypatch):
+    """The same slate on PrizePicks, the app that has promo lines."""
+    fx.rows[:] = [row(f"pp:{8000 + i}", "prizepicks", x["nick"], x["team"], x["opponent"], x["line"], x["side"], .58, x["match_id"].split(":")[1],
+                      x["start"], prop=x["prop"], player_id=x["player_id"], units=.5, dstat=["ok", ""]) for i, x in enumerate(fx.rows)]
+    fx.seed(fx.rows)
+    monkeypatch.setattr(server, "BOARD", {x["id"]: x for x in fx.rows})
+    api.reset()
+    grade_every.reset()
+
+
+@pytest.mark.parametrize("book, now", [("prizepicks", dict(odds_type="promo")), ("prizepicks", dict(id="pp:9999", odds_type="promo")),
+                                       ("prizepicks", dict(id="pp:9999")), ("underdog", dict(id="22222222-0000-4000-8000-000000000001"))],
+                         ids=["same_id_promo", "new_id_promo", "new_id_standard", "new_id_underdog"])
+def test_another_offer_at_the_line_under_a_kept_board_copy_refuses(cs2, monkeypatch, book, now):
+    """The board copy says a standard line under this id. The app's list must say it too: a promo there counts as standard for the ordinary
+    check, which matches the player and the line and not the id."""
+    if book == "prizepicks":
+        on_prizepicks(cs2, monkeypatch)
+    x = cs2.of(MIXED)
+    key = (book, x["id"])
+    (a, b), index = keep_the_board_copy(cs2, monkeypatch, x, cs2.of(SECOND))
+    assert check(cs2, [a, b])[1]["legs"][a["id"]]["ok"]
+    x.update(now)
+    assert index[key]["id"] == key[1] and index[key].get("odds_type") in (None, "standard")
+    refused(cs2, a, b, "personal_side", book=book)
+
+
+def test_a_clean_prizepicks_pick_is_saved_at_0u_with_a_promo_beside_it(cs2, monkeypatch):
+    on_prizepicks(cs2, monkeypatch)
+    x = cs2.of(MIXED)
+    (a, b), _ = keep_the_board_copy(cs2, monkeypatch, x, cs2.of(SECOND))
+    cs2.rows.append(dict(x, id="pp:9999", odds_type="promo"))           # its own standard line is still there
+    st, doc = track(cs2, [a, b], key="prizepicks", entry_type="power")
+    assert st == 200, doc
+    mine = [r.get("payload") or r for r in get(cs2, "mine")[1]["receipts"]]
+    assert len(mine) == 2 and all(p["units"] == 0 for p in mine)
 
 
 def test_an_unread_app_list_refuses_and_asks_again(cs2, monkeypatch):
