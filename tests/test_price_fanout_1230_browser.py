@@ -70,7 +70,10 @@ def board(browser, v3, monkeypatch, request):
         else:
             return route.fallback()
 
-        def finish():
+        def finish(busy=False):
+            if busy:
+                return route.fulfill(status=503, json={'error': 'market_edge_unavailable'},
+                                     headers={'Retry-After': '4'})
             route.fulfill(json=doc, headers={'X-Served-At': stamp(time.time())})
 
         if name in held:
@@ -83,6 +86,10 @@ def board(browser, v3, monkeypatch, request):
             held.remove(name)
             while pending[name]:
                 pending[name].pop()()
+
+    def one(busy=False):
+        pending["market-edge"].pop(0)(busy)
+    release.price = one
 
     page.route('**/api/upgrade/**', serve)
     try:
@@ -130,6 +137,42 @@ def test_phone_narrows_while_both_queues_wait_and_restores_every_price(board):
     for endpoint in ('board', 'market-edge', 'team-odds', 'research-index'):
         assert Counter(calls[endpoint]) == Counter(SPORTS)
     assert not calls['market-tools'] and not p.errors
+
+
+def test_price_pressure_keeps_one_all_read_and_restores_every_sport(board):
+    p, calls, release = board
+    edge = calls["market-edge"]
+    first = edge[0]
+    release.price(busy=True)
+    p.wait_for_timeout(300)
+    assert len(edge) == 2
+    release.price()
+    until(p, lambda: len(edge) == 3)
+    p.wait_for_timeout(200)
+    assert len(edge) == 3
+    release('market-edge', 'team-odds')
+    until(p, lambda: len(edge) == 4)
+    assert Counter(edge) == Counter(SPORTS)
+    p.wait_for_function("() => document.querySelector('#hub-rows').innerText.split('56.1%').length === 5",
+                        timeout=10000)
+    assert Counter(edge) == Counter([*SPORTS, first])
+    assert not p.errors
+
+
+def test_member_search_skips_the_optional_price_pause(board):
+    p, calls, release = board
+    edge = calls["market-edge"]
+    chosen = next(s for s in SPORTS if s not in edge)
+    release.price(busy=True)
+    p.wait_for_timeout(200)
+    assert len(edge) == 2
+    start = time.monotonic()
+    search(p, chosen + 'name')
+    until(p, lambda: chosen in edge)
+    assert time.monotonic() - start < 2.3
+    release('market-edge', 'team-odds')
+    until(p, lambda: '56.1%' in p.locator(ROWS).inner_text())
+    assert not p.errors
 
 
 def test_team_filter_still_reads_the_full_pool_before_any_price_qualifies(board):

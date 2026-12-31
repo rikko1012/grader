@@ -497,6 +497,7 @@ export function mount(C) {
     if(A.busy||A.said||A.perm){A.seq++;if(A.perm)$('hub-genie').innerHTML='';Object.assign(A,{busy:false,perm:false,said:'',build:null});}
     H.asking=kind==='hold'?v:'';A.offer=kind==='offer'?v:'';
     H.q=kind==='hold'?'':v;
+    if(H.q&&H.q!==was)readPrice.drain();
     if(v&&kind!=='hold'&&H.ask){askSortBack();H.ask=null;}                    /* a search is a search of the whole board again */
     if(H.q!==was||!kind){H.page=0;paintBoard();}
     paintAsk();
@@ -1567,6 +1568,14 @@ export function mount(C) {
         const i=pending.findIndex(t=>t.sport===H.sport);
         const tapped=foreground&&i>=0;
         if(active>=(tapped?3:2))return;
+        // A busy price or board read should not immediately launch a pair
+        // of unrelated price builds. Keep one moving on All. Never queue
+        // a member's selected sport, search or open card behind this pause.
+        if(!foreground&&!hints&&active&&pressure&&H.section==='board'&&H.sport==='all'&&
+           H.book==='all'&&!H.q&&!cardOpen()){
+          const left=pressure-Date.now();
+          if(left>0){wake=setTimeout(drain,left);return;}
+        }
         // Keep one request moving. Defer only the second unrelated cold read
         // during a direct open or while its sport is still missing from /me.
         if(active&&!tapped&&(foreground||hints)&&H.section==='board'){
@@ -1587,6 +1596,7 @@ export function mount(C) {
           if(foreground&&!b?.at&&!b?.early&&e?.status===503&&['board_starting','temporarily_busy'].includes(e.doc?.error)){
             const limit=Date.now()+2000;
             pressure=Math.max(pressure,Math.min(e.retryAt||limit,limit));
+            readPrice.busy(e);
           }
           t.reject(e);
         }).finally(()=>{
@@ -1599,6 +1609,11 @@ export function mount(C) {
       pending.push({sport,read,resolve,reject});drain();
     });
     run.drain=drain;
+    run.busy=e=>{
+      if(e?.status!==503)return;
+      const limit=Date.now()+4000;
+      pressure=Math.max(pressure,Math.min(e.retryAt||limit,limit));
+    };
     return run;
   }
   R.readBoard=readQueue(true);
@@ -2577,6 +2592,7 @@ export function mount(C) {
   }
   async function loadMarketEdge(sports,force=false){
     if(!MX)return;
+    if(H.sport!=='all'||H.q||cardOpen())readPrice.drain();
     const tasks=[];
     for(const s of sports){
       if(['soccer','tennis'].includes(s)&&!R.me?.features?.card_lines)continue;
@@ -2616,6 +2632,7 @@ export function mount(C) {
           return true;
         }catch(e){
           mxNext.delete(s);
+          readPrice.busy(e);
           retryPrice(s,e);
           return false;
         }finally{
@@ -4233,6 +4250,7 @@ export function mount(C) {
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
     const tasks=sports.map(s=>requestBoard(s,force));
     R.readBoard.drain(); // promote a tapped sport already queued by All
+    if(tab!=='all')readPrice.drain();
     // Fetch the CS2 windows alongside the board. On All, waiting for the
     // slowest sport first left complete rows with empty hit windows.
     const hitRead=sports.includes('cs2')?Promise.resolve().then(()=>C.loadHits()):null;
