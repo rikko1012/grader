@@ -31,7 +31,7 @@ def comparison():
     return dict(event="hltv:900", fields=cs2_matchups.FIELDS, asOf=today.isoformat(), players=people, maxMaps=400)
 
 
-@pytest.mark.parametrize("width,theme", [(320, "light"), (390, "dark"), (1440, "dark")])
+@pytest.mark.parametrize("width,theme", [(320, "light"), (390, "dark"), (520, "dark"), (1440, "dark")])
 def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env, monkeypatch, width, theme):
     for k in FLAGS:
         monkeypatch.setenv(k, "1")
@@ -44,7 +44,9 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         if len(requests) == 1:
             headers = {"Retry-After": "1"} if width == 390 else {}
             return route.fulfill(status=503, headers=headers, json={"error":"hltv_unavailable"})
-        return route.fulfill(json=comparison())
+        doc = comparison()
+        doc["players"][3].update(name="cptkurtka023", role="")
+        return route.fulfill(json=doc)
 
     p.route("**/api/upgrade/player-compare?*", serve)
     try:
@@ -67,6 +69,11 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         assert len(requests) == 2 and "sport=cs2" in requests[-1]
         assert "IGL matchup" in box.locator(".d-tag").text_content()
         assert box.locator(".d-roster button").count() == 5
+        long = box.locator('.d-roster button[data-value="103"]')
+        assert long.locator("b").text_content() == "cptkurtka023"
+        assert long.locator("b").evaluate("n => n.offsetHeight < 1.5*parseFloat(getComputedStyle(n).lineHeight)")
+        assert long.locator("small").text_content() == "14 H2H maps"
+        assert box.locator('.d-roster button[data-value="105"] small').text_content() == "No H2H maps"
         assert box.locator(".d-person.d-away .d-bio").bounding_box()["width"] > 42
         assert "14 maps" in box.locator(".d-meets").inner_text()
         assert p.locator("#hub-decision").inner_text() == decision
@@ -78,6 +85,7 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         box.locator('[data-fold="games"] summary').click()
         roster = box.locator(".d-roster").element_handle()
         box.locator(".d-roster button").last.press("Enter")
+        assert box.locator(".d-person.d-away .d-role").text_content() == "14 maps · 1 yr"
         assert "No opposing maps" in box.inner_text()
         assert roster.evaluate("n => n.isConnected")
         assert p.evaluate("document.activeElement.dataset.value") == "105"

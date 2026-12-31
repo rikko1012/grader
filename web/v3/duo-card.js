@@ -70,9 +70,12 @@
     });
   }
   function person(p,i) {
+    // No role inference. Map counts come from the same deduplicated
+    // 365-day data as this faceoff, independent of the form filters below.
+    var context = p.role || (nMaps(p.maps.length) + (p.limited ? ' shown' : ' · 1 yr'));
     return '<div class="d-person ' + pairClass(i) + '">' + portrait(p,'crest') + portrait(p,'portrait') +
       '<div class="d-bio"><span class="d-team">' + portrait(p,'logo') + esc(p.team) + '</span><strong>' +
-      esc(p.name) + '</strong><span class="d-role">' + esc(p.role || 'Role unknown') + '</span></div></div>';
+      esc(p.name) + '</strong><span class="d-role">' + esc(context) + '</span></div></div>';
   }
   function suggested(m) {
     if (m.shared) return m.shared + ' matchup';
@@ -94,14 +97,15 @@
       '<div class="d-roster" role="group" aria-label="Choose a player from ' + esc(b.team) + '">' +
       match.rivals.map(function (r) {
         var p = r.player, alt = p.source === 'recent';
-        return btn('rival',p.id,portrait(p,'mini')+'<b>'+esc(p.name)+(alt?'*':'')+'</b><small>'+esc(p.role || 'Unlisted role')+'</small>',
-          p.id === b.id,' aria-label="'+esc(p.name + ', ' + (p.role || 'unlisted role') + ', ' + (alt?'latest lineup, ':'') + nMaps(r.h2h.length)+' against '+a.name)+'"');
+        var meetings = r.h2h.length, label = p.role || (meetings ? meetings + ' H2H ' + (meetings === 1 ? 'map' : 'maps') : 'No H2H maps');
+        return btn('rival',p.id,portrait(p,'mini')+'<b>'+esc(p.name)+(alt?'*':'')+'</b><small>'+esc(label)+'</small>',
+          p.id === b.id,' aria-label="'+esc(p.name + ', ' + (p.role ? p.role + ', ' : '') + (alt?'latest lineup, ':'') + nMaps(meetings)+' against '+a.name)+'"');
       }).join('') + '</div>' +
       (recent.length ? '<p class="d-note">* From the ' + esc(date(recent[0].player.seen,false)) + ' lineup. Historical roster only.</p>' : '') +
       (match.rivals.length < 5 ? '<p class="d-note">Only linked opponents appear here.</p>' : '') +
       (sel && !rival.shared ? '<p class="d-note">' + (rival.gap == null ?
         'No role match and too few comparable maps to suggest a similar player.' :
-        'No matching role listed. The suggestion uses playing style across the last 90 days.') + '</p>' : '') +
+        'Matched by play style over the last 90 days.') + '</p>' : '') +
       '</div>';
   }
 

@@ -35,6 +35,8 @@ def flags(monkeypatch):
 
 def l3_page(browser, env, size, theme="dark"):
     c, p = page(browser, env, size, theme)
+    # Reopening the member card from the board, after first-visit onboarding.
+    p.evaluate("localStorage.setItem('scout-tour-v1', 'seen')")
     p.evaluate(L3_ON)
     p.reload()
     p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)

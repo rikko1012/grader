@@ -73,6 +73,7 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
 #hub-detail .v3p-duo .d-score i {font:600 23px/1 var(--d-head);color:#939cac}
 #hub-detail .v3p-duo .d-chooser {border-radius:0 0 16px 16px;background:var(--d-bg);padding:8px var(--d-pad) var(--d-pad);margin-bottom:18px}
 #hub-detail .v3p-duo .d-chooser .d-between {min-height:44px}
+#hub-detail .v3p-duo .d-chooser .d-roster + .d-note {margin-top:10px}
 #hub-detail .v3p-duo .d-roster {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
 #hub-detail .v3p-duo .d-roster button {position:relative;display:flex;align-items:center;flex-direction:column;padding:9px 4px 10px;gap:4px;overflow-wrap:anywhere;background:var(--c-bg);border:1px solid transparent;transition:border-color .16s,background-color .16s}
 #hub-detail .v3p-duo .d-roster button:hover {border-color:var(--c-line2)}
@@ -110,6 +111,11 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
 #hub-detail .v3p-duo .d-select {position:relative;flex:1}
 #hub-detail .v3p-duo .d-select:after {position:absolute;top:calc(50% - 6px);right:12px;pointer-events:none}
 #hub-detail .v3p-duo .d-select select {width:100%;display:block;background:var(--d-bg);border:1px solid var(--d-line);padding:8px 32px 8px 12px}
+/* Keep both form controls on the card surface when the hub forces dark selects. */
+html[data-theme=light] #hub-detail .v3p-duo .d-select select {background-color:var(--d-bg)!important;color:var(--c-text)!important;border-color:var(--c-line2)!important}
+@media (prefers-color-scheme:light) {
+  html:not([data-theme]) #hub-detail .v3p-duo .d-select select {background-color:var(--d-bg)!important;color:var(--c-text)!important;border-color:var(--c-line2)!important}
+}
 #hub-detail .v3p-duo .d-seg {display:flex;align-items:center;gap:1px;padding:3px;background:var(--d-bg);border-radius:12px}
 #hub-detail .v3p-duo .d-seg button {font-size:13px;color:var(--d-dim);padding:0 12px;min-width:44px}
 #hub-detail .v3p-duo .d-seg button:hover {color:var(--c-text)}
@@ -184,13 +190,28 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
   #hub-detail .v3p-duo .d-score > div {font-size:30px}
   #hub-detail .v3p-duo .d-score > span,#hub-detail .v3p-duo .d-score > small {font-size:11px}
   #hub-detail .v3p-duo .d-chooser {padding-top:4px}
+}
+/* A 390 pt installed card can have a 520 CSS pixel container. Keep the
+   full player handles and two lines of context in the same touch layout. */
+@container duos (max-width:630px) {
   #hub-detail .v3p-duo .d-roster {grid-auto-flow:row;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
   #hub-detail .v3p-duo .d-roster button {grid-column:span 2;gap:1px;padding:5px 3px 6px;line-height:1.1}
-  #hub-detail .v3p-duo .d-roster button:is(:nth-child(n+4),:nth-last-child(2):nth-child(3)),#hub-detail .v3p-duo .d-roster button:only-child {grid-column:span 3}
+  #hub-detail .v3p-duo .d-roster button:is(:nth-child(n+4),:nth-last-child(2):nth-child(3)) {grid-column:span 3}
   #hub-detail .v3p-duo .d-roster button:is(:first-child:nth-last-child(4),:nth-child(2):nth-last-child(3)) {grid-column:span 3}
   #hub-detail .v3p-duo .d-roster b {font-size:13px}
   #hub-detail .v3p-duo .d-mini {width:32px}
   #hub-detail .v3p-duo .d-roster small {font-size:11px}
+  #hub-detail .v3p-duo .d-roster button:only-child {grid-column:span 6}
+  #hub-detail .v3p-duo .d-roster button:is(:first-child:nth-last-child(2),:nth-child(2):last-child) {grid-column:span 3}
+}
+@container duos (min-width:445px) and (max-width:630px) {
+  #hub-detail .v3p-duo .d-roster button {padding-block:7px 8px;gap:2px}
+  #hub-detail .v3p-duo .d-roster b {font-size:15px}
+  #hub-detail .v3p-duo .d-mini {width:40px}
+  #hub-detail .v3p-duo .d-roster small {font-size:13px}
+  #hub-detail .v3p-duo .d-tag {font-size:11px;max-width:120px}
+}
+@container duos (max-width:510px) {
   #hub-detail .v3p-duo h4 {font-size:18px}
   #hub-detail .v3p-duo .d-direct {grid-template-columns:1fr;gap:8px;margin:13px 0}
   #hub-detail .v3p-duo .d-minirow {grid-template-columns:1fr auto 1fr;align-items:center}
