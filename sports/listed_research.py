@@ -17,7 +17,6 @@ import zlib
 import time
 
 from history_point import estimate, fantasy, nba_forms, nfl_catch, nfl_period_form, offer_stats, period_forecast
-from game_day import game_day
 from history_point.offer_stats import binding
 from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from . import paired_games
@@ -300,12 +299,12 @@ def _nfl_raw(raw, full):
     return facts, row
 
 
-def _day_of(days, lg, g):
-    """A game's own calendar day beside the UTC day every series here is bound to: {UTC day: {"away@home" or "away@home-"}}, "-" = the
-    day at the arena is one earlier (an evening game). For printing only; the series, their hashes and their day checks keep UTC."""
-    utc, away, home = g["start"][:10], g["away_abbr"], g["home_abbr"]
-    if away and home and "@" not in away + home:
-        days[utc].add(f'{away}@{home}{"-" if game_day(g["start"], lg) < utc else ""}')
+def _day_of(days, g):
+    """The two clubs and the tip-off of a game beside the UTC day every series here is bound to: {UTC day: {"away@home 03:00"}}. The
+    card prints the day at the arena from it (game_day.py). The series, their hashes and their day checks keep UTC."""
+    away, home = g["away_abbr"], g["home_abbr"]
+    if away and home:
+        days[g["start"][:10]].add(f'{away}@{home} {g["start"][11:16]}')
 
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
@@ -409,7 +408,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         if not players:
             continue
         if days is not None:
-            _day_of(days, lg, g)
+            _day_of(days, g)
         boxes, context_facts = {}, {}
         for pid, r in (roster if lg == "nfl" else players).items():
             try:

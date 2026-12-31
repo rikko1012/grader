@@ -39,7 +39,7 @@ _CONTRACTS = {
     # Cross-service tests bind the exact Sports and member adapter symbols.
     # Every production module still passes the bidirectional isolation check.
     "sports/tests/test_auto_build_roundtrip_1228.py": {"auto_build_evidence", "slip_quality"},
-    "sports/tests/test_nfl_period_form_1228.py": {"grade_every", "workspace_ladders", "workspace_listings"},
+    "sports/tests/test_nfl_period_form_1228.py": {"grade_every", "player_research", "workspace_ladders", "workspace_listings"},
     "tests/test_alternate_evidence_1228.py": {"sports.tests.test_pp_nhl_period_research_1226.item",
         "sports.tests.test_pp_nhl_period_research_1226.offer"},
     "tests/test_market_sheet_generation_1226.py": {"sports.service"},

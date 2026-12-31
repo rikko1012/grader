@@ -5,18 +5,20 @@ The normal board can always be served if the additional inventory is absent.
 """
 
 from concurrent.futures import Future
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import gzip
 import itertools
 import json
 import math
 import os
+import re
 import threading
 import time
 
 import workspace_sports as core
 import workspace_points
+from game_day import game_day
 from history_point import derived_forecast, offer_stats, period_forecast, weighted
 from history_point import ladders as pp_ladders
 from history_point.offer_stats import binding as _binding
@@ -1362,15 +1364,15 @@ def line(view, book, rid):
 
 
 def _game_days(lg, proof):
-    """{UTC day: ((away, home, the arena's day is one earlier), ...)} of the research file's games. {} = a file from before."""
+    """{UTC day: ((away, home, the day at the arena), ...)} of the research file's games. {} = a file from before."""
     out = {}
     raw = proof.get("game_days")
     for day, games in (raw.items() if isinstance(raw, dict) else ()):
         got = []
         for g in games if isinstance(games, list) and len(games) <= 64 else ():
-            away, _, home = (g if isinstance(g, str) else "").removesuffix("-").partition("@")
-            if away and home:
-                got.append((_team(lg, away), _team(lg, home), g.endswith("-")))
+            m = re.fullmatch(r"([^@ ]+)@([^@ ]+) (\d\d:\d\d)", g if isinstance(g, str) else "")
+            if m:
+                got.append((_team(lg, m[1]), _team(lg, m[2]), game_day(f"{day}T{m[3]}:00+00:00", lg)))
         if got:
             out[day] = tuple(got)
     return out
@@ -1384,8 +1386,7 @@ def _dated(days, game, team, *, row=None):
     if len(hits) > 1:
         hits = [g for g in hits if team in g[:2] and team != opp] or hits
     if hits and len({g[2] for g in hits}) == 1:
-        if hits[0][2]:
-            day = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+        day = hits[0][2]
         if row:
             return [day, *row[1:]]
         return dict(game, date=day, **({"home": hits[0][0] == opp} if len(hits) == 1 else {}))
