@@ -16,6 +16,7 @@ import time
 import zlib
 
 from offer_contracts.research import Catalog, seconds, short
+from price_contracts.nhl_clubs import _NHL_SHORT
 
 from . import config, identity, listed, markets as grade_markets, names, nba_observed, role_league
 from .new_sports import research, role_league as expansion, source_archive
@@ -162,7 +163,9 @@ def _team_lookup(folder, c, deadline):
                 continue
             team = _frame(path, c.at).get("team") or {}
             if short(team.get("id")) == path.stem:
-                labels[path.stem] = _label(team)
+                label = _label(team)
+                # the board's short NHL codes (TB, LA, NJ, SJ), so "opponent" on the card and in the index is one word
+                labels[path.stem] = _NHL_SHORT.get(label, label) if c.sport == "nhl" else label
 
     def lookup(row):
         ctx, eid = row["context"], row["event_id"]

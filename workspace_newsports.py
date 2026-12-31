@@ -37,6 +37,7 @@ from game_day import game_day
 from offer_contracts import new_sports_prices as prices
 from offer_contracts import cfb_fantasy_prices
 from offer_contracts import pp_final, cfb_pairs
+from price_contracts.nhl_clubs import _NHL_SHORT
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -310,6 +311,7 @@ def shown_chance(p):
 # Presentation only. Keep original IDs for all joins, forecasts and settlements.
 # 2026-12-26 https://statsapi.mlb.com/api/v1/teams?sportId=1&season=2026
 # https://api.nhle.com/stats/rest/en/team
+# The league's own codes; _past_club gives the short ones the board prints (TB, LA, NJ, SJ).
 _PAST_CLUBS = {
     "mlb": {
         "108": "LAA", "109": "AZ", "110": "BAL", "111": "BOS", "112": "CHC", "113": "CIN",
@@ -332,8 +334,8 @@ _PAST_CLUBS = {
 def _past_club(sport, opponent):
     value = str(opponent or "").strip()
     if sport in _PAST_CLUBS and value.isdecimal():
-        return _PAST_CLUBS[sport].get(value, "")
-    return value
+        value = _PAST_CLUBS[sport].get(value, "")
+    return _NHL_SHORT.get(value, value) if sport == "nhl" else value
 
 
 def _past_games(row, sport):
@@ -1860,9 +1862,13 @@ def line_doc(srv, sport, book, rid, snap=None):
     for game, raw in zip(games, (g for g in (h.get("games") or [])[:20] if _num(g.get("value")))):
         game.update({k: raw[k] for k in ("volume", "unit", "splits") if k in raw})
     unit = "series" if sport in ESPORTS else "games"
+    # The projection on the card can come from the workload read, over its own games; the chance keeps the base forecast's.
+    layer, base = r["scout"].get("workload_games"), f.get("sample") or 0
     context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"},
                {"label": "Verified results", "value": len(games), "group": "Game log"},
-               {"label": "Forecast sample", "value": f"{f.get('sample') or 0} completed {unit}", "group": "Used in forecast"}]
+               {"label": "Forecast sample", "value": f"{layer or base} completed {unit}", "group": "Used in forecast"}]
+    if layer and base and layer != base and _num(r["scout"].get("p_side")):
+        context.append({"label": "Chance sample", "value": f"{base} completed {unit}", "group": "Used in forecast"})
     if r["player"]["role"]:
         context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
     # mw-1220 (mlb-wnba-1220): the matchup that moved an mw-1 chance (unknown parts are absent, never shown as 0)

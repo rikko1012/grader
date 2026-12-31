@@ -97,3 +97,11 @@ def test_mw1_card_detail_lists_the_matchup_and_hand_split(monkeypatch):
     assert card["forecast"]["projection_model"] == "mw-1" and card["forecast"]["model_version"] == "ns-base-3"
     text = json.dumps(card).lower()
     assert "hit rate" not in text and " he " not in text and " his " not in text
+    # a total made by the workload read names its own games; the chance keeps the base forecast's (cards audit, Dec 31, 2026)
+    rec = wn._SNAP["mlb"]["index"][("prizepicks", row["row_id"])]["rec"]
+    rec["scout"].update(workload_games=12, projection_model="workload")
+    ctx = {c["label"]: c["value"] for c in wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]["context"]["rows"]}
+    assert rec["scout"]["p_side"] and ctx["Forecast sample"] == "12 completed games" and ctx["Chance sample"] == "40 completed games"
+    rec["scout"]["workload_games"] = 40
+    ctx = {c["label"]: c["value"] for c in wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]["context"]["rows"]}
+    assert ctx["Forecast sample"] == "40 completed games" and "Chance sample" not in ctx
