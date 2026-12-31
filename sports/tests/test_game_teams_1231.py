@@ -3,7 +3,7 @@ and game. The receipt, the row and the chance stay byte for byte. Made-up player
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from sports.new_sports import history, member, store
+from sports.new_sports import game_teams, history, member, store
 
 NOW = "2026-12-11T09:00:00+00:00"
 HIM = "nhl:nhl:9000001"
@@ -23,7 +23,7 @@ def doc(*events, player=HIM):
 
 def fill(d, path, known=None, room=10 ** 7, seconds=5, as_of=NOW):
     before = deepcopy(d)
-    member.add_game_teams(d, path, "nhl", known if known is not None else {}, as_of, room, seconds)
+    game_teams.add(d, path, "nhl", known if known is not None else {}, as_of, room, seconds)
     assert {k: v for k, v in d.items() if k != "game_teams"} == before            # no row, receipt or chance moved
     return d.get("game_teams")
 
