@@ -25,7 +25,7 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
 #hub-detail .v3p-duo .d-home {--ink:var(--da);color:var(--ink)}
 #hub-detail .v3p-duo .d-away {--ink:var(--db);color:var(--ink)}
 #hub-detail .v3p-duo :is(.d-note,.d-source,.d-empty p) {font:400 13px/1.52 var(--d-font);color:var(--d-dim);margin:8px 0 0}
-#hub-detail .v3p-duo .d-source {padding:16px 0 8px;border-top:1px solid var(--d-line);margin-top:20px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-duo .d-wrap p.d-source {padding:16px var(--d-pad) 8px;border-top:1px solid var(--d-line);margin-top:20px}
 #hub-detail .v3p-duo .d-between {display:flex;align-items:center;gap:6px 12px;justify-content:space-between;flex-wrap:wrap;font:500 13px/1.45 var(--d-font);color:var(--d-dim)}
 #hub-detail .v3p-duo .d-between strong {font:650 15px/1.3 var(--d-font);color:var(--c-text)}
 #hub-detail .v3p-duo h4 {font:760 21px/1.25 var(--d-head);letter-spacing:-.036em;color:var(--c-text);margin:0;padding:0;text-transform:none}
@@ -106,7 +106,12 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:
 #hub-detail .v3p-duo .d-history small,#hub-detail .v3p-duo .d-pool small {color:var(--d-dim);font:450 12px/1.4 var(--d-font)}
 #hub-detail .v3p-duo .d-history strong {font:750 19px/1.4 var(--d-head)}
 #hub-detail .v3p-duo .d-mapart img {display:block;width:80px;max-width:100%;height:38px;object-fit:cover;border-radius:6px;margin-bottom:3px}
-#hub-detail .v3p-duo .d-controls {margin-top:28px;scroll-margin-top:124px}
+#hub-detail .v3p-duo .d-controls {margin-top:28px;padding-inline:var(--d-pad);scroll-margin-top:124px}
+/* The compact iPhone viewport displays 59 CSS pixels as 44 points. */
+@container duos (min-width:410px) and (max-width:630px) {
+  html[data-app-feel] #hub-detail .v3p-duo .d-controls :is(button,select) {min-height:59px;font-size:15px}
+  html[data-app-feel] #hub-detail .v3p-duo .d-controls button {min-width:59px}
+}
 #hub-detail .v3p-duo .d-filter {display:flex;gap:8px;margin-top:12px}
 #hub-detail .v3p-duo .d-select {position:relative;flex:1}
 #hub-detail .v3p-duo .d-select:after {position:absolute;top:calc(50% - 6px);right:12px;pointer-events:none}

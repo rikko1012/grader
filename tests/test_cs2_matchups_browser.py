@@ -76,6 +76,12 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         assert box.locator('.d-roster button[data-value="105"] small').text_content() == "No H2H maps"
         assert box.locator(".d-person.d-away .d-bio").bounding_box()["width"] > 42
         assert "14 maps" in box.locator(".d-meets").inner_text()
+        # Form and filters share the same reading edge as the surrounding sections.
+        edge = box.locator(".d-meets h4").bounding_box()["x"]
+        assert edge > box.bounding_box()["x"]
+        for selector in (".d-controls h4", ".d-filter", ".d-legend"):
+            assert abs(box.locator(selector).first.bounding_box()["x"] - edge) <= 1
+        assert box.locator(".d-source").evaluate("el => parseFloat(getComputedStyle(el).paddingLeft)") > 0
         assert p.locator("#hub-decision").inner_text() == decision
         assert not p.locator("#hub-card-body").is_visible()
         no_h_scroll(p)
