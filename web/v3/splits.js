@@ -261,7 +261,9 @@
     }
     c.fields = fieldsFor(c);
     const scope = hist.scope || original.scope;
-    c.comparable = data?.comparable !== false && [hist.scope, original.scope, data?.history_scope].every(s => !s || s === c.r.market.period);
+    const settles = h => c.r.sport === 'soccer' && c.r.market.period === 'full_game' && h?.settles_line === true;   /* the server's word: no extra time in this match */
+    c.comparable = data?.comparable !== false && [[hist.scope, hist], [original.scope, original], [data?.history_scope, data]]
+      .every(([s, h]) => !s || s === c.r.market.period || s === 'regulation' && settles(h));
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
   /* cardswitch-1223: a prop the member comes back to within two minutes shows its research at once and asks the server nothing */
@@ -317,7 +319,8 @@
       if (!data?.identity || !Object.entries(expected).every(([k, v]) => data.identity[k] === (v ?? null))
           || (expected.sport === 'cs2' && data.source !== 'HLTV') || (data.series != null && !safeSeries(data.series))
           || (expected.sport === 'cs2' && data.series?.some(g => g.source && g.source !== 'HLTV'))
-          || (data.comparable === true && data.history_scope && data.history_scope !== expected.period)) {
+          || (data.comparable === true && data.history_scope && data.history_scope !== expected.period
+            && !(expected.sport === 'soccer' && expected.period === 'full_game' && data.history_scope === 'regulation' && data.settles_line === true))) {
         throw new Error('wrong research');
       }
       c.research = data;

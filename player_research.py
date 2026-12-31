@@ -474,10 +474,11 @@ def for_line(srv, doc):
     sport, period = ident["sport"], ident["period"]
     scope = history.get("scope") or period
     raw = history.get("series") or (history.get("hltv_series") if sport == "cs2" else None) or []
+    settles = sport == "soccer" and period == "full_game" and scope == "regulation" and history.get("settles_line") is True
     series = [row for g in raw[:MAX_SERIES] if isinstance(g, dict) and (row := _card_row(g, sport))]
     result = {"identity": ident, "source": SOURCES.get(sport, "Saved game logs"),
-              "history_scope": scope, "comparable": bool(period and scope == period),
-              "series": series, "tonight": _tonight(rec, doc), "matchup": {}}
+              "history_scope": scope, "comparable": bool(period and scope == period) or settles,
+              **({"settles_line": True} if settles else {}), "series": series, "tonight": _tonight(rec, doc), "matchup": {}}
     now = datetime.now(timezone.utc)
     try:
         result["tonight"].update(_odds(srv, rec, now))
