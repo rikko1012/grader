@@ -192,7 +192,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3>.v3p-tabs3__in{flex:1 1 0%
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3>button[data-pg-ios]{order:2;flex:0 0 88px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:not([hidden]){position:relative;display:flex;flex:none;align-items:center;height:48px;margin:0;padding:0 2px 0 6px;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3>span{display:flex;align-items:center;gap:3px;border-radius:9px;border:1px solid var(--c-line);padding:0 7px 0 10px;height:32px;background:var(--c-raise);color:var(--c-blue);white-space:nowrap;font:600 13px/1 var(--c-body);letter-spacing:0}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3>select{position:absolute;inset:0;display:block;width:100%;min-width:0;max-width:none;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3>select{position:absolute;inset:0;display:block;width:100%;min-width:0;max-width:none;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px;white-space:normal}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:focus-within>span{outline:2px solid var(--c-blue);outline-offset:1px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:hover>span{border-color:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-rolejump3{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:46px;margin:0 0 16px;padding:8px 12px;border-radius:11px;border:1px solid var(--c-line);background:var(--c-raise);color:var(--c-blue);font:600 14px/1.25 var(--c-body);text-align:left;cursor:pointer}

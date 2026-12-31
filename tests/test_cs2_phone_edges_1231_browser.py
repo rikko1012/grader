@@ -128,12 +128,18 @@ def test_fold_headers(app, webkit, env, monkeypatch, ua, w, h, theme):  # noqa: 
 
 
 @pytest.mark.parametrize("ua,w,h", SIZES[:3], ids=["app320", "app402", "web390"])
-def test_duo_width(app, webkit, env, monkeypatch, ua, w, h):  # noqa: F811
+def test_no_tab_is_wider_than_the_card(app, webkit, env, monkeypatch, ua, w, h):  # noqa: F811
     p = card(app, webkit, monkeypatch, ua, w, h, "dark")
-    p.locator("#hub-detail .v3p-picker3 select").select_option("duo")
-    p.wait_for_timeout(600)
-    got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth;
+    tabs = p.locator("#hub-detail .v3p-picker3 option").evaluate_all("o=>o.map(x=>x.value).filter(Boolean)")
+    assert "duo" in tabs, tabs
+    wide = []
+    for tab in tabs:
+        p.locator("#hub-detail .v3p-picker3 select").select_option(tab)
+        p.wait_for_timeout(500)
+        got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth;
       const free=n=>{ for(let x=n.parentElement;x&&x!==d;x=x.parentElement) if(getComputedStyle(x).overflowX!=='visible') return false; return true; };
       const out=[...d.querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>R+1&&free(n));
       return [d.scrollWidth,d.clientWidth,out.slice(0,12).map(n=>[n.tagName,String(n.className.baseVal??n.className).slice(0,40),(n.textContent||'').trim().slice(0,24),Math.round(n.getBoundingClientRect().left-R),Math.round(n.getBoundingClientRect().right-R)])]; }""")
-    assert got[0] <= got[1] + 1, json.dumps([w, got])
+        if got[0] > got[1] + 1:
+            wide.append([tab, *got])
+    assert not wide, json.dumps([w, wide])
