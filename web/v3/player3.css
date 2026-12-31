@@ -948,6 +948,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head :is(.h-share,
   box-shadow:0 4px 12px -8px rgba(0,0,0,.4);
   transition:transform .14s ease;   /* no colours: the head takes this look as the card opens, and its old outline faded away in sight */
 }
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head > .h-back {transition-property:transform}   /* the same for the grey box behind Back */
 @media (hover:hover){html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .h-card-head.v3p-head :is(.h-share,.h-star):hover {
   border-color:var(--c-blue);
   transform:translateY(-1px);
