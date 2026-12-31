@@ -122,6 +122,14 @@ tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on){
 }
 tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on)::before{left:3px!important;width:38px!important;border-radius:9px!important;z-index:-1!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add.selected:not(.is-on)::after{content:none!important}
+/* Keep the zero-unit label legible in the existing add slot, including at iPhone scale. */
+tr.pg-card:not(#_#_#_#_#_) .h-add[data-own-0u]{
+  display:grid!important;place-items:center!important;text-align:center!important;white-space:nowrap!important;
+  font:650 11px/1 var(--pc-b)!important;color:var(--pc-link)!important
+}
+tr.pg-card:not(#_#_#_#_#_) .h-add[data-own-0u]::before,
+tr.pg-card:not(#_#_#_#_#_) .h-add[data-own-0u]::after{content:none!important}
+html[data-app-feel][data-fe-fit] tr.pg-card:not(#_#_#_#_#_#_) .h-add[data-own-0u]{font-size:15px!important}
 tr.pg-card:not(#_#_#_#_#_) .h-add:disabled{opacity:.45!important}
 /* the same player's other props, under the card */
 tr.pg-card.is-sub:not(#_#_#_#_#_){margin-left:24px!important}
