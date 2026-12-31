@@ -19,7 +19,8 @@ from tests.workspace_fixture import row
 
 
 SIZES = [(320, 568, "light"), (390, 844, "dark")]
-OWN = re.compile(r"Add to own slip only, stake 0U", re.I)
+OWN = re.compile(rf"^Add 0U: Made{MIXED} Over 32\.5, own slip only$")
+GROUPED = re.compile(rf"^Add 0U: Made{MIXED} Over 32\.5 on Underdog, own slip only$")
 
 
 def preview(p, name):
@@ -60,8 +61,8 @@ def center(button):
     button.evaluate("b => b.scrollIntoView({block:'center', inline:'nearest', behavior:'instant'})")
 
 
-def personal_button(button):
-    sync_api.expect(button).to_have_accessible_name(OWN)
+def personal_button(button, name=OWN):
+    sync_api.expect(button).to_have_accessible_name(name)
     assert button.is_enabled()
     # Measure the actual hit area, including a transparent CSS extension.
     # The dock also has clipped long text, so inspect the phone label itself.
@@ -167,7 +168,7 @@ def test_grouped_comparison_personal_add(app, webkit, env, monkeypatch, width, h
     add.wait_for()
     center(add)
     preview(p, "grouped")
-    personal_button(add)
+    personal_button(add, GROUPED)
     tap(p, add)
     sync_api.expect(add).to_have_text("On slip")
     assert p.evaluate("window.GraderDistinct.legs().map(l=>l.row_id)") == [source["id"]]

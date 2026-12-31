@@ -2,6 +2,7 @@
 import pytest
 
 from tests import test_player_splits_browser as split
+from tests.test_app_frame_1222_browser import APP
 from tests.test_player_splits_browser import browser, env, switches, tab3, shot, fit, PHONE, DESK  # noqa: F401
 
 TAPE = r"""
@@ -352,6 +353,23 @@ def test_short_phone_reserves_room_for_selected_price(browser, env, monkeypatch)
         check_fit(p, panel)
         p.set_viewport_size({"width": 390, "height": 844})
         assert trace.bounding_box()['height'] >= 80
+    finally:
+        c.close()
+
+
+def test_installed_short_phone_keeps_a_44_point_time_slider(browser, env, monkeypatch):
+    make = browser.new_context
+    monkeypatch.setattr(browser, "new_context", lambda **kw: make(user_agent=APP, is_mobile=True, has_touch=True, device_scale_factor=2, **kw))
+    monkeypatch.setenv("SCOUT_APP_FEEL", "1")
+    monkeypatch.setenv("SCOUT_APP_SCALE", "0.75")
+    c, p, panel = open_tape(browser, env, monkeypatch, mode="solo", size={"width": 320, "height": 568})
+    try:
+        p.wait_for_selector("html[data-app-feel][data-fe-fit]")
+        assert abs(p.evaluate("visualViewport.scale") - .75) < .01 and panel.locator('.rt-prices.is-flat').count() == 1
+        slider = panel.get_by_role('slider').evaluate("""s=>{ const r=s.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2, z=visualViewport.scale;
+          const hit=d=>s.contains(document.elementFromPoint(x,y+d/z)); return {points:r.height*z, hit:[0,-21.9,21.9].every(hit)}; }""")
+        assert slider["points"] >= 44 and slider["hit"], slider
+        assert panel.locator('.rt-read').evaluate("e=>e.getBoundingClientRect().bottom") <= p.locator('#hub-detail > .v3p-dock').evaluate("e=>e.getBoundingClientRect().top")
     finally:
         c.close()
 
