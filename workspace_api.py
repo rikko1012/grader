@@ -2036,12 +2036,12 @@ def get_me(h, srv, q, member, scratch, name):
     notify = {} if demo else __import__("notify").features(h, member, scratch, data_dir())
     if notify:
         __import__("notify").opened(data_dir(), member, session.get("user"), [s for s, yes in sports.items() if yes])
-    discovery_pending = False
+    discovery_pending, again = False, set()
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
         # empty tab. One shared read per sport per 20 s (single flight); a missing / stale snapshot drops the tab, as a failed read.
         import workspace_newsports as wn
-        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)])
+        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)], 1.5, again)
         for s in _new_on():
             if sports.get(s) and s in listed:
                 new[s] = wn.LABEL[s]
@@ -2057,6 +2057,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
                                      **({'discovery_pending': True} if discovery_pending else {}),
+                                     **({'sport_recheck': sorted(again)} if again else {}),      # a link that names one is worth one more /me
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if not demo and _reviews_page_on() else {}),

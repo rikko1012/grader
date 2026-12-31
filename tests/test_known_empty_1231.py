@@ -39,8 +39,8 @@ def test_a_recent_zero_is_read_again_behind_the_answer(league):
     kept(60)
     got, took = ask(1.5)
     assert got == (set(), False) and took < .5
-    got, _ = ask(1.5)
-    assert got == (set(), False)
+    again = set()
+    assert wn.inventory(None, ("mlb",), 1.5, again) == (set(), False) and again == {"mlb"}      # named, so a link to it can wait
     future = wn._INVENTORY["mlb"]
     gate.set()
     future.result(5)
@@ -57,6 +57,16 @@ def test_anything_less_certain_is_waited_for_and_unfinished(league, age, change)
     kept(age, **change)
     got, took = ask()
     assert got == (set(), True) and took >= .15 and len(reads) <= 1
+    again = set()
+    wn.inventory(None, ("mlb",), 0, again)
+    assert not again
+
+
+def test_a_zero_read_this_moment_is_not_read_again(league):
+    kept, reads, _ = league
+    kept(5)
+    again = set()
+    assert wn.inventory(None, ("mlb",), 1.5, again) == (set(), False) and not again and not reads
 
 
 def test_no_copy_is_unfinished_and_the_old_switch_brings_the_wait_back(league, monkeypatch):

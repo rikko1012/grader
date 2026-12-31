@@ -269,6 +269,82 @@ def test_the_card_goes_when_the_copy_is_over_or_access_is(chrome, members, share
         s.close()
 
 
+def row_of(rec, book, oid, sport="cs2"):
+    r = copy.deepcopy(rec)
+    r["sport"] = sport
+    r["offer"].update(platform=book, platform_label={"prizepicks": "PrizePicks", "underdog": "Underdog"}[book], offer_id=oid)
+    return r
+
+
+@pytest.mark.parametrize("early", [True, False], ids=["early-card", "as-today"])
+def test_another_sports_line_can_be_added_while_the_shared_one_waits(chrome, members, shared, early):  # noqa: F811
+    old, rec = shared
+    s = site(chrome, members, f"sharelol{early}", old, viewport={"width": 1440, "height": 900})
+    pack, lol = s.pack, row_of(rec, rec["offer"]["platform"], "lol-1", "lol")
+    lol["player"].update(key="made-up-lol", name="Made Up Lol")
+    s.pack = lambda sport: pack if sport == "cs2" and early else None
+    s.cards[rid(lol)] = lol
+    s.c.route("**/api/upgrade/board?sport=lol*", lambda r: s.send(r, {**{k: v for k, v in old["board"].items() if k != "records"}, "sport": "lol", "records": [lol]}))
+    try:
+        p = s.open(link(rec), rows=False)
+        if early:
+            p.wait_for_function(OPEN, timeout=15000)
+            settled(p)
+            assert not any(p.evaluate(ADD)), p.evaluate(ADD)
+        else:
+            held(s)
+        p.evaluate("()=>document.querySelector('#hub-sports [data-id=lol]').click()")
+        p.wait_for_selector('#hub-rows tr[data-record^="lol|"] .h-player', timeout=15000).evaluate("b=>b.click()")
+        p.wait_for_function("id=>document.querySelector('#hub-detail').dataset.id===id", arg=rid(lol), timeout=10000)
+        settled(p)
+        assert s.held and all(p.evaluate(ADD)) and p.evaluate(ADD), p.evaluate("(document.querySelector('#hub-decision')||{}).innerHTML")
+        p.evaluate("()=>document.querySelector('#hub-card [data-hub=\"detail-add\"]').click()")
+        p.wait_for_function("()=>/On slip/.test(document.querySelector('#hub-decision').innerText)", timeout=8000)
+        s.release()
+        s.live()
+        p.wait_for_timeout(1000)
+        assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == rid(lol) and not said(p) and not s.errs, (said(p), s.errs)
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("end", ["copy", "board", "gone"])
+def test_a_line_chosen_in_the_early_card_stands(chrome, members, shared, end):  # noqa: F811
+    """The member goes to the other app's line of the same prop. The board, or the copy's end and then the board, brings no jump back."""
+    old, rec = shared
+    twin = row_of(rec, "underdog" if rec["offer"]["platform"] == "prizepicks" else "prizepicks", "twin-1")
+    full = copy.deepcopy(old["board"])
+    full["records"] = [r for r in full["records"] if rid(r) == rid(rec) or (r["player"]["key"], r["market"]["stat"]) != (rec["player"]["key"], rec["market"]["stat"])]
+    full["records"] += [] if end == "gone" else [twin]
+    s = site(chrome, members, "sharetwin" + end, old, boards={"cs2": json.dumps(full)})
+    s.pack["records"].append(twin)
+    s.cards[rid(twin)] = twin
+    at = "()=>document.querySelector('#hub-detail').dataset.id"
+    if end != "board":
+        s.pack["first"]["until"] = members.at + 12
+    try:
+        p = s.open(link(rec), rows=False)
+        p.wait_for_function(OPEN, timeout=15000)
+        p.wait_for_function(READY)
+        p.evaluate("id=>{const b=document.createElement('button');b.dataset.hub='card-line';b.dataset.id=id;document.querySelector('#hub-detail').append(b);b.click()}", rid(twin))
+        p.wait_for_function("id=>document.querySelector('#hub-detail').dataset.id===id", arg=rid(twin), timeout=8000)
+        assert s.held and not any(p.evaluate(ADD)), p.evaluate(ADD)
+        if end != "board":
+            p.wait_for_function(SHUT, timeout=15000)                # no copy and no board behind it: not shown
+        s.release()
+        s.live()
+        if end == "gone":
+            p.wait_for_timeout(1500)
+            assert p.evaluate(SHUT) and "no longer on the board" in p.evaluate(SAID), p.evaluate(SAID)
+        else:
+            p.wait_for_function(OPEN, timeout=20000)
+            settled(p)
+            assert p.evaluate(at) == rid(twin) and any(p.evaluate(ADD)) and not said(p), (p.evaluate(at), p.evaluate(ADD), said(p))
+        assert not s.errs, s.errs
+    finally:
+        s.close()
+
+
 def test_requests_of_one_shared_link(chrome, members, shared):  # noqa: F811
     old, rec = shared
     s = site(chrome, members, "sharecount", old, hold=False)

@@ -1660,7 +1660,8 @@ export function mount(C) {
     else discoverSports(true);
   }
   let waitingSport=null;
-  const waitForSport=s=>R.me.features?.discovery_pending&&/^[a-z]{2,12}$/.test(s)&&
+  /* sport_recheck: leagues that listed nothing minutes ago and are read again behind that answer. A link that names one waits for one more /me */
+  const waitForSport=s=>(R.me.features?.discovery_pending||R.me.features?.sport_recheck?.includes(s))&&/^[a-z]{2,12}$/.test(s)&&
     !allowed().includes(s)&&R.me.features?.sport_discovery;
   if(R.me.features?.discovery_pending)discoverAgain();
   async function discoverSports(manual=false){
@@ -1677,6 +1678,7 @@ export function mount(C) {
       const added=C.registerSports(next);
       addGenSports(added);
       R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
+      R.me.features.sport_recheck=null;
       if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
         H.sport=waitingSport;
         waitingSport=null;
@@ -4398,7 +4400,7 @@ export function mount(C) {
     H.pendingShare=null;
     shareAddress(allowed().includes(s.sport)?s.sport:'all');
     const same=H.records.filter(r=>r.sport===s.sport&&r.player.key===s.player&&r.market.stat===s.stat&&r.market.period===s.period&&!C.started(r)&&!unavailableReason(r));
-    if(!same.length){C.say(`This prop is no longer on the board. The ${SPORTS[s.sport]} board shows the current lines.`);return;}
+    if(!same.length){C.say(`This prop is no longer on the board. The ${SPORTS[s.sport]?SPORTS[s.sport]+' ':''}board shows the current lines.`);return;}
     const exact=same.find(r=>r.offer.platform===s.book&&Number(r.offer.line)===Number(s.line));
     const pick=exact||same.find(r=>r.offer.platform===s.book)||same[0];
     H.pendingOpen=key(pick);openPending();
@@ -4435,14 +4437,19 @@ export function mount(C) {
   function shareOff(done) {clearTimeout(H.shareEarly?.timer);H.shareEarly=R.sharedEarly=null;if(done)H.pendingShare=null;}
   function shareQuiet() {
     const e=H.shareEarly;if(!e)return;
-    shareOff();
-    if(cardOpen()&&H.detail===e.id)closeCard(false);
+    let id=cardOpen()&&(H.going?.id||H.detail)||e.id;           /* the line on the card now. One the board does not list itself: the line its card began with */
+    if(!C.PLATFORMS[id.split('|')[1]]||ppCardOption(rec(id)))id=H.expanded||e.id;
+    const mine=id.split('|')[0]===e.s.sport;
+    shareOff(id!==e.id);
+    if(!mine)return;                                            /* another sport's card has its own board: it stays, and the link is done with */
+    if(cardOpen())closeCard(false);
+    if(id!==e.id)H.pendingOpen=id;                              /* the member chose another line since: the full board opens that one */
   }
   function shareLanded() {
     const e=H.shareEarly, b=R.boards[e.s.sport], r=b.recs.get(e.row), left=H.pendingShare!==e.s;     /* left: another sport was chosen since */
     if(!b.at||b.error||b.refreshFailed||b.early)return;
     shareOff();H.cardRecs?.delete(e.id);
-    if(H.detail!==e.id){H.pendingShare=null;return;}            /* on another line of this card by now */
+    if(H.detail!==e.id){H.pendingShare=null;H.cardLive=true;return;}   /* on another line by now: drawn once more, its Add is open again */
     if(left||!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
     H.pendingShare=null;H.cardLive=true;placeRow(r);
   }
@@ -4992,7 +4999,7 @@ export function mount(C) {
       const issue=researchIssue(e);
       H.detailDoc=null;H.detailIssue=previous&&['offline','limit'].includes(issue)?previous:issue;H.detailState='error';
       const missing=issue==='missing'&&H.expanded===id&&!H.cardRecs?.has(id);
-      if((missing||e?.researchUpdated&&!ppCardOption(r)&&!H.shareEarly)&&!document.hidden&&navigator.onLine!==false&&
+      if((missing||e?.researchUpdated&&!ppCardOption(r)&&R.sharedEarly!==r.sport)&&!document.hidden&&navigator.onLine!==false&&
           !isExtra(H.book)&&!H.going&&!pendingLine){
         const passing=missing&&e?.status===404&&e.doc?.error==='not found'&&!e.retryAt&&!e.inventoryChanged;
         const asked=Date.now(), retry=passing&&(/^s-/.test(r.offer.offer_id)?()=>lineAgain(r,id,seq,asked):check?.());
@@ -5184,14 +5191,14 @@ export function mount(C) {
       (s.units===0&&['no_edge','push_basis','grade_only'].includes(s.no_stake)||
        s.stake_basis==='board'&&!s.no_stake&&num(s.units)&&s.units>0));
     const marketOnly=!offered&&!layerLeg(r)&&r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
-    const eligible=!contractLife(r.offer.platform)&&!offered&&!formRead&&!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered&&!H.shareEarly;   /* os-3: a line with no pick is never added */
+    const eligible=!contractLife(r.offer.platform)&&!offered&&!formRead&&!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered&&R.sharedEarly!==r.sport;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=offered&&offered.side===side?offered.p:de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const duo=pairedForm(r), form=duo||(historyProjection(r)?r.point_estimate:null);
     const pick=offered&&offered.side===side?gradeChip(r,true):s.reliability && s.chance_withheld?holdChip(s):s.rotation_split?'<span class="h-grade-text">No pick</span>':form?'<span class="h-grade-text">No grade</span>':C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r,true):s.side?`<span class="h-grade-text">${baseline?'Lean':'Grader side is'} ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
     const other=s.side==='over'?'under':'over', against=!offered&&!!s.side&&!C.oneSided(r)&&!r.extra&&(!r.offer[s.side]?.offered&&!!r.offer[other]?.offered||!!offFact(r));
-    const otherOk=!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&!H.shareEarly;
+    const otherOk=!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&R.sharedEarly!==r.sport;
     // A research-only line may still identify its missing side and an exact offer on the other app.
     const contract=contractLife(r.offer.platform);
     const bareQuote=r.price_ladder_only && r.offer.platform==='prizepicks' && !offered && !formRead && !s.side &&
@@ -7836,6 +7843,7 @@ export function mount(C) {
         H.pendingShare={sport:share[0],player:share[1],stat:share[2],period:share[3],book:share[4],line:share[5]};
         H.sport=allowed().includes(share[0])?share[0]:'all';
       }
+      if(waitingSport&&!R.me.features?.discovery_pending)discoverAgain();
       const routeBook=location.hash.split('/')[1];
       if(csBoard&&['all','prizepicks','underdog'].includes(routeBook))H.book=routeBook;
       const tab=new URLSearchParams((modern?modern[2]:scout?scout[2]:location.hash.split('?')[1])||'').get('tab');

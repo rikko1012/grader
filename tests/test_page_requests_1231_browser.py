@@ -51,16 +51,18 @@ def opened(browser, site, path, ready, stay):  # noqa: F811
         p.wait_for_selector(ready, timeout=30000)
         p.wait_for_timeout(stay * 1000)
         assert not errors, errors
-        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls, [bool(r.json()["features"].get("discovery_pending")) for r in told]
+        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls, [r.json()["features"] for r in told]
     finally:
         c.close()
 
 
 def test_requests_of_one_board_opening_on_a_busy_server(browser, busy):  # noqa: F811
-    n, calls, pending = opened(browser, busy, "/#/board?sport=nba", "#hub-rows tr[data-record]", STAY_S)
+    n, calls, told = opened(browser, busy, "/#/board?sport=nba", "#hub-rows tr[data-record]", STAY_S)
+    pending = [bool(f.get("discovery_pending")) for f in told]
     start = [u for m, u in calls if m == "GET" and u == "state"]
     checks = Counter(u for m, u in calls if u.startswith("sport-lines?"))
     said = f"REQUESTS board: {sum(n.values())} in {STAY_S} s: {dict(n.most_common())} checks {dict(checks)} pending {pending}"
     print(said, flush=True)
     # /me is asked again only while a league that was never read is being read for the first time (the empty one is known here)
+    assert told[0].get("sport_recheck") == ["mlb"], told[0]        # named for a link to it; nothing is asked again for that here
     assert len(start) == 1 and n["GET me"] <= 2 and pending[-1] is False and checks and max(checks.values()) <= 1, said

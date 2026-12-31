@@ -108,7 +108,8 @@ def _known_empty(snap, now):
             and all(f.get("state") == "empty" for f in feeds.values()))
 
 
-def inventory(srv, sports, budget=1.5):
+def inventory(srv, sports, budget=1.5, again=None):
+    """(leagues listed now, one is still unread). `again`: a set that takes the leagues left out on a zero that is being read again."""
     from concurrent.futures import wait
     reads, listed = {}, set()
     for sport in sports:
@@ -134,8 +135,10 @@ def inventory(srv, sports, budget=1.5):
             # The same test as after the timeout below, made before the wait: a tab with an open, in-date offer is listed now and its
             # copy is read again behind this answer. Not a retry: the member already has the tab.
             listed.add(sport)
-        elif not empty:                 # empty a moment ago: read again behind this answer, and the page's own minute check finds it filled
+        elif not empty:
             reads[sport] = future
+        elif again is not None:         # empty a moment ago: read again behind this answer, and the page's own minute check finds it filled
+            again.add(sport)
     if not reads:
         return listed, False
     done,pending=wait(reads.values(),timeout=max(0,budget))
