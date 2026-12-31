@@ -2307,7 +2307,7 @@ export function mount(C) {
     if(v){
       const note=offeredNote(v,r)+" Over "+pct(v.p)+". No slip allocation.";
       /* audit-cards-1231: a demon line has a chance and a note, never a letter (owner: letters on standard lines only) */
-      if(v.kind==='binary')return '<span class="h-model-band h-offered-band" title="'+esc(note)+'" aria-label="'+esc(note)+'">'+(detail?'<span class="h-grade-text">No grade</span>':'<small>Over only</small>')+'</span>';
+      if(v.kind==='binary')return '<span class="h-model-band h-offered-band" title="'+esc(note)+'" aria-label="'+esc(note)+'">'+'<span class="h-grade-text">No grade</span></span>';
       return '<span class="h-model-band h-offered-band" title="'+esc(note)+'" aria-label="'+esc(note)+'">'+
         (detail?'':'<small>Over only</small>')+'<b'+(/^[ABCD]/.test(v.model_grade)?' class="h-band-'+v.model_grade[0].toLowerCase()+'"':'')+'>'+esc(v.model_grade)+'</b></span>';
     }
