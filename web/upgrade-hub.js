@@ -3609,7 +3609,7 @@ export function mount(C) {
     if(due!==true&&boardCovered()){
       laterJobs.delete('board');publishExtra();hubTitle();
       const open=rec(H.detail);
-      openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id)))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
+      openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))),...drawn.map(d=>d.id&&rec(d.id))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
       owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
       paintStrip();                                            /* the open card's own line, Add and stake: in sight, so now, as with every board paint */
       return;

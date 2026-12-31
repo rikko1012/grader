@@ -2,6 +2,7 @@
 out, saved pick or tap on another prop: it is owed, and painted once, when the member rests or as the card closes. Counts, never times.
 Made-up players and games; the page's clock stands still and is moved by the tests."""
 import re
+import time
 from copy import deepcopy
 from urllib.parse import parse_qs, urlsplit
 
@@ -207,7 +208,7 @@ def test_the_open_line_still_leaves_on_its_second(big):
     p = big()
     rows = p.evaluate(ROWS)
     by = {r["offer"]["offer_id"]: r for r in p.book["rows"]}
-    stamp = lambda s: __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime(NOW + s))
+    stamp = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + s))
     by[rows[2].split("|")[2]]["offer"]["expires_at"] = stamp(900)
     by[rows[5].split("|")[2]]["offer"]["expires_at"] = stamp(400)
     read_again(p)
@@ -249,6 +250,28 @@ def test_only_a_card_opened_from_the_board_lays_out_its_lower_part_a_frame_later
     p.wait_for_timeout(600)
     assert p.evaluate("late") == 1 and abs(p.evaluate("document.querySelector('#hub-detail').scrollTop") - top) <= 2
     assert not p.errors, p.errors
+
+
+def test_a_read_under_the_card_brings_its_own_deadlines(big):
+    """the clock has to know the times that came with a board nobody has painted yet: a row's, and the open line's"""
+    p = big()
+    rows = p.evaluate(ROWS)
+    open_row(p, 2)
+    p.evaluate("finger()")
+    before = p.evaluate("paints")
+    by = {r["offer"]["offer_id"]: r for r in p.book["rows"]}
+    for i, s in ((2, 300), (6, 200)):
+        by[rows[i].split("|")[2]]["offer"]["expires_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + s))
+    read_again(p)
+    tick(p, 199.9)
+    assert rows[6] in p.evaluate(ROWS)
+    tick(p, 200)
+    p.wait_for_timeout(200)
+    assert rows[6] not in p.evaluate(ROWS) and p.evaluate("paints") == before
+    assert not p.evaluate("document.querySelector('#hub-card').hidden")
+    tick(p, 300)
+    p.wait_for_function("document.querySelector('#hub-card').hidden", timeout=4000)
+    assert rows[2] not in p.evaluate(ROWS) and not p.errors, p.errors
 
 
 def test_the_desktop_board_beside_the_card_is_painted_at_once(big):
