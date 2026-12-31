@@ -367,3 +367,17 @@ def test_the_card_finds_its_own_row(tmp_path):
     snap = {"index": {(ident["book"], ident["id"]): {"rec": json.dumps(rec)}}}
     assert ident["history_until"] and player_research.bound(snap, ident)
     assert not player_research.bound(snap, dict(ident, history_until=ident["history_until"] - 1))
+
+
+def test_the_file_carries_each_games_own_day_beside_the_utc_series(tmp_path):
+    """PC-08: "-" marks a game whose day at the arena is one before its UTC day. The series keep the UTC day."""
+    from collections import defaultdict
+    root = seed(tmp_path)
+    doc = run(root)["research"]
+    named = {(day, g.rstrip("-").split("@")[i]) for day, games in doc["game_days"].items() for g in games for i in (0, 1)}
+    assert named and all((day, opp) in named for _, games, _ in doc["series"].values() for day, opp, _ in games)
+    days = defaultdict(set)
+    for start in ("2026-12-30T03:00:00Z", "2026-12-30T21:00:00Z"):
+        research._day_of(days, "nba", dict(start=start, away_abbr="AAA", home_abbr="BBB"))
+    research._day_of(days, "nba", dict(start="2026-12-30T03:00:00Z", away_abbr=None, home_abbr="BBB"))
+    assert days == {"2026-12-30": {"AAA@BBB-", "AAA@BBB"}}
