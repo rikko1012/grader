@@ -348,7 +348,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
   & .v3s-browse {grid-template-columns:60px minmax(0,1fr) 60px}
   & .v3s-step label {position:relative}
   & .v3s-step label span {position:absolute;top:9px;pointer-events:none}
-  & .v3s-step input {height:60px;width:68px;padding-top:17px}
+  & .v3s-step input {height:60px;width:68px;padding-top:17px;background:transparent!important}   /* the box draws its outline inside itself: the full-height field covered it */
 }
 
 /* Installed CS2 cards render at 75% scale. Keep the five odds buckets and
