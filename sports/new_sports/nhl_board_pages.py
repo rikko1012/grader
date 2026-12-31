@@ -37,6 +37,8 @@ ERRORS = BAD + (zlib.error,)
 class Pages:
     """At most one compressed file per active history DB, no second reader."""
 
+    padded = False
+
     def __init__(self, history, path, at, view, origin):
         self.history, self.path, self.at = history, path, at
         self.cutoff = store._instant(at)
@@ -358,6 +360,7 @@ class Slate:
                         if todo and len(todo) < 24:
                             todo.extend([pid for pid in current if pid in active.ready][:24-len(todo)])
                             active.ready.difference_update(todo)
+                            active.padded = True
                         roster = todo
                     else:
                         active.ready.clear()
@@ -406,6 +409,20 @@ class Slate:
                 and active.source.alive()):
             return ready | active.ready
         return ready
+
+    def padded_hint(self, path, pid):
+        """A scheduling hint for a mixed batch that repeated warm players.
+
+        Use only the existing frame and comparison. Do not change which
+        players counted as skipped or their eligibility for handoff.
+        """
+        page = self.files.get(path)
+        if (not page or not page.padded or self.left <= 0 or time.monotonic() >= self.end
+                or not page.source.stamp or not page.source.alive() or pid in page.ready or pid not in page.slots):
+            return False
+        at, mark, snapshot, _ = page.slots[pid]
+        return (0 <= page.now - at < LIFE and (snapshot == page.source.stamp
+                or mark == page.source.marks.get(pid) and mark[2] <= page.cutoff))
 
     def warm_nhl(self, path, player, *, as_of, period=False):
         """Keep an optional skater visible after a duplicate prime was skipped.

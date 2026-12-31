@@ -146,7 +146,7 @@ def _period_batch(ordered):
                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
 
 
-def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False):
+def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False, padded=None):
     """Schedule groups with every required page already on hand.
 
     The links are read hints only. Keep one early turn for a different cold
@@ -168,6 +168,22 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
     if not late:
         at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
         ready.insert(4, cold.pop(at))
+    if padded:
+        # A short batch can repeat players already verified on both
+        # pins. If it stalls, schedule only linked standard groups with
+        # every required page still on hand. Keep the disk turn above.
+        slate, path, split = padded
+
+        def standard_ready(batch):
+            pid = _nhl_read_group(batch[0])[0]
+            if not pid or not any(r["offer"].get("platform") == "prizepicks"
+                                  and r["offer"].get("variant") == "standard"
+                                  and r["offer"].get("scope") == "full_game" for r in batch):
+                return False
+            return ((pid in boxes or slate.padded_hint(path, pid))
+                    and (pid in details or not any(splits.supported("nhl", r["offer"]) for r in batch)
+                         or slate.padded_hint(split, pid)))
+        cold.sort(key=lambda batch: not standard_ready(batch))
     if period_hints:
         # The full-game groups and the rotating disk turn keep their
         # original places. A period-only ID can have both current pages
@@ -1013,8 +1029,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             boxes = slate.primed(path) if slate else history.primed_nhl(path, as_of)
             if boxes:
                 details = slate.primed(split_db) if slate else history.primed_nhl(split_db, as_of)
+                padded = ((slate, path, split_db) if slate and os.getenv("SPORTS_NHL_STANDARD_PINS_1230", "1") == "1"
+                          and any(p and p.padded for p in slate.files.values()) else None)
                 tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details, period_hints,
-                                         late=offset * 3 >= hockey_rows)
+                                         late=offset * 3 >= hockey_rows, padded=padded)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
