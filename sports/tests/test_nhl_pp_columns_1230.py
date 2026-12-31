@@ -115,3 +115,28 @@ def test_short_worker_resolves_unvisited_periods_twice_and_honors_a_revision(db,
     latest = slate.doc["research_prices"][wire.PP]
     assert latest["other"][-1][0] != saved["research_prices"][wire.PP]["other"][-1][0]
     assert not latest["other"][-1][2] or latest["other"][-1][2][1] == (NOW+timedelta(seconds=270)).isoformat()
+
+
+def test_unmatched_skaters_do_not_suppress_the_verified_prefix(board):
+    replay, offers, _ = board
+    # A pair of genuinely unresolved rows was enough to prevent the
+    # entire earlier skater column group from being admitted.
+    for i in (-1, -2):
+        offers[i] = dict(offers[i], player="Unlisted " + str(i), revision="c" * 64)
+    current, after, _ = replay(cut=543.5, seconds=5, cost=.005, changed=True)
+    assert after["nhl_pp_column_logs"] > 600
+    assert after["nhl_pp_sent_logs"] == 1553
+    assert all(not r[2] for r in current["other"][-2:])
+    assert current == replay(pressure=False, changed=True)[0]
+
+
+def test_ordinary_column_queue_never_passes_the_first_cold_or_locked_row():
+    rows = [{"_ladder_key": str(i)} for i in range(500)]
+    reader = type("Reader", (), {"ready": {str(i) for i in range(500)}})()
+    rows[245]["source_lock"] = "closed"
+    assert columns.prefix(rows, 42, reader, {}) == set(map(id, rows[42:245]))
+    assert columns.prefix(rows, 53, reader, {}) is None
+    del rows[245]["source_lock"]
+    reader.ready.remove("270")
+    assert columns.prefix(rows, 42, reader, {}) == set(map(id, rows[42:270]))
+    assert columns.prefix(rows, 42, reader, {id(rows[49]): {}}) is None

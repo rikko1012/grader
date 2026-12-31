@@ -1097,7 +1097,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if (short_open is not None and not warm and metrics.get("_nhl_pp_short")
                 and not mixed and not staged and not reserves and not compact
                 and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .60)
-                and 200 <= len(ordered) - offset <= 1800 and room >= 400
+                and len(ordered) - offset >= 200 and room >= 400
                 and archived_games and waited and archived_games.hits >= 50
                 and (tick - short_open) > .002 * archived_games.hits
                 and not any(metrics.get(k) for k in ("history_read_errors", "split_read_errors", "history_size_deferred"))
@@ -1110,12 +1110,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             # always keeps its ordinary turn. A full game in this batch
             # uses the ordinary point calculation under the same clock.
             metrics.pop("_nhl_pp_short")
-            if all(not r.get("source_lock")
-                   and r.get("_ladder_key") in archived_games.ready and id(r) not in nhl_tail
-                   for r in ordered[offset:]):
-                from . import nhl_pp_columns
+            from . import nhl_pp_columns
+            batch = nhl_pp_columns.prefix(ordered, offset, archived_games, nhl_tail)
+            if batch:
                 seal = metrics.pop("_nhl_pp_columns")
-                ready_columns = seal(nhl_pp_columns.remaining(archived_games, waited, nhl_tail, events, players, memo))
+                ready_columns = seal(nhl_pp_columns.remaining(archived_games, waited, nhl_tail, events, players, memo),
+                                     batch)
                 tick = time.monotonic()  # the batch may itself have consumed the remaining wall time
         # Unproved rows retain their turn. Never reread an already proved
         # column. An earlier sibling lock still wins at publication.

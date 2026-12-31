@@ -17,6 +17,19 @@ MAX_COLUMNS = 1800
 MIN_PENDING = 200
 
 
+def prefix(ordered, offset, reader, tail):
+    """The first uncached skater keeps priority over every later column."""
+    eligible = set()
+    for i in range(offset, min(offset + MAX_COLUMNS, len(ordered))):
+        row = ordered[i]
+        if (row.get("source_lock") or row.get("_ladder_key") not in reader.ready
+                or id(row) in tail or row.get("_nhl_attempted") or row.get("research_log")
+                or "forecast" in row or row.get("link")):
+            break
+        eligible.add(id(row))
+    return eligible if len(eligible) >= MIN_PENDING else None
+
+
 def remaining(reader, waited, tail, events, players, memo):
     # Keep no reader, connection or callable past this history_batch.
     if (not isinstance(reader, nhl_pp_keep.Kept) or not reader.sound
@@ -77,13 +90,13 @@ def _current(row, proof, frame, key, now):
     return log
 
 
-def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=False):
+def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=False, eligible=None):
     """Build optional envelopes only while both files remain pinned.
 
     The ordinary 3 second deadline does not move. Reuse only what remains
     of the worker's existing 1.25 second finish, for at most 600 ms.
     """
-    if not inputs or clock() >= stop:
+    if not inputs or clock() >= stop or ordinary and not eligible:
         return []
     reader, pins, waited, tail, events, players, memo = inputs
     stop = min(stop, clock() + .6)
@@ -97,6 +110,8 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
         o = row["offer"]
         if row.get("source_lock") or (entry[2] and entry[2][2]):
             locked.add(o["event_id"])
+        if eligible is not None and id(row) not in eligible:
+            continue
         key = row["_ladder_key"]
         if (id(row) in tail or entry[2] is not None or row.get("_nhl_attempted") or "forecast" in row
                 or row.get("research_log") or row.get("link") or o["observed_at"] != seen):

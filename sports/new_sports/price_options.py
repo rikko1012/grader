@@ -570,7 +570,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     "PERIOD_FRAMES_1230", "COLUMNS_1230"))):
             # The optional batch cannot preempt a compact receipt, extend
             # an expired seal, or give a full active finish a second turn.
-            def seal_columns(inputs):
+            def seal_columns(inputs, eligible=None):
                 if not inputs or spare_periods or time.monotonic() >= seal_until:
                     return
                 reader = inputs[0]
@@ -581,7 +581,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 try:
                     columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
                                                        nhl_finish or deadline, time.monotonic, _size,
-                                                       ordinary=nhl_finish is None))
+                                                       ordinary=nhl_finish is None, eligible=eligible))
                 except nhl_pp_columns.BAD:
                     columns.clear()
                 return {id(row) for _, _, _, row, _ in columns}
