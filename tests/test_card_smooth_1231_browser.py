@@ -57,6 +57,7 @@ def big(phone, monkeypatch):  # noqa: F811
         def route(call):
             url = urlsplit(call.request.url)
             q = parse_qs(url.query)
+            sport = q.get("sport", ["cs2"])[0]
             if url.hostname not in ("127.0.0.1", "localhost"):
                 return call.abort()
             if url.path == "/api/upgrade/me":
@@ -67,7 +68,7 @@ def big(phone, monkeypatch):  # noqa: F811
             if url.path in ("/api/upgrade/board-first", "/api/upgrade/lines"):
                 return call.fulfill(status=404, json={})
             if url.path == "/api/upgrade/board":
-                return call.fulfill(content_type="application/json", body=board_of(book["rows"] if q["sport"] == ["nba"] else [], sport=q["sport"][0]))
+                return call.fulfill(content_type="application/json", body=board_of(book["rows"] if sport == "nba" else [], sport=sport))
             if url.path == "/api/upgrade/line":
                 r = next((r for r in book["rows"] if [r["offer"]["offer_id"]] == q.get("id")), None)
                 return call.fulfill(json=dict(record=r, forecast=deepcopy(r["scout"]), books=[], history=dict(series=[], scope="full_game"))) if r else call.fulfill(status=404, json={})
@@ -148,6 +149,22 @@ def test_a_read_under_the_card_is_painted_once_as_it_closes(big):
     p.wait_for_timeout(2500)
     assert p.evaluate(ROWS) == seen and p.evaluate("paints") == before + 1
     assert abs(p.evaluate("document.querySelector('#hub-center').scrollTop") - top) <= 1
+    assert not p.errors, p.errors
+
+
+def test_add_on_the_card_is_said_at_once_with_the_board_only_owed(big):
+    """the card's own line, Add and stake used to be written with the board: they are in sight, so they never wait for it"""
+    p = big()
+    rows = p.evaluate(ROWS)
+    rid = open_row(p, 2)
+    p.evaluate("finger()")
+    before = p.evaluate("paints")
+    said = p.evaluate("(() => { const b = document.querySelector('#hub-decision [data-hub=detail-add]'), was = b.innerText; b.click(); return [was, document.querySelector('#hub-decision [data-hub=detail-add]').innerText]; })()")
+    assert "Add" in said[0] and "On slip" in said[1], said                         # in the tap itself, no wait
+    assert p.evaluate("paints") == before
+    assert back(p) == rows and p.evaluate("paints") == before + 1
+    row = p.locator(f'#hub-rows>tr[data-record="{rid}"]')
+    assert "On slip" in (row.inner_text() + (row.locator("[data-hub=add]").first.get_attribute("aria-label") or ""))
     assert not p.errors, p.errors
 
 
