@@ -75,6 +75,7 @@ def test_headshot_distribution_and_the_mismatch_guard():
 
 # ------------------------------------------------------------------ operational checks
 def test_ops_checks_read_real_input_state(monkeypatch):
+    monkeypatch.setenv("CS2_LAG_SPLIT_1220", "0")                # the split reads the pick log itself (tests/test_lag_split_view_1220.py)
     now = datetime(2026, 10, 18, 12, 0, tzinfo=timezone.utc)
     monkeypatch.setattr(server.underdog, "_BOARD", {"at": (now - timedelta(minutes=40)).timestamp(), "rows": [], "error": None})
     monkeypatch.setattr(server.prizepicks, "board", lambda: {"at": (now - timedelta(minutes=2)).timestamp(), "state": "ok", "rows": []})

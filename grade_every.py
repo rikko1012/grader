@@ -1999,7 +1999,9 @@ def _offered_binding(r, n, at, until):
     """Fingerprint a validated response copy. The joined forecast stays untouched."""
     import hashlib
     sc, h = r["scout"], r["history"]
-    fields = [r["sport"], r["key"], r["event"], r["player"], r["market"], r["offer"],
+    # The board stamps the offer's own end after this proof is made. _price_clock() and the proof's `until` both hold it.
+    offer = {k: v for k, v in r["offer"].items() if k != "expires_at"}
+    fields = [r["sport"], r["key"], r["event"], r["player"], r["market"], offer,
               sc.get("read_rev"), sc.get("model_version"), sc.get("forecast_at"), sc.get("p_over"),
               h.get("scope"), h.get("l20"), r.get("inventory_until"), n, at, until]
     return hashlib.sha256(json.dumps(fields, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()).hexdigest()

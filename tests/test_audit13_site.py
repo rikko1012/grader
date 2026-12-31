@@ -518,7 +518,7 @@ def test_whop_outage_is_probed_one_at_a_time_not_by_every_member(monkeypatch):
 
 
 def test_whop_rechecks_after_a_restart_are_bounded_not_one_per_member(monkeypatch):
-    calls = _whop(monkeypatch, code=200, data={"data": []}, delay=0.3)       # Whop healthy but slow; nobody cached (restart)
+    calls = _whop(monkeypatch, code=200, data={"data": [], "has_access": False, "access_level": "no_access"}, delay=0.3)       # Whop healthy but slow; nobody cached (restart)
     monkeypatch.setattr(whop_auth, "_SLOTS", threading.BoundedSemaphore(whop_auth.WHOP_PARALLEL))
     peak, live, lock = [0], [0], threading.Lock()
     real = whop_auth.requests.get
