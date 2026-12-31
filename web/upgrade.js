@@ -1320,7 +1320,7 @@
     if (rec.cs2_research_only) return rec.scout.hold.reason;
     const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
-    if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early)
+    if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early || R.sharedEarly === rec.sport)
       return "Rechecking this line. Try again when the board reconnects.";
     if (!open && rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
     if (!open && rec.scout?.chance_withheld && (rec.sport === 'soccer' || rec.sport === 'tennis'))

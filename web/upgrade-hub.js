@@ -4196,6 +4196,7 @@ export function mount(C) {
   /* the copy ran out, or access did: the board repaints in this same turn */
   if(BF)R.first.changed=any=>{
     for(const s of Object.keys(H.mx))if(H.mx[s]?.early&&!R.boards[s]?.early&&!R.boards[s]?.at)delete H.mx[s];
+    if(H.shareEarly&&!R.first.doc(H.shareEarly.s.sport))shareQuiet();
     if(any&&collectBoards()&&isOpen()&&H.section==='board')paintBoard();
   };
   /* SCOUT_SPORTS_IDLE: two seconds after a board has settled, one request brings the other sports' copies, so a tab tap draws at once.
@@ -4311,6 +4312,7 @@ export function mount(C) {
     }
     H.lastLoad=Date.now();
     const changed=collectBoards(), unchanged=reuse&&!changed;
+    if(H.shareEarly&&isOpen())shareLanded();
     if(BF)firstIdle();
     if(!isOpen())return;
     // An old completion cannot close or reload an unrelated open card.
@@ -4391,17 +4393,68 @@ export function mount(C) {
      market or period: when that prop is not on the board, the note says so and the board shows the sport. */
   function openShared() {
     const s=H.pendingShare;
-    if(waitingSport===s.sport)return;
+    if(waitingSport===s.sport||H.shareEarly)return;
     if((boardRequests.has(s.sport)||!R.boards[s.sport]?.at||(R.boards[s.sport].retry&&R.boards[s.sport].refreshFailed))&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
     H.pendingShare=null;
-    try{history.replaceState(null,'',location.pathname+'#/board?sport='+encodeURIComponent(allowed().includes(s.sport)?s.sport:'all'));}catch(e){/* history blocked */}
-    H.routeHash=location.pathname+location.hash;
+    shareAddress(allowed().includes(s.sport)?s.sport:'all');
     const same=H.records.filter(r=>r.sport===s.sport&&r.player.key===s.player&&r.market.stat===s.stat&&r.market.period===s.period&&!C.started(r)&&!unavailableReason(r));
     if(!same.length){C.say(`This prop is no longer on the board. The ${SPORTS[s.sport]} board shows the current lines.`);return;}
     const exact=same.find(r=>r.offer.platform===s.book&&Number(r.offer.line)===Number(s.line));
     const pick=exact||same.find(r=>r.offer.platform===s.book)||same[0];
     H.pendingOpen=key(pick);openPending();
     if(!exact&&s.line)C.say(`The shared line ${s.line} is not offered now. This is ${pick.player.name} ${pick.market.stat_label} at ${pick.offer.line} on ${pick.offer.platform_label}.`);
+  }
+  /* speed-05: the card of a shared link while the full board is still on its way, from the short first copy (one small read): the very
+     player, stat, period, app and line of the link, or nothing. No Add until the full board is in; that board then takes its place. */
+  function shareSoon(s) {
+    const b=R.boards[s.sport];
+    if(s.soon||!s.book||!s.line||!BF||!R.first.on()||!b||b.at||!allowed().includes(s.sport)||waitingSport===s.sport)return;
+    s.soon=true;
+    const look=H.research||!V3UI()?null:new Promise(done=>window.addEventListener('scout:research-ready',done,{once:true}));
+    Promise.all([R.first.doc(s.sport)||R.first.ask(s.sport),look]).then(()=>{
+      const pack=R.first.doc(s.sport);
+      if(!pack||H.pendingShare!==s||H.shareEarly||!isOpen()||H.section!=='board'||cardOpen()||b.at&&!b.refreshFailed||b.early||
+        pack.feeds?.[s.book]&&pack.feeds[s.book].state!=='ok')return;
+      const same=[...pack.recs.values()].filter(r=>sharedRow(r,s));
+      if(same.length!==1)return;
+      const r=same[0], id=key(r), ends=[pack.until-C.serverNow(),...[r.event.lock_utc,r.event.start_utc].filter(Boolean).map(t=>Date.parse(t)-Date.now())];
+      H.shareEarly={id,s,row:C.offerKey(r.offer.platform,r.offer.offer_id),timer:setTimeout(shareQuiet,Math.max(0,Math.min(...ends)))};
+      R.sharedEarly=s.sport;
+      shareAddress(s.sport);
+      (H.cardRecs||(H.cardRecs=new Map())).set(id,r);
+      openCard(id).then(()=>{if(H.shareEarly?.id===id&&(!cardOpen()||H.detail===id&&H.detailState==='error'))shareQuiet();});
+    });
+  }
+  const sharedRow=(r,s)=>r.sport===s.sport&&r.player.key===s.player&&r.market.stat===s.stat&&r.market.period===s.period&&
+    r.offer.platform===s.book&&Number(r.offer.line)===Number(s.line)&&!C.started(r)&&!unavailableReason(r);
+  function shareAddress(sport) {
+    try{history.replaceState(null,'',location.pathname+'#/board?sport='+encodeURIComponent(sport));}catch(e){/* history blocked */}
+    H.routeHash=location.pathname+location.hash;
+  }
+  /* closed by the member: the link is done with. Closed by us (its time was over, or its own read failed): the full board still opens it */
+  function shareOff(done) {clearTimeout(H.shareEarly?.timer);H.shareEarly=R.sharedEarly=null;if(done)H.pendingShare=null;}
+  function shareQuiet() {
+    const e=H.shareEarly;if(!e)return;
+    shareOff();
+    if(cardOpen()&&H.detail===e.id)closeCard(false);
+  }
+  function shareLanded() {
+    const e=H.shareEarly, b=R.boards[e.s.sport], r=b.recs.get(e.row);
+    if(!b.at||b.error||b.refreshFailed||b.early)return;
+    shareOff();H.cardRecs?.delete(e.id);
+    if(H.detail!==e.id){H.pendingShare=null;return;}            /* on another line of this card by now */
+    if(!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
+    H.pendingShare=null;H.cardLive=true;placeRow(r);
+  }
+  function placeRow(r) {
+    Object.assign(H,{sport:allowed().includes(r.sport)?r.sport:'all',book:'all',stat:'all',game:'all',q:'',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,view:'list'});
+    if(H.section!=='board')section('board',false);
+    syncFields();
+    const players=[...new Set(rows().map(boardPlayerKey))];
+    H.page=Math.max(0,Math.floor(players.indexOf(boardPlayerKey(r))/40));
+    if(NEXT){const gs=boardGroups(rows()),pl=byPlayer(gs),us=pl?groupPlayers(gs):gs,k=pl?boardPlayerKey(r):linePropKey(r);
+      H.page=Math.max(0,Math.floor(us.findIndex(u=>u.key===k)/(pl?PAGE_PLAYERS:PAGE_PROPS)));openLadders.add(linePropKey(r));}
+    openPlayers.add(boardPlayerKey(r));
   }
   function openPending() {
     if(H.pendingShare&&isOpen())return openShared();
@@ -4414,14 +4467,7 @@ export function mount(C) {
     if(clean!==location.hash){history.replaceState(null,'',location.pathname+location.search+clean);H.routeHash=location.pathname+location.hash;}
     const r=rec(id);
     if(!r||unavailableReason(r)||C.started(r)){C.say('This offer is no longer on the board. Refresh to see current lines.');return;}
-    Object.assign(H,{sport:allowed().includes(r.sport)?r.sport:'all',book:'all',stat:'all',game:'all',q:'',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,view:'list',expanded:null,detail:null});
-    if(H.section!=='board')section('board',false);
-    syncFields();
-    const players=[...new Set(rows().map(boardPlayerKey))];
-    H.page=Math.max(0,Math.floor(players.indexOf(boardPlayerKey(r))/40));
-    if(NEXT){const gs=boardGroups(rows()),pl=byPlayer(gs),us=pl?groupPlayers(gs):gs,k=pl?boardPlayerKey(r):linePropKey(r);
-      H.page=Math.max(0,Math.floor(us.findIndex(u=>u.key===k)/(pl?PAGE_PLAYERS:PAGE_PROPS)));openLadders.add(linePropKey(r));}
-    openPlayers.add(boardPlayerKey(r));
+    H.expanded=H.detail=null;placeRow(r);
     openCard(id).then(()=>{document.querySelector(`#hub-rows tr[data-record="${CSS.escape(id)}"]`)?.scrollIntoView({block:'center'});});
   }
   function pollHits() {
@@ -4636,6 +4682,7 @@ export function mount(C) {
     const id=H.expanded;
     clearPendingLine();stopSwitch();H.propSeen=null;
     if(G.key)clearChat(null);
+    if(H.shareEarly)shareOff(true);
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
     $('hub-card').hidden=true;$('u-hub').classList.remove('h-card-open');$('hub-detail').innerHTML='';hubTitle();
     /* closed in place (Back button, Escape, the row again): take the phone's extra history entry off, so Back then leaves as before.
@@ -4945,7 +4992,7 @@ export function mount(C) {
       const issue=researchIssue(e);
       H.detailDoc=null;H.detailIssue=previous&&['offline','limit'].includes(issue)?previous:issue;H.detailState='error';
       const missing=issue==='missing'&&H.expanded===id&&!H.cardRecs?.has(id);
-      if((missing||e?.researchUpdated&&!ppCardOption(r))&&!document.hidden&&navigator.onLine!==false&&
+      if((missing||e?.researchUpdated&&!ppCardOption(r)&&!H.shareEarly)&&!document.hidden&&navigator.onLine!==false&&
           !isExtra(H.book)&&!H.going&&!pendingLine){
         const passing=missing&&e?.status===404&&e.doc?.error==='not found'&&!e.retryAt&&!e.inventoryChanged;
         const asked=Date.now(), retry=passing&&(/^s-/.test(r.offer.offer_id)?()=>lineAgain(r,id,seq,asked):check?.());
@@ -5137,14 +5184,14 @@ export function mount(C) {
       (s.units===0&&['no_edge','push_basis','grade_only'].includes(s.no_stake)||
        s.stake_basis==='board'&&!s.no_stake&&num(s.units)&&s.units>0));
     const marketOnly=!offered&&!layerLeg(r)&&r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
-    const eligible=!contractLife(r.offer.platform)&&!offered&&!formRead&&!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
+    const eligible=!contractLife(r.offer.platform)&&!offered&&!formRead&&!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered&&!H.shareEarly;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=offered&&offered.side===side?offered.p:de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const duo=pairedForm(r), form=duo||(historyProjection(r)?r.point_estimate:null);
     const pick=offered&&offered.side===side?gradeChip(r,true):s.reliability && s.chance_withheld?holdChip(s):s.rotation_split?'<span class="h-grade-text">No pick</span>':form?'<span class="h-grade-text">No grade</span>':C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r,true):s.side?`<span class="h-grade-text">${baseline?'Lean':'Grader side is'} ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
     const other=s.side==='over'?'under':'over', against=!offered&&!!s.side&&!C.oneSided(r)&&!r.extra&&(!r.offer[s.side]?.offered&&!!r.offer[other]?.offered||!!offFact(r));
-    const otherOk=!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r);
+    const otherOk=!H.shareEarly&&!contractLife(r.offer.platform)&&against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r);
     // A research-only line may still identify its missing side and an exact offer on the other app.
     const contract=contractLife(r.offer.platform);
     const bareQuote=r.price_ladder_only && r.offer.platform==='prizepicks' && !offered && !formRead && !s.side &&
@@ -7809,6 +7856,7 @@ export function mount(C) {
       if(BF&&!H.lastLoad)firstMount();else firstOpen();
     }
     section(target,false);syncFields();if(!FAST)paintBoard();refreshSlip();load(false,visibleSports(),false,true);   /* speed-1222: section() has just painted the board */
+    if(H.pendingShare)shareSoon(H.pendingShare);
   }
   /* the Filters and Views pop-overs and the phone's More sheet: one open at a time; a click outside or Escape closes it */
   const POPS={filter:['hub-filters-toggle','hub-filter-pop'],views:['hub-views-toggle','hub-views-pop'],more:['hub-more-toggle','hub-more']};
