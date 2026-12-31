@@ -1369,7 +1369,9 @@ def _bind_research(previous, publication):
 
 def _publish_snapshot(sport, publication):
     """Only signal a changed hockey revision after it is visible to readers."""
+    import league_cut
     previous = _SNAP.get(sport)
+    league_cut.note(sport, previous, publication)       # what changed, line by line (cut-1231)
     _SNAP[sport] = publication
     if sport == "nhl" and previous and previous.get("hold_rev", 0) != publication.get("hold_rev", 0):
         import league_ready

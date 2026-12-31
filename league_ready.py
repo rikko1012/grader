@@ -25,6 +25,7 @@ import threading
 import time
 
 import background_turn
+import league_cut
 import membudget
 import workspace_ready as wr
 
@@ -139,7 +140,22 @@ def _late_ok(sport, e, why, now):
 
 
 def answer(srv, sport, make):
-    """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot)."""
+    """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot).
+    cut-1231: where that would be "board_starting" or no board at all, the finished answer without what changed since (league_cut)."""
+    import board_handoff
+    before = _READY.get(sport)
+    try:
+        got, pending = _answer(srv, sport, make), None
+    except board_handoff.NotYet as e:
+        got, pending = None, e
+    if got is None and league_cut.on(sport):
+        got = league_cut.serve(srv, sport, (_READY.get(sport), before))     # the repair that was overtaken, then the one from before it
+    if got is None and pending is not None:
+        raise pending
+    return got
+
+
+def _answer(srv, sport, make):
     now = time.time()
     used(now)
     _ASKED[sport] = now
@@ -152,6 +168,8 @@ def answer(srv, sport, make):
         e = _READY.get(sport)
     why = _why_not(sport, e, now if e is None else max(now, e["at"]))
     late = why and _late_ok(sport, e, why, now)
+    if why == "document too old" and league_cut.on(sport):
+        league_cut.ended(sport, e, now)
     if sport == "nhl" and e and e.get("comparisons_end", float("inf")) <= time.time():
         # Reading sources can span the last instant of a comparison.
         remainder = _nhl_comparisons(srv, e)
@@ -463,9 +481,13 @@ def _first(srv, sport, make, now, *, repair=False):
 def _make(srv, sport, make):
     """(the league's lock is held)"""
     src = _sources(sport, time.time())                              # read before the build: a change meanwhile is a mismatch later
+    t0 = time.monotonic()
     body, snap = make(srv, sport)
     wr.phase("publication")
-    return None if body is None else _keep(srv, sport, body, snap, src)
+    e = None if body is None else _keep(srv, sport, body, snap, src)
+    if e is not None and league_cut.on(sport):
+        league_cut.built(sport, time.monotonic() - t0)
+    return e
 
 
 def _hard(sport, snap):
@@ -543,6 +565,7 @@ def _keep(srv, sport, body, snap, src, checked=None):
     elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
         until = now + UNKNOWN_S
         unknown_prices = True
+    price_rows_until = until
     import member_coverage
     base = cur[0] if cur and cur[5] is rows else None
     retry, proof_until = grade_every.cache_limits(sport, body, base, snap.get("history_until"))
@@ -558,7 +581,7 @@ def _keep(srv, sport, body, snap, src, checked=None):
     e = {"etag": etag, "br": br, "gz": None, "raw": body if len(body) < srv.GZIP_MIN else None, "size": len(body), "lock": threading.Lock(),
          "at": now, "snap_at": snap["at"], "src": hash(snap["body"]), "until": max(until, now + 1), "hard": hard, "same": src[0], "have": src[1],
          "prices": src[2], "coverage": coverage, "hold_rev": snap.get("hold_rev", 0),
-         "proof_until": proof_until}
+         "proof_until": proof_until, **league_cut.made(sport, snap, retry, proof_until, price_rows_until)}
     if sport == "nhl":
         e.update(comparisons_end=comparisons_end, unknown_prices=unknown_prices)
         if (comparison_snap and snap.get("price_due") and base
@@ -600,7 +623,7 @@ def _first_page(srv, sport, body, snap, src, hard):
 def _weight(e):
     later = e.get("remainder") or {}
     fields = ("br", "gz", "raw")
-    size = sum(len(e[k] or b"") for k in fields)
+    size = sum(len(x[k] or b"") for x in (e, e.get("cut")) if x for k in fields)
     return size + sum(len(later[k] or b"") for k in fields if later and later[k] is not e[k])
 
 
@@ -902,6 +925,6 @@ def warm_forever(srv, make, snapshot, ready=lambda: True):
 def state():
     """For the admin page: what is kept and how much memory it takes."""
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
+    return {"on": on(), "warm": warm_on(), **STATS, "cut": league_cut.state(), "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
             "leagues": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "kb": round(_weight(e) / 1024),
                             "text_kb": round(e["size"] / 1024), "servable": _why_not(s, e, now) or "yes"} for s, e in list(_READY.items())}}

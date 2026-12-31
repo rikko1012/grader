@@ -1,0 +1,461 @@
+"""cut-1231 (SCOUT_LEAGUE_CUT_1231, default on; "0" = every read as before): instead of "board_starting", the finished board without what
+changed since it was made.
+
+Every real change in the document of the sports service retires the finished board of that league at once (league_ready._why_not, hold_rev):
+one withdrawn line or one new game log is enough. The reader waits up to 9 s for the next one, and on a busy evening the next one is
+overtaken too. Then, and only then, serve() takes the finished answer and takes out of it, line by line, whatever is not certain any more:
+
+  leaves   the line itself: withdrawn, another number, price, side, market, start or lock, another player or game, a new hold, or a clock of
+           its own that ended. Every price-only row (Novig, sportsbooks) of a player something happened to leaves too.
+  closed   the other lines of that player, and every "A + B" line with him. The grader reads all lines of one player together, so one new
+           game log or one new line can move the chance of the others. The app still offers them: they stay listed, without side, letter,
+           chance or stake (grade_every._without_donor).
+
+Nothing is graded, no number is worked out and no clock moves. Every other line keeps its bytes. What left an answer never comes back into
+it, also when the app returns to the first number: the line returns with the next complete board.
+
+note() writes down with every publication what changed against the one before it. The chain of those notes from the board the answer was made
+from to the board of this moment must be whole, else the answer is refused, as before. So it is when a switch, a self-audit hold or a price
+source changed, when the board is workspace_ready.BOARD_S old (110 s), when a clock ended that no line here explains, or when most lines
+would leave. All of it is asked again at the moment of delivery."""
+import itertools
+import json
+import math
+import os
+import threading
+import time
+
+LEAGUES = ("cfb", "cbb", "nhl", "wnba", "mlb", "valorant", "cod")       # what workspace_newsports publishes
+TAIL = ("exchange_rows", "novig_rows", "comparison_rows")
+STEPS = 12               # publications an answer may be behind (one comes every 20 s or so; an answer is dead after 110 s)
+MOST = .75               # more than this share of the lines would leave: the next complete board is the better answer
+AHEAD_S = 5.0            # clocks that end within this time are over now: one copy, not one a second
+WAIT_S = 4.0             # after the 9 s for the next board; the page gives up at 15 s
+AGAIN_S = 2.0            # a refused copy is not tried again for this long (or until the next publication)
+_PUBS = itertools.count(1)
+_GUARD = threading.Lock()
+STATS = {"sent": 0, "made": 0, "lines": 0, "removed": 0, "closed": 0, "letters": 0, "letters_kept": 0, "last_ms": None, "most_ms": 0,
+         "errors": 0, "refused": {}, "ended": {}, "build_s": {}}
+
+
+def on(sport=None):
+    return ((sport is None or sport in LEAGUES)
+            and os.environ.get("SCOUT_LEAGUE_CUT_1231", "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
+def reset():
+    with _GUARD:
+        STATS.update(sent=0, made=0, lines=0, removed=0, closed=0, letters=0, letters_kept=0, last_ms=None, most_ms=0, errors=0,
+                     refused={}, ended={}, build_s={})
+
+
+def _count(where, *names):
+    with _GUARD:
+        d = STATS[where]
+        for n in names[:-1]:
+            d = d.setdefault(n, {})
+        d[names[-1]] = d.get(names[-1], 0) + 1
+
+
+def built(sport, seconds):
+    """How long one complete board took (admin page): last, longest, how many."""
+    with _GUARD:
+        last = STATS["build_s"].get(sport) or {"most": 0, "n": 0}
+        STATS["build_s"][sport] = {"last": round(seconds, 1), "most": round(max(last["most"], seconds), 1), "n": last["n"] + 1}
+
+
+def state():
+    with _GUARD:
+        return {"on": on(), **{k: json.loads(json.dumps(v)) if isinstance(v, dict) else v for k, v in STATS.items()}}
+
+
+# ------------------------------------------------------------------------------------------- what one publication changed (the publisher)
+
+_CLOCKS = ("history_until", "inventory_until")
+_LATER = ("forecast_at", "projection_at")                    # the same forecast, confirmed again
+_HELD = ("source_hold", "chance_withheld", "letter_held", "reliability")
+
+
+def _who(rec):
+    p = rec.get("player") or {}
+    return str(p.get("name") or ""), str(p.get("key") or ""), str(p.get("id") or "")
+
+
+def _differ(a, b, but=()):
+    return a != b and any(a.get(k) != b.get(k) for k in a.keys() | b.keys() if k not in but)
+
+
+def _kind(p, x):
+    """"out" = this is not the offer any more that was printed; "read" = the same offer, something known or said about it changed; None."""
+    a, b = p["rec"], x["rec"]
+    if x.get("until", math.inf) < p.get("until", math.inf):
+        return "out"                                         # it ends earlier than the printed line says
+    if a is b or a == b:
+        return None
+    if _differ(a["offer"], b["offer"], ("seen_at", "expires_at")) or a["market"] != b["market"] or a["state"] != b["state"]:
+        return "out"
+    e, f, was, now = a["event"], b["event"], a["player"], b["player"]
+    if any(e.get(k) != f.get(k) for k in ("start_utc", "lock_utc", "status")) or any(was.get(k) != now.get(k) for k in ("name", "team", "opponent")):
+        return "out"
+    if (e.get("id"), was.get("id"), was.get("key")) != (f.get("id"), now.get("id"), now.get("key")) and e.get("id_kind") == "canonical":
+        return "out"                                         # an app's own id that found its official one is the same player ("read" below)
+    s, t = a["scout"], b["scout"]
+    if a.get("slip_ok") and not b.get("slip_ok") or not s.get("hold") and t.get("hold") or any(t.get(k) and t.get(k) != s.get(k) for k in _HELD):
+        return "out"
+    for k in _CLOCKS:
+        if b.get(k) is not None and (a.get(k) is None or b[k] < a[k]):
+            return "read"
+    if any((s.get(k) or t.get(k)) and not (s.get(k) and t.get(k) and s[k] <= t[k]) for k in _LATER) or _differ(s, t, _LATER):
+        return "read"
+    return "read" if _differ(a, b, (*_CLOCKS, "offer", "scout")) else None
+
+
+def _changes(before, after):
+    """(the offers that left, the players something happened to), or None = most of the board is another one."""
+    out, people = set(), set()
+    for k, p in before.items():
+        x = after.get(k)
+        if x is p:
+            continue
+        kind = "out" if x is None else _kind(p, x)
+        if kind is None:
+            continue
+        if kind == "out":
+            out.add(k)
+        people.add(_who(p["rec"]))
+        if x is not None:
+            people.add(_who(x["rec"]))
+    if len(out) > MOST * len(before):
+        return None
+    people.update(_who(x["rec"]) for k, x in after.items() if k not in before)       # a new line can move the chance of his others
+    return frozenset(out), frozenset(people)
+
+
+def note(sport, previous, publication):
+    """(under the publisher's lock) The number of this publication and what changed on the way to it. Never in the way of a board."""
+    publication.pop("pub", None)
+    publication.pop("log", None)
+    if not on(sport):
+        return
+    try:
+        last = (previous or {}).get("pub")
+        if last and previous["body"] is publication["body"]:
+            publication.update(pub=last, log=previous["log"])        # the same bytes
+            return
+        log = (*previous["log"], (last, next(_PUBS), _changes(previous["index"], publication["index"])))[-STEPS:] if last else ()
+        publication.update(pub=log[-1][1] if log else next(_PUBS), log=log)
+    except Exception:                                        # noqa: BLE001 - no note = answers from before it are refused, as they were
+        STATS["errors"] += 1
+        publication.update(pub=next(_PUBS), log=())
+
+
+def _since(snap, pub):
+    """All that changed between the publication `pub` and this one. None = not known."""
+    out, people, at = set(), set(), pub
+    for before, after, changes in snap["log"]:
+        if before == at:
+            if changes is None:
+                return None
+            out |= changes[0]
+            people |= changes[1]
+            at = after
+    return (out, people) if at == snap["pub"] else None
+
+
+# ----------------------------------------------------------------------------------------------------------- what an answer was made from
+
+def made(sport, snap, retry, proof_until, price_rows_until):
+    """What league_ready keeps beside a finished answer: numbers only. {} = this answer is never cut."""
+    if not on(sport) or not snap.get("pub") or not snap.get("built_at") or snap.get("price_due") is None:
+        return {}
+    import workspace_newsports as wn
+    return {"pub": snap["pub"], "graded_at": snap["at"], "built_at": snap["built_at"], "doc_end": snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S,
+            "ends": tuple(x for x in {snap["price_due"], snap.get("history_until", math.inf), retry, proof_until or math.inf} if x < math.inf),
+            "tail_until": price_rows_until}
+
+
+def ended(sport, e, now):
+    """For the admin page: which clock ended a finished board that was "too old"."""
+    if on(sport) and "pub" in e:
+        why = ("document" if now >= e["doc_end"] else "price rows" if now >= e["tail_until"] else
+               "a line or its evidence" if any(now >= x for x in e["ends"]) else "other")
+        _count("ended", sport, why)
+
+
+# ----------------------------------------------------------------------------------------------------------------- the lines of an answer
+
+def _time(v):
+    from market_column import _stamp
+    return v if type(v) in (int, float) else _stamp(v) or 0.0          # a clock nobody can read is over
+
+
+class _Lines:
+    """Where every line of the answer lies, whose it is, and its two clocks: the line's own end, and the end of its use as evidence."""
+
+    def __init__(self, sport, body, e):
+        import grade_every as ge
+        text = body.decode("ascii")                          # one byte per character: a place in the text is a place in the body
+        read, self.sport, self.up, self.names, people = json.JSONDecoder().raw_decode, sport, {}, [], {}
+        self.fields, self.key, self.span, self.end, self.proof, self.who = [], [], [], [], [], []
+        if text[:1] != "{":
+            raise ValueError("not a board")
+        i = 1
+        while True:
+            a = i
+            name, i = read(text, i)
+            if type(name) is not str or text[i] != ":":
+                raise ValueError("not a board")
+            i += 1
+            if name != "records" and name not in TAIL:
+                _, i = read(text, i)
+                self.fields.append((name, a, i, None))
+            else:
+                if text[i] != "[":
+                    raise ValueError("not a board")
+                i, first = i + 1, len(self.key)
+                while text[i] != "]":
+                    rec, j = read(text, i)
+                    self._line(ge, rec, e, people)
+                    self.span.append((i, j))
+                    if text[j] not in ",]":
+                        raise ValueError("not a board")
+                    i = j + (text[j] == ",")
+                i += 1
+                self.fields.append((name, a, i, (first, len(self.key))))
+            if text[i] == "}":
+                break
+            if text[i] != ",":
+                raise ValueError("not a board")
+            i += 1
+        if i + 1 != len(text):
+            raise ValueError("not a board")
+        self.names = [frozenset(map(self._find, x)) for x in self.names]
+
+    def _line(self, ge, rec, e, people):
+        o, ev, s = rec["offer"], rec.get("event") or {}, rec.get("scout") or {}
+        end = min([_time(v) for v in (o.get("expires_at"), rec.get("expires_at"), *(rec.get(k) for k in _CLOCKS)) if v is not None]
+                  # a start behind the document is not this line's end (the later maps of a running series)
+                  + [t for v in (ev.get("start_utc"), ev.get("lock_utc")) if v is not None and (t := _time(v)) > e["built_at"]], default=0.0)
+        proof = min([_time(v) for k in ("donor_until", "exchange_until", "alternate_until", "stake_until") if (v := s.get(k)) is not None],
+                    default=math.inf)
+        person = _who(rec)
+        n = people.get(person)
+        if n is None:
+            n = people[person] = len(self.names)
+            self.names.append(self._person(ge, person))
+        self.key.append((o["platform"], o["offer_id"]))
+        self.end.append(end)
+        self.proof.append(min(proof, ge._donor_until(rec, e["graded_at"]) or math.inf))
+        self.who.append(n)
+
+    def _tokens(self, ge, person):
+        name, key, pid = person
+        parts = name.split(" + ")
+        return [("n", x) for part in parts if (x := ge._name(self.sport, part))], [("k", key)] * bool(key) + [("i", pid)] * bool(pid), len(parts) > 1
+
+    def _person(self, ge, person):
+        """Every spelling, key and id of one player is one player. A pair hangs on both its players and never makes them one."""
+        names, ids, pair = self._tokens(ge, person)
+        for x in names + ids:
+            self.up.setdefault(x, x)
+        own = ids if pair else names + ids
+        for x in own[1:]:
+            self.up[self._find(own[0])] = self._find(x)
+        return names + ids
+
+    def _find(self, x):
+        up = self.up
+        while up[x] != x:
+            up[x] = up[up[x]]
+            x = up[x]
+        return x
+
+    def called(self, people):
+        import grade_every as ge
+        return {self._find(x) for p in people for some in self._tokens(ge, p)[:2] for x in some if x in self.up}
+
+
+def _shut(ge, raw):
+    """The line as the app offers it, without anything a grade gave it. None = it carries nothing of the kind."""
+    rec = json.loads(raw)
+    s = rec.get("scout") or {}
+    if not any(s.get(k) for k in ("side", "grade", "units", "std", "model_grade")) and s.get("p_side") is None and s.get("projection") is None:
+        return None
+    return json.dumps(ge._without_donor(rec), separators=(",", ":")).encode()
+
+
+class Refused(Exception):
+    """Nothing of this answer can be sent; the reason is for the admin page."""
+
+
+def _cut(sport, body, e, changed, feeds, now):
+    """-> (the copy's bytes, its end, lines removed, lines closed)"""
+    import grade_every as ge
+    out, people = changed
+    t, soon = _Lines(sport, body, e), now + AHEAD_S
+    if any(x <= soon and not any(abs(x - y) <= 1 for some in (t.end, t.proof) for y in some) for x in e["ends"]):
+        raise Refused("a clock ended that no line explains")
+    hit = t.called(people) | {name for n, who in enumerate(t.who) if t.key[n] in out or t.end[n] <= soon or t.proof[n] <= soon for name in t.names[who]}
+    shut = [not hit.isdisjoint(x) for x in t.names]
+    until, total, removed, closed, letters, kept = math.inf, 0, 0, 0, 0, 0
+    fields, parts, lost = {}, [b'{"partial":1'], []                     # where a field lies in `parts`; the lines that left
+    for name, a, z, span in t.fields:
+        if span is None:
+            fields[name] = len(parts)
+            parts.append(b"," + body[a:z])
+            continue
+        tail, some, run = name != "records", [], None
+        for n in range(*span):
+            (i, j), new = t.span[n], None
+            graded = not tail and b'"grade":"' in body[i:j]
+            letters += graded
+            if t.key[n] in out or t.end[n] <= soon or tail and (shut[t.who[n]] or t.proof[n] <= soon or e["tail_until"] <= soon):
+                new = b""
+                removed += not tail
+                if not tail:
+                    lost.append((i, j))
+            elif shut[t.who[n]]:
+                new = _shut(ge, body[i:j])
+                closed += new is not None
+            if new is None:                                  # neighbours that stay go over in one piece, byte for byte
+                run = (run[0] if run else i, j)
+                kept += graded
+            else:
+                if run:
+                    some.append(body[run[0]:run[1]])
+                    run = None
+                if new:
+                    some.append(new)
+            if new != b"":
+                until = min(until, t.end[n], math.inf if shut[t.who[n]] else t.proof[n])
+        if run:
+            some.append(body[run[0]:run[1]])
+        if not tail:
+            if not some or removed > MOST * (span[1] - span[0]):
+                raise Refused("most lines changed")
+            total = span[1] - span[0]
+        if some:
+            parts.append(b',"' + name.encode() + b'":[' + b",".join(some) + b"]")
+            if tail:
+                until = min(until, e["tail_until"])
+    _facts(body, t, fields, parts, lost, feeds)
+    parts.append(b"}")
+    with _GUARD:                                             # of the last copy
+        STATS.update(lines=total, removed=removed, closed=closed, letters=letters, letters_kept=kept)
+    return b"".join(parts), min([until, *(x for x in e["ends"] if x > soon)]), removed, closed
+
+
+def _facts(body, t, fields, parts, lost, feeds):
+    """The counts beside the lines follow them. A feed keeps the older time it was read at, but not a better state than it has now."""
+    where = {name: body[a:z].split(b":", 1)[1] for name, a, z, span in t.fields if span is None and name in ("feeds", "coverage")}
+    if "feeds" in where:
+        was = json.loads(where["feeds"])
+        now = {k: feeds[k] if (feeds.get(k) or {}).get("state", "ok") != "ok" else v for k, v in was.items()}
+        if now != was:
+            parts[fields["feeds"]] = b',"feeds":' + json.dumps(now, separators=(",", ":")).encode()
+    if "coverage" in where and lost:
+        c = json.loads(where["coverage"])
+        recs = [json.loads(body[i:j]) for i, j in lost]
+        read = sum(bool(((r.get("history") or {}).get("l10") or {}).get("n")) for r in recs)
+        for k, n in (("current_offers", len(recs)), ("with_history", read), ("pending_history", len(recs) - read)):
+            if type(c.get(k)) is int:
+                c[k] = max(0, c[k] - n)
+        if any(r.get("price_ladder_only") for r in recs):
+            c.pop("period_prices", None)                     # a ladder count is only valid on the capture that proved it
+        parts[fields["coverage"]] = b',"coverage":' + json.dumps(c, separators=(",", ":")).encode()
+
+
+# --------------------------------------------------------------------------------------------------------------------------- the readers
+
+def _against(sport, e, snap, now):
+    """Why nothing of this answer may be sent at this moment, or None."""
+    import league_ready as lr
+    import workspace_newsports as wn
+    import workspace_ready as wr
+    if not e or not e.get("pub"):
+        return "not a cut answer"
+    if not snap or snap.get("body") is None or not snap.get("pub") or snap["at"] < e["snap_at"] or sport not in wn.enabled():
+        return "no board"
+    if not 0 <= now - e["snap_at"] < wr.BOARD_S or now < e["at"] or now >= e["doc_end"] or now >= snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S:
+        return "too old"
+    if snap["pub"] == e["pub"] and e.get("nhl_retired"):
+        return "retired"
+    if snap.get("price_flags") != wn._price_flags(sport):
+        return "switch or hold"
+    same, have, _ = lr._sources(sport, now)
+    return "switch or hold" if same != e["same"] else None if e["have"] <= have else "price source gone"
+
+
+def _copy(srv, sport, e, snap, now):
+    import league_ready as lr
+    import membudget
+    changed = _since(snap, e["pub"])
+    if changed is None:
+        raise Refused("changes not known")
+    t0 = time.perf_counter()
+    with membudget.optional_turn(max(64, 8 * (1 + e["size"] // (1024 * 1024)))) as allowed:
+        if not allowed:
+            raise Refused("no memory")
+        body, until, removed, closed = _cut(sport, lr._text(srv, e), e, changed, snap.get("feeds") or {}, now)
+        if snap["pub"] == e["pub"] and not removed and not closed:
+            raise Refused("nothing changed")                 # what ended this answer is not something a line can leave for
+        etag, br = srv.compress_br(body, "application/json")
+    ms = round((time.perf_counter() - t0) * 1000)
+    with _GUARD:
+        STATS.update(made=STATS["made"] + 1, last_ms=ms, most_ms=max(ms, STATS["most_ms"]))
+    return {"etag": etag, "br": br, "gz": None, "raw": None if br else body, "size": len(body), "lock": threading.Lock(),
+            "pub": snap["pub"], "from": now, "until": until}
+
+
+def _serve(srv, sport, e, stop):
+    import league_ready as lr
+    while True:
+        snap, now = lr._slot(sport), time.time()
+        why = _against(sport, e, snap, now)
+        if why:
+            raise Refused(why)
+        with _GUARD:                                         # a few dictionary reads: one maker, everybody else waits for one event
+            job, got, no = e.get("cutting"), e.get("cut"), e.get("uncut")
+            if got and got["pub"] == snap["pub"] and got["from"] <= now < got["until"]:
+                if lr._slot(sport) is snap:                  # still the board of this moment
+                    STATS["sent"] += 1
+                    return got
+                continue
+            if no and no[0] == snap["pub"] and 0 <= now - no[1] < AGAIN_S:
+                raise Refused(no[2])
+            if time.monotonic() >= stop:
+                raise Refused("still changing")
+            mine = job is None
+            if mine:
+                job = e["cutting"] = threading.Event()
+        if not mine:
+            job.wait(max(0.0, stop - time.monotonic()))
+            continue
+        try:
+            e["cut"] = _copy(srv, sport, e, snap, now)
+            lr._trim()
+        except Exception as x:                               # noqa: BLE001 - not proved = not sent
+            if not isinstance(x, Refused):
+                STATS["errors"] += 1
+            e.pop("cut", None)
+            e["uncut"] = snap["pub"], now, x.args[0] if isinstance(x, Refused) else "error"
+        finally:
+            with _GUARD:
+                e.pop("cutting", None)
+            job.set()
+
+
+def serve(srv, sport, answers):
+    """The best of these finished answers without what changed since, for league_ready.send(); None = "board_starting", as before."""
+    stop, seen = time.monotonic() + WAIT_S, []
+    for e in answers:
+        if e is None or any(e is x for x in seen):
+            continue
+        seen.append(e)
+        try:
+            return _serve(srv, sport, e, stop)
+        except Refused as x:
+            _count("refused", x.args[0])
+        except Exception:                                    # noqa: BLE001
+            STATS["errors"] += 1
+    return None
