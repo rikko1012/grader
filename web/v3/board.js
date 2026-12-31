@@ -78,7 +78,26 @@
     if (!s || !(Number(amount) > 0) || s.units_model !== 0) return 'Stake';
     return s.stake_basis === 'board' ? 'Board' : 'Guide';
   };
-  if (window.scoutCardUI) window.scoutCardUI.stakeLabel = V.stakeLabel;
+  // A single response on the selected control. A board refresh, removal or
+  // rejected slip action should never look like a fresh save.
+  function confirmAction(action, id, detail) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !window.CSS || !CSS.escape) return;
+    var box = $(detail ? 'hub-detail' : 'hub-rows');
+    var selector = action === 'watch' ? '.h-star[aria-pressed="true"]' : '.h-add.is-on';
+    var button = box && box.querySelector(selector + '[data-id="' + CSS.escape(id) + '"]');
+    if (!button || !button.animate || button.disabled) return;
+    // Keep the touch target fixed. Only the drawn star or check gets a spring.
+    if (button.closest('tr.pg-card') && window.KeyframeEffect && 'pseudoElement' in KeyframeEffect.prototype) {
+      button.animate([{transform:'scale(.8)'},{transform:'scale(1.14)',offset:.54},{transform:'scale(1)'}],
+        {pseudoElement:'::after',duration:290,easing:'cubic-bezier(.22,.75,.3,1)'});
+    } else {
+      button.animate([{filter:'brightness(1)'},{filter:'brightness(1.22)'},{filter:'brightness(1)'}],{duration:240});
+    }
+  }
+  if (window.scoutCardUI) {
+    window.scoutCardUI.stakeLabel = V.stakeLabel;
+    window.scoutCardUI.confirmAction = confirmAction;
+  }
   function paintStake(tr) {
     var r = V.rowRecord(tr), g = tr.querySelector('.h-scout-grade');
     if (!g) return;
@@ -552,6 +571,12 @@
   function hideToast() { var t = document.getElementById('u-toast'); if (t) t.classList.remove('on'); }
   document.addEventListener('click', function (e) {
     if (e.target.closest && e.target.closest('#hub-sports [data-hub="sport"], .h-viewmode button, [data-hub="section"], [data-v3-nav]')) hideToast();
+    // Entering Ask is navigation too. Retire the previous add confirmation
+    // before it can cover a question. Leave warnings and the slip intact.
+    else if (e.target.closest && e.target.closest('[data-hub="ask-card"], [data-v3p-tab="ask"], #hub-ask')) {
+      var t = document.getElementById('u-toast');
+      if (t && t.classList.contains('on') && /^Added .+ to your slip\./.test(t.textContent || '')) hideToast();
+    }
   }, true);
   window.addEventListener('hashchange', hideToast);
   function wireP2() {

@@ -761,3 +761,19 @@ html[data-app-feel][data-ui-v3] #u-hub :is(.sb-qs-book,.sb-qs-jump),html[data-ap
 html[data-app-feel][data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:44px}
 /* and the same on a phone in the browser, where a finger is no smaller */
 @media (max-width:899px){html[data-ui-v3] #u-hub :is(.sb-qs-book,.sb-qs-jump),html[data-ui-v3] #u-hub .sc-v3-edge .sc-pill,html[data-ui-v3] #u-hub .sb-panel #hub-generation-sports .sb-sport-btn{min-height:44px}}
+
+/* Same three touch targets as the opening frame. Move the underline, not
+   the labels, when switching between the slip, builder and tracked entries. */
+@media(max-width:1023px) and (prefers-reduced-motion:no-preference) and (forced-colors:none){
+  html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs:has([aria-selected=true]){
+    position:relative;--slip-slot:0
+  }
+  html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs:has([data-id=build][aria-selected=true]){--slip-slot:1}
+  html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs:has([data-id=tracked][aria-selected=true]){--slip-slot:2}
+  html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs:has([aria-selected=true]) button[aria-selected=true]{box-shadow:none}
+  html[data-ui-v3] #u-hub #hub-studio-section .h-studio-tabs:has([aria-selected=true])::after{
+    content:"";position:absolute;pointer-events:none;inset:auto auto 0 0;width:calc(100% / 3);height:2px;
+    background:var(--sc-accent-fill);transform:translateX(calc(var(--slip-slot) * 100%));
+    transition:transform .28s cubic-bezier(.22,.82,.25,1)
+  }
+}

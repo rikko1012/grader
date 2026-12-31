@@ -870,9 +870,17 @@ def _pick(doc, turn, sources):
     reply = []
     if turn.focus == "summary":
         if not g._num(s.get("units")) or s["units"] <= 0 or s.get("no_stake"):
-            reply = [f"I’d pass on {name} at {at}. There’s no stake on this line."]
-            if s.get("stake_reason"):
-                reply.append(str(s["stake_reason"]))
+            # A pass is still a pass. Show the existing line-specific forecast
+            # when present, and keep the exact sizing explanation with it.
+            reason = str(s.get("stake_reason") or "")
+            verdict = f"I’d pass on {name} at {at}."
+            if not re.search(r"\bstakes?\b", reason, re.I):
+                verdict += " There’s no stake on this line."
+            reply = [verdict]
+            if proj:
+                reply.append(f"Grader’s projection is {proj}, {relation} the line.")
+            if reason:
+                reply.append(reason)
             return reply
         if own != side:
             reply = [f"I’d pass on {side.title()} {at} for {name}. Grader favors {own.title()}."]

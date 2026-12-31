@@ -103,7 +103,7 @@
     if ($('gb-ask')) return true;
     var f = document.createElement('form');
     f.id = 'gb-ask'; f.className = 'gb-ask'; f.noValidate = true;
-    f.innerHTML = '<div class="gb-row"><input id="gb-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="go" placeholder="Tell Genie what to build" aria-label="Tell Genie what to build">' +
+    f.innerHTML = '<div class="gb-row"><svg class="gb-mark" width="24" height="24" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><path d="M10 2c1.2 7.4 2.2 8.7 10 10-7.8 1.3-8.8 2.6-10 10C8.8 14.6 7.8 13.3 0 12 7.8 10.7 8.8 9.4 10 2zM19 0c.6 3.6 1.2 4 5 5-3.8.7-4.2 1.2-5 5-.8-3.8-1.2-4.3-5-5 3.8-1 4.4-1.4 5-5z"/></svg><input id="gb-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="go" placeholder="Tell Genie what to build" aria-label="Tell Genie what to build">' +
       '<button type="submit" id="gb-go">Build</button></div><div id="gb-out"></div>';
     gen.insertBefore(f, gen.firstChild);
     show('', true);

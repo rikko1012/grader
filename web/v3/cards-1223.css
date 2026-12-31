@@ -387,3 +387,13 @@ html[data-pg-iphone] tr.pg-card:not(#_#_#_#_#_) .pc-n :is(b,.h-hit,.h-edge){font
   tr.pg-card:not(#_#_#_#_#_) .pc-books .pc-list{width:100%!important;flex:none!important}
   tr.pg-card:not(#_#_#_#_#_) .pc-books strong{line-height:16px!important}
 }
+
+/* Narrow boards keep the offer beside the player. Give the market and the
+   matchup a line apiece rather than wrapping both into competing columns. */
+@media(max-width:389px){
+  tr.pg-card:not(.is-sub):not(#_#_#_#_#_)>td.h-c-player>.u-face{align-self:flex-start!important;margin-top:2px!important}
+  tr.pg-card:not(.is-sub):not(#_#_#_#_#_) .pc-name{flex:1 1 0!important;text-wrap:balance!important}
+  tr.pg-card:not(.is-sub):not(#_#_#_#_#_) .pc-l2{flex-direction:column-reverse!important;align-items:stretch!important;gap:1px!important}
+  tr.pg-card:not(.is-sub):not(#_#_#_#_#_) .pc-l2 small{flex:none!important}
+  tr.pg-card:not(.is-sub):not(#_#_#_#_#_) .pc-stat{flex:none!important;max-width:100%!important;text-align:left!important}
+}

@@ -194,3 +194,20 @@ html[data-ui-v3].sc-tray-on:not(.hub-open):not(#_) body.sc-v3-shell [data-v3-cou
   html[data-ui-v3] #u-hub :is(#hub-slips-section,#hub-ev-section,#hub-account-section) :is(h1,h2){font-size:20px;line-height:1.18}
   html[data-ui-v3] #u-hub :is(#hub-slips-section,#hub-ev-section) :is(.h-slip-card,.h-ev-card,.h-auto-card,.h-gen-card){padding:11px 12px;border-radius:14px}
 }
+
+/* One highlight for the active mobile destination. The strip is decorative,
+   excluded from hit testing, and independent of the system home indicator. */
+html[data-ui-v3] .sc-tabbar.sc-v3-tabs{
+  grid-template-columns:repeat(var(--sc-tab-n,5),minmax(0,1fr))
+}
+html[data-ui-v3] .sc-tabbar.sc-v3-tabs:has([aria-current="page"])::before{
+  content:"";position:absolute;pointer-events:none;top:4px;left:0;bottom:calc(4px + env(safe-area-inset-bottom));
+  width:calc(100% / var(--sc-tab-n,5));box-sizing:border-box;border-inline:5px solid transparent;
+  border-radius:21px;background:color-mix(in srgb,var(--sc-link) 12%,transparent);background-clip:padding-box;
+  transform:translateX(calc(var(--sc-tab-i,0) * 100%))
+}
+html[data-ui-v3][data-app-feel][data-fe-fit] .sc-tabbar.sc-v3-tabs a[aria-current=page]::before{content:none}
+html[data-ui-v3] .sc-tabbar.sc-v3-tabs a:focus-visible{outline:2px solid var(--sc-link);outline-offset:-3px;border-radius:15px}
+@media(prefers-reduced-motion:no-preference){
+  html[data-ui-v3] .sc-tabbar.sc-v3-tabs::before{transition:transform .28s cubic-bezier(.22,.82,.25,1)}
+}
