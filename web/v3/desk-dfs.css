@@ -130,15 +130,17 @@
 #v3-tool-section .pgd .pgd-ladder-price small{display:block;color:var(--d-muted);margin-top:6px}
 #v3-tool-section .pgd .pgd-floating:after{position:absolute;content:"";top:100%;left:0;right:0;height:calc(32px + env(safe-area-inset-bottom));background:var(--t-bg);pointer-events:none}
 
-#v3-tool-section .pgd .pgd-custom{padding:15px;border-radius:14px;background:var(--d-s);margin-bottom:15px}
-#v3-tool-section .pgd .pgd-custom-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+/* Keep the page's two-column search form layout out of roster instructions. */
+#v3-tool-section .pgd .pgd-custom{display:grid;grid-template-columns:minmax(0,1fr);gap:11px;padding:15px;border-radius:14px;background:var(--d-s);margin-bottom:15px}
+#v3-tool-section .pgd .pgd-custom>.pgd-note{margin:0}
+#v3-tool-section .pgd .pgd-custom-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) repeat(2,minmax(0,1fr));gap:10px}
 #v3-tool-section .pgd .pgd-custom-slots{grid-column:span 1}
-#v3-tool-section .pgd .pgd-custom .pgd-field{align-items:stretch}
-#v3-tool-section .pgd .pgd-custom input{min-width:0;width:100%;font-size:16px}
+#v3-tool-section .pgd .pgd-custom .pgd-field{min-width:0;align-content:end}
+#v3-tool-section .pgd .pgd-custom input{min-width:0;min-height:44px;width:100%;font-size:16px}
 #v3-tool-section .pgd .pgd-custom button{width:100%;min-height:44px;margin-top:8px}
 #v3-tool-section .pgd .pgd-practice{font-size:max(13px,var(--d-label));margin-bottom:9px;color:var(--d-a)}
 @container market (max-width:815px){
- #v3-tool-section .pgd .pgd-custom-fields{grid-template-columns:1fr 1fr}
+ #v3-tool-section .pgd .pgd-custom-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
  #v3-tool-section .pgd .pgd-custom-fields>label:nth-child(-n+2){grid-column:1/-1}
  #v3-tool-section .pgd .pgd-custom .pgd-field{font-size:max(12px,var(--d-label))}
 }
