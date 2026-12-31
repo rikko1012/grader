@@ -140,7 +140,7 @@ def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch,
             p.locator("#hub-detail > .v3p-res3").first.screenshot(path=os.path.join(os.environ["V3_SHOTS"], f"audit-cards-soccer-{size['width']}-v3p-res3.png"))
         note = note.inner_text()
         tab3(p, "results")
-        assert "Research: 3 verified games" in note and "Model estimate: 0 games" in note and "similar players" in note, note
+        assert "Research: 3 verified matches" in note and "Model estimate: 0 matches" in note and "similar players" in note, note
         thru = text(p, "#hub-detail [data-v3p-thru]")
         assert thru.startswith("History through ") and "No newer result on file" in thru, thru
         low = text(p).casefold()
