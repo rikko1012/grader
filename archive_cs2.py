@@ -379,8 +379,8 @@ def line_doc(srv, x, siblings, now=None, reader=None):
 
 # ================================================================================================================ calls (P1 index)
 
-_IDX = {"key": None, "checked": 0.0, "by_id": {}, "at": None, "rule": None, "lock": threading.Lock()}
-_FLIGHT = {"gate": threading.Lock(), "event": None, "retry": 0.}
+_IDX = {"key": None, "checked": 0.0, "by_id": {}, "markets": None, "at": None, "rule": None, "lock": threading.Lock()}
+_FLIGHT = {"gate": threading.Lock(), "event": None, "market": None, "retry": 0.}
 _MEMBER_WAIT = .32
 
 
@@ -396,7 +396,7 @@ _HLTVP = re.compile(r"hltvp-(\d+)")
 
 def reset():
     with _IDX["lock"]:
-        _IDX.update(key=None, checked=0.0, by_id={}, at=None, rule=None)
+        _IDX.update(key=None, checked=0.0, by_id={}, markets=None, at=None, rule=None)
         with _FLIGHT["gate"]:
             _FLIGHT["retry"] = 0.
 
@@ -574,8 +574,8 @@ def _candidate(r):
     return bool(logged and start and logged >= _SWITCH and (start - logged).total_seconds() >= 1800)
 
 
-def build_index(export, reader):
-    """Only canonical, unique P1 units. No name index or source-ID fallback."""
+def build_index(export, reader, *, market=None):
+    """Only canonical, unique P1 units. A market always covers all players and books."""
     rows, pushes = _filtered(export)
     pending = {}
     for group, push in ((rows, False), (pushes, True)):
@@ -588,7 +588,16 @@ def build_index(export, reader):
     try:
         ids = [fid for fid, pair in pending.items() if pair and _candidate(pair[0])]
         for start in range(0, len(ids), 500):
-            for fid, m in _meta_for(con, ids[start:start + 500]).items():
+            part = ids[start:start + 500]
+            if market is not None:
+                # _call requires this exact pair, and the unit key includes both.
+                # Keep every book, player and push, even without a stored pick key.
+                # Filter only after global duplicate and Map 1 checks. Keep the
+                # original batch boundaries for equal start / logged timestamps.
+                part = [fid for fid in part if (pending[fid][0].get("prop"), pending[fid][0].get("scope")) == market]
+            if not part:
+                continue
+            for fid, m in _meta_for(con, part).items():
                 call = _call(*pending[fid], m)
                 if not call:
                     continue
@@ -678,24 +687,34 @@ def _export_key(srv):
         return None
 
 
-def _current_index(now):
+def _current_index(now, market=None):
     # A new database at boot may not have received its first export yet.
-    ttl = CALLS_CHECK_S if _IDX["at"] else 3.
-    return _IDX["key"] is not None and 0 <= now - _IDX["checked"] < ttl
+    index = _IDX.copy()
+    ttl = CALLS_CHECK_S if index["at"] else 3.
+    if index["key"] is None or not 0 <= now - index["checked"] < ttl:
+        return None
+    if index["markets"] is not None:
+        if market not in index["markets"]:
+            return None
+        index["by_id"] = index["markets"][market]
+    return index
 
 
-def p1_index(srv, reader=None, now=None, *, require_generation=False):
+def p1_index(srv, reader=None, now=None, *, require_generation=False, market=None):
     """Synchronous builder. The member route bounds the entire read, including the key lookup."""
     now = time.time() if now is None else now
-    if _current_index(now):
-        return _IDX
+    if (current := _current_index(now, market)) is not None:
+        return current
     if not _IDX["lock"].acquire(timeout=0):
         raise CallsPending("calls index is being built")
     try:
-        if _current_index(now):
-            return _IDX
+        if (current := _current_index(now, market)) is not None:
+            return current
         stored_key = key = _export_key(srv)
-        if key is None or key != _IDX["key"]:
+        missing = _IDX["markets"] is not None and market not in _IDX["markets"]
+        if key is None or key != _IDX["key"] or missing:
+            if key != _IDX["key"]:
+                _IDX["checked"] = float("-inf")
             export = _load_export(srv)
             if (_IDX["at"] or key is not None) and not (export or {}).get("at"):
                 raise RuntimeError("record temporarily unavailable")
@@ -704,55 +723,69 @@ def p1_index(srv, reader=None, now=None, *, require_generation=False):
                 raise RuntimeError("record version unavailable")
             if key is None:
                 key = ("loaded", (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or []))
-            if key != _IDX["key"]:
-                by_id = build_index(export, reader or srv.picklog._read_db)
+            if key != _IDX["key"] or missing:
+                by_id = build_index(export, reader or srv.picklog._read_db, market=market)
                 # Learning can replace the source while the pick log is being
                 # read. Never mark a mixed read fresh for another five minutes.
                 if stored_key != _export_key(srv):
                     raise RuntimeError("record changed while reading")
                 import results_stated as rs
-                _IDX.update(key=key, by_id=by_id, at=(export or {}).get("at"),
+                # Merge only complete markets from one checked publication.
+                # Never let a scoped index answer a different market as empty.
+                markets = None
+                if market is not None:
+                    markets = dict(_IDX["markets"] or {}) if key == _IDX["key"] else {}
+                    markets[market] = by_id
+                _IDX.update(key=key, by_id=by_id if market is None else {}, markets=markets, at=(export or {}).get("at"),
                             rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
             del export
         _IDX["checked"] = now
-        return _IDX
+        return _current_index(now, market)
+    except Exception:
+        # A source change or failure while adding a second market must
+        # require a new version check before serving any older view.
+        _IDX["checked"] = float("-inf")
+        raise
     finally:
         _IDX["lock"].release()
 
 
-def _finish_index(srv, done):
+def _finish_index(srv, done, market):
     # All SQLite readers are opened and closed on this thread. Never retain
     # a request, a handler, or an exception traceback with the large export.
     ok = False
     try:
-        p1_index(srv, require_generation=True)
+        p1_index(srv, require_generation=True, market=market)
         ok = True
     except Exception:  # noqa: BLE001 - repeatable read failure, not data
         pass
     finally:
         with _FLIGHT["gate"]:
-            _FLIGHT.update(event=None, retry=0. if ok else time.monotonic() + 1.)
+            _FLIGHT.update(event=None, market=None, retry=0. if ok else time.monotonic() + 1.)
             done.set()
 
 
-def _member_index(srv):
+def _member_index(srv, market):
     """One refresh per process across every offer. Keep member threads free on cold disk."""
     with _FLIGHT["gate"]:
-        if _current_index(time.time()):
-            return _IDX
+        if (current := _current_index(time.time(), market)) is not None:
+            return current
         done = _FLIGHT["event"]
+        if done is not None and _FLIGHT["market"] != market:
+            raise CallsPending("another market is being built")
         if done is None:
             if time.monotonic() < _FLIGHT["retry"]:
                 raise RuntimeError("calls index unavailable")
             done = threading.Event()
-            loader = threading.Thread(target=_finish_index, args=(srv, done), daemon=True, name="cs2-past-calls")
+            loader = threading.Thread(target=_finish_index, args=(srv, done, market), daemon=True, name="cs2-past-calls")
             loader.start()
-            _FLIGHT["event"] = done
+            _FLIGHT.update(event=done, market=market)
     if not done.wait(_MEMBER_WAIT):
         raise CallsPending("calls index is being built")
-    if not _current_index(time.time()):
+    current = _current_index(time.time(), market)
+    if current is None:
         raise RuntimeError("calls index unavailable")
-    return _IDX
+    return current
 
 
 def _potd_keys(reader):
@@ -794,7 +827,7 @@ def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
         return {"sport": "cs2", "version": VERSION, "tab": "calls", "available": False,
                 "calls": [], "summary": None, "player": None, "rule": None,
                 "reason": "No verified call history for this market."}
-    idx = _member_index(srv) if bounded else p1_index(srv, reader, now)
+    idx = _member_index(srv, (stat, scope)) if bounded else p1_index(srv, reader, now)
     until = min(active.timestamp(), time.time() if now is None else now)
     calls = [call_dict(c) for c in idx["by_id"].get(str(pid), [])
              if _norm(c.nick) == _norm(nick) and c.stat == stat and c.scope == scope
