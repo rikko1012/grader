@@ -126,10 +126,16 @@ class Evening:
 
     def complete(self):
         """The complete board of this very publication, made anew."""
+        self.grade, self.seconds = None, 0.0
+        for run in list(lr._RUNS.values()):
+            assert run.wait(30)
         lr._READY.pop(self.sport, None)
         ge._OUT.clear()
-        self.grade, self.seconds = None, 0.0
-        status, doc = self.read()
+        wait, bh.FIRST_WAIT_S = bh.FIRST_WAIT_S, 20.
+        try:
+            status, doc = self.read()
+        finally:
+            bh.FIRST_WAIT_S = wait
         assert status == 200 and "partial" not in doc
         return doc
 
@@ -201,12 +207,8 @@ def evening(monkeypatch, request):
 def opened(e):
     """A member has read the complete board."""
     e.publish()
-    bh.FIRST_WAIT_S, wait = 20., bh.FIRST_WAIT_S
-    try:
-        status, doc = e.read()
-    finally:
-        bh.FIRST_WAIT_S = wait
-    assert status == 200 and "partial" not in doc and sum(map(speaks, doc["records"])) > 10
+    doc = e.complete()
+    assert sum(map(speaks, doc["records"])) > 10
     return doc
 
 
@@ -246,6 +248,7 @@ def test_second_refusals_a_finished_repair_is_overtaken_by_another_document(even
 
     def another():
         n[0] += 1
+        e.jump += 3
         e.lines["prizepicks", 0, "points"] = dict(rev=f"r{n[0]}", line=n[0] + .5)
         e.publish()
     e.grade = another
@@ -477,13 +480,15 @@ def test_nothing_on_the_short_board_differs_from_the_complete_one(evening, seed)
 
 # --------------------------------------------------------------------------------------------------------------------- under load, failing
 
+@pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
 def test_700_readers_beside_a_busy_thread_share_one_copy(evening, monkeypatch):
     e, copies, compress = evening.fill(60), [], server.compress_br
     monkeypatch.setattr(server, "compress_br", lambda body, ctype: (bytes(body[:12]) == b'{"partial":1' and copies.append(1), compress(body, ctype))[1])
     opened(e)
     e.lines.pop(("prizepicks", 1, "points"))
     e.publish()
-    e.seconds, busy = 6., threading.Event()
+    busy = threading.Event()
+    e.grade = lambda: busy.wait(30)                          # the complete board is not ready before the last reader has his answer
 
     def work():
         while not busy.is_set():
@@ -492,13 +497,14 @@ def test_700_readers_beside_a_busy_thread_share_one_copy(evening, monkeypatch):
 
     def one(_):
         t = time.monotonic()
-        entry = lr.answer(server, "nhl", api._ready_board)
+        entry = lr.answer(server, e.sport, api._ready_board)
         return id(entry), time.monotonic() - t
     try:
         with ThreadPoolExecutor(700) as pool:
             got = list(pool.map(one, range(700)))
     finally:
         busy.set()
+    print("slowest reader", round(max(t for _, t in got), 2))
     assert len({x for x, _ in got}) == 1 and copies == [1]
     assert max(t for _, t in got) < 6                        # with the live 9 s of waiting: under the 15 s a page waits
 
@@ -516,7 +522,7 @@ def test_a_build_that_keeps_failing_ends_at_the_age_limit(evening, monkeypatch):
         status, doc = e.read()
         assert status == 200 and doc["partial"] == 1 and len(doc["records"]) == 95
         e.jump += 3
-    e.jump += 100
+    e.jump += 102
     e.publish()
     assert e.read()[0] == 503
 
@@ -562,6 +568,7 @@ def test_switched_off_everything_is_as_before(evening, monkeypatch):
     for run in list(lr._RUNS.values()):
         run.wait(30)
     monkeypatch.setenv("SCOUT_LEAGUE_CUT_1231", "0")
+    e.lines["underdog", 3, "goals"] = dict(rev="r2", line=2.5)
     opened(e)
     e.lines.pop(("prizepicks", 2, "points"))
     e.publish()
