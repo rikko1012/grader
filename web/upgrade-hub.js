@@ -4470,7 +4470,7 @@ export function mount(C) {
   }
   async function loadPreferences() {
     try {
-      const state=await api('state'), p=state.prefs?.researchHub||{};
+      const state=await(C.startState?C.startState('settings'):api('state')), p=state.prefs?.researchHub||{};
       if(!H.batchMine && state.studio?.version===1 && Array.isArray(state.studio.slips)) {
         const slips=state.studio.slips.slice(0,12).filter(s=>s&&C.PLATFORMS[s.platform]&&C.PLATFORMS[s.platform].types.some(t=>t[0]===s.entry_type)&&Array.isArray(s.legs)&&s.legs.length>=2&&s.legs.length<=8&&s.legs.every(C.cleanLeg));
         /* R1 2026-11-30: a saved slip this page cannot read is never dropped silently - the batch says how many it could not show */

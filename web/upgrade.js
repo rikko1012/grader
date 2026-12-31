@@ -234,7 +234,26 @@
     const a = await Promise.race([p, new Promise((res) => setTimeout(res, 8000))]);
     return a && a.member === R.me?.member ? a : null;              /* failed, slow or not this member: asked again as before */
   }
+  /* speed-1231: the page start read the account's saved state twice, once for its settings and once for its slip. The first checked answer
+     now serves each of these two readers once: the same member, within ten seconds, and nothing saved in between. A second read by the same
+     one, syncState, a save and anything after a conflict ask the server as before. */
+  const START = { p: null, member: null, at: 0, had: new Set() };
+  async function startState(reader) {
+    const member = R.me?.member, p = START.had.has(reader) || START.member !== member ? null : START.p;
+    const first = !START.had.size;
+    START.had.add(reader);
+    if (p) {
+      const doc = await p.catch(() => null);
+      const good = doc && START.p === p && R.me?.member === member && !SESSION.ended && !SESSION.changed && Date.now() - START.at < 10000;
+      START.p = null;
+      return good ? JSON.parse(JSON.stringify(doc)) : api("state");
+    }
+    if (!first) return api("state");
+    START.member = member;
+    return START.p = api("state").then((doc) => { START.at = Date.now(); return doc; });
+  }
   async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
+    if (path === "state" && body !== undefined) START.p = null;
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
@@ -1235,7 +1254,7 @@
   }
   async function loadState() {
     try {
-      const doc = await api("state"), mine = T.legs;
+      const doc = await startState("slip"), mine = T.legs;
       T.rev = doc.rev || 0;
       T.ready = true;
       if (doc.slip && Array.isArray(doc.slip.legs)) {
@@ -3799,7 +3818,7 @@
         catch (e) { if (!n) window.scoutBuild?.assetFailed?.(); throw e; }
       }, (e) => e instanceof TypeError && navigator.onLine !== false).catch(() => null);
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
-      HUB = hub.mount({ api, marketReceipt: doc => marketReceipts.get(doc), lockTime: event => locks.get(event)?.at,
+      HUB = hub.mount({ api, startState, marketReceipt: doc => marketReceipts.get(doc), lockTime: event => locks.get(event)?.at,
         forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
