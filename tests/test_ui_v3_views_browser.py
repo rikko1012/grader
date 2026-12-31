@@ -319,6 +319,7 @@ def test_board_views_from_views_menu_and_more(browser, env, monkeypatch, size):
         assert grp.is_visible() and grp.locator("[data-v3x-view]").all_inner_texts() == ["Line moves", "Lines differ"]
         grp.locator("[data-v3x-view=differ]").click()
         p.wait_for_function("document.getElementById('hub-diff').getAttribute('aria-pressed') === 'true'")
+        p.evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))")            # the menu follows in the frame that draws the board, not a moment before it
         assert grp.locator("[data-v3x-view=differ]").get_attribute("aria-pressed") == "true"
         shot(p, f"views-menu-{size['width']}")
         grp.locator("[data-v3x-view=differ]").click()
