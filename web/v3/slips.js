@@ -443,6 +443,7 @@
         '</div>' +
         '<button type="button" class="sb-qs-jump"><span class="sb-qs-jump-n sc-num"></span><span class="sb-qs-jump-t">Customize</span></button>' +
       '</div>' +
+      '<p class="sb-qs-h">Quick setup</p>' +
       '<div class="sb-presets" role="group" aria-label="Quick slip presets">' +
         PRESETS.map(function (p) {
           return '<button type="button" class="sb-preset" data-preset="' + esc(p.id) + '" aria-pressed="false"><b>' + esc(p.label) + '</b><small>' + esc(p.sub) + '</small></button>';
