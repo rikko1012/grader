@@ -32,7 +32,7 @@ def tell(p, words):
     return p.locator("#gb-out .gb-line").inner_text()
 
 
-def card(p, stat="3-PT Made"):
+def card(p, stat="3-pointers made"):
     p.wait_for_selector(ROW)
     p.locator(ROW, has_text=stat).first.locator(".h-player").click()
     p.wait_for_selector("#hub-detail [data-hub=card-tab][data-id=ask]", state="attached")
@@ -84,8 +84,9 @@ def test_what_a_unit_is(site):  # noqa: F811
 def test_the_name_the_board_prints_is_known(site):  # noqa: F811
     p = site("/#/board?sport=nba")
     card(p)
-    said = ask(p, "what is the projection for 3-PT Made", "stat-name")
-    assert re.search(r"\d", said) and "projected" in said, said
+    for name in ("3-pointers made", "3-PT Made"):                             # as the board prints it, and as the apps do
+        said = ask(p, "what is the projection for " + name, "stat-name")
+        assert re.search(r"\d", said) and "projected" in said, said
 
 
 @pytest.fixture

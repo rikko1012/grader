@@ -258,8 +258,7 @@ def test_a_build_never_becomes_another_one(browser, fx, monkeypatch):          #
         saved(p, "corr")
         reopen(p, fx)                                                            # the page without the builds: a saved Correlated batch
         assert not p.locator("#hub-build-modes").count()
-        p.evaluate("()=>document.querySelector('#hub-generated').insertAdjacentHTML('beforeend','<button id=t-fresh data-hub=\"fresh-batch\">x</button>')")
-        p.locator("#t-fresh").click()
+        p.evaluate("()=>(document.querySelector('#hub-generated').insertAdjacentHTML('beforeend','<button id=t-fresh data-hub=\"fresh-batch\">x</button>'),document.querySelector('#t-fresh').click())")
         assert "nothing was built" in p.locator("#hub-generation-status").inner_text()
         assert not p.errors, p.errors
     finally:

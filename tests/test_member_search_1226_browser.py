@@ -109,7 +109,7 @@ def test_market_search(phone, width, theme):
         field.press("Enter")
     modal.wait_for(state="hidden")
     assert p.locator("#hub-stat").input_value() == "nba|pr"
-    assert p.locator(ROW).count() == 1 and "Pts + Rebs" in p.locator(ROW).first.inner_text()
+    assert p.locator(ROW).count() == 1 and "Pts+Rebs" in p.locator(ROW).first.inner_text()
     assert not p.errors
 
 
