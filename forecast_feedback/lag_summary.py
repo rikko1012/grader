@@ -69,7 +69,7 @@ def _snapshot(path, now, budget, timeout, days):
     old_cut = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
     groups, stages, matches, old_matches = Counter(), Counter(), set(), set()
     oldest = None
-    total = old = old_held = members = 0
+    total = old = old_held = members = members_held = 0
     with closing(_rows(path, now, budget, timeout)) as rows:
         for _, (slug, start, book, scope, test, raw) in rows:
             total += 1
@@ -79,6 +79,7 @@ def _snapshot(path, now, budget, timeout, days):
             held = stage in RULE_PENDING
             stages[stage] += 1
             members += int(test == 0 and not held)
+            members_held += int(test == 0 and held)
             if slug is not None:                      # same as COUNT(DISTINCT match_slug), before display truncation
                 matches.add(slug)
             if oldest is None or start < oldest:
@@ -95,7 +96,7 @@ def _snapshot(path, now, budget, timeout, days):
                "unresolved": old, "unresolved_matches": len(old_matches), "unresolved_after_days": days,
                "rule_pending": held, "unresolved_unheld": stages["unresolved"],
                "awaiting_source_or_identity": stages["awaiting_source_or_identity"], "unknown_payload": stages["unknown_payload"],
-               "needs_attention": total - held, "attention_member": members, "attention_board": total - held - members,
+               "needs_attention": total - held, "attention_member": members, "attention_board": total - held - members, "held_member": members_held,
                "overdue_held": old_held, "overdue_unheld": old - old_held}
     if len(groups) > MAX_GROUPS:                      # the count is complete even when the owner detail is too large
         return {"state": "too_many_groups"}, summary

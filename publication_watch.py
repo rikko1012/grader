@@ -8,6 +8,7 @@ network, raw provider data, member state or work on the read path.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 
 DAY = 86400
@@ -71,7 +72,70 @@ def hold_revision(prev, index, body, *, cs2=False, held_stats=0):
     return rev
 
 
-def _sample(records, counts=None):
+_HISTORY = {None: "no past results", 0: "0 past games"}
+_READ = {"history-only": "past results only", "line-only": "line only", "no-forecast": "no forecast found"}
+
+
+def why(rec):
+    """What a published line lacks and how it is marked, in fixed words: the owner's report groups lost lines by it. "" = it has both.
+    Never a name, an id or a sentence of the card."""
+    try:
+        return _why(rec)
+    except (AttributeError, TypeError):
+        return "unreadable line"
+
+
+def _why(rec):
+    s, o = rec.get("scout") or {}, rec.get("offer") or {}
+    n = ((rec.get("history") or {}).get("l10") or {}).get("n")
+    out = [_HISTORY.get(n, "past results unreadable")] if type(n) is not int or n <= 0 else []
+    if type(s.get("projection")) not in (int, float):
+        out.append("no projection")
+    elif s.get("ap") == "payout":
+        out.append("payout estimate only")
+    if not out:
+        return ""
+    app = f":{o.get('platform')}:"
+    out += [f"{word} not linked" for word in ("player", "event") if app in str((rec.get(word) or {}).get("id"))]
+    out += [word for field, word in (("view_only", "view only"), ("inventory_only", "listing only"), ("price_ladder_only", "other price"),
+                                     ("price_pending", "price pending"), ("stale", "old")) if rec.get(field)]
+    if (rec.get("state") or {}).get("kind", "ok") != "ok":
+        out.append("state not ok")
+    if s.get("chance_withheld"):
+        out.append("chance withheld")
+    elif s.get("hold"):
+        out.append("held")
+    out += [_READ[x] for x in (s.get("read_rev"),) if type(x) is str and x in _READ]
+    return ", ".join(out)
+
+
+_TAG = re.compile(r"[A-Za-z0-9._+\-]{1,56}")          # member_coverage's rule for a word that may leave this module
+_LOST = {1: "history", 2: "forecast", 3: "history and forecast", 4: "matchup history", 5: "history", 6: "matchup history and forecast",
+         7: "history and forecast"}
+
+
+def _name_losses(prior, result, lost, now):
+    """Which markets the lines of an open gap are in, on which app, and what each line looks like now. Kept a day, counts only."""
+    log = [e for e in prior.get("lost_lines") or () if 0 <= now - e[1] < DAY]
+    waiting, rows = result.get("waiting") or {}, {}
+    for key, rec in lost.items():
+        missing = waiting.get(key, 0) & ~(result["samples"].get(key) or 0) & _EVIDENCE
+        if missing:
+            m = rec["market"]
+            row = (*(x if type(x) is str and _TAG.fullmatch(x) else "other" for x in (rec["offer"]["platform"], m["stat"], m["period"])),
+                   _LOST[missing], why(rec) or "the line looks complete")
+            rows[row] = rows.get(row, 0) + 1
+    if rows:
+        first, old = result["start"], {}
+        if log and log[-1][0] == first:
+            old = {tuple(r[:-1]): r[-1] for r in log.pop()[3]}
+        rows = {k: max(n, old.get(k, 0)) for k, n in {**old, **rows}.items()}
+        log.append((first, now, now, [[*k, n] for k, n in sorted(rows.items(), key=lambda x: (-x[1], x[0]))][:LIMIT]))
+    if log:
+        result["lost_lines"] = log[-LIMIT:]
+
+
+def _sample(records, counts=None, prior=None, lost=None):
     # The keyed hash is process-local. Never use it to transfer results,
     # identify a player, change a line or carry state across a restart.
     current = {}
@@ -107,6 +171,8 @@ def _sample(records, counts=None):
         rev = o.get("revision")
         if o.get("revision_kind") == "exact" and type(rev) is str and rev:
             bits |= (hash(rev) & ((1 << 55) - 1) or 1) << 3
+        if lost is not None and (((prior.get("samples") or {}).get(key) or 0) | ((prior.get("waiting") or {}).get(key) or 0)) & ~bits & _EVIDENCE:
+            lost[key] = rec
         # Never attribute a loss to one of two rows with the very same ID.
         current[key] = bits if key not in current else None
     return current
@@ -162,10 +228,15 @@ def advance(prev, records, now):
         return {}
     prior = (prev or {}).get("publication_watch") or {}
     try:
-        counts = {}
-        result = _next(prior, _sample(records, counts), now)
+        counts, lost = {}, {} if os.environ.get("SCOUT_COVERAGE_NAMES", "1") != "0" else None
+        result = _next(prior, _sample(records, counts, prior, lost), now)
         if not result.get("unread"):
             result.update(counts)
+            if lost is not None:
+                try:
+                    _name_losses(prior, result, lost, now)
+                except Exception:                       # the names only explain a gap, they never decide whether there is one
+                    pass
         return result
     except Exception:  # a malformed observation cannot prevent publication
         return dict(prior, unread=True)
@@ -295,7 +366,7 @@ def summary(snap):
         except (OSError, ValueError, OverflowError):
             at = None
     return {**{k:state[k] for k in ("alt_open", "alt_closed", "unavailable_exchange") if state.get(k)},
-            **_losses(state),
+            **_losses(state), **({"lost_lines": state["lost_lines"]} if state.get("lost_lines") else {}),
             "active": len(state.get("waiting") or {}),
             "since": state.get("start"), "at": at,
             "retired": state.get("retired", 0), "closed": state.get("closed") or [],

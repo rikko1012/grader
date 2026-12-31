@@ -167,6 +167,26 @@ def _data(doc, now):
             + ''.join(sections) + '</section>')
 
 
+def _lost(doc, now):
+    """What lost its data today: market, app, what is gone and what the line looks like without it. Counts only."""
+    from member_coverage import SPORTS
+    sections = []
+    for sport, events in (doc.get("lost_lines") or {}).items():
+        rows = []
+        for e in reversed(events):
+            built = f", board of {time.strftime('%H:%M:%S', time.gmtime(e['board_at']))} UTC" if e.get("board_at") else ""
+            when = f"{_ago(e['last'], now)}, for {age_text(e['last'] - e['first'])}{built}"
+            if e.get("lines", 0) > sum(r[-1] for r in e["rows"]):
+                when += f". {e['lines']:,} lines at once, not all are named"
+            rows += [f'<li><div><b>{escape(" · ".join((app, stat, period)).replace("_", " "))}</b>'
+                     f'<small>{escape(f"{what}: {why}. {when}")}</small></div><span class="num">{n:,} lines</span></li>'
+                     for app, stat, period, what, why, n in e["rows"]]
+        sections.append(f'<details><summary>{escape(SPORTS.get(sport, sport))} <small>{len(events)} in the last day</small></summary>'
+                        f'<ul>{"".join(rows)}</ul></details>')
+    return ('<section class="card coverage"><h2>Lines that lost their data</h2><p class="muted">The largest number of each while it went on. '
+            f'The reason is what the line looked like without its data.</p>{"".join(sections)}</section>') if sections else ""
+
+
 def page(doc, now=None):
     now = time.time() if now is None else now
     if not doc.get("on"):
@@ -179,7 +199,7 @@ def page(doc, now=None):
                 f'<span class="muted">{escape(said)}</span></div></div>{_open(doc, now)}'
                 f'<div class="groups">{"".join(_group(g, [r for r in doc["rows"] if r["group"] == g]) for g in GROUPS)}'
                 f'<section class="card log"><h2>Last repairs and messages <small>Repairs are {"on" if doc["repairs"] else "off"}</small></h2>'
-                f'{_log(doc["log"], now)}</section></div>{_data(doc, now)}'
+                f'{_log(doc["log"], now)}</section></div>{_data(doc, now)}{_lost(doc, now)}'
                 '<section class="card foot"><h2>How it works</h2><p class="muted">Red = members see it. When it lasts you get one message, one more '
                 'each time it comes back, and one when it is over, as a GitHub issue in the grader repository. Late, Check and Refused = worth knowing, '
                 'no message. Those issues can be read by anybody, so about memory, restarts, errors and storage they only say that the site or the '
