@@ -456,7 +456,7 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
             history.collect_nhl_splits(directory / "splits" / "history.db", as_of)
         result = _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs, box_logs,
                          form_deadline, pending_hockey, nhl_prices, cfb_prices, prepared, cfb_pages, pending_cbb, board_pages,
-                         bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb, queue)
+                         bool(bind and not nhl_prices), college_proofs, nhl_pages, cbb, queue, game_teams)
         if nhl_prices and metrics and (seal_periods := metrics.pop("_nhl_pp_seal_periods", None)):
             seal_periods()  # before any window, turn or fact cache write
         if nhl_prices and metrics and (seal_columns := metrics.pop("_nhl_pp_columns", None)):
@@ -491,7 +491,8 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
 
 def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None, box_logs=None,
             form_deadline=None, pending_hockey=None, nhl_prices=False, cfb_prices=False, prepared=None, cfb_pages=None,
-            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None, cbb=None, queue=None):
+            pending_cbb=None, board_pages=None, share_board=False, college_proofs=None, nhl_pages=None, cbb=None, queue=None,
+            game_teams=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
