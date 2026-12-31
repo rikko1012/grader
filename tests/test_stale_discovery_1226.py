@@ -86,3 +86,18 @@ def test_pressure_switch_off_preserves_previous_hint_contract(old, monkeypatch):
     _, _, read = old
     monkeypatch.setenv("SCOUT_WEB_HEADROOM", "0")
     assert read() == (200, {"sport": "nhl", "books": []}, None)
+
+
+def test_nothing_is_left_to_ask_once_both_apps_are_known(old, monkeypatch):
+    """speed-04: the tab already has every app a recheck could add. With one app missing the page is told to look again."""
+    import workspace_books
+    key, snap, read = old
+    monkeypatch.setattr(workspace_books, "_lock_epoch", lambda r: time.time() + 10)
+    row = {"rec": {"event": {"lock_utc": "ok"}, "state": {"kind": "fresh"}}}
+    snap["index"] = {("prizepicks", "x"): row, ("underdog", "y"): row}
+    assert read() == (200, {"sport": "nhl", "books": ["prizepicks", "underdog"]}, None)
+    snap["feeds"] = {"sleeper": {"state": "loading"}}
+    assert read() == (200, {"sport": "nhl", "books": ["prizepicks", "underdog"]}, None)
+    for app in ("prizepicks", "underdog"):
+        snap["index"] = {(app, "x"): row}
+        assert read() == (200, {"sport": "nhl", "books": [app], "warming": True}, None)

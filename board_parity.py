@@ -71,12 +71,12 @@ DDL = """CREATE TABLE IF NOT EXISTS data_issues(
 CREATE INDEX IF NOT EXISTS data_issues_open ON data_issues(status, reported_at DESC);"""
 
 
-def clean_report(d):
-    """(fields, None) or (None, error) from a member's POST body."""
+def clean_report(d, sports=("cs2", "lol", "nba", "nfl")):
+    """(fields, None) or (None, error) from a member's POST body. sports = the ones whose boards are open now (workspace_api.read_sports)."""
     if not isinstance(d, dict):
         return None, "body must be a JSON object"
     sport, book, rid, reason = d.get("sport"), d.get("book"), d.get("id"), d.get("reason")
-    if sport not in ("cs2", "lol", "nba", "nfl"):
+    if not isinstance(sport, str) or sport not in sports:
         return None, "bad sport"
     if not isinstance(book, str) or not 0 < len(book) <= 40 or not isinstance(rid, str) or not 0 < len(rid) <= 200:
         return None, "bad line"

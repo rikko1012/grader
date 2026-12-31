@@ -205,11 +205,12 @@ def test_empty_current_sport_is_listed_but_not_counted_as_having_lines(slate):
     assert p.locator('#hub-sports [data-id=nhl]').count() == 0
 
 
-@pytest.mark.parametrize('resolution', ['empty', 'unavailable', 'chosen', 'disabled'])
+@pytest.mark.parametrize('resolution', ['empty', 'unavailable', 'chosen', 'disabled', 'recheck filled', 'recheck empty', 'recheck shared'])
 def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkeypatch, resolution):  # noqa: F811
     monkeypatch.setenv('SCOUT_BOARD_FIRST', '0')
     now = time.time()
     calls = []
+    again = resolution.startswith('recheck')          # listed nothing minutes ago and read again behind /me: not pending, but named
 
     def setup(p):
         # Use a controlled discovery turn. The initial speculative board
@@ -228,10 +229,10 @@ def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkey
                 calls.append(key)
                 me = route.fetch().json()
                 ready = len(calls) > 1
-                allow = ready and resolution != 'unavailable'
+                allow = ready and resolution not in ('unavailable', 'recheck empty', 'recheck shared')
                 me['sports'] = {'nba': True, 'nfl': True, 'mlb': allow}
-                me['features'].update(sport_discovery=True, discovery_pending=not ready and resolution != 'disabled',
-                                      new_sports={'mlb': 'MLB'} if allow else {})
+                me['features'].update(sport_discovery=True, discovery_pending=not ready and resolution != 'disabled' and not again,
+                                      new_sports={'mlb': 'MLB'} if allow else {}, **({'sport_recheck': ['mlb']} if again and not allow else {}))
                 return route.fulfill(json=me)
             if key == 'sport-lines':
                 return route.fulfill(json={'sport': sport, 'books': [] if sport == 'mlb' else ['underdog']})
@@ -240,7 +241,8 @@ def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkey
 
         p.route(re.compile(r'/api/upgrade/(?:me|board|sport-lines)(?:[?]|$)'), serve)
 
-    p = phone(path='/#/board?sport=mlb&view=props', w=320, h=844, setup=setup)
+    shared = resolution == 'recheck shared'
+    p = phone(path='/?sport=mlb&player=made-up&stat=hits&period=full&book=underdog&line=1.5' if shared else '/#/board?sport=mlb&view=props', w=320, h=844, setup=setup)
     selected(p, 'all')
     assert p.locator('#hub-sports [data-id=mlb]').count() == 0
     if resolution == 'disabled':
@@ -248,18 +250,21 @@ def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkey
         assert p.evaluate('location.hash') == '#/board?sport=all&view=props'
         assert len(calls) == 1 and not p.errors
         return
-    assert 'Checking MLB' in p.locator('#u-toast').text_content()
+    assert shared or 'Checking MLB' in p.locator('#u-toast').text_content()
     if resolution == 'chosen':
         p.locator('#hub-sports [data-id=nfl]').tap()
         selected(p, 'nfl')
     with p.expect_response('**/api/upgrade/me'):
         p.evaluate("() => { const now = Date.now; Date.now = () => now() + 5000; window.discover(); }")
-    if resolution == 'empty':
+    if resolution in ('empty', 'recheck filled'):
         p.locator('#hub-empty .h-empty-title').filter(has_text='No MLB lines right now').wait_for()
         selected(p, 'mlb')
         assert p.locator('.rx-sport-list').inner_text().strip() == '2 sports'
         assert 'sport=mlb' in p.url
-    elif resolution == 'unavailable':
+    elif shared:
+        p.wait_for_function("/This prop is no longer on the board. The board shows the current lines/.test(document.getElementById('u-toast')?.textContent||'')")
+        selected(p, 'all')
+    elif resolution in ('unavailable', 'recheck empty'):
         p.wait_for_function("location.hash === '#/board?sport=all&view=props'")
         assert 'MLB is unavailable' in p.locator('#u-toast').text_content()
         assert p.locator('#hub-sports [data-id=mlb]').count() == 0

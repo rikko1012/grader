@@ -2079,12 +2079,12 @@ def get_me(h, srv, q, member, scratch, name):
     notify = {} if demo else __import__("notify").features(h, member, scratch, data_dir())
     if notify:
         __import__("notify").opened(data_dir(), member, session.get("user"), [s for s, yes in sports.items() if yes])
-    discovery_pending = False
+    discovery_pending, again = False, set()
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
         # empty tab. One shared read per sport per 20 s (single flight); a missing / stale snapshot drops the tab, as a failed read.
         import workspace_newsports as wn
-        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)])
+        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)], 1.5, again)
         for s in _new_on():
             if sports.get(s) and s in listed:
                 new[s] = wn.LABEL[s]
@@ -2100,6 +2100,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
                                      **({'discovery_pending': True} if discovery_pending else {}),
+                                     **({'sport_recheck': sorted(again)} if again else {}),      # a link that names one is worth one more /me
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1' and srv.record_page_on(),
                                      **({"reviews": True} if not demo and _reviews_page_on() else {}),
@@ -2781,8 +2782,11 @@ def _sport_lines(h, srv, sport):
     # A feed can be loading even when valid offers sit in a read-only
     # warm-up index (Dota). Never count those offers as an available book.
     # Request a bounded recheck instead of caching a temporary empty slate.
-    warming = starting or deferred or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
-                  for book, f in (board.get("feeds") or {}).items())
+    # With both pick'em apps known to have lines a recheck can add nothing: the
+    # page asked up to three more times per sport for the same answer.
+    warming = not {"prizepicks", "underdog"} <= books and (
+        starting or deferred or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
+                                    for book, f in (board.get("feeds") or {}).items()))
     return h.send(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
 
 
@@ -6758,13 +6762,40 @@ def _record_for(h, srv, sport, book, rid):
     if _sport_q(h, srv, {"sport": sport}) is None:
         return None
     if sport == "cs2":
-        snap = snapshot(srv)
-        x = snap["index"].get((book, rid)) if snap else None
-        return record_of(x) if x is not None else None
+        snap = snapshot(srv) or {}
+        x = (snap.get("index") or {}).get((book, rid))
+        facts = (snap.get("research_cards") or {}).get((book, rid))          # a facts-only row: (record, its games, the feed's stamp)
+        return record_of(x) if x is not None else facts[0] if facts else None
+    if sport in LEAGUES and rid.startswith("i-"):
+        return _listed_record(sport, book, rid)
     mod = _adapter(sport)
     snap = mod.snapshot(srv) if sport == "lol" else mod.snapshot(srv, sport)
-    ix = snap["index"].get((book, rid)) if snap else None
-    return (ix["rec"] if isinstance(ix["rec"], dict) else json.loads(ix["rec"])) if ix and ix.get("rec") else None
+    if not snap:
+        return None
+    ix = snap["index"].get((book, rid)) or (snap.get("pending_cards") or snap.get("warming") or {}).get((book, rid))
+    if ix is None and sport in ("soccer", "tennis"):
+        import workspace_expansion_ladder                                      # a demon's or goblin's own number
+        ix = workspace_expansion_ladder.item(snap, book, rid, time.time())
+    rec = ix if sport == "dota" else (ix or {}).get("rec")                    # Dota's index holds the record itself
+    return rec if rec is None or isinstance(rec, dict) else json.loads(rec)
+
+
+def _listed_record(sport, book, rid):
+    """The record of an NBA / NFL line only the app's newest list has (ids i- and i-v-), by the rules /line opens it by: the list is
+    still in date and the game has not locked. Memory only: a report never starts a read of the list."""
+    import workspace_ladders
+    import workspace_listings
+    now, view = time.time(), workspace_listings.LIVE.get(sport)
+    if not view or now >= view["stop"]:
+        return None
+    if workspace_ladders.special(rid):
+        view = workspace_ladders.resolve(view, rid, now) if book == workspace_ladders.APP else None
+    entry = ((view or {}).get("cards") or {}).get((book, rid))
+    if not entry:
+        return None
+    rec = entry[0] if isinstance(entry[0], dict) else json.loads(entry[0])
+    end = workspace_listings._ts(rec["event"].get("lock_utc") or rec["event"].get("start_utc"))
+    return rec if now < end else None
 
 
 def post_report_problem(h, srv, q, member, scratch, name, n):
@@ -6776,7 +6807,7 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
     if n > 4096:
         h.rfile.read(n)
         return h.send(413, {"error": "request too large"})
-    f, err = board_parity.clean_report(_read_json(h, srv, n))
+    f, err = board_parity.clean_report(_read_json(h, srv, n), read_sports())
     if err:
         return h.send(400, {"error": err})
     if _limited(h, srv, "report", member, board_parity.REPORT_PER_MIN):

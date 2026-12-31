@@ -211,7 +211,8 @@ def test_report_writes_one_data_issues_row(env, monkeypatch, tmp_path):
     assert post(env, "report-problem", dict(body, reason="stats"))[0] == 200
     assert post(env, "report-problem", dict(body, reason="nope"))[0] == 400
     assert post(env, "report-problem", dict(body, id="999999"))[0] == 404
-    assert post(env, "report-problem", dict(body, sport="dota"))[0] == 400
+    assert post(env, "report-problem", dict(body, sport="curling"))[0] == 400
+    assert post(env, "report-problem", dict(body, sport="dota"))[0] == 404          # Dota is a board of its own now, and has no such line
     st = workspace_api.store()
     with st.reader() as con:
         rows = [dict(r) for r in con.execute("SELECT member, sport, platform, offer_id, reason, note, player, line, status FROM data_issues ORDER BY id")]

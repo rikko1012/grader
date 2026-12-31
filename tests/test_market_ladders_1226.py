@@ -144,3 +144,19 @@ def test_native_card_validates_each_binding_before_showing_siblings():
         stale["record"][key][field]="wrong"
         bad=200,w._dump(stale)
         assert menu.attach(v,rid,bad,NOW)==bad
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+def test_a_report_finds_the_very_line_the_card_shows(monkeypatch, sport):
+    """speed-03: the ordinary line and every rung of a list the real builder made; the report's record is the card's."""
+    import workspace_api as api
+    view = w.build(sport, None, slate(sport), NOW)
+    monkeypatch.setattr(w, "LIVE", {sport: view})
+    monkeypatch.setattr(api, "_sport_q", lambda h, srv, q: q["sport"])
+    lead = next(iter(view["cards"]))[1]
+    ids = {lead, *(q["offer_id"] for q in doc(view, lead)["price_ladder"])}
+    assert len(ids) == 4
+    for rid in ids:
+        rec, shown = api._record_for(None, None, sport, PP, rid), doc(view, rid)["record"]
+        assert (rec["offer"], rec["player"]["name"], rec["event"]["id"]) == (shown["offer"], shown["player"]["name"], shown["event"]["id"])
+        assert api._record_for(None, None, sport, UD, rid) is None
