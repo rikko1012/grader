@@ -2591,6 +2591,11 @@ def _proof_fresh(hit):
                                     proof.get("donor_until", math.inf)):
         return False
     if not proof or "sport" not in proof:
+        # A research-only standard can have only a donor clock. It still
+        # stops being the current grade after a confirmed inventory pull.
+        if hit.get("listing_basis"):
+            import workspace_ready
+            return not workspace_ready.withdrawn(hit["listing_sport"], hit["listing_basis"], time.time())
         return True
     sport = proof["sport"]
     stamp = _stake_snapshot(sport).get("at")
@@ -4040,7 +4045,18 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     zero_unsupported = _zero_unsupported()
     if key in (("nfl", None), ("nba", None)):
         import nfl_listing_prices as lp
+        import workspace_listings as wl
+        import workspace_ready as wr
         listing_panel = lp.token(time.time(), sport)
+        # Record only the exact in-memory publication that supplied these
+        # bytes. A card slice, different view or transformed copy cannot bind.
+        snap, listing = _stake_snapshot(sport), wl.LIVE.get(sport)
+        basis = None
+        if listing and listing.get("body") is body and listing.get("gen") == snap.get("gen"):
+            basis = wr._basis(snap, listing)
+        elif snap.get("body") is body:
+            basis = wr._basis(snap, None)
+        del snap, listing
     funding = {}
     failures = 0
     t = time.perf_counter()
@@ -4072,6 +4088,8 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     if key in (("nfl", None), ("nba", None)):
         result["listing_sport"] = sport
         result["listing_panel"] = funding.pop("listing_panel", listing_panel)
+        if basis and "donor_until" in funding and "sport" not in funding:
+            result["listing_basis"] = basis
     if failures:
         # A transient exception is not a finished grade. Coalesce requests
         # during a short retry delay even if the provider keeps returning 304.
