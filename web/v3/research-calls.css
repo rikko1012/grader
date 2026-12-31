@@ -13,6 +13,7 @@
 #u-hub #hub-detail .rc-panel .rc-mode button{border:0;background:transparent;color:var(--c-muted);border-radius:8px}
 #u-hub #hub-detail .rc-panel .rc-mode button[aria-pressed=true]{background:var(--c-raise);color:var(--c-text);box-shadow:var(--sc-ring)}
 #u-hub #hub-detail .rc-panel .rc-retry{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#u-hub #hub-detail .rc-panel .rc-retry button[aria-disabled=true]{cursor:progress;color:var(--c-muted);background:var(--c-bg);box-shadow:none}
 #u-hub #hub-detail .rc-panel .rc-summary{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:1px;padding:12px 0;margin:14px 0;border-radius:11px;background:var(--sc-s2)}
 #u-hub #hub-detail .rc-panel .rc-summary>div{padding:0 12px;min-width:0}
 #u-hub #hub-detail .rc-panel .rc-summary>div+div{border-left:1px solid var(--c-line2)}

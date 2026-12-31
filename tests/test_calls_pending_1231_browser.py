@@ -318,6 +318,34 @@ def test_score_recheck_returns_after_leaving_with_request_in_flight(phone, env, 
     assert not f.page.errors, f.page.errors
 
 
+@pytest.mark.parametrize("status", [401, 403])
+def test_denied_while_on_results_removes_old_call_marks_on_the_same_card(phone, env, monkeypatch, status):
+    f = _partial_history(phone, env, monkeypatch, "hold")
+    held = _held_check(f)
+    state = f.panel.evaluate_handle("el => el.__rc")
+    f.picker.select_option("results")
+    box = f.page.locator("#hub-detail")
+    # The fixture uses unlinked games. Give one of them the archived identity
+    # and verify the Results chart itself renders the call before denial.
+    box.locator("[data-v3p-bar]").first.wait_for(state="attached")
+    state.evaluate("""s => {
+        const game = s.ctx.sample.shown().find(g => !g.void && !g.dnp && !g.forfeit);
+        game.series_id = s.archive.rows[0].event;
+        s.archive.rows[0] = {...s.archive.rows[0], actual:game.value};
+    }""")
+    f.picker.select_option("history")
+    f.picker.select_option("results")
+    bar = box.locator('[data-rc-mark][data-rc-full][aria-description][title]').first
+    bar.wait_for(state='attached', timeout=3000)
+    marked = bar.element_handle()
+    with f.page.expect_response(lambda res: res.url == held.request.url):
+        held.fulfill(status=status, json={"error": "denied"})
+    f.page.wait_for_function("s => !s.pending && !s.archive", arg=state)
+    assert not box.locator('[data-rc-mark],[data-rc-full],.rc-legend,.rc-marked').count()
+    assert marked.evaluate("bar => !bar.matches('[aria-description],[title]')")
+    assert len(f.asked) == 2 and not f.page.errors
+
+
 @pytest.mark.parametrize("initial,label", [("503", "Retry"), ("pending", "Check now")])
 def test_score_recheck_manual_keyboard_focus_through_failure_and_success(phone, env, monkeypatch, initial, label):
     f = _partial_history(phone, env, monkeypatch, initial)
@@ -330,6 +358,7 @@ def test_score_recheck_manual_keyboard_focus_through_failure_and_success(phone, 
         f.page.keyboard.press("Enter")
         held = _held_check(f)
         assert button.is_visible() and button.get_attribute("aria-disabled") == "true"
+        assert button.evaluate("el => getComputedStyle(el).cursor") == "progress"
         assert button.evaluate("el => el === document.activeElement")
         assert "Checking" in f.panel.locator('[role="status"]').first.inner_text()
         assert f.panel.locator("tbody .rc-who small").all_text_contents() == f.rows

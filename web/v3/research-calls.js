@@ -420,6 +420,9 @@
         if (denied) {
           s.archive = null; s.incomplete = s.waitForScores = s.recheckFailed = false;
           s.error = s.read = true;
+          // Results might still be displaying the marks from before this
+          // request. Never remove a newer member's or offer's annotations.
+          if (valid(s)) cleanup(s.ctx.head.parentElement);
         }
       }
     }
