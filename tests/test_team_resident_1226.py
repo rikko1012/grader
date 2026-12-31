@@ -75,6 +75,24 @@ def test_real_winner_pair_matches_guarded_payload_without_a_large_turn(pair, mon
     assert not team._EVENTS
 
 
+@pytest.mark.parametrize("pair", ["tennis"], indirect=True)
+@pytest.mark.parametrize("known", [True, False])
+def test_a_match_listed_under_the_feeds_other_spelling_keeps_its_price(pair, known):
+    pair.event["teams"] = ["Danil Prizman", "Aleksandr Testov"]                         # the board's one spelling (one_spelling)
+    raw = dict(pair.doc, games=[dict(pair.doc["games"][0], teams=["Danil Prizman", "Alexander Testov"],
+                                     start=(datetime.fromisoformat(pair.event["start_utc"]) + timedelta(minutes=30)).isoformat())])
+    stamp, status, _, end = server._RESULTS[pair.market]
+    server._RESULTS[pair.market] = (stamp, status, json.dumps(raw).encode(), end)
+    if known:
+        pair.snap["spellings"] = {pair.event["id"]: {"Aleksandr Testov": {"Alexander Testov"}}}
+    got = team._local_games(server, "tennis")
+    if not known:
+        assert got is None
+        return
+    row = json.loads(got[1])["events"][pair.event["id"]]
+    assert row["teams"] == pair.event["teams"] and row["prices"] == [-110, 135]
+
+
 @pytest.mark.parametrize("reason", ["stale-board", "future-board", "replaced", "repriced", "wrong-flag",
                                     "old-winner", "wrong-league", "over-size", "rotated", "pending", "memory",
                                     "no-market", "failed", "locked", "too-many", "wrong-event", "future-price",

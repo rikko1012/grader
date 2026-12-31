@@ -1,12 +1,16 @@
 """Soccer and tennis cards say what the line and the forecast really read (cards audit, Dec 31, 2026). Made-up players and matches."""
+import json
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 import player_research
 import team_odds
 import workspace_expansion as wx
+import workspace_game_books
+import workspace_h2h
 from tests.test_expansion_main_board import forecast_fixture, source
 from tests.test_soccer_card_research_1221 import card, fixture
 
@@ -34,7 +38,10 @@ def test_only_a_match_without_extra_time_is_settled_by_its_regulation_games(comp
     st, doc = wx.line_doc(None, "soccer", "prizepicks", r["offer"]["offer_id"], snap)
     assert st == 200 and doc["history"].get("settles_line", False) is flag
     out = player_research.for_line(None, doc)
-    assert out["comparable"] is flag and out["history_scope"] == "regulation" and out.get("settles_line", False) is flag
+    assert out["history_scope"] == "regulation" and out.get("settles_line", False) is flag
+    # a page opened before this release refuses comparable=true on another period's games, so the flag stands beside it (web/v3/splits.js load)
+    refused = out["comparable"] is True and out["history_scope"] and out["history_scope"] != out["identity"]["period"]
+    assert out["comparable"] is False and not refused
 
 
 def test_a_flag_never_makes_another_period_or_sport_comparable():
@@ -42,8 +49,9 @@ def test_a_flag_never_makes_another_period_or_sport_comparable():
     r = wx._record(o, q, f)
     half = dict(r, market=dict(r["market"], period="first_half"))
     hist = {"scope": "regulation", "settles_line": True, "series": [{"date": "2026-11-12", "value": 1}]}
-    assert not player_research.for_line(None, {"record": half, "history": hist})["comparable"]
-    assert not player_research.for_line(None, {"record": dict(r, sport="tennis"), "history": hist})["comparable"]
+    for rec in (half, dict(r, sport="tennis")):
+        out = player_research.for_line(None, {"record": rec, "history": hist})
+        assert "settles_line" not in out and not out["comparable"]
     assert not wx.settles_line(dict(o, scope="first_half"), q, f)
 
 
@@ -107,10 +115,47 @@ def test_nobody_is_joined_by_a_name_alone():
     assert a["player"]["opponent"] == "Alexander Testov" and c["player"]["name"] == "Aleksandr Testov"
 
 
+def test_the_past_meetings_are_found_under_the_feeds_own_spelling_too():
+    mine = tennis("tennis:prizepicks:1", "Danil Prizman", "Alexander Testov")
+    mine["scout"].update(projection=5.0, chance_withheld=False)
+    games = [{"date": "2026-10-02", "event_id": "g1", "opponent": "Alexander Testov", "value": 9},
+             {"date": "2026-09-02", "event_id": "g2", "opponent": "Aleksandr Testov", "value": 7},
+             {"date": "2026-08-02", "event_id": "g3", "opponent": "Aleksandra Testova", "value": 1}]
+    doc = lambda n: {"record": deepcopy(mine), "history": {"series": deepcopy(games[:n])}}                      # noqa: E731
+    before = workspace_h2h.enrich(doc(1))
+    wx.one_spelling([mine, tennis("tennis:prizepicks:2", "Aleksandr Testov", "Danil Prizman")])
+    assert mine["player"]["opponent"] == "Aleksandr Testov" and mine["player"]["opponent_names"] == ["Alexander Testov"]
+    after = workspace_h2h.enrich(doc(1))
+    tally = lambda d: {k: d["h2h"][k] for k in ("n", "over", "under", "push", "avg")}                            # noqa: E731
+    assert before["h2h"]["n"] == 1 and tally(after) == tally(before) and after["matchup_estimate"] == before["matchup_estimate"]
+    assert after["h2h"]["opponent"] == after["h2h"]["series"][0]["opponent"] == "Aleksandr Testov"               # one name on the card
+    assert workspace_h2h.enrich(doc(3))["h2h"]["n"] == 2                                                          # and never somebody else
+    alone = tennis("tennis:prizepicks:1", "Danil Prizman", "Alexander Testov")
+    wx.one_spelling([alone])
+    assert "opponent_names" not in alone["player"]
+
+
 def test_an_underdog_match_has_both_of_its_sides():
     r = tennis("tennis:underdog:x", "Tomas Example", "Yann Sample", "games_won", "tennis:underdog:5", "underdog", team="")
     wx.one_spelling([r])
     assert r["event"]["teams"] == ["Tomas Example", "Yann Sample"] and r["player"]["team"] == ""
+
+
+def test_the_match_price_reads_the_spellings_of_the_board(monkeypatch):
+    """The wiring: the board's snapshot carries the spellings and the price list is read with them (the resident copy: test_team_resident_1226)."""
+    rows = [tennis("tennis:prizepicks:1", "Danil Prizman", "Alexander Testov"), tennis("tennis:prizepicks:2", "Aleksandr Testov", "Danil Prizman")]
+    said = wx.one_spelling(rows)
+    start = (NOW + timedelta(hours=3, minutes=30)).isoformat()           # another start time: one exact name alone is not enough there
+    doc = {"league": "tennis", "games": [{"id": "g", "teams": ["Danil Prizman", "Alexander Testov"], "start": start, "seen_at": NOW.isoformat(),
+           "quotes": [{"source": "Real book", "kind": "american", "prices": [-190, 148], "seen_at": NOW.isoformat()}]}]}
+    monkeypatch.setattr(workspace_game_books, "moneylines", lambda *_: (200, json.dumps(doc).encode()))
+    monkeypatch.setattr(team_odds, "_EVENTS", {})
+    srv = SimpleNamespace(_norm_team=lambda: lambda s: "".join(c for c in str(s).lower() if c.isalnum()))
+    snap = {"index": {i: {"rec": r} for i, r in enumerate(rows)}, "spellings": said}
+    read = lambda s: team_odds.payload(srv, "tennis", s, lambda x: x["rec"], NOW)["events"]                       # noqa: E731
+    got = read(snap)["tennis:prizepicks:77"]
+    assert dict(zip(got["teams"], got["prices"])) == {"Danil Prizman": -190, "Aleksandr Testov": 148}
+    assert not read({k: v for k, v in snap.items() if k != "spellings"})
 
 
 def test_the_match_price_is_found_under_either_spelling():

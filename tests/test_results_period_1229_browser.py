@@ -49,7 +49,7 @@ def test_a_soccer_match_without_extra_time_draws_its_line(browser, env, expansio
     marker = "out.comparable=false;\n"
     fixture = splits.FIXTURE.replace("\r\n", "\n")
     assert fixture.count(marker) == 1
-    monkeypatch.setattr(splits, "FIXTURE", fixture.replace(marker, "out.comparable=true;out.settles_line=true;\n"))
+    monkeypatch.setattr(splits, "FIXTURE", fixture.replace(marker, "out.comparable=false;out.settles_line=true;\n"))
     c, p = open_fixture(browser, env, monkeypatch, sport="soccer", mode="details")
     try:
         chart = p.locator("#hub-detail .v3p-c2").first

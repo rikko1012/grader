@@ -259,10 +259,13 @@
         return saved.length === 1 ? {...saved[0], ...g} : g;
       });
     }
+    /* a past meeting can carry the feed's other spelling of tonight's opponent: the card shows one (the server names them, TEN-2) */
+    const spelled = isList(c.r.player.opponent_names) ? c.r.player.opponent_names : [];
+    if (spelled.length) c.rows = c.rows.map(g => spelled.includes(g.opponent) ? {...g, opponent: c.r.player.opponent} : g);
     c.fields = fieldsFor(c);
     const scope = hist.scope || original.scope;
     const settles = h => c.r.sport === 'soccer' && c.r.market.period === 'full_game' && h?.settles_line === true;   /* the server's word: no extra time in this match */
-    c.comparable = data?.comparable !== false && [[hist.scope, hist], [original.scope, original], [data?.history_scope, data]]
+    c.comparable = (data?.comparable !== false || settles(data)) && [[hist.scope, hist], [original.scope, original], [data?.history_scope, data]]
       .every(([s, h]) => !s || s === c.r.market.period || s === 'regulation' && settles(h));
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
@@ -319,8 +322,7 @@
       if (!data?.identity || !Object.entries(expected).every(([k, v]) => data.identity[k] === (v ?? null))
           || (expected.sport === 'cs2' && data.source !== 'HLTV') || (data.series != null && !safeSeries(data.series))
           || (expected.sport === 'cs2' && data.series?.some(g => g.source && g.source !== 'HLTV'))
-          || (data.comparable === true && data.history_scope && data.history_scope !== expected.period
-            && !(expected.sport === 'soccer' && expected.period === 'full_game' && data.history_scope === 'regulation' && data.settles_line === true))) {
+          || (data.comparable === true && data.history_scope && data.history_scope !== expected.period)) {
         throw new Error('wrong research');
       }
       c.research = data;

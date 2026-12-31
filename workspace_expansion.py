@@ -758,7 +758,8 @@ def _last_name(name):
 def one_spelling(records):
     """Tennis: a match names both of its players, each in one spelling. The provider's own player ids in one of its events are the link
     (the feed can write "Aleksandr" on a player's own lines and "Alexander" on the rival's); a name alone never joins anyone, and two
-    names whose last word differs are left as they are. Display names only: no id, key, offer, history or stake is touched.
+    names whose last word differs are left as they are. Display names only: no id, key, offer, history or stake is touched. The other
+    spellings of the opponent stay on the record (player.opponent_names), because past meetings are found by name.
     -> {event id: {name shown: {the other spellings}}} for the match price, which can be listed under either one."""
     events, other = {}, {}
     for r in records:
@@ -790,6 +791,9 @@ def one_spelling(records):
                     other.setdefault(eid, {}).setdefault(rival, set()).add(said)
                 if p["name"] and p.get("opponent") and p["name"] != p["opponent"] and p.get("team") in ("", None, p["name"]):
                     e["teams"] = [p["name"], p["opponent"]]
+        for r in (r for rows in people.values() for r in rows):
+            if names := other.get(eid, {}).get(r["player"].get("opponent")):
+                r["player"]["opponent_names"] = sorted(names)       # past meetings can be saved under any of them (workspace_h2h.enrich)
     return other
 
 
