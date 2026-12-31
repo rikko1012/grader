@@ -21,6 +21,7 @@ SPORTS_NHL_PP_MIDDLE_1230 ("1" by default). "0" disables the finish for mixed bo
 SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer a separate turn on those boards.
 SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit when all estimates fit with their prices.
 SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
+SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
 """
 from functools import lru_cache
 import hashlib
@@ -144,8 +145,10 @@ class Kept(Facts):
     group_periods = False
     early_full = False
     group_scope = "first_period"
+    due_end = None
+    due_stopped = False
 
-    def __init__(self, directory, history, at, stop=float("inf")):
+    def __init__(self, directory, history, at, stop=float("inf"), *, ordinary_end=None):
         self.stop = stop                    # end of the comparison, on this pass's own clock
         self.read_until = None
         self.late_left = None
@@ -166,6 +169,13 @@ class Kept(Facts):
         if not self.sound:
             self.ready.clear()
             self.spare.clear()
+        elif (ordinary_end is not None and self.fast and not self.stale and len(self.ready) >= 400
+              and 0 < len(self.spare) <= 80 and self.unchecked == [True, False]
+              and self.box and self.box.stamp is None and self.rink and self.rink.stamp
+              and os.getenv("SPORTS_NHL_PP_DUE_1231", "1") == "1"):
+            # The split file matched every pending frame. Only the box index
+            # remains unchecked. Never move the comparison or finish clocks.
+            self.due_end = ordinary_end
 
     def _source(self, path):
         # A collector commit during open can invalidate the physical stamp
@@ -251,7 +261,7 @@ class Kept(Facts):
         """
         limit = metrics.pop("_nhl_pp_finish_periods" if periods_only else "_nhl_pp_finish_at", None)
         mixed = metrics.pop("_nhl_pp_finish_mixed", False)
-        if (limit is None or limit <= end or not self.sound or self.spare or self.stale
+        if (limit is None or limit <= end or not self.sound or self.spare or self.stale or self.due_end is not None
                 or len(self.ready) < 400 or not self.rink or not self.box
                 or not 0 <= wire.ts(self.at) - self.seen < LIFE):
             return end
@@ -328,6 +338,35 @@ class Kept(Facts):
                 and (self.late_left or self._same_period_frame(row))
                 and self.pinned[0]() and self.pinned[1]())
 
+    def _due(self, row, proof, detail):
+        """On this ordinary turn only, try the index check otherwise due at detach."""
+        key = row.get("_ladder_key")
+        entry = self.spare.get(key)
+        if not entry or entry[0] != detail or key in self.ready or row.get("source_lock"):
+            return
+        end = self.due_end
+        try:
+            binding, pid, box, split, _, _ = self._frame(entry[1])
+            if (row.get("_game_binding") != (binding, detail) or proof["player_id"] != pid
+                    or not box or box[2] > self.cutoff or detail and (not split or split[2] > self.cutoff)
+                    or self.marks.get(binding) != (box, split)
+                    or not 0 <= wire.ts(self.at) - self.seen < LIFE
+                    or not self.seen <= wire.ts(row["offer"]["observed_at"]) < self.seen + LIFE
+                    or not all(pin() for pin in self.pinned)):
+                return
+            # Same indexed aggregate, same open transaction. Never inspect
+            # additions or another player's rows. A correction needs a cold read.
+            matched = time.monotonic() < end and self.box.mark(pid) == box and all(pin() for pin in self.pinned)
+        except BAD:
+            matched = False
+            self.due_end = None  # Never retry a failed check on the next market.
+        if time.monotonic() >= end:
+            self.due_stopped = True
+            return []  # No acceptance or cold fallback after a blocking check.
+        if matched:
+            self.ready[key] = self.spare.pop(key)
+            return super().lookup(row, proof, detail, False)
+
     def lookup(self, row, proof, detail, warm):
         if warm == "reserve":
             # A tentative match is neither a published hit nor a new page
@@ -350,6 +389,9 @@ class Kept(Facts):
             if self.periods_only:
                 row["_nhl_period_finish" if row.get("price_ladder_only") else "_nhl_full_finish"] = True
         card = super().lookup(row, proof, detail, warm)
+        if (card is None and self.due_end is not None and not warm and self.read_until is None
+                and "_game_binding" in row):
+            card = self._due(row, proof, detail)
         if grouped:
             # A successful lookup owns one of 400 frame turns. Only the
             # other three stats already decoded in that same turn can join.

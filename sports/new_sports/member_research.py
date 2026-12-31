@@ -758,9 +758,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             and rows[0].get("_ladder_key") and os.getenv("SPORTS_NHL_PP_FACTS_1227", "1") == "1"):
         from . import nhl_pp_facts, nhl_pp_keep
         if nhl_pp_keep.enabled():
-            # Compare each skater's own rows. At most half of this pass's time, the rest waits for the next one.
+            # Bulk comparisons get at most half this pass. Unchecked skaters
+            # can still take their ordinary turn under the original deadline.
             now = time.monotonic()
-            archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2)
+            archived_games = nhl_pp_keep.Kept(directory, history, as_of, now + max(0, end - now) / 2,
+                                               ordinary_end=end)
         else:
             archived_games = nhl_pp_facts.Facts(directory, history, as_of)
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
@@ -1563,6 +1565,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics["nhl_1p_fact_hits"] = archived_games.first
                 if sport == "nhl" and archived_games.first_reads:
                     metrics.update(nhl_facts_changed=archived_games.stale, nhl_facts_waiting=len(archived_games.spare))
+                    if archived_games.due_stopped:
+                        metrics["history_time_deferred"] = metrics.get("history_time_deferred", 0) + 1
                     for label, source in (("box", archived_games.box), ("detail", archived_games.rink)):
                         if source is not None and source.stamp is None:
                             metrics["nhl_unstamped_" + label] = 1
