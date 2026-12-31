@@ -514,6 +514,8 @@ class _NhlPin(dict):
     roster_read = None
     early = None
     early_proof = None
+    next_unread = None
+    future_pair = None
 
 
 class _ShortNhlPin(_NhlPin):
@@ -533,7 +535,12 @@ def pin_nhl(directory, at):
         if room <= 0 or time.monotonic() >= stop:
             if room > 0 and offset == -1 and pages:
                 yesterday = (at.date() - timedelta(days=1)).isoformat() + ".json"
-                return _ShortNhlPin(pages, directory / "calendar" / yesterday, room)
+                pages = _ShortNhlPin(pages, directory / "calendar" / yesterday, room)
+            if room > 0 and offset in (-1, 1) and pages:
+                tomorrow = (at.date() + timedelta(days=1)).isoformat() + ".json"
+                pages.next_unread = directory / "calendar" / tomorrow, room
+                if offset == -1:
+                    return pages
             break
         day = at.date() + timedelta(days=offset)
         path = directory / "calendar" / (day.isoformat() + ".json")
@@ -552,7 +559,7 @@ def pin_nhl(directory, at):
     return pages
 
 
-def _same_nhl_day(path, at, updated, stamp, pinned):
+def _same_nhl_day(path, at, updated, stamp, pinned, removed=None):
     """A later clock alone may confirm the original page, never contribute a fact."""
     from .nhl_roster_confirm import unique_fields
     cutoff, raw = pinned[path]
@@ -578,8 +585,43 @@ def _same_nhl_day(path, at, updated, stamp, pinned):
             games[key] = {k: v for k, v in row.items() if k != "observed_at"}
         return json.dumps(games, sort_keys=True, allow_nan=False)
 
+    # Only a second, optional price read can see this transition. A new
+    # calendar may omit already locked games. Never bring those games back,
+    # add new games, or accept a kickoff that crossed this build's cutoff.
+    closed = []
+    if removed is not None:
+        old, closed = _future_nhl_games(old, seen, at)
     if schedule(old, seen) == schedule(updated, stamp):
+        if closed:
+            removed.extend(closed)
         return old, seen
+
+
+def _future_nhl_games(old, seen, cutoff):
+    """Remove only games already closed on the first pass, never a live club's competing identity."""
+    if set(old) != {"events", "observed_at"} or not isinstance(old["events"], list) or len(old["events"]) > 32:
+        raise ValueError("invalid hockey schedule")
+    games, closed, ids, clubs, aliases = [], [], set(), set(), set()
+    for game in old["events"]:
+        eid = game["id"]
+        start = instant(game["start"])
+        if (game["source"] != "nhl" or game["sport"] != "nhl" or game["status"] != "scheduled"
+                or not eid.startswith("nhl:nhl:") or not eid[8:].isascii() or not eid[8:].isdecimal()
+                or eid[8] == "0" or eid in ids or instant(game["observed_at"]) != seen
+                or start <= seen or len(game["teams"]) != 2):
+            raise ValueError("invalid hockey game")
+        ids.add(eid)
+        for team in game["teams"]:
+            tid = str(team["id"])
+            names = team_keys(game, team)
+            if (not tid.isascii() or not tid.isdecimal() or tid.startswith("0") or tid in clubs
+                    or not team["aliases"] or not all(isinstance(a, str) and key(a) for a in team["aliases"])
+                    or not names or not aliases.isdisjoint(names)):
+                raise ValueError("ambiguous hockey team")
+            clubs.add(tid)
+            aliases.update(names)
+        (closed if start < cutoff else games).append(game)
+    return dict(old, events=games), closed
 
 
 def _independent_nhl_day(ordinary, pages, at, events, backup, conflicts, restored_path):
@@ -672,7 +714,7 @@ def _same_cfb_day(path, at, updated, stamp, pinned):
         return earlier, seen
 
 
-def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, remember=None, later=None):
+def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, remember=None, later=None, removed=None):
     """A partial local file cannot make a different team's catalog unavailable."""
     try:
         raw = path.read_bytes()
@@ -700,7 +742,7 @@ def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, rememb
                     conflicts[row["id"]] = conflicts.get(row["id"], 0) + 1
         if pinned and path in pinned and field == "events" and stamp > at:
             if recovered is not None:
-                old = _same_nhl_day(path, at, data, stamp, pinned)
+                old = _same_nhl_day(path, at, data, stamp, pinned, removed)
                 if old:
                     recovered.add(path)
             else:
@@ -743,6 +785,16 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         unread, pages.unread = pages.unread, None
     staged = {}
     paths = sorted((directory/'calendar').glob('*.json'))[-16:]
+    next_page = future_pair = None
+    removed = []
+    if isinstance(pages, _NhlPin):
+        if os.getenv("SPORTS_NHL_NEXT_DATE_1231", "1") == "1":
+            if nhl_price_pass is False:
+                next_page = pages.next_unread
+            elif (nhl_price_pass is True and pages.future_pair and pages.roster_read
+                  and pages.roster_read[0] == at and pages.roster_read[3] == paths):
+                future_pair = pages.future_pair
+        pages.next_unread = pages.future_pair = None
     backup = {}
     ordinary = []
     if pages:
@@ -751,7 +803,10 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
     conflicts = {} if pages else None
     for p in paths:
         remember = (unread[1], staged) if unread and p == unread[0] else None
-        data, stamp = _recent(p, "events", at, pages, conflicts, recovered, remember)
+        if next_page and p == next_page[0] and not staged:
+            remember = (next_page[1], staged)
+        data, stamp = _recent(p, "events", at, pages, conflicts, recovered, remember,
+                              removed=removed if future_pair and p == future_pair[0] else None)
         source_events = backup if recovered and p in recovered else events
         if recovered is not None and source_events is events and data.get("events"):
             ordinary.append((p, len(data["events"]) if set(data) == {"events", "observed_at"} else 0))
@@ -787,7 +842,9 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         roster_safe = not conflicts
         pair_required = isinstance(pages, _NhlPin) and pages.paired_only
         candidate = next(iter(recovered)) if len(recovered) == 1 else None
-        if (candidate and backup
+        if (candidate and backup and (not removed or (
+                len(ordinary) == 1 and ordinary[0][0] == future_pair[1]
+                and all(e["id"] not in events for e in removed)))
                 and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())
                 and ((not events and not pair_required)
                      or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts, candidate))):
@@ -800,9 +857,14 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         else:
             for path in recovered:
                 pages.pop(path, None)
+        upcoming = (len(ordinary) == 2 and ordinary[0][0].name == at.date().isoformat() + ".json"
+                    and ordinary[1][0].name == (at.date() + timedelta(days=1)).isoformat() + ".json"
+                    and ordinary[0][0] in pages and pages[ordinary[0][0]][0] == at)
+        new_pair = (upcoming and next_page and next_page[0] == ordinary[1][0]
+                    and next_page[0] in staged and staged[next_page[0]][0] == at)
         retain_pair = (isinstance(pages, _NhlPin) and not conflicts and not recovered and len(ordinary) == 2
-                       and ordinary[0][0] in (staged or pages)
-                       and ordinary[1][0] in pages and pages[ordinary[1][0]][0] == at
+                       and (new_pair or (ordinary[0][0] in (staged or pages)
+                                         and ordinary[1][0] in pages and pages[ordinary[1][0]][0] == at))
                        and all(0 < n <= 32 for _, n in ordinary) and sum(n for _, n in ordinary) == len(events)
                        and all(e is not None for _, e in events.values()))
         conflicts = None  # Never change the ordinary NHL result on another date.
@@ -860,6 +922,8 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
         if staged:
             pages.update(staged)
             pages.paired_only = True
+        if upcoming and nhl_price_pass is False:
+            pages.future_pair = ordinary[0][0], ordinary[1][0]
         (prior, count), (today, _) = ordinary
         # The pre-cutoff slate already included all of yesterday's starts.
         # Only today's all-future schedule can be rechecked for a clock change.
@@ -895,6 +959,14 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None,nhl_pric
             pass
     elif after:
         from .nhl_roster_confirm import confirm
+        if paired and removed:
+            # Keep original roster bytes and the entire unchanged partner
+            # calendar. Only the validated, already closed IDs may disappear.
+            closed = {game["id"] for game in removed}
+            opening = json.loads(original[2])
+            if [game for game in opening if game["id"] in closed] == removed:
+                active = [game for game in opening if game["id"] not in closed]
+                original = (*original[:2], json.dumps(active, sort_keys=True, allow_nan=False), original[3])
         if proof and (current != proof[0] or after != proof[1]):
             # A further rewrite, rollback or withdrawal cancels the optional
             # opening evidence. Ordinary proofs still stand on their own.
