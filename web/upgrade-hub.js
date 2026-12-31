@@ -3612,6 +3612,7 @@ export function mount(C) {
       const open=rec(H.detail);
       openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))),...drawn.map(d=>d.id&&rec(d.id))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
       owedRetiring=retiringGames&&(!owed||owedRetiring);owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
+      boardShown.slip=slipKeys();                              /* the picks the card now shows: an Undo is a change again, and said at once */
       paintStrip();                                            /* the open card's own line, Add and stake: in sight, so now, as with every board paint */
       return;
     }

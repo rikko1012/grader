@@ -162,6 +162,8 @@ def test_add_on_the_card_is_said_at_once_with_the_board_only_owed(big):
     before = p.evaluate("paints")
     said = p.evaluate("(() => { const b = document.querySelector('#hub-decision [data-hub=detail-add]'), was = b.innerText; b.click(); return [was, document.querySelector('#hub-decision [data-hub=detail-add]').innerText]; })()")
     assert "Add" in said[0] and "On slip" in said[1], said                         # in the tap itself, no wait
+    undone = p.evaluate("(() => { document.querySelector('#u-toast .u-toast-undo').click(); const b = document.querySelector('#hub-decision [data-hub=detail-add]'), t = b.innerText; b.click(); return t; })()")
+    assert undone.startswith("Add"), undone                                        # and Undo is a change too: the same picks as the board last drew, not as the card says
     assert p.evaluate("paints") == before
     assert back(p) == rows and p.evaluate("paints") == before + 1
     row = p.locator(f'#hub-rows>tr[data-record="{rid}"]')
