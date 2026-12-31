@@ -343,7 +343,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     # number of the board's grades, so a pool never outlives them. std-2: _frozen is post_track's own step; std_ready only makes the
     # board's copy before the first card or tracked pick reads it
     assert users == {"_member_tab", "get_board", "_league_board", "_priced_body", "_member_body", "_held_card", "get_me", "_slip_pool_of", "_pool_matches", "_ready_board",
-                     "shown_letters", "_frozen", "std_ready", "_first_board",
+                     "shown_letters", "_frozen", "std_ready", "_standard_grade", "_first_board",
                      "_line_answer", "_member_player_card",    # member detail only, bounded below
                      "get_market_more",                        # read-only, unstaked pregame alternate groups
                      "_expansion_model_hold",                  # only vetoes a held soccer or tennis letter
@@ -355,7 +355,13 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
     # A private regrade can only answer a detail, research or Genie request.
     # The separate card_ready.prepare caller uses the background path.
     functions = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
+    # A cancelled card may only warm the standard board using existing
+    # snapshots. It must not pick, stake, or read a new source.
+    assert {n.attr for n in ast.walk(functions["_standard_grade"])
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+            and n.value.id == "grade_every"} == {"CardCheck", "board_body"}
     for helper, callers in {
+        "_standard_grade": {"std_ready"},
         "_member_player_card": {"_finish_line"},
         "_finish_line": {"_line_answer", "_line_once"},
         "_line_once": {"_line_answer"},
