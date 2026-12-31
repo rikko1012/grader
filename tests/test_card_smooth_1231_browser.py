@@ -168,6 +168,26 @@ def test_add_on_the_card_is_said_at_once_with_the_board_only_owed(big):
     assert not p.errors, p.errors
 
 
+def test_the_row_he_left_stands_where_it_stood_when_lines_above_it_are_gone(big):
+    p = big()
+    rows = p.evaluate(ROWS)
+    rid = open_row(p, 14)
+    spot = f"Math.round(document.querySelector('#hub-rows>tr[data-record=\"{rid}\"]').getBoundingClientRect().top)"
+    p.evaluate("finger()")
+    was, before = p.evaluate(spot), p.evaluate("paints")
+    gone = {rows[i].split("|")[2] for i in (3, 5)}
+    p.book["rows"] = [r for r in p.book["rows"] if r["offer"]["offer_id"] not in gone]
+    read_again(p)
+    assert p.evaluate("paints") == before
+    # the card slides away in the app: the board under it is the new one from the first step on, in the tap itself
+    got = p.evaluate("(() => { document.querySelector('#hub-detail [data-hub=card-close]').click(); return " + ROWS + "; })()")
+    assert rows[3] not in got and rows[5] not in got and rid in got
+    p.wait_for_function("document.querySelector('#hub-card').hidden")
+    p.wait_for_timeout(700)
+    assert abs(p.evaluate(spot) - was) <= 1 and p.evaluate("paints") == before + 1
+    assert not p.errors, p.errors
+
+
 def test_a_resting_member_has_the_board_ready_before_back(big):
     p = big()
     rows = p.evaluate(ROWS)

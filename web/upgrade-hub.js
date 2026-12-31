@@ -3582,7 +3582,12 @@ export function mount(C) {
       const rest=document.hidden||H.going||H.detailState==='loading'?REST_MS:lastTouch+REST_MS-performance.now();
       if(rest>0){owedTimer=setTimeout(payBoard,rest);return;}
     }
+    /* the row at the top of the list stays where it is, whatever this paint adds or takes above it: Back returns to the same place */
+    const c=$('hub-center'),from=()=>c.getBoundingClientRect().top,at=c?.scrollTop>40&&H.section==='board'?[...$('hub-rows').querySelectorAll(':scope>tr[data-record]')].find(n=>n.getBoundingClientRect().bottom>from()+1):null,
+      y=at?at.getBoundingClientRect().top-from():0;
     paintBoard(true);
+    const now=at&&(at.isConnected?at:$('hub-rows').querySelector(`:scope>tr[data-record="${CSS.escape(at.dataset.record)}"]`));
+    if(now?.getClientRects().length){const d=now.getBoundingClientRect().top-from()-y;if(Math.abs(d)>.5)c.scrollTop+=d;}
   }
   /* what ran out while the board is owed (a price, a stake, an estimate) leaves the rows drawn on this page at its own moment, as it
      leaves the card: only those rows are read and written again, the order and the rest of the board follow with the owed paint */
@@ -4692,7 +4697,7 @@ export function mount(C) {
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
     if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore&&!H.slipBack){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
     const slip=H.slipBack;H.slipBack=null;
-    markOpen();if(owed)paintBoard();                           /* what changed on the board while the card covered it: once, before it is seen */
+    markOpen();if(owed)payBoard(true);                           /* what changed on the board while the card covered it: once, before it is seen */
     if(H.research?.backToMore?.(id,restore&&!slip))return;
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
