@@ -25,6 +25,7 @@ def prime(con, players, cutoff, deadline, window=None, primary=False):
     if (primary and getattr(window, "sport", None) == "nhl" and getattr(window, "wide", False)
             and con is getattr(window, "con", None)):
         window.primary_cutoff = cutoff
+        window.before_interrupt = frozenset()
     if time.monotonic() >= deadline:
         return {}
     # Dedicated snapshot from history_batch, never the worker's writer.
@@ -66,7 +67,22 @@ def prime(con, players, cutoff, deadline, window=None, primary=False):
                         break
                     ready.update(batch)
                 return ready if con.in_transaction else {}
-            ready.update(_read(con, want, cutoff, deadline, window))
+            try:
+                fresh = _read(con, want, cutoff, deadline, window)
+            except sqlite3.Error as exc:
+                # With 33 warm skaters, the other 95 no longer get the grouped
+                # interrupt path above. Keep only IDs already selected by
+                # Window.get on this view. No rows from this cancelled batch
+                # may enter a result cache or the next price pass.
+                if (primary and ready and len(players) >= 96 and len(set(players)) == len(players)
+                        and getattr(window, "sport", None) == "nhl" and getattr(window, "wide", False)
+                        and getattr(window, "con", None) is con and con.in_transaction
+                        and ((getattr(exc, "sqlite_errorcode", 0) or 0) & 255) == sqlite3.SQLITE_INTERRUPT
+                        and os.getenv("SPORTS_NHL_COLD_BATCH_1228", "1") == "1"
+                        and os.getenv("SPORTS_NHL_KEEP_PRIMED_1231", "1") == "1"):
+                    window.before_interrupt = frozenset(p for p, rows in ready.items() if rows)
+                raise
+            ready.update(fresh)
         return ready
     except sqlite3.Error:
         # Database busy, interrupted scan, old schema or missing covering index.

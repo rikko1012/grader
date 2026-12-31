@@ -146,7 +146,7 @@ def _period_batch(ordered):
                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
 
 
-def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False, padded=None):
+def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False, padded=None, recovered=None):
     """Schedule groups with every required page already on hand.
 
     The links are read hints only. Keep one early turn for a different cold
@@ -163,9 +163,14 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
             ready.append(batch)
         else:
             cold.append(batch)
-    if not cold or (not ready and not late):
+    if not cold:
         return rows
-    if not late:
+    if not ready and not late:
+        if not recovered:
+            return rows
+        # No previous reorder: preserve the original order of every disk read.
+        padded = period_hints = None
+    elif not late:
         at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
         ready.insert(4, cold.pop(at))
     if padded:
@@ -193,6 +198,18 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
             pid = period_hints.get(id(batch[0]))
             return len(batch) == 1 and pid is not None and pid in boxes and pid in details
         cold.sort(key=lambda batch: not on_hand(batch))
+    if recovered:
+        # Leave the existing disk turn in place. A stopped SELECT only
+        # contributes schedule hints, never the result of an incomplete read.
+        held_boxes, held_details = recovered
+
+        def available(batch):
+            pid = _nhl_read_group(batch[0])[0]
+            return (pid in held_boxes
+                    and any(r["offer"].get("scope") == "full_game" for r in batch)
+                    and (pid in held_details
+                         or not any(splits.supported("nhl", r["offer"]) for r in batch)))
+        cold.sort(key=lambda batch: not available(batch))
     return [r for group in ready + cold for r in group]
 
 
@@ -1095,12 +1112,26 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             # history prefix can move. Keep all forecast and wire positions.
             check_primed = False
             boxes = slate.primed(path) if slate else history.primed_nhl(path, as_of)
-            if boxes:
+            recovered = None
+            if hasattr(history, "nhl_before_interrupt"):
+                extra = history.nhl_before_interrupt(path, as_of), history.nhl_before_interrupt(split_db, as_of)
+                if any(extra):
+                    # A compressed board slot alone cannot guarantee a free
+                    # read once its separate validation clock expires.
+                    held = extra[0] | extra[1]
+                    recovered = (held & (extra[0] | history.primed_nhl(path, as_of)),
+                                 held & (extra[1] | history.primed_nhl(split_db, as_of)))
+            if boxes or (recovered and recovered[0]):
                 details = slate.primed(split_db) if slate else history.primed_nhl(split_db, as_of)
-                padded = ((slate, path, split_db) if slate and os.getenv("SPORTS_NHL_STANDARD_PINS_1230", "1") == "1"
+                if slate and recovered:
+                    # The other half of a recovered pair can be complete
+                    # without a board slot too. Only touch resident IDs.
+                    slate.interrupted = {path: recovered[0], split_db: recovered[1]}
+                padded = ((slate, path, split_db) if boxes and slate and os.getenv("SPORTS_NHL_STANDARD_PINS_1230", "1") == "1"
                           and any(p and p.padded for p in slate.files.values()) else None)
-                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details, period_hints,
-                                         late=offset * 3 >= hockey_rows, padded=padded)
+                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details,
+                                         period_hints if boxes else None, late=offset * 3 >= hockey_rows,
+                                         padded=padded, recovered=recovered)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail

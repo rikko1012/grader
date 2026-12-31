@@ -357,6 +357,17 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False, vlr_samp
                 return frozenset(pid for pid, rows in packed[1].items() if rows)
             read.primed_nhl = primed_nhl
 
+            def before_interrupt(path, as_of):
+                """Order hints only. Every result must still go through read()."""
+                path = Path(path)
+                active = windows.get(path)
+                if (active and active.before_interrupt and active.sport == "nhl" and active.wide
+                        and active.sample == 40 and path in cached and cached[path][0] == as_of
+                        and active.con is opened.get(path) and active.con.in_transaction):
+                    return active.before_interrupt.intersection(active.players)
+                return frozenset()
+            read.nhl_before_interrupt = before_interrupt
+
             def resident_nhl(path, as_of):
                 """IDs for scheduling only. Never return a page or issue a player query."""
                 path = Path(path)

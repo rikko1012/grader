@@ -155,6 +155,7 @@ class Window:
         self.priority = frozenset()
         self.primary_priority = None  # Same-build NHL roster only, never written to disk.
         self.primary_cutoff = None
+        self.before_interrupt = frozenset()  # Scheduling hints on this primary snapshot only.
         self.board_marks = None
         self.full = False
         self.dirty = False
