@@ -3573,7 +3573,7 @@ export function mount(C) {
      is seen. The clock of the open line and of the slip's picks goes on meanwhile. The desktop board, in sight beside the card, is
      painted at once as before. */
   const REST_MS=1500;
-  let owed=false,owedTimer=0,lastTouch=0,drawn=[];
+  let owed=false,owedRetiring=false,owedTimer=0,lastTouch=0,drawn=[];
   const boardCovered=()=>cardOpen()&&!DESKTOP.matches&&isOpen()&&H.section==='board';
   function payBoard(now){
     clearTimeout(owedTimer);owedTimer=0;
@@ -3584,10 +3584,11 @@ export function mount(C) {
     }
     /* the row at the top of the list stays where it is, whatever this paint adds or takes above it: Back returns to the same place */
     const c=$('hub-center'),from=()=>c.getBoundingClientRect().top,at=c?.scrollTop>40&&H.section==='board'?[...$('hub-rows').querySelectorAll(':scope>tr[data-record]')].find(n=>n.getBoundingClientRect().bottom>from()+1):null,
-      y=at?at.getBoundingClientRect().top-from():0;
-    paintBoard(true);
-    const now=at&&(at.isConnected?at:$('hub-rows').querySelector(`:scope>tr[data-record="${CSS.escape(at.dataset.record)}"]`));
-    if(now?.getClientRects().length){const d=now.getBoundingClientRect().top-from()-y;if(Math.abs(d)>.5)c.scrollTop+=d;}
+      y=at?at.getBoundingClientRect().top-from():0,was=retiringGames;
+    retiringGames=was||owedRetiring;                           /* only games that began: such a paint never leaves the sport */
+    try{paintBoard(true);}finally{retiringGames=was;}
+    const row=at&&(at.isConnected?at:$('hub-rows').querySelector(`:scope>tr[data-record="${CSS.escape(at.dataset.record)}"]`));
+    if(row?.getClientRects().length){const d=row.getBoundingClientRect().top-from()-y;if(Math.abs(d)>.5)c.scrollTop+=d;}
   }
   /* what ran out while the board is owed (a price, a stake, an estimate) leaves the rows drawn on this page at its own moment, as it
      leaves the card: only those rows are read and written again, the order and the rest of the board follow with the owed paint */
@@ -3610,7 +3611,7 @@ export function mount(C) {
       laterJobs.delete('board');publishExtra();hubTitle();
       const open=rec(H.detail);
       openLines([...new Set([open,rec(H.expanded),...(open?C.siblings(open):[]),...T.legs.map(l=>R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))),...drawn.map(d=>d.id&&rec(d.id))])].filter(Boolean));   /* asks the expiry clock for their deadlines, as the board's own pass does */
-      owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
+      owedRetiring=retiringGames&&(!owed||owedRetiring);owed=true;if(!owedTimer)owedTimer=setTimeout(payBoard,REST_MS);
       paintStrip();                                            /* the open card's own line, Add and stake: in sight, so now, as with every board paint */
       return;
     }
@@ -4687,6 +4688,7 @@ export function mount(C) {
   }
   function closeCard(restore=true) {
     const id=H.expanded;
+    if(owed)payBoard(true);                                     /* what changed on the board while the card covered it: once, before it is seen, and as a board under a card (a sport left without lines goes to All, as before) */
     clearPendingLine();stopSwitch();H.propSeen=null;
     if(G.key)clearChat(null);
     H.expanded=null;H.detail=null;H.detailDoc=null;H.detailRev=null;H.detailReload=null;H.detailIssue=null;H.detailState='idle';H.detailSeq++;H.cardRecs=null;
@@ -4697,7 +4699,7 @@ export function mount(C) {
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
     if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore&&!H.slipBack){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
     const slip=H.slipBack;H.slipBack=null;
-    markOpen();if(owed)payBoard(true);                           /* what changed on the board while the card covered it: once, before it is seen */
+    markOpen();
     if(H.research?.backToMore?.(id,restore&&!slip))return;
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
