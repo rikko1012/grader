@@ -40,6 +40,8 @@ def no_live_prizepicks(monkeypatch, tmp_path):
     monkeypatch.setattr(dota_pp_direct, "SNAPSHOT", tmp_path / "dota_pp_last.json")
     monkeypatch.setattr(dota_pp_direct, "LINES", tmp_path / "dota_pp_lines.jsonl")
     monkeypatch.setenv("SCOUT_DOTA_PP_DIRECT", "0")
+    import card_ready                                  # slow-1231: a test's slow reads never reach the repo folder
+    monkeypatch.setattr(card_ready, "_slow_path", lambda: tmp_path / "slow_cards.json")
     monkeypatch.setenv("SPORTS_SEL1", "0")      # sel-1 (live default ON): sports/tests/test_sel1_1217.py turns it on
     for k in ("SPORTS_SETTLE_CURRENT_REVISION", "SPORTS_FIX_PRIOR_GAMES", "SPORTS_FIX_PROJ_MEAN", "SPORTS_FIX_POS_ORDER",
               "SPORTS_FIX_CRAWL_RETRY", "SPORTS_NFL_SNAPS_KEEP", "SPORTS_ATTACH_IDENTITY", "SPORTS_POOL_BOARD_MODEL",

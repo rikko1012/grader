@@ -40,6 +40,9 @@ slips_recommended.jsonl
 # research workspace store (DATA_DIR on the server, the repo folder on a local run)
 workspace.db*
 
+# stage times of slow card reads (card_ready.py; DATA_DIR on the server, the repo folder on a local run)
+slow_cards.json*
+
 # HLTV map-chances check (mapchances.py; DATA_DIR on the server, the repo folder on a local run)
 map_chance_check.db*
 
