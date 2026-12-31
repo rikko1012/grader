@@ -77,6 +77,7 @@ def test_switch_to_line_history_keeps_tabs_in_place(webkit, app, monkeypatch, na
                 table.wait_for(state="attached", timeout=5000)
                 assert table.evaluate("""el => {
                     const count=el.tBodies[0].rows.length;
-                    return count > 0 && (count > 2 || getComputedStyle(el).display === 'grid') &&
+                    return count > 0 && el.dataset.books === (count > 2 ? 'many' : String(count)) &&
+                        (count > 2 || getComputedStyle(el).display === 'grid') &&
                         el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1;
                 }""")
