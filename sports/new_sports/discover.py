@@ -506,6 +506,15 @@ def batch(sport,day,root,max_details=4,client=None):
 
 # One member build may cross a schedule refresh. Only remember calendar bytes
 # read by this call, never a prior board, forecast, price, game log or roster.
+class _ShortNhlPin(dict):
+    """Yesterday was never read before the eager pin deadline."""
+    paired_only = False
+
+    def __init__(self, pages, path, room):
+        super().__init__(pages)
+        self.unread = path, room
+
+
 def pin_nhl(directory, at):
     """Only this build's local schedule. Never carry a roster, grade, log or price."""
     if directory.name != "nhl":
@@ -513,6 +522,9 @@ def pin_nhl(directory, at):
     pages, room, stop = {}, 65536, time.monotonic() + .025
     for offset in (0, -1, 1):
         if room <= 0 or time.monotonic() >= stop:
+            if room > 0 and offset == -1 and pages:
+                yesterday = (at.date() - timedelta(days=1)).isoformat() + ".json"
+                return _ShortNhlPin(pages, directory / "calendar" / yesterday, room)
             break
         day = at.date() + timedelta(days=offset)
         path = directory / "calendar" / (day.isoformat() + ".json")
@@ -641,7 +653,7 @@ def _same_cfb_day(path, at, updated, stamp, pinned):
         return earlier, seen
 
 
-def _recent(path, field, at, pinned=None, conflicts=None, recovered=None):
+def _recent(path, field, at, pinned=None, conflicts=None, recovered=None, remember=None):
     """A partial local file cannot make a different team's catalog unavailable."""
     try:
         raw = path.read_bytes()
@@ -650,6 +662,10 @@ def _recent(path, field, at, pinned=None, conflicts=None, recovered=None):
         if isinstance(data[field], list) and 0 <= (at - stamp).total_seconds() <= 21600:
             if pinned and path in pinned and raw != pinned[path][1]:
                 pinned.pop(path, None)
+            if remember is not None:
+                room, staged = remember
+                if len(raw) <= room:
+                    staged[path] = at, raw
             return data, stamp
         if conflicts is not None and stamp > at:
             # A second date may already report this same game as rescheduled.
@@ -692,9 +708,15 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     prefix = f"{sport}:{source}:"
     events={};players={}
     tails = {}
-    paths = sorted((directory/'calendar').glob('*.json'))[-16:]
     pages = cfb_pages if sport == "cfb" else nhl_pages if sport == "nhl" else None
     recovered = set() if pages and sport == "nhl" else None
+    # A slow eager read can miss yesterday. The first ordinary lookup already
+    # reads that file. Keep its exact bytes once, within the original size cap.
+    unread = None
+    if isinstance(pages, _ShortNhlPin):
+        unread, pages.unread = pages.unread, None
+    staged = {}
+    paths = sorted((directory/'calendar').glob('*.json'))[-16:]
     backup = {}
     ordinary = []
     if pages:
@@ -702,7 +724,8 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
             pages.pop(missing)
     conflicts = {} if pages else None
     for p in paths:
-        data, stamp = _recent(p, "events", at, pages, conflicts, recovered)
+        remember = (unread[1], staged) if unread and p == unread[0] else None
+        data, stamp = _recent(p, "events", at, pages, conflicts, recovered, remember)
         source_events = backup if recovered and p in recovered else events
         if recovered is not None and source_events is events and data.get("events"):
             ordinary.append((p, len(data["events"]) if set(data) == {"events", "observed_at"} else 0))
@@ -732,10 +755,13 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
     # A timestamp-only rewrite can happen between the standard and alternative
     # reads. Keep both dates in their original order with their original clocks.
     paired = None
+    retain_pair = False
     if recovered is not None:
+        pair_required = isinstance(pages, _ShortNhlPin) and pages.paired_only
         if (len(recovered) == 1 and backup
                 and all(conflicts.get(k) == 1 and row is not None for k, (_, row) in backup.items())
-                and (not events or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts))):
+                and ((not events and not pair_required)
+                     or _independent_nhl_day(ordinary, pages, at, events, backup, conflicts))):
             if events:
                 paired = next(iter(recovered))
                 events = backup | events if paired < ordinary[0][0] else events | backup
@@ -744,6 +770,10 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
         else:
             for path in recovered:
                 pages.pop(path, None)
+        retain_pair = (bool(staged) and not conflicts and not recovered and len(ordinary) == 2
+                       and ordinary[0][0] in staged and ordinary[1][0] in pages and pages[ordinary[1][0]][0] == at
+                       and all(0 < n <= 32 for _, n in ordinary) and sum(n for _, n in ordinary) == len(events)
+                       and all(e is not None for _, e in events.values()))
         conflicts = None  # Never change the ordinary NHL result on another date.
     live = [e for _, e in events.values() if e is not None
             and (not conflicts or conflicts.get(e["id"], 0) < 2)]
@@ -769,6 +799,11 @@ def load(directory,now,scorer_tail=None,*,cfb_pages=None,nhl_pages=None):
             except (ValueError, TypeError, KeyError, OverflowError):
                 valid = False
             _latest(players, (player["id"],tid), player if valid else None, stamp)
+    if retain_pair and len(players) == len({pid for pid, _ in players}):
+        # Never influence this lookup. Only a subsequent recheck of both
+        # dates can admit a clock-only rewrite on the price pass.
+        pages.update(staged)
+        pages.paired_only = True
     if paired and len(players) != len({pid for pid, _ in players}):
         # The same official skater on two clubs cannot justify adding a date.
         # Keep the ordinary result exactly as it would be without the pin.
