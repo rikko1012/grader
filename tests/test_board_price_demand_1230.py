@@ -96,6 +96,8 @@ def test_uncertain_empty_or_existing_more_rows_still_refresh(tmp_path, state):
 
 LOAD = """
 let extraRead=0,more=0;
+let drained=0;
+const readPrice={drain(){drained++}};
 const H={sport:'nba',book:'all',section:'board',polledAt:{}};
 const R={boards:{nba:{at:1},nfl:{at:2}},readBoard:{drain(){}}};
 const isOpen=()=>true,allowed=()=>['nba','nfl'],visibleSports=()=>H.sport==='all'?allowed():[H.sport];
@@ -111,7 +113,7 @@ def test_old_board_completion_cannot_trigger_unrelated_sport_prices(tmp_path):
 (async()=>{
   const stale=load();H.sport='nfl';
   const live=load();pending.get('nfl')();await live;
-  pending.get('nba')();await stale;assert.equal(more,1);
+  pending.get('nba')();await stale;assert.equal(more,1);assert.equal(drained,2);
   H.book='book';
   const unrelated=load(true,['nba']);pending.get('nba')();await unrelated;
   assert.equal(extraRead,0);
