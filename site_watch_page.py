@@ -176,6 +176,8 @@ def _lost(doc, now):
         for e in reversed(events):
             built = f", board of {time.strftime('%H:%M:%S', time.gmtime(e['board_at']))} UTC" if e.get("board_at") else ""
             when = f"{_ago(e['last'], now)}, for {age_text(e['last'] - e['first'])}{built}"
+            if e.get("lines", 0) > sum(r[-1] for r in e["rows"]):
+                when += f". {e['lines']:,} lines at once, not all are named"
             rows += [f'<li><div><b>{escape(" · ".join((app, stat, period)).replace("_", " "))}</b>'
                      f'<small>{escape(f"{what}: {why}. {when}")}</small></div><span class="num">{n:,} lines</span></li>'
                      for app, stat, period, what, why, n in e["rows"]]

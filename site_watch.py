@@ -672,7 +672,8 @@ def read_audit(doc, now, mem=None):
         return Seen("wrong", seen.age_s, seen.note)
     late = {lg for lg, n in _d(doc.get("rounds")).items() if n >= doc["round_runs"]}
     if late and not (doc.get("findings") or (False,))[0]:       # each run goes on where the last one stopped, so one round should be done by now
-        return Seen("wrong", seen.age_s, f"No full round of the {name(late)} cards in {doc['round_runs']} runs", still=True)
+        return Seen("wrong", seen.age_s, f"No full round of the {name(late)} cards in {doc['round_runs']} runs"
+                    + (f". {doc['findings'][2]}" if doc.get("findings") else ""), still=True)
     if seen.level != "wrong" and doc.get("findings"):
         urgent, incomplete, note = doc["findings"]
         return Seen("wrong" if urgent else "look", seen.age_s, note, still=incomplete)

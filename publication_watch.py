@@ -8,6 +8,7 @@ network, raw provider data, member state or work on the read path.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 
 DAY = 86400
@@ -108,6 +109,7 @@ def _why(rec):
     return ", ".join(out)
 
 
+_TAG = re.compile(r"[A-Za-z0-9._+\-]{1,56}")          # member_coverage's rule for a word that may leave this module
 _LOST = {1: "history", 2: "forecast", 3: "history and forecast", 4: "matchup history", 5: "history", 6: "matchup history and forecast",
          7: "history and forecast"}
 
@@ -120,7 +122,7 @@ def _name_losses(prior, result, lost, now):
         missing = waiting.get(key, 0) & ~(result["samples"].get(key) or 0) & _EVIDENCE
         if missing:
             m = rec["market"]
-            row = (*(x if type(x) is str and len(x) <= 56 else "other" for x in (rec["offer"]["platform"], m["stat"], m["period"])),
+            row = (*(x if type(x) is str and _TAG.fullmatch(x) else "other" for x in (rec["offer"]["platform"], m["stat"], m["period"])),
                    _LOST[missing], why(rec) or "the line looks complete")
             rows[row] = rows.get(row, 0) + 1
     if rows:

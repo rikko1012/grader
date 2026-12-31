@@ -1355,7 +1355,7 @@ def _remember(mem, now, source, first, last, built, rows):
         largest = {tuple(r[:-1]): r[-1] for r in same["rows"]}
         for r in rows:
             largest[tuple(r[:-1])] = max(r[-1], largest.get(tuple(r[:-1]), 0))
-        same.update(last=last, rows=[[*k, n] for k, n in sorted(largest.items(), key=lambda x: (-x[1], x[0]))][:LOST_ROWS])
+        same.update(last=last, lines=max(sum(r[-1] for r in rows), same.get("lines", 0)), rows=[[*k, n] for k, n in sorted(largest.items(), key=lambda x: (-x[1], x[0]))][:LOST_ROWS])
     if log:
         mem["lost_lines"] = sorted(log, key=lambda e: e["last"])[-LOST_KEEP:]
     else:
@@ -1444,8 +1444,11 @@ def assess(sport, data, mem, now, up):
         # and unconfirmed empty boards never finish this migration.
         mem["projection_basis"] = "athlete"
         if named is not None:
-            old = [k for k in mem.get("lost_history") or () if k in mem["markets"] and not mem["markets"][k][1]]
-            _remember(mem, now, "board", None, now, at, _named(item, named, sorted({*degraded, *old})))
+            try:
+                old = [k for k in mem.get("lost_history") or () if k in mem["markets"] and not mem["markets"][k][1]]
+                _remember(mem, now, "board", None, now, at, _named(item, named, sorted({*degraded, *old})))
+            except Exception:                           # the names only explain a loss, they never decide whether there is one
+                mem.pop("lost_lines", None)
     text = f"{n['listed']:,} listed, {n['history_ready']:,} with history, {n['no_projection']:,} without a main projection"
     # These counters partition raw gaps only. They never repair forecast,
     # bookmaker, grade, wager or player-history alerts.

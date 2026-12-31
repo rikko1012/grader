@@ -181,7 +181,7 @@ def test_two_runs_together_read_every_card(audit, monkeypatch, restart):
 def test_a_round_that_never_ends_alarms(audit):
     assert [audit(n=100)[1].level for _ in range(5)] == ["look"] * 3 + ["wrong"] * 2
     seen = audit(n=100, restart=True)[1]
-    assert seen.level == "wrong" and "NBA" in seen.note, "a restart does not start the count again"
+    assert seen.level == "wrong" and "NBA" in seen.note and "cards not verified" in seen.note, "a restart does not start the count again"
     assert audit(n=5)[1].level == "good"
 
 
@@ -323,7 +323,7 @@ def test_lost_lines_are_named_by_market_app_and_reason(monkeypatch):
     (event,) = mem["lost_lines"]
     assert event["rows"] == [["prizepicks", "points", "game", "linked history",
                               "no past results, no projection, player not linked, view only, past results only", 3]]
-    assert event["first"] == SEEN + 60 and event["last"] == SEEN + 120 and event["board_at"] == SEEN + 60
+    assert event["lines"] == 3 and event["first"] == SEEN + 60 and event["last"] == SEEN + 120 and event["board_at"] == SEEN + 60
     assert "private" not in json.dumps(mem["lost_lines"])
     monkeypatch.setenv("SCOUT_COVERAGE_NAMES", "0")
     plain, mem = looks(good, bad, bad)
@@ -400,6 +400,22 @@ def test_a_failure_to_name_never_changes_the_check(monkeypatch):
     monkeypatch.undo()
     for broken in ({"history": "x"}, {"history": {"l10": {"n": []}}}, {"scout": 5}, {"player": 7, "history": {}}):
         assert pw.why({**sample(), **broken}) == "unreadable line"
+
+
+def test_a_failure_to_name_never_changes_the_board_check(monkeypatch):
+    good, bad = soccer(), [r for r in soccer() if not unlink(r)]
+    seen, _ = looks(good, bad)
+    monkeypatch.setattr(mc, "_named", lambda *a: 1 / 0)
+    again, mem = looks(good, bad)
+    assert again == seen and seen[0] == "wrong" and "lost_lines" not in mem
+
+
+def test_a_market_that_is_no_plain_word_is_not_repeated():
+    good, bad = published(0), published(0, False, 0)
+    for r in (good, bad):
+        r["market"]["stat"] = "Made Up Name scores"
+    out = pw.summary(cycle(cycle(None, SEEN, good), SEEN + 30, bad))
+    assert out["lost_lines"][0][3][0][1] == "other" and "Made Up" not in json.dumps(out)
 
 
 def test_the_owner_sees_the_names_and_nobody_else(watch):          # noqa: F811
