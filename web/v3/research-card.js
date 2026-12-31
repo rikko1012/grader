@@ -7,7 +7,7 @@
  const e=x=>V.esc(String(x??'')), frac=x=>n(x)?num(100*x)+'%':'—', pct=x=>n(x)?num(x,0)+'%':'—';
  const id=r=>[r.sport,r.offer.platform,r.offer.offer_id].join('|');
  const label=r=>r.offer.platform_label||r.offer.platform;
- const stat=r=>r.market.stat_label||r.market.stat||'';
+ const stat=r=>window.scoutCardUI?.statName?.(r)||r.market.stat_label||r.market.stat||'';
  const word=s=>s==='over'?'Over':'Under', marker=(s,d='')=>'<b>'+e(s)+'</b>'+(d?'<small>'+e(d)+'</small>':'');
  const table=(labels,rows)=>'<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+labels.map(l=>'<th scope="col">'+e(l)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
  const row=(...items)=>'<tr><td>'+items.join('</td><td>')+'</td></tr>';
@@ -248,15 +248,18 @@
  }
  V.playerExtras=function({r,doc,head,side,research,sample}){
    const header=head.__v3Card, offers=arr(header.offers);
-   let news='', matches='', links='';
+   let news='', matches='', links='', manual='';
    if(!r.player?.key||!r.event?.id||header.doc!==doc)return {};
    try{links=markets(r,arr(header.markets),header.now?.()??Date.now(),head);}catch{}
    try{matches=matchup(r,research,header.now?.()??Date.now());}catch{}
    try{const extra=V.matchFocus?.({r,doc,head,header,research});if(extra)matches='<div class="rx-detail">'+extra+'</div>'+matches;}catch{}
    try{news=V.lineReplay?.({r,doc,head,header,side,offers,sample,local:rows=>replay(r,side,rows,sample)}) ?? replay(r,side,offers,sample);}catch{}
-   try{news+=V.testLine?.({r,doc,head,header,side,sample}) || '';}catch{}
+   try{manual=V.testLine?.({r,doc,head,header,side,sample}) || '';}catch{}
+   const replays=news;news='';
    try{news+=V.researchTape?.({r,doc,head,header,side,offers,research}) ?? timeline(r,doc,offers);}catch{try{news+=timeline(r,doc,offers);}catch{}}
    try{news+=V.researchCalls?.({r,doc,head,header,side,offers,research,sample})||'';}catch{}
+   /* audit-cards-1231: no Line history tab for the empty form alone. A member who is on the tab keeps it. */
+   news=replays||news||head.parentElement?.dataset.v3tab==='history'?replays+manual+news:'';
    return {matchup:matches,markets:links,history:news?'<div class="rx-detail">'+news+'</div>':''};
  };
  setInterval(()=>{

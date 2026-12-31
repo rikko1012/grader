@@ -138,6 +138,86 @@ const cases = {
     assert.match(t, /ZZZ allow to G\|+25\.1 per player a game\|+10th most of 32 teams, average 24\.0 per player/); assert.doesNotMatch(t, /143/);
     assert.match(say(r('nhl'), {}, {...mean, rate: .163, mean: .201, rank: 30, role: 'all skaters'}), /ZZZ allow to all skaters\|+0\.16 per player a game\|+3rd fewest of 32 teams, average 0\.20 per player/);
   },
+  names() {
+    const {statName, measureName} = load('web/upgrade-cards.js', ['COURT', 'STAT_NAMES', 'nameKey', 'statName', 'measureName']);
+    const say = (sport, stat, stat_label, period_label = 'Full game') => statName({sport, market: {stat, stat_label, period_label}});
+    for (const l of ['3PTM', '3-PT Made', '3-Pointers Made']) assert.equal(say('nba', 'threes', l), '3-pointers made');
+    for (const l of ['PRA', 'Pts + Rebs + Asts', 'Pts+Rebs+Asts']) assert.equal(say('cbb', 'pra', l), 'Pts+Rebs+Asts');
+    for (const l of ['Anytime Goalscorer', 'Goals']) assert.equal(say('nhl', 'goals', l), 'Goals');
+    for (const l of ['1st Period Shots on Goal', 'Shots On Goal']) assert.equal(say('nhl', 'shots_on_goal', l, '1st period'), 'Shots on Goal');
+    for (const l of ['1H Pass Yards', 'Pass Yards']) assert.equal(say('cfb', 'pass_yds', l, '1st half'), 'Pass Yards');
+    for (const l of ['Rush + Rec TDs', 'Anytime TDs', 'Anytime TD']) assert.equal(say('nfl', 'rush_rec_td', l), 'Anytime TDs');
+    assert.equal(say('nfl', 'tackles', 'Tackles+Ast'), 'Tackles + Assists');
+    // a name that is not on the list says something else: it stays
+    assert.equal(say('nba', 'points', 'Points (Combo)'), 'Points (Combo)');
+    assert.equal(say('nfl', 'rec_yds', 'Rec Yards (Combo)'), 'Rec Yards (Combo)');
+    assert.equal(say('cfb', 'pass_yds', '1H Pass Yards'), '1H Pass Yards');      // the record says full game: the name is not cut
+    assert.equal(say('cs2', 'kills', 'MAPS 1-2 Kills'), 'MAPS 1-2 Kills');
+    assert.equal(statName({sport: 'nba', market: {}}), '');
+    assert.equal(measureName('Xa · last 5'), 'xA · last 5'); assert.equal(measureName('espn, fotmob'), 'ESPN, FotMob');
+    assert.equal(measureName('Full Match Keeper Conceded'), 'Goals conceded'); assert.equal(measureName('Minutes'), 'Minutes');
+  },
+  order() {
+    const {leadTabs} = load(PLAYER, ['LEAD_TABS', 'leadTabs']);
+    const list = ['results', 'study', 'conditions', 'game', 'matchup', 'court', 'lineups', 'role', 'history', 'evidence', 'lines'].map(k => [k, k]);
+    const say = (sport, panels = {matchupLead: true}, from = list) => leadTabs({sport}, from, panels).map(t => t[0]);
+    assert.deepEqual(say('nfl').slice(0, 4), ['results', 'game', 'matchup', 'study']);
+    assert.deepEqual(say('nhl').slice(0, 4), ['results', 'matchup', 'role', 'study']);
+    assert.deepEqual(say('soccer').slice(0, 4), ['results', 'matchup', 'lineups', 'study']);
+    assert.deepEqual(say('tennis').slice(0, 3), ['results', 'court', 'matchup']);
+    for (const s of ['nba', 'cs2', 'lol', 'dota', 'cbb']) assert.deepEqual(say(s), list.map(t => t[0]));
+    assert.deepEqual(say('nhl', {}).slice(0, 3), ['results', 'role', 'study']);                 // the match price alone does not lead
+    for (const s of ['nfl', 'nhl', 'soccer', 'tennis', 'nba']) assert.deepEqual([...say(s)].sort(), list.map(t => t[0]).sort());   // none added, none lost
+    assert.deepEqual(say('nhl', {matchupLead: true}, [['results', 'r'], ['evidence', 'e']]), ['results', 'evidence']);
+  },
+  demon() {
+    const v = {kind: 'binary', p: .179, n: 20, model_grade: 'D'}, r = {market: {stat_label: 'Double-Double'}, scout: {}, history: {l20: {over: 1}}};
+    const {gradeChip} = load(HUB, ['gradeChip', 'offeredNote'], {num, esc, pct: x => (100 * x).toFixed(1) + '%', C: {offeredRead: () => v}});
+    for (const detail of [true, false]) {
+      const t = gradeChip(r, detail);
+      assert.doesNotMatch(t, /<b|>D</); assert.match(t, /h-offered-band/); assert.match(t, /Double-double in 1 of 20 games/); assert.match(t, /Over 17\.9%/);
+    }
+    v.kind = 'model';
+    assert.match(gradeChip(r, true), /<b class="h-band-d">D<\/b>/);          // a standard line that offers Over only keeps its letter
+  },
+  units() {
+    const {unitOf, ownNone, modelSample} = load(PLAYER, ['unitOf', 'ownNone'], {});
+    assert.equal(unitOf({sport: 'soccer'}, 1), 'match'); assert.equal(unitOf({sport: 'soccer'}, 4), 'matches'); assert.equal(unitOf({sport: 'nba'}, 4), 'games');
+    assert.equal(unitOf({sport: 'val'}, 1), 'series'); assert.equal(unitOf({sport: 'cod'}, 4), 'series');
+    const r = {scout: {chance_withheld: true, validation: {detail: "The model used none of this player's past games at this stat, so Grader shows no chance on this line"}}};
+    assert.equal(ownNone(r), true); assert.equal(ownNone({scout: {...r.scout, chance_withheld: false}}), false); assert.equal(ownNone({}), false);
+    const V = {}, src = require('./sport_cards_harness').read(PLAYER), at = src.indexOf('  V.researchNote = '), fn = src.slice(at, src.indexOf('\n', at));
+    new Function('V', 'ownNone', fn)(V, ownNone);
+    assert.equal(V.researchNote(r, 'Results are shown. The estimate uses the last 0 games.'), 'Results are shown.');
+    assert.equal(V.researchNote({scout: {}}, 'The estimate uses the last 9 games.'), 'The estimate uses the last 9 games.');
+  },
+  role() {
+    const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+    const env = {num, esc, avg, one: v => num(v) ? v.toFixed(1) : '—', two: v => num(v) ? v.toFixed(2) : '—', plain: v => typeof v === 'string' ? v.trim() : '', validPct: () => false, ratio: () => null,
+      roleMaps: () => ({ranks: [], n: 0}), fact: (a, b, c) => `[${a}=${b}${c ? ' ' + c : ''}]`, panel: (c, a, b, h) => h};
+    const {rolePanel} = load('web/v3/splits.js', ['iceTime', 'cardWorkload', 'rolePanel'], env);
+    const card = (sport, role, stats, doc = {}) => rolePanel({r: {sport, player: {name: 'Example Player', role}}, rows: stats.map(s => ({stats: s, value: 1})), stat: 'x', unit: 'games', doc});
+    const wr = [{red_zone_targets: 2, red_zone_carries: 0, pass_att: 0, targets: 9}, {red_zone_targets: 0, red_zone_carries: 0, pass_att: 0, targets: 6}];
+    const snaps = {sports_card: {part: 'targets', games: [{pl: 1, p: 9}, {pl: 1, p: 6}, {pl: 0, p: 0}], engine: {rows: [{key: 'snap_share_l3', value: .803}]}}};
+    let t = card('nfl', 'WR', wr, snaps);
+    assert.match(t, /\[Avg targets=7\.5\]/); assert.match(t, /\[Avg red zone targets=1\.0\]/); assert.match(t, /\[Snap share=80\.3% Last 3 games\]/);
+    assert.doesNotMatch(t, /carries|pass attempts/); assert.equal(t.match(/Avg targets/g).length, 1);
+    t = card('nfl', 'WR', wr.map(({targets, ...x}) => x), snaps);
+    assert.match(t, /\[Avg targets=7\.5 Last 2 games\]/);                    // the research rows have no targets: the card's own games do
+    assert.doesNotMatch(card('nfl', 'WR', wr, {sports_card: {engine: {rows: [{key: 'snap_share_l3', value: .8, status: 'proxy'}]}}}), /Snap share/);
+    assert.match(card('nfl', 'RB', [{rush_att: 14}, {rush_att: 0}]), /\[Avg carries=7\.0\]/);
+    assert.equal(card('nfl', 'WR', [{pass_att: 0, red_zone_carries: 0}]), '');          // nothing but the position is left: no tab
+    t = card('nhl', 'C', [{minutes: 19.5}, {minutes: 20.9833}]);
+    assert.match(t, /\[Avg ice time=20:14\]/); assert.doesNotMatch(t, /Avg minutes/);
+    assert.match(card('nba', 'G', [{minutes: 30}, {minutes: 0}]), /\[Avg minutes=15\.0\]/);
+  },
+  weather() {
+    const {weatherPanel} = load('web/v3/splits.js', ['weatherPanel'], {num, esc, unique: a => [...new Set(a)], plain: v => typeof v === 'string' ? v.trim() : '', fmt: v => String(v), one: v => v.toFixed(1),
+      validPct: v => num(v) && v >= 0 && v <= 100, sportPanel: (a, b, c) => a + b + c});
+    assert.equal(weatherPanel({}, {venue: 'Example Field', city: 'Example', indoor: false, surface: 'Grass'}), '');
+    assert.match(weatherPanel({}, {venue: 'Example Field', temperature_f: 41}), /Example Field.*41°F/);
+    assert.match(weatherPanel({}, {venue: 'Example Field', sky: 'Rain'}), /Rain/);
+  },
 };
 const name = process.argv[2];
 if (name === 'list') console.log(JSON.stringify(Object.keys(cases)));

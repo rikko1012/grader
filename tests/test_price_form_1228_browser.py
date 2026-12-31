@@ -187,7 +187,11 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
         p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7000)
     row=p.locator("#hub-rows tr[data-record]").filter(has_text="Example Player").first
     row.wait_for(timeout=7000)
-    assert row.locator(".h-offered-band b").inner_text()=="D"
+    # a demon line prints its chance and note, never a letter; the standard Over-only line keeps its own
+    if binary:
+        assert not row.locator(".h-offered-band b").count()
+    else:
+        assert row.locator(".h-offered-band b").inner_text()=="D"
     percent="16.7%" if triple else "17.9%" if binary else "47.1%"
     assert percent in row.inner_text()
     snap(p,f"one-row-{sport}-{width}")
@@ -198,7 +202,9 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     else:
         row.tap()
     card=p.locator("#hub-decision")
-    card.locator(".h-offered-band b").wait_for(timeout=5000)
+    card.locator(".h-offered-band" if binary else ".h-offered-band b").wait_for(timeout=5000)
+    if binary:
+        assert not card.locator(".h-offered-band b").count() and "Form grade" not in card.text_content()
     snap(p,f"one-open-{sport}-{width}")
     assert "0U" in card.text_content() and not card.locator("button.h-dec-add").count()
     assert percent in card.inner_text() and "52.9%" not in card.inner_text()

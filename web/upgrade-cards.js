@@ -4,6 +4,29 @@
  * arithmetic, repeated so the hub and the classic card read the same: the sports splits and window summaries (web/sports/stats.js),
  * and a decimal price shown as American odds. Nothing here is a grade input: no grade, chance, stake or side reads it.
  * Hedge or status words are never shown; a panel with nothing definite to show is left out. */
+/* audit-cards-1231: one printed name per sport, stat and period. The feeds name the same prop in several ways ("3PTM" and "3-pointers made"),
+ * so the card and the board said both. market.stat_label itself stays as the feed sent it: code compares it. */
+const COURT = {blocks: ['Blocks', 'Blocked Shots'], pa: ['Pts+Asts', 'Points + Assists'], pr: ['Pts+Rebs', 'Points + Rebounds'], ra: ['Rebs+Asts', 'Rebounds + Assists'],
+  pra: ['Pts+Rebs+Asts', 'PRA'], threes: ['3-pointers made', '3PTM', '3-PT Made']};
+const STAT_NAMES = {nba: COURT, cbb: COURT, wnba: COURT,
+  nfl: {longest_reception: ['Longest Reception', 'Longest Rec'], pass_att: ['Pass attempts'], pass_cmp: ['Pass completions', 'Pass Comp'], pass_int: ['Interceptions thrown', 'INT'], pass_rush_yds: ['Pass+Rush yards', 'Pass+Rush Yds'],
+    pass_yds: ['Pass yards'], rec: ['Receptions', 'Recs'], rec_yds: ['Receiving yards', 'Rec Yards'], rush_att: ['Rush attempts', 'Rush Atts'], rush_rec_td: ['Anytime TDs', 'Anytime TD', 'Rush + Rec TDs'], rush_yds: ['Rush yards'],
+    tackles: ['Tackles + Assists', 'Tackles+Ast']},
+  cfb: {extra_points: ['XP Made', 'PAT Made'], pass_cmp: ['Pass Completions', 'Completions'], pass_int: ['Interceptions thrown', 'INT', 'INTs Thrown'], pass_yds: ['Pass Yards'], rec_yds: ['Receiving Yards'], rush_yds: ['Rush Yards']},
+  nhl: {goals: ['Goals', 'Anytime Goalscorer'], plus_minus: ['Plus/Minus'], shots_on_goal: ['Shots on Goal']},
+  soccer: {goals_assists: ['Goals + Assists', 'Goal + Assist'], shots: ['Shots', 'Shots Attempted']}};
+/* only a name on this list is changed, so "Points (Combo)" or a new prop keeps its own. A period inside the name ("1H Pass Yards") goes only
+ * where the record carries the period itself, which is printed beside it. */
+const nameKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9(]/g, '');
+export function statName(r) {
+  const m = r?.market || {}, raw = String(m.stat_label || ''), names = STAT_NAMES[r?.sport]?.[m.stat];
+  if (!names) return raw;
+  const bare = nameKey(m.period_label && !/^full/i.test(m.period_label) ? raw.replace(/^(?:[12]H|[1-4]Q|1st Period)\s+/i, '') : raw);
+  return names.some(x => nameKey(x) === bare) ? names[0] : raw;
+}
+/* a source's own field names, in words */
+export const measureName = t => String(t).replace(/\bXgot\b/g, 'xGOT').replace(/\bXg\b/g, 'xG').replace(/\bXa\b/g, 'xA').replace(/\bFull Match Keeper Conceded\b/gi, 'Goals conceded').replace(/\bespn\b/g, 'ESPN').replace(/\bfotmob\b/g, 'FotMob');
+if (typeof window !== 'undefined') Object.assign(window.scoutCardUI ||= {}, {statName, measureName});
 export function panels(X) {
   const {esc, pct, when, sideWord} = X;
   const num = v => typeof v === 'number' && Number.isFinite(v);
@@ -217,7 +240,7 @@ export function panels(X) {
   function sports(r, doc) {
     const S = doc?.sports_card;
     if (!S) return [];
-    const out = [], ln = Number(r.offer.line), stat = esc(r.market.stat_label), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
+    const out = [], ln = Number(r.offer.line), stat = esc(statName(r)), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
     /* lw-1209: a card opened from a withheld row prints no chance - no distribution chart, no ladder - even when the doc it read
        is newer (the line moved and the moved line is unheld: same offer id) or its own record is withheld */
     const fc = S.forecast, det = r.scout?.chance_withheld || doc?.record?.scout?.chance_withheld ? null : S.detail;
@@ -262,7 +285,7 @@ export function panels(X) {
       if (dnp) h += note(`Did not play in ${dnp} of the team’s last 20 games (not counted).`);
       const sp = splits(games, ln, opp);
       if (sp.length) h += `<p class="h-fx-lab">Splits (last ${Math.min(82, games.filter(g => g.pl).length)} games held)</p>` + table(['Split', 'Games', 'Mean', 'Median', 'Over', 'Under', 'Push'], sp.map(x => `<tr><td>${esc(x.label)}</td><td>${x.n}</td><td>${n(x.mean, 1)}</td><td>${n(x.median, 1)}</td><td>${x.over}</td><td>${x.under}</td><td>${x.push}</td></tr>`)) + note('Descriptive only: splits move the projection only after a chronological test.');
-      out.push(sec('sp-splits', `History and splits · ${r.market.stat_label}`, h, true));
+      out.push(sec('sp-splits', `History and splits · ${statName(r)}`, h, true));
     }
     /* matchup: opponent defence vs position (the factor engine's rows) and his own games vs tonight's opponent */
     const dv = eng.filter(x => DVP[x.key]);
@@ -270,7 +293,7 @@ export function panels(X) {
     const mu = (dv.length ? `<p class="h-fx-lab">${esc(opp || 'Opponent')} defense vs position</p><ul class="h-fx-ul">${dv.map(x => `<li>${esc(x.label)}: <b>${x.key === 'dvp' || x.key === 'opp_pos_allowed' ? n(x.value, 2) + '× the league average allowed' : /rank/.test(x.key) ? '#' + n(x.value, 0) : n(x.value, 1) + ' per game'}</b>${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</li>`).join('')}</ul>` : '')
       + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${dayYear(sm.from)} – ${dayYear(sm.to)}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
         [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over in ${pct(sm.over / dec)} of ${dec} decided` : ''}`]]) : '');
-    if (mu) out.push(sec('sp-matchup', `Matchup · ${r.market.stat_label}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
+    if (mu) out.push(sec('sp-matchup', `Matchup · ${statName(r)}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
     /* minutes / opportunity trend and the opportunity averages by window */
     const tr = part.slice(0, 20).reverse();
     let oh = '';
@@ -535,6 +558,7 @@ export function panels(X) {
 
   return {
     grade: gradeHtml,
+    measureName,
     modelWord,        /* qa-boards-1210 (boards-10): the hub's Stats / Forecast "Model" row reads the same member words */
     lvu: lvuOf,       /* the hub's facts list reads the same checked item (Why: "Also good to know") */
     factors(r, doc) {
