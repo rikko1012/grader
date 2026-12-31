@@ -305,7 +305,7 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
     @media (max-height:780px) {
       /* Keep the first complete opponent, including projection and difference,
          above the action bar on a short phone. Keep all touch targets intact. */
-      & .rf-panel:has(.rfo-heading) {
+      & .rf-panel.rf-show-peers {
         padding-block-start:8px;
         & .rf-tabs {margin-block-end:8px}
         & .rfo-heading {margin-block:8px}

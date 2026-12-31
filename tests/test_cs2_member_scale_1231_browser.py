@@ -66,6 +66,7 @@ def test_member_scale(webkit, app, monkeypatch, width, height, theme):
     p.route("**/research-focus?*", lambda req: req.fulfill(json=data))
     picker.select_option("matchup")
     box.locator(".rf-panel [data-rf=more]").wait_for()
+    assert box.locator(".rf-panel.rf-show-peers .rfo-heading").count() == 1
     check(".rf-panel .rfo-heading p,.rf-panel .rf-metrics small,.rf-opponent-log small")
     check(".rf-panel button,.rf-panel select")
     picker.select_option("history")

@@ -356,6 +356,7 @@
    const key=s.tab, data=s.cache.get(key), tabsToShow=s.names;
    let body='';
    if(data?.data)body=({matchup:series,similar:peers,role})[key](s,data.data);
+   const showPeers=key==='similar'&&s.ctx.r.sport==='cs2'&&!!body;
    if(key==='role'&&n(s.roleUntil)&&s.roleWake!==s.roleUntil){
      const delay=s.roleUntil-(s.ctx.header.now?.()??Date.now());
      clearTimeout(s.roleTimer);
@@ -373,6 +374,7 @@
    if(!body)body=note('Select a question to see the evidence for this line.');
    const markup=(tabsToShow.length>1?'<div class="rf-tabs" role="group" aria-label="Matchup tools">'+tabsToShow.map(t=>button('tab',tabs[t],t,'aria-pressed="'+(key===t)+'"')).join('')+'</div>':'')+body;
    if(el._rf===markup)return;
+   el.classList.toggle('rf-show-peers',showPeers);
    const focused=el.contains(document.activeElement)?document.activeElement:null;
    const patched=archive&&refreshRows(s,el,markup);
    if(!patched){el._rf=markup;el.innerHTML=markup;}
