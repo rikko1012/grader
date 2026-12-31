@@ -156,6 +156,7 @@ const cases = {
     assert.equal(statName({sport: 'nba', market: {}}), '');
     assert.equal(measureName('Xa · last 5'), 'xA · last 5'); assert.equal(measureName('espn, fotmob'), 'ESPN, FotMob');
     assert.equal(measureName('Full Match Keeper Conceded'), 'Goals conceded'); assert.equal(measureName('Minutes'), 'Minutes');
+    assert.equal(measureName('Own live misses on court'), 'Team misses while on court'); assert.equal(measureName('Plain jump shot attempts'), 'Jump shot attempts');
   },
   order() {
     const {leadTabs} = load(PLAYER, ['LEAD_TABS', 'leadTabs']);

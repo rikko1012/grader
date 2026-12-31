@@ -25,7 +25,8 @@ export function statName(r) {
   return names.some(x => nameKey(x) === bare) ? names[0] : raw;
 }
 /* a source's own field names, in words */
-export const measureName = t => String(t).replace(/\bXgot\b/g, 'xGOT').replace(/\bXg\b/g, 'xG').replace(/\bXa\b/g, 'xA').replace(/\bFull Match Keeper Conceded\b/gi, 'Goals conceded').replace(/\bespn\b/g, 'ESPN').replace(/\bfotmob\b/g, 'FotMob');
+export const measureName = t => String(t).replace(/\bXgot\b/g, 'xGOT').replace(/\bXg\b/g, 'xG').replace(/\bXa\b/g, 'xA').replace(/\bFull Match Keeper Conceded\b/gi, 'Goals conceded').replace(/\bespn\b/g, 'ESPN').replace(/\bfotmob\b/g, 'FotMob')
+  .replace(/^Own live misses on court$/, 'Team misses while on court').replace(/^Opponent live misses on court$/, 'Opponent misses while on court').replace(/^Plain jump shot attempts$/, 'Jump shot attempts');
 if (typeof window !== 'undefined') Object.assign(window.scoutCardUI ||= {}, {statName, measureName});
 export function panels(X) {
   const {esc, pct, when, sideWord} = X;
