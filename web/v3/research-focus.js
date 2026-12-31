@@ -110,7 +110,7 @@
    }
    return x=>x.maps??index.get(key(x,x.player));
  }
- function cs2Log(r,shown,maps=x=>x.maps){
+ function cs2Log(r,shown,maps=x=>x.maps,source=shown){
    const count={map1:1,maps12:2,maps13:3}[r.market.period];
    const sub=v=>v?'<small>'+e(v)+'</small>':'';
    const book=v=>/^(underdog|ud)$/i.test(v)?'Underdog':/^(prizepicks|pp)$/i.test(v)?'PrizePicks':'';
@@ -129,7 +129,7 @@
      last=id;
      const rank=Number.isInteger(x.spot)&&x.spot>=1&&x.spot<=5?'Rank '+x.spot:'';
      const finish=rank&&x.role?'<span class="rfo-sr">'+rank+'</span><span aria-hidden="true">#'+x.spot+'</span>':rank;
-     const who='<b>'+e(x.player)+'</b>'+((x.role||rank)?'<small class="rfo-info">'+
+     const who='<b data-rfo-row="'+source.indexOf(x)+'">'+e(x.player)+'</b>'+((x.role||rank)?'<small class="rfo-info">'+
        (x.role?'<span>'+e(x.role)+'</span>':'')+(rank?'<span>'+finish+'</span>':'')+'</small>':'');
      const result=['W','L'].includes(x.result)?'<span class="rfo-status rfo-'+x.result+'">'+x.result+'</span>':'';
      const head='<span class="'+(repeat?'rfo-copy':'rfo-match')+'">'+
@@ -194,7 +194,7 @@
    const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
      (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):
        scored.length?note('The average projection difference appears after five matched results.'):'';
-   const shown=selected.slice(0,s.count), log=r.sport==='cs2'?cs2Log(r,shown,peerMaps(s.ctx,rows)):table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
+   const shown=selected.slice(0,s.count), log=r.sport==='cs2'?cs2Log(r,shown,peerMaps(s.ctx,rows),rows):table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
      shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),[['W','L'].includes(x.result)?x.result:'',x.spot?'Finished #'+x.spot:''].filter(Boolean).join(' · ')),
        text(f(x.value),n(x.line)?x.value>x.line?'Over':x.value<x.line?'Under':'Push':''),
        text(f(x.line),x.book),f(x.projection),n(x.projection)?signed(x.value-x.projection):'—',pct(x.win_p)]));
@@ -314,7 +314,7 @@
    next.innerHTML=markup;
    const rows=el.querySelectorAll('tbody tr'), fresh=next.content.querySelectorAll('tbody tr');
    const summary=el.querySelector('.rfo-top'), updated=next.content.querySelector('.rfo-top');
-   if(!rows.length||rows.length!==fresh.length||!summary||!updated)return false;
+   if(!rows.length||!fresh.length||!summary||!updated)return false;
    const box=s.ctx.head.parentElement, top=box.getBoundingClientRect().top;
    const pin=rows[0].getBoundingClientRect().top<top&&
      ([...rows].find(row=>row.getBoundingClientRect().bottom>top)||rows[rows.length-1]);
@@ -329,10 +329,24 @@
      const odds=incoming.querySelector('[data-rf-opt="odds"]');
      if(odds)options.append(odds.parentElement);
    }
-   summary.replaceWith(updated);
-   rows.forEach((row,i)=>{if(row.innerHTML!==fresh[i].innerHTML)row.innerHTML=fresh[i].innerHTML;});
+   if(summary.innerHTML!==updated.innerHTML)summary.replaceWith(updated);
+   // With lines or Team odds can admit new results in the middle of the
+   // list. The source order was checked before accepting the whole packet.
+   const key=row=>row.querySelector('[data-rfo-row]').dataset.rfoRow;
+   const body=rows[0].parentElement;
+   let cursor=rows[0];
+   for(const row of fresh){
+     if(!cursor||key(cursor)!==key(row)){body.insertBefore(row,cursor);continue;}
+     if(cursor.innerHTML!==row.innerHTML)cursor.innerHTML=row.innerHTML;
+     cursor=cursor.nextElementSibling;
+   }
+   while(cursor){const extra=cursor;cursor=cursor.nextElementSibling;extra.remove();}
+   const more=el.querySelector('[data-rf=more]'), extra=next.content.querySelector('[data-rf=more]');
+   if(more&&extra)more.textContent=extra.textContent;
+   else if(more)more.remove();
+   else if(extra)el.lastElementChild.before(extra);
    el.lastElementChild.replaceWith(next.content.lastElementChild);
-   if(pin)box.scrollTop+=pin.getBoundingClientRect().top-y;
+   if(pin?.isConnected)box.scrollTop+=pin.getBoundingClientRect().top-y;
    el._rf=markup;
    return true;
  }
@@ -359,14 +373,15 @@
    if(!body)body=note('Select a question to see the evidence for this line.');
    const markup=(tabsToShow.length>1?'<div class="rf-tabs" role="group" aria-label="Matchup tools">'+tabsToShow.map(t=>button('tab',tabs[t],t,'aria-pressed="'+(key===t)+'"')).join('')+'</div>':'')+body;
    if(el._rf===markup)return;
-   if(archive&&refreshRows(s,el,markup))return;
    const focused=el.contains(document.activeElement)?document.activeElement:null;
-   el._rf=markup;el.innerHTML=markup;
-   if(focused){
+   const patched=archive&&refreshRows(s,el,markup);
+   if(!patched){el._rf=markup;el.innerHTML=markup;}
+   if(focused&&!focused.isConnected){
      const target=focused.hasAttribute('data-rf-win')?el.querySelector('[data-rf-win]'):Array.from(el.querySelectorAll('button,select')).find(i=>focused.dataset.rfOpt?
          i.dataset.rfOpt===focused.dataset.rfOpt:i.dataset.rf===focused.dataset.rf&&i.value===focused.value);
-     target?.focus({preventScroll:true});
+     (target||archive&&el.querySelector('.rx-scroll'))?.focus?.({preventScroll:true});
    }
+   if(patched)return;
    el.onclick=event=>{
      const b=event.target.closest('button[data-rf]');if(!b)return;
      const x=b.dataset.rf;
@@ -395,24 +410,39 @@
  function focusURL(r,k){
    return 'research-focus?'+new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
  }
- // A partial archive is still a verified result list. Never clear it while
- // checking, mix two sources, or poll just because a line is absent.
+ // A partial archive is still a verified result list. Open the filters and
+ // manual check after the two quick reads, then space out the last three.
+ const archiveDelays=[1500,3000,15000,30000,60000];
+ function foreground(fn){
+   if(!document.hidden){fn();return;}
+   const resume=()=>{
+     if(document.hidden)return;
+     document.removeEventListener('visibilitychange',resume);
+     root.removeEventListener('pageshow',resume);
+     fn();
+   };
+   document.addEventListener('visibilitychange',resume);
+   root.addEventListener('pageshow',resume);
+ }
  function checkArchive(s,c,manual=false){
    const k='similar';
-   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||
-      (manual?!c.exhausted:c.checks>=2))return;
-   const active=()=>s.tab===k&&s.cache.get(k)===c&&visible(s);
-   // Cache an answer that arrived off-tab, but only paint or request while
-   // the same card is open. Resume a suspended timer once on foreground.
-   const finish=()=>{
-     if(active()&&document.hidden){document.addEventListener('visibilitychange',finish,{once:true});return;}
-     c.checking=false;
-     if(active()){paint(s,true);checkArchive(s,c);}
-   };
-   c.checking=true;
-   if(manual)paint(s,true);
-   setTimeout(async()=>{
-     if(!active()||document.hidden){finish();return;}
+   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||c.job?.running||
+      (manual?!c.exhausted||document.hidden:c.job||c.checks>=archiveDelays.length))return;
+   const active=()=>s.tab===k&&s.cache.get(k)===c&&s.ctx.head.__v3Card?.features?.focus_tools&&visible(s);
+   if(!active())return;
+   // A manual press takes the place of a scheduled check. Only the current
+   // job may run, even if a foreground event arrives after a card repaint.
+   if(manual){
+     clearTimeout(c.job?.timer);
+     c.checking=true;
+     paint(s,true);
+   }
+   const job=c.job={};
+   job.timer=setTimeout(()=>foreground(run),manual?0:archiveDelays[c.checks||0]);
+   async function run(){
+     if(c.job!==job)return;
+     if(!active()){c.job=null;c.checking=false;return;}
+     job.running=true;
      c.checks=(c.checks||0)+1;
      try{
        const doc=await s.ctx.header.api(focusURL(s.ctx.r,k));
@@ -428,14 +458,31 @@
        }))return;
        c.data=doc.data;
      }catch{/* Keep the verified rows on a failed background read. */}
-     finally{c.exhausted=c.checks>=2;finish();}
-   },manual?0:c.checks?3000:1500);
+     finally{
+       c.exhausted=c.checks>=2;
+       foreground(()=>{
+         c.job=null;c.checking=false;
+         if(active()){paint(s,true);checkArchive(s,c);}
+       });
+     }
+   }
  }
  async function open(s){
    if(!visible(s))return;
    const {r,header}=s.ctx, k=s.tab, c=s.cache.get(k);
+   if(k==='similar'&&r.sport==='cs2'&&document.hidden){
+     if(!s.onReturn){
+       s.onReturn=true;
+       foreground(()=>{s.onReturn=false;if(k===s.tab)open(s);});
+     }
+     return;
+   }
    const now=header.now?.()??Date.now();
-   if(c&&c.expiry>now||s.waiting.has(k)){paint(s);checkArchive(s,c);return;}
+   // The ordinary two-minute TTL can elapse during a slow archive read.
+   // Keep this exact card's historical results and its bounded check count.
+   const archive=k==='similar'&&r.sport==='cs2'&&
+     (c?.data?.archive_pending===true||c?.checks||list(c?.data?.rows).some(x=>n(x?.line)));
+   if(c?.expiry>now||archive||s.waiting.has(k)){paint(s);checkArchive(s,c);return;}
    s.cache.delete(k);s.waiting.add(k);paint(s);
    let again=0;                                             /* a busy server is asked again twice before the member sees a button */
    try{

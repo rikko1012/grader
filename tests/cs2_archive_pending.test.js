@@ -6,11 +6,11 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const driver=require('node:child_process').execFileSync(process.env.PYTHON||'python',
   ['-c',"from pathlib import Path; import playwright; print(Path(playwright.__file__).parent/'driver'/'package')"],{encoding:'utf8'}).trim();
-const {chromium}=require(driver);
+const {chromium,webkit}=require(driver);
 const focus=require('../web/v3/research-focus.js');
 
 test('CS2 archive retries leave the verified table usable',async t=>{
-  const browser=await chromium.launch();
+  const browser=await (process.env.ARCHIVE_WEBKIT==='1'?webkit:chromium).launch();
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:320,height:650}});
   const errors=[];
@@ -21,12 +21,14 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   await page.addScriptTag({path:path.resolve(__dirname,'../web/v3/research-focus.js')});
   const r={sport:'cs2',player:{team:'A',opponent:'B',key:'x'},market:{stat:'hs',period:'maps12'},
     offer:{platform:'underdog',offer_id:'offer',line:16.5,revision:'r1'},event:{id:'event',start_utc:'2027-01-02T13:00:00Z'}};
-  const start=(pending=true,lines=0)=>page.evaluate(({r,anchor,pending,lines})=>{
-    const rows=Array.from({length:35},(_,i)=>({player:'P'+i,team:'C',date:'2026-12-01',value:i,spot:3,win_p:.65}));
+  const start=(pending=true,lines=0,size=35,sport='cs2')=>page.evaluate(({r,anchor,pending,lines,size})=>{
+    const rows=Array.from({length:size},(_,i)=>({player:'P'+i,team:'C',date:'2026-12-01',value:i,spot:3,win_p:.65}));
     window.reply=(count,pending=false)=>({tab:'similar',anchor,data:{archive_pending:pending,
       rows:rows.map((x,i)=>i<count?{...x,line:10,projection:11,book:'underdog'}:x)}});
     window.jobs=[];window.calls=[];
-    window.setTimeout=(fn,ms)=>jobs.push({fn,ms});
+    let id=0;
+    window.setTimeout=(fn,ms)=>{jobs.push({fn,ms,id:++id});return id;};
+    window.clearTimeout=id=>{window.jobs=jobs.filter(j=>j.id!==id);};
     const head=document.querySelector('header'),doc={record:r};
     const header=head.__v3Card={features:{focus_tools:true},member:'member',doc,api:async q=>{
       calls.push(q);if(calls.length===1)return reply(lines,pending);
@@ -34,13 +36,23 @@ test('CS2 archive retries leave the verified table usable',async t=>{
     }};
     window.build=()=>ScoutV3.matchFocus({header,doc,head,r,peerFallback:'<p>Fallback</p>'});
     document.querySelector('section').innerHTML=build();
-  },{r,anchor:focus.identity(r),pending,lines});
+  },{r:{...r,sport},anchor:focus.identity({...r,sport}),pending,lines,size});
   const schedule=()=>page.evaluate(()=>jobs.map(x=>x.ms));
   const panel=page.locator('[data-rf-panel]');
   await start(false);
   assert.deepEqual(await schedule(),[]);
   assert.equal(await panel.locator('.rfo-check').count(),0);
+  await start(false,29,51);
+  await page.evaluate(()=>{
+    document.querySelector('header').__v3Card.now=()=>Date.now()+240000;
+    build();build();
+  });
+  assert.equal(await page.evaluate(()=>calls.length),1);
+  assert.match(await panel.innerText(),/29 saved lines/);
+  assert.deepEqual(await schedule(),[]);
   await start('true');
+  assert.deepEqual(await schedule(),[]);
+  await start(true,0,35,'lol');
   assert.deepEqual(await schedule(),[]);
   await start();
   await page.evaluate(()=>{build();build();});
@@ -91,12 +103,13 @@ test('CS2 archive retries leave the verified table usable',async t=>{
     assert.match(await panel.innerText(),/17 saved lines/);
     assert.deepEqual(await schedule(),[3000]);
     await page.evaluate(()=>{jobs.shift().fn();answer(reply(17,true));});
-    assert.deepEqual(await schedule(),[]);
+    assert.deepEqual(await schedule(),[15000]);
     assert.equal(await page.evaluate(()=>calls.length===3&&new Set(calls).size===1),true);
   }
-  // Exhaustion leaves an explicit check, never an extra automatic request.
+  // The manual option and line filter open after the two short checks.
+  // A repaint must not start a second timer, and a press takes priority.
   await page.evaluate(()=>{build();build();});
-  assert.deepEqual(await schedule(),[]);
+  assert.deepEqual(await schedule(),[15000]);
   assert.equal(await panel.locator('.rfo-check').count(),0);
   const priced=panel.getByRole('button',{name:'With lines only'});
   // This fixture takes control of the page clock. Hit the visible center
@@ -107,7 +120,7 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
   assert.equal(await priced.getAttribute('aria-pressed'),'true');
   assert.match(await panel.locator('.rfo-summary').innerText(),/Avg. of 17/);
-  assert.deepEqual(await schedule(),[]);
+  assert.deepEqual(await schedule(),[15000]);
   assert.match(await panel.locator('.rfo-notes').innerText(),/17 saved projections/);
   await panel.locator('[data-rf=archive]').click();
   assert.deepEqual(await schedule(),[0]);
@@ -119,6 +132,73 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   assert.match(await panel.locator('.rfo-summary').innerText(),/1 push\b/);
   assert.match(await panel.locator('.rfo-notes').innerText(),/29 saved projections/);
   assert.doesNotMatch(await panel.innerText(),/17 saved projections/);
+  assert.deepEqual(await schedule(),[]);
+  // A cold read may repeatedly omit all prices after the same card already
+  // showed 29. Never accept that downgrade or start a second request.
+  await start(true,0,51);
+  for(const [delay,count] of [[1500,29],[3000,0],[15000,29],[30000,0],[60000,29]]){
+    assert.deepEqual(await schedule(),[delay]);
+    await page.evaluate(()=>{
+      document.querySelector('header').__v3Card.now=()=>Date.now()+240000;
+      jobs.shift().fn();build();build();
+    });
+    assert.deepEqual(await schedule(),[]);
+    await page.evaluate(count=>answer(reply(count,true)),count);
+    assert.match(await panel.innerText(),/29 saved lines/);
+    assert.doesNotMatch(await panel.innerText(),/Loading|Fallback/);
+  }
+  await page.evaluate(()=>{build();build();});
+  assert.equal(await page.evaluate(()=>calls.length===6&&new Set(calls).size===1),true);
+  assert.deepEqual(await schedule(),[]);
+  await panel.locator('[data-rf=archive]').evaluate(b=>b.click());
+  assert.deepEqual(await schedule(),[0]);
+  await page.evaluate(()=>{jobs.shift().fn();answer(reply(51));});
+  assert.match(await panel.innerText(),/51 saved lines/);
+  assert.deepEqual(await schedule(),[]);
+  // A real filter with a saved position can gain prices before its first
+  // row. Keep the selected filter, focus, row and position as the list grows.
+  await start(true,17,51);
+  await page.evaluate(()=>{
+    // Add prices at the end of the verified sample first.
+    window.tail=()=>{const d=reply(48,true);d.data.rows.slice(17,29).forEach(x=>{delete x.line;delete x.book;delete x.projection;});return d;};
+    jobs.shift().fn();answer(tail());
+  });
+  await page.evaluate(()=>{jobs.shift().fn();answer(tail());});
+  await page.evaluate(()=>{
+    const el=document.querySelector('.rf-panel'), rank=el.querySelector('[data-rf-opt=spot]');
+    rank.value='3';rank.dispatchEvent(new Event('change',{bubbles:true}));
+    el.querySelector('[data-rf=lines]').click();
+    el.querySelector('[data-rf=more]').click();
+    el.querySelector('[data-rf=more]').click();
+    window.saved=el.querySelector('[data-rf-opt=spot]');
+    window.row=el.querySelectorAll('tbody tr')[20];
+    saved.focus({preventScroll:true});
+    row.scrollIntoView({block:'start'});window.before=row.getBoundingClientRect().top;
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    jobs.shift().fn();build();
+  });
+  assert.equal(await page.evaluate(()=>calls.length),3);
+  await page.evaluate(()=>{
+    delete document.hidden;
+    window.dispatchEvent(new Event('pageshow'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    build();
+  });
+  assert.equal(await page.evaluate(()=>calls.length),4);
+  await page.evaluate(()=>answer(reply(48,true)));
+  assert.equal(await page.evaluate(()=>document.activeElement===saved&&saved.value==='3'&&row.isConnected&&
+    Math.abs(row.getBoundingClientRect().top-before)<=1),true);
+  assert.equal(await priced.getAttribute('aria-pressed'),'true');
+  assert.match(await panel.locator('[data-rf=more]').innerText(),/45 of 48/);
+  assert.deepEqual(await schedule(),[30000]);
+  await page.evaluate(()=>{document.querySelector('main').dataset.v3tab='role';jobs.shift().fn();});
+  assert.equal(await page.evaluate(()=>calls.length),4);
+  assert.deepEqual(await schedule(),[]);
+  await page.evaluate(()=>{document.querySelector('main').dataset.v3tab='matchup';build();build();});
+  assert.deepEqual(await schedule(),[30000]);
+  await page.evaluate(()=>{document.querySelector('header').__v3Card.features.focus_tools=false;jobs.shift().fn();});
+  assert.equal(await page.evaluate(()=>calls.length),4);
+  assert.deepEqual(await schedule(),[]);
   for(const mode of ['tab','hidden','reopen','member','revision']){
     await start(true,17);
     await page.evaluate(()=>{jobs.shift().fn();answer(reply(17,true));});
