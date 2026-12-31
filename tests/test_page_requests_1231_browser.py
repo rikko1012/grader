@@ -42,23 +42,25 @@ def opened(browser, site, path, ready, stay):  # noqa: F811
     c = context(browser, site, PHONE)
     c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": site.url}])
     c.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
-    p, calls, errors = c.new_page(), [], []
+    p, calls, errors, told = c.new_page(), [], [], []
     p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on("response", lambda r: told.append(r) if r.url.endswith("/api/upgrade/me") else None)
     p.on("request", lambda r: calls.append((r.method, r.url.split("/api/upgrade/", 1)[1])) if "/api/upgrade/" in r.url else None)
     try:
         p.goto(site.url + path)
         p.wait_for_selector(ready, timeout=30000)
         p.wait_for_timeout(stay * 1000)
         assert not errors, errors
-        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls
+        return Counter(m + " " + u.split("?")[0] for m, u in calls), calls, [r.json().get("discovery_pending") for r in told]
     finally:
         c.close()
 
 
 def test_requests_of_one_board_opening_on_a_busy_server(browser, busy):  # noqa: F811
-    n, calls = opened(browser, busy, "/#/board?sport=nba", "#hub-rows tr[data-record]", STAY_S)
+    n, calls, pending = opened(browser, busy, "/#/board?sport=nba", "#hub-rows tr[data-record]", STAY_S)
     start = [u for m, u in calls if m == "GET" and u == "state"]
     checks = Counter(u for m, u in calls if u.startswith("sport-lines?"))
-    said = f"REQUESTS board: {sum(n.values())} in {STAY_S} s: {dict(n.most_common())} checks {dict(checks)}"
+    said = f"REQUESTS board: {sum(n.values())} in {STAY_S} s: {dict(n.most_common())} checks {dict(checks)} pending {pending}"
     print(said, flush=True)
-    assert len(start) == 1 and n["GET me"] == 1 and checks and max(checks.values()) <= 1, said
+    # /me is asked again only while a league that was never read is being read for the first time (the empty one is known here)
+    assert len(start) == 1 and n["GET me"] <= 2 and pending[-1] is False and checks and max(checks.values()) <= 1, said

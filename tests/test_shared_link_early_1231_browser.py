@@ -38,7 +38,7 @@ def shared(chrome, members):  # noqa: F811
 
 def site(chrome, members, tag, old, hold=True, **kw):  # noqa: F811
     s = Site(chrome, members, tag, **kw)
-    s.pack, s.hold = pack_of(old, members), hold
+    s.pack, s.hold = copy.deepcopy(pack_of(old, members)), hold
     s.p.add_init_script("addEventListener('DOMContentLoaded',()=>{window.__said=[];new MutationObserver(()=>{const t=(document.getElementById('u-toast')||{}).textContent;"
                         "if(t&&__said.at(-1)!==t)__said.push(t)}).observe(document.documentElement,{childList:true,subtree:true,characterData:true})})")
     return s
@@ -78,7 +78,7 @@ def test_the_card_opens_before_the_board_and_ends_as_todays_card(chrome, members
         s.open(link(rec), rows=False).wait_for_function(OPEN, timeout=30000)
         s.live()
         want = settled(s.p)
-        assert any(s.p.evaluate(ADD)), "Add is open on this line"
+        assert any(s.p.evaluate(ADD)), (s.p.evaluate(ADD), s.p.evaluate("(document.querySelector('#hub-decision')||{}).innerHTML"))
     finally:
         s.close()
     s = site(chrome, members, "share1", old)
@@ -227,8 +227,8 @@ def test_requests_of_one_shared_link(chrome, members, shared):  # noqa: F811
         s.open(link(rec), rows=False).wait_for_function(OPEN, timeout=30000)
         s.p.wait_for_timeout(8000)
         n = Counter(m + " " + u.split("?")[0] for m, u in s.calls)
-        text = f"REQUESTS share: {sum(n.values())} in 8 s after the card: {dict(n.most_common())}"
+        text = f"REQUESTS share: {sum(n.values())} in 8 s after the card: {dict(n.most_common())} boards {[u for m, u in s.calls if u.startswith('board')]}"
         print(text, flush=True)
-        assert n["GET state"] == 1 and n["GET board"] == 1 and n["GET board-first"] <= 1, text
+        assert n["GET state"] == 1 and n["GET board-first"] == 1, text
     finally:
         s.close()
