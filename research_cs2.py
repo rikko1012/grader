@@ -1186,9 +1186,9 @@ def opponent_rows(opponent, today=None):
                 continue
             seen.add((mid, pid, n))
             seen.add((mid, pid, mname))
-            e = by.setdefault((mid, pid), {"id": int(mid), "date": _day(d), "player": pname, "player_id": pid, "team": tname,
+            e = by.setdefault((mid, pid), {"id": int(mid), "date": _day(d), "player": pname, "player_id": pid, "team": tname, "team_id": tid2,
                                            "won": _int(sw), "lost": _int(sl), "maps": []})
-            if e["team"] != tname or e["date"] != _day(d) or e["player"] != pname:
+            if e["team_id"] != tid2 or e["team"] != tname or e["date"] != _day(d) or e["player"] != pname:
                 invalid.add((mid, pid))
                 continue
             e["maps"].append([_int(n), map_key(mname), _int(k), _int(dd), _int(a), verified_hs(k, hs), _int(own), _int(opp)])
@@ -1197,6 +1197,60 @@ def opponent_rows(opponent, today=None):
             e["maps"].sort(key=lambda m: (m[0] is None, m[0] or 0))
         return {"team_id": tid, "series": out[:1500]}
     return cache.fetch(("r1220-opp", _norm(opponent), today), read, OPP_TTL)
+
+
+def _cold_team_names():
+    """One small local read per cold comparison, without starting an HLTV index load.
+
+    Keep ambiguous spellings ambiguous. The live resolver wins as soon as it is ready.
+    """
+    try:
+        import matchid
+        if matchid.ready():
+            return {}
+        with matchid.ALIASES_PATH.open('rb') as f:
+            raw = f.read(131073)
+        if len(raw) > 131072:
+            return {}
+        names = {}
+        for row in json.loads(raw)['aliases']:
+            if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k].strip()
+                                                    for k in ('name', 'hltv_name', 'proof')):
+                continue
+            tid = row.get('team_id')
+            spelling, canonical = matchid.norm(row.get('name')), matchid.norm(row.get('hltv_name'))
+            if type(tid) is not int or tid <= 0 or not spelling or not canonical:
+                continue
+            for key in (spelling, canonical):
+                names.setdefault(key, set()).add((tid, canonical))
+        return names
+    except (ImportError, AttributeError, KeyError, OSError, TypeError, ValueError):
+        return {}
+
+
+def _cold_peer_price(quote, rows, opponent, opponent_id, names):
+    """A verified alias can only restore the side of this exact historical match."""
+    import matchid
+    team, tid = rows[0].get('team'), rows[0].get('team_id')
+    if (not names or matchid.ready() or not team or not opponent or type(tid) is not int or tid <= 0 or
+            type(opponent_id) is not int or opponent_id <= 0 or tid == opponent_id or
+            any(v.get('team_id') != tid or v['team'] != team for v in rows)):
+        return None
+    a, b, p = quote
+    target = {(tid, matchid.norm(team))}
+    if names.get(matchid.norm(team)) != target or _same_team(team, opponent):
+        return None
+    for own, other in ((a, b), (b, a)):
+        if names.get(matchid.norm(own)) != target or _same_team(own, opponent):
+            continue
+        if not _same_team(other, opponent) or names.get(matchid.norm(other)) == target:
+            continue
+        if any(key in names and (len(names[key]) != 1 or next(iter(names[key]))[0] != opponent_id)
+               for key in (matchid.norm(other), matchid.norm(opponent))):
+            continue
+        # Only substitute the verified name, never a probability from another game.
+        return team_price((team, b, p) if own == a else (a, team, p), team)
+    return None
 
 
 def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
@@ -1232,6 +1286,7 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
     for e in (opp_doc or {}).get("series") or ():
         by_series.setdefault(e["id"], []).append(e)
     rows = []
+    cold_names = None
     for mid, es in by_series.items():
         vals = {}
         for e in es:
@@ -1239,6 +1294,13 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
             vals[e["player_id"]] = v
         ranked = sorted((v, pid) for pid, v in vals.items() if v is not None)
         full_team = (len(ranked) == len(es) == 5 and len({e.get("team") for e in es}) == 1 and es[0].get("team"))
+        quote = prices_.get(mid)
+        series_price = team_price(quote, es[0]["team"]) if full_team else None
+        if full_team and quote and series_price is None:
+            if cold_names is None:
+                cold_names = _cold_team_names()
+            if cold_names:
+                series_price = _cold_peer_price(quote, es, opponent, opp_doc.get("team_id"), cold_names)
         for e in es:
             v = vals.get(e["player_id"])
             spot = None
@@ -1255,7 +1317,7 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
             rows.append({"id": mid, "date": e["date"], "player": e["player"], "team": e["team"], "value": v, "spot": spot,
                          "role": (tag or {}).get("role") or (tag or {}).get("stat_role"),
                          "awper": bool((tag or {}).get("awp_share") is not None and (tag or {}).get("awp_share") >= 0.3),
-                         "win_p": team_price(prices_.get(mid), e["team"]), "result": (None if e["won"] is None or e["lost"] is None else
+                         "win_p": series_price if full_team else team_price(quote, e["team"]), "result": (None if e["won"] is None or e["lost"] is None else
                                                                            "W" if e["won"] > e["lost"] else "L" if e["lost"] > e["won"] else None),
                          "line": line, "vs_line": None if line is None or v is None else ("over" if v > line else "under" if v < line else "push"),
                          "projection": rc.rnd((lp or {}).get("lambda")),
