@@ -50,7 +50,7 @@ def site(chrome, members, tag, old, hold=True, **kw):  # noqa: F811
         path = route.request.url.split("/api/upgrade/", 1)[1]
         s.calls.append(("GET", path))
         q = {k: v[0] for k, v in parse_qs(urlsplit(path).query).items()}
-        row = s.cards.get("|".join([q["sport"], q["book"], q["id"]]))
+        row = s.cards.get("|".join([q.get("sport", "cs2"), q["book"], q["id"]]))
         if row is None:
             return s.send(route, {"error": "not found"}, 404)
         doc = route.fetch(url=members.url + "/api/upgrade/line?" + urlencode({"sport": "cs2", "book": first[0], "id": first[1]})).json()
