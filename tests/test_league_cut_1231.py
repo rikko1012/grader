@@ -237,7 +237,7 @@ def test_first_refusal_of_1856_while_the_next_board_is_made(evening, age):
     assert true_to(doc, e.complete()) > 10
 
 
-def test_second_refusals_a_finished_repair_is_overtaken_by_another_document(evening):
+def test_second_refusals_a_finished_repair_is_overtaken_by_another_document(evening, monkeypatch):
     e = evening
     opened(e)
     e.lines["prizepicks", 0, "points"] = dict(rev="r2", line=2.5)
@@ -253,6 +253,32 @@ def test_second_refusals_a_finished_repair_is_overtaken_by_another_document(even
     e.grade = None
     assert status == 200 and doc["partial"] == 1 and n[0] >= 3
     assert e.id("prizepicks", 0, "points") not in set(map(key, doc["records"])) and len(doc["records"]) == 95
+    # The overtaken repair is never sent itself, not even when its own document is the current one again.
+    made = lr._READY["nhl"]
+    assert made["nhl_retired"]
+    import league_cut
+    slot = wn._SNAP["nhl"]
+    monkeypatch.setitem(wn._SNAP, "nhl", dict(slot, pub=made["pub"], hold_rev=made["hold_rev"]))
+    assert league_cut.serve(server, "nhl", (made,)) is None
+    monkeypatch.setitem(wn._SNAP, "nhl", slot)
+    assert true_to(doc, e.complete()) > 10
+
+
+@pytest.mark.parametrize("evening", ["cbb", "valorant"], indirect=True)
+def test_a_line_withdrawn_while_the_board_of_another_league_is_graded(evening):
+    """Before: 200 with the withdrawn line on it, because nobody looked again after the grading."""
+    e = evening
+    opened(e)
+    e.lines.pop(("prizepicks", 1, "points"))
+    e.publish()
+
+    def during():
+        e.grade = None
+        e.lines.pop(("prizepicks", 2, "points"))
+        e.publish()
+    e.grade, bh.FIRST_WAIT_S = during, 20.
+    status, doc = e.read()
+    assert status == 200 and e.id("prizepicks", 2, "points") not in set(map(key, doc["records"])) and doc["partial"] == 1
     assert true_to(doc, e.complete()) > 10
 
 
