@@ -331,6 +331,7 @@ class Slate:
                        and os.getenv("SPORTS_NHL_BOARD_MARKS_1229", "1") == "1"
                        and os.getenv("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1")
         self.files = {}
+        self.interrupted = {}
         self.left = CHECK_SECONDS
         self.errors = 0
         self.failures = {}
@@ -506,6 +507,12 @@ class Slate:
                 active = self.files[path]
                 if active:
                     active.direct.pop(pid, None)
+                    # A verified source window survived a cancelled bulk read.
+                    # Use the normal authoritative fallback below. Do not spend
+                    # a fresh validation query to create an optional board slot.
+                    if pid in self.interrupted.get(path, ()) and pid not in active.ready:
+                        active = None
+                if active:
                     rows = active.get(pid, min(self.end, start + self.left))
                     if rows is not None:
                         if self.share and time.monotonic() < min(self.end, start + self.left):

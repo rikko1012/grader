@@ -446,7 +446,8 @@ def current(root, sport, env, now=None):
             from offer_contracts import new_sports_prices as wire
             from offer_contracts import nhl_full as full_games
             key += (wire.proof_on() and 0 <= (now - m._instant(prior["built_at"])).total_seconds() < wire.PROOF_LIFE,)
-            key += (full_games.enabled() and wire.ANALYSIS_LIFE < (now - m._instant(prior["built_at"])).total_seconds() < full_games.LIFE,)
+            key += (full_games.enabled() and wire.ANALYSIS_LIFE < (now - m._instant(prior["built_at"])).total_seconds() < full_games.LIFE,
+                    full_games.both_enabled())
         game_file = None
         cbb_file = None
         college_file = None

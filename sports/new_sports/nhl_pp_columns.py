@@ -145,7 +145,12 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
         return min((ordinary and r.get("price_ladder_only", False), waited.last.get(k[:16], waited.at))
                    for _, r, k in grouped[i])
     out = []
-    for index in sorted(grouped, key=priority)[:MAX_FRAMES]:
+    frames = MAX_FRAMES
+    if reader.late_left is not None and not reader.periods_only:
+        # Do not restart the worker's 400-turn allowance on a mixed slate.
+        # Multiple exact markets can share a single verified skater frame.
+        frames = max(0, min(frames, reader.late_left))
+    for index in sorted(grouped, key=priority)[:frames]:
         if clock() >= collect:
             break
         try:

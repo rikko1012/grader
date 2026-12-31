@@ -7,6 +7,7 @@ old hit can seed the next file. All misses keep their usual turn.
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -27,6 +28,7 @@ READER = hashlib.sha256(b"".join(
 MARKETS = {("first_goal_scorer", "full_game"), ("power_play_points", "full_game"),
            ("shots_on_goal", "first_period")}
 WINDOW = m.SNAPSHOT_MAX_AGE_S + m.QUOTE_MAX_AGE_S
+MIXED = "SPORTS_NHL_BOARD_MIXED_1231"
 
 
 def _version():
@@ -79,16 +81,35 @@ def _primary_prefix(slate, paths):
 
 
 def _primary_pins(slate, paths, pid, at, *, saved=None):
-    """Only a terminal primary read on BOTH files can stand in for a frame."""
+    """Both files must have either an exhaustive primary read or their exact validated frame."""
     if not slate.direct or len(paths) != 2 or saved is not None and len(saved) != 2:
         return
     result = []
+    framed = False
     for i, path in enumerate(paths):
         page = slate.files.get(path)
         if (not page or not page.source.stamp or not page.source.alive()
                 or not 0 <= page.now - at < pages.LIFE):
             return
         marks = slate.history.nhl_board_marks.get(path, {})
+        # A compressed page can be resident for just one of the two stores.
+        # Recheck its actual frame and retain its earlier clock. A priming
+        # hint alone cannot substitute for either an actual read or a pin.
+        resident = pid not in page.direct if saved is None else saved[i] is None
+        if resident:
+            if framed or os.getenv(MIXED, "1") != "1":
+                return
+            if saved is None and (pid not in page.ready or pid not in page.validated):
+                return
+            pins = _pins(slate, (path,), pid, capture=saved is None)
+            if not pins or pins[0][0] >= at:
+                return
+            mark = pins[0][1]
+            if marks.get(pid, mark) != mark or page.source.marks.get(pid, mark) != mark:
+                return
+            result.extend(pins)
+            framed = True
+            continue
         if saved is None:
             count = page.direct.get(pid)
             if not count or pid not in marks or page.now != at:
@@ -152,6 +173,7 @@ class Board:
         self.at, self.now = at, wire.ts(at)
         self.when = m._instant(at)
         self.used, self.out, self.saved = {}, {}, {}
+        self.mixed = []
         self.has_primary = False
         self.free = LIMIT - 2048
         self.left = .25
@@ -190,6 +212,8 @@ class Board:
                 {pid for pid, slot in page.slots.items() if slot[2] and slot[2] == page.source.stamp}
                 for page in (slate.files[path] for path in paths)))
             primary = _primary_prefix(slate, paths) if self.has_primary else None
+            mixed_enabled = os.getenv(MIXED, "1") == "1"
+            extra = []
             for row in ordered:
                 if (not ready and not primary) or time.monotonic() >= stop:
                     break
@@ -207,6 +231,15 @@ class Board:
                 if (row["link"]["player_id"] in pending.wait
                         or siblings and (key in siblings.wanted or key in siblings.first)):
                     continue
+                if primary and encoded.startswith(primary + b"M"):
+                    if mixed_enabled:
+                        extra.append(row)
+                    continue
+                yield 0, row, "board"
+            # All existing two-frame and two-primary hits get their usual turn first.
+            for row in extra:
+                if time.monotonic() >= stop:
+                    break
                 yield 0, row, "board"
             elapsed = time.monotonic() - start
             self.left -= elapsed
@@ -241,8 +274,9 @@ class Board:
                 prefix = _primary_prefix(slate, paths)
                 if not prefix or not encoded.startswith(prefix):
                     return
-                binding, stop, games, marks = json.loads(encoded[len(prefix):])
-                if not isinstance(marks, list):
+                mixed = encoded.startswith(prefix + b"M")
+                binding, stop, games, marks = json.loads(encoded[len(prefix) + int(mixed):])
+                if not isinstance(marks, list) or marks.count(None) != int(mixed):
                     return
                 pins = _primary_pins(slate, paths, proof["player_id"], self.previous, saved=marks)
             else:
@@ -265,12 +299,13 @@ class Board:
             return
 
     def capture(self, row, proof, games, players, events, proofs, slate, paths):
-        if self.free <= 0 or self.left <= 0 or slate.left <= 0 or len(self.out) >= COUNT:
+        if (self.left <= 0 or slate.left <= 0
+                or not self.mixed and (self.free <= 0 or len(self.out) >= COUNT)):
             return
         start = time.monotonic()
         try:
             rid = row["row_id"]
-            if rid not in proofs.verified or rid in self.used or not 0 < len(games) <= 40:
+            if rid not in proofs.verified or rid in self.used or rid in self.out or not 0 < len(games) <= 40:
                 return
             bare = {k: v for k, v in row.items() if k not in ("research_log", "meetings")}
             if not _selected(bare):
@@ -293,14 +328,25 @@ class Board:
                 return
             items = _pack(games)
             entry = [key, stop, items]
+            mixed = False
             if prefix:
-                entry.append([p[1] for p in pins])
+                entry.append([p[1] if p[-1] == "primary" else None for p in pins])
+                if None in entry[-1]:
+                    mixed = True
+                    prefix += b"M"
             line = rid.encode("ascii") + b" " + prefix + _raw(entry)
-            if len(line) <= min(self.free - 1, PER_ROW):
-                if [g[:4] for g in items[:m.HISTORY_MAX]] != row["research_log"]["games"]:
-                    return
+            if len(line) > PER_ROW or [g[:4] for g in items[:m.HISTORY_MAX]] != row["research_log"]["games"]:
+                return
+            # Mixed entries only use spare slots and bytes. Later ordinary
+            # evidence can reclaim those slots within the same original cap.
+            while not mixed and self.mixed and (len(line) >= self.free or len(self.out) >= COUNT):
+                _, discarded = self.out.pop(self.mixed.pop())
+                self.free += len(discarded) + 1
+            if len(line) < self.free and len(self.out) < COUNT:
                 self.out[rid] = (wire.digest(row), line)
                 self.free -= len(line) + 1
+                if mixed:
+                    self.mixed.append(rid)
         except BAD:
             pass
         finally:

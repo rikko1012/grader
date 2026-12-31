@@ -661,20 +661,31 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     return
                 reader = inputs[0]
                 from . import nhl_pp_columns
+                column_end = nhl_finish or deadline
                 if reader.read_until is not None and (reader.late_left is None or not sealed_pinned):
                     # A pause can consume the whole first-period finish
                     # before even one late lookup starts. Only the untouched
                     # periods may use the existing column clock in that case.
-                    if not (nhl_finish is not None and eligible is None
-                            and reader.periods_only and reader.group_periods and not reader.early_full
-                            and reader.late_left == 400 and time.monotonic() >= reader.late_stop
-                            and reader.first >= nhl_pp_columns.SMALL_PENDING and reader.hits - reader.first >= 400
-                            and os.getenv("SPORTS_NHL_PP_INTERRUPTED_COLUMNS_1231", "1") == "1"):
+                    if (nhl_finish is None or eligible is not None or reader.late_left is None
+                            or not reader.read_until < reader.late_stop <= time.monotonic()
+                            or reader.first < nhl_pp_columns.SMALL_PENDING or reader.hits - reader.first < 400):
                         return
+                    if reader.periods_only:
+                        if (not reader.group_periods or reader.early_full or reader.late_left != 400
+                                or os.getenv("SPORTS_NHL_PP_INTERRUPTED_COLUMNS_1231", "1") != "1"):
+                            return
+                    else:
+                        # Large mixed slates can exhaust a *shorter* lookup
+                        # clock before the existing seal cutoff. Only spend
+                        # leftover turns on untouched first-period columns.
+                        if (len(bare) * 2048 <= wire.MAX_WIRE or not 0 < reader.late_left <= 400
+                                or os.getenv("SPORTS_NHL_PP_MIXED_COLUMNS_1231", "1") != "1"):
+                            return
+                        column_end = seal_until
                     eligible = {id(r) for r in bare if r.get("price_ladder_only") and r["offer"]["scope"] == "first_period"}
                 try:
                     columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
-                                                       nhl_finish or deadline, time.monotonic, _size,
+                                                       column_end, time.monotonic, _size,
                                                        ordinary=nhl_finish is None, eligible=eligible))
                 except nhl_pp_columns.BAD:
                     columns.clear()
