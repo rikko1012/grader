@@ -68,7 +68,8 @@ def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site, re
     assert not p.locator(".sb-qs-jump-n").inner_text().startswith("0 ")
     for text in p.locator(".gb-chip").all_inner_texts():
         assert re.search(r"CS2|LoL|NBA|NFL|Dota|Soccer|Tennis", text), text                       # an example names its sport
-    assert len(asked) == len(set(asked)), asked                                                   # each sport once
+    most = max(asked.count(s) for s in asked)
+    assert most <= (2 if read == "one board" else 1), asked                                       # each sport once; the board had asked, without an answer
     n = len(asked)
     for t in ("slip", "build", "slip", "build"):
         p.locator(f"[role=tab][data-hub=studio-tab][data-id={t}]").click()
