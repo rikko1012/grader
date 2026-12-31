@@ -323,6 +323,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__nm em{font:500 12px/1.3 var(
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__st{font:400 14px/1.4 var(--c-body);color:var(--c-muted);margin-top:2px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__st b{font-weight:600;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__vt{font:400 13px/1.4 var(--c-body);color:var(--c-faint);margin-top:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__past{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 4px;margin-top:6px;padding-top:6px;border-top:1px solid var(--c-line);font:400 12px/1.4 var(--c-body);color:var(--c-muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__past>span:first-child{grid-column:1/-1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3__past b{color:var(--c-text);font-weight:600}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3:disabled{cursor:default;opacity:1;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3:disabled img{filter:grayscale(.6) brightness(.8)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-t3:disabled .v3p-t3__ck{display:none}

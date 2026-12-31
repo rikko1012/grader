@@ -338,7 +338,7 @@
      2 to 5 minutes (WAIT, seconds), so the pictures come back by themselves after a restart of the server; its letters stand meanwhile.
      Back on the page or on the network the count starts again. Without it a face was asked for on every pass, for as long as its row was on the page, and a badge never again.
      The match strip's crests do so under "crest" (ui_v3.py LAUNCH; matchup-card.css has the club's two letters), the photos of the
-     two-player card (duo-card.js) through ScoutV3.pictureTries. */
+     two-player card through ScoutV3.pictureTries. */
   var CREST = (' ' + (root.dataset.launch || '') + ' ').indexOf(' crest ') >= 0, CRASH = {}, WAIT = [[3, 8], [12, 24], [12, 24], [20, 45], [20, 45], [120, 300]];
   function resting(src) { return !!CRASH[src] && Date.now() < CRASH[src].at; }
   function tries(src) { return CRASH[src] ? CRASH[src].n : 0; }

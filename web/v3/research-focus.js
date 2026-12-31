@@ -17,7 +17,12 @@
  const group=(...items)=>'<div class="rf-metrics">'+items.filter(Boolean).join('')+'</div>';
  const note=x=>'<p>'+e(x)+'</p>';
  const opts=(type,name,values,v)=>'<select data-rf-opt="'+type+'" aria-label="'+e(name)+'">'+values.map(([id,l])=>'<option value="'+e(id)+'"'+(v===String(id)?' selected':'')+'>'+e(l)+'</option>').join('')+'</select>';
- const table=(labels,rows)=>'<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+labels.map(t=>'<th scope="col">'+e(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+ function table(labels,rows,compact=false){
+   const pad=compact?' style="padding-inline:clamp(4px,10vw - 28px,10px)"':'';
+   return '<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+
+     labels.map(t=>'<th scope="col"'+pad+'>'+e(t)+'</th>').join('')+'</tr></thead><tbody>'+
+     rows.map(row=>'<tr>'+row.map(v=>'<td'+pad+'>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+ }
  const button=(k,txt,v='',extra='')=>'<button type="button" data-rf="'+k+'" value="'+e(v)+'" '+extra+'>'+e(txt)+'</button>';
  function day(value){
    const stamp=new Date(/^\d{4}-\d\d-\d\d$/.test(value)?value+'T12:00:00':value);
@@ -66,7 +71,7 @@
    const valid=pathModel(d,r,now);if(!valid)return '';
    const {paths,exp,probLast,need}=valid;
    const costs=d.price,team=r.player.team,opp=r.player.opponent;
-   const summary=group(metric(pct(probLast),'Reaches map '+d.bo),metric(f(exp,2),'Expected maps'),metric(pct(costs.p_team),team+' win chance'));
+   const summary=group(metric(pct(probLast),'Reaches map '+d.bo),metric(f(exp,2),'Expected maps'),metric(pct(costs.p_team),team+' win chance'+(r.sport==='cs2'?' now':'')));
    const bar=(x,sc)=>'<div><span>'+sc+'</span><span><i style="width:'+x*100+'%"></i></span><b>'+pct(x)+'</b></div>';
    const breakdown='<div class="rf-paths"><div><b>'+e(team)+'</b>'+paths.map(({win},i)=>bar(win,need+'–'+i)).join('')+'</div><div><b>'+e(opp)+'</b>'+
      paths.map(({loss},i)=>bar(loss,i+'–'+need)).join('')+'</div></div>';
@@ -80,6 +85,55 @@
        ['map1','maps12','maps1_2'].includes(r.market.period)?'Extra maps do not count toward this line.':'';
    return '<h4>Does it go the distance?</h4>'+summary+breakdown+
      note('Best of '+d.bo+' · '+(costs.source||'Series price')+(r.sport==='lol'?' saved with the forecast':'')+'. Estimates assume independent maps with the same win chance on each. '+impact)+near;
+ }
+ // Never infer a price, projection or line from another player. The older
+ // focus payload omits map names. Borrow just those labels from the same
+ // card when the result identifies one appearance in each verified list.
+ function peerMaps(ctx,rows){
+   const {r,research:q}=ctx, id=q?.identity;
+   const wanted={sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,
+     event_id:r.event.id,player:r.player.key,stat:r.market.stat,period:r.market.period};
+   const matches=id&&q.source==='HLTV'&&q.comparable===true&&q.history_scope===r.market.period&&
+     Object.keys(wanted).every(k=>wanted[k]&&id[k]===wanted[k]);
+   const key=(x,name)=>name&&x.team&&x.date&&n(x.value)&&['W','L'].includes(x.result)?
+     JSON.stringify([name,x.team,x.date,x.value,x.result]):null;
+   const index=new Map(), seen=new Set();
+   if(matches){
+     for(const x of list(q.matchup?.similar)){
+       const k=x&&key(x,x.name);
+       if(k)index.set(k,index.has(k)?null:x.maps);
+     }
+     for(const x of rows){
+       const k=key(x,x.player);
+       if(seen.has(k))index.delete(k);
+       seen.add(k);
+     }
+   }
+   return x=>x.maps??index.get(key(x,x.player));
+ }
+ function cs2Log(r,shown,maps=x=>x.maps){
+   const count={map1:1,maps12:2,maps13:3}[r.market.period];
+   const sub=v=>v?'<small>'+e(v)+'</small>':'';
+   const main=(v,size)=>'<b style="font:700 '+size+'px/1.25 system-ui,sans-serif">'+e(v)+'</b>';
+   const book=v=>/^(underdog|ud)$/i.test(v)?'Underdog':/^(prizepicks|pp)$/i.test(v)?'PrizePicks':v;
+   const pair=(label,value)=>'<small style="white-space:normal">'+(label?e(label)+' ':'')+
+     '<span style="white-space:nowrap">'+e(value)+'</span></small>';
+   const names=x=>{
+     const a=list(maps(x));
+     if(!count||a.length!==count||!a.every(v=>typeof v==='string'&&v.trim()))return '';
+     const labels=a.map(v=>v.trim().replace(/^de_/i,'').replace(/^dust2$/i,'Dust 2').replace(/^./,c=>c.toUpperCase()));
+     return '<small style="white-space:normal">'+labels.map(e).join(' + ')+'</small>';
+   };
+   // Keep the result beside the player even at phone widths. Each recorded
+   // price or projection is labelled on its own row, including zeroes.
+   return table(['Player','Series','Result'],shown.map(x=>[
+     main(x.player,14)+sub(x.team)+sub(x.role),
+     text(day(x.date)+(['W','L'].includes(x.result)?' · '+x.result:''))+names(x)+(prob(x.win_p)?pair('Team win',pct(x.win_p)):'')+
+       (n(x.projection)?sub('Proj '+f(x.projection,2)):''),
+     main(f(x.value),16)+sub(Number.isInteger(x.spot)&&x.spot>=1&&x.spot<=5?'Rank '+x.spot:'')+
+       (n(x.line)?pair(book(x.book),(x.value>x.line?'Over ':x.value<x.line?'Under ':'Push ')+f(x.line,2)):'')+
+       (n(x.projection)?sub('Diff '+signed(x.value-x.projection)):'')
+   ]),true);
  }
  function peers(s,d){
    const r=s.ctx.r, rows=list(d.rows).filter(x=>n(x.value)&&x.player&&x.date), o=s.filters;
@@ -104,12 +158,14 @@
    const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
      (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):
        scored.length?note('The average projection difference appears after five matched results.'):'';
-   const shown=selected.slice(0,s.count), log=table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
+   const shown=selected.slice(0,s.count), log=r.sport==='cs2'?cs2Log(r,shown,peerMaps(s.ctx,rows)):table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
      shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),[['W','L'].includes(x.result)?x.result:'',x.spot?'Finished #'+x.spot:''].filter(Boolean).join(' · ')),
        text(f(x.value),n(x.line)?x.value>x.line?'Over':x.value<x.line?'Under':'Push':''),
        text(f(x.line),x.book),f(x.projection),n(x.projection)?signed(x.value-x.projection):'—',pct(x.win_p)]));
    return header+stats+explain+log+(shown.length<selected.length?button('more','Show more · '+shown.length+' of '+selected.length):'')+
-     note('Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
+     note(r.sport==='cs2'?'Rank compares teammates for this stat.'+(price?' Win % is the team’s pregame chance.':'')+
+       (scored.length?' Diff is the result minus the saved projection.':''):
+       'Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
  }
 
  // Never fetch a price as a side effect of opening Role. The two permitted
@@ -218,10 +274,12 @@
        if(s.tab==='role'&&visible(s))paint(s);
      },delay+30);
    }
+   const fallback=!body&&key==='similar'&&s.ctx.peerFallback;
    if(!body&&s.waiting.has(key))body='<p role="status">Loading '+e(tabs[key].toLowerCase())+'…</p>';
    else if(!body&&data?.retry)body=note('This source hasn’t returned yet.')+button('retry','Try again');
-   else if(!body&&data)body=note(({similar:'No verified games against this opponent for the selected market.',
+   else if(!body&&data&&!fallback)body=note(({similar:'No verified games against this opponent for the selected market.',
      matchup:'A series price and confirmed match format are needed to estimate map count.',role:'No matching role or lineup data for this period.'})[key]);
+   if(fallback)body+=fallback;
    if(!body)body=note('Select a question to see the evidence for this line.');
    const markup=(tabsToShow.length>1?'<div class="rf-tabs" role="group" aria-label="Matchup tools">'+tabsToShow.map(t=>button('tab',tabs[t],t,'aria-pressed="'+(key===t)+'"')).join('')+'</div>':'')+body;
    if(el._rf===markup)return;
@@ -310,6 +368,7 @@
    states.get(doc).tab='role';
    return true;
  };
+ build.cs2Log=cs2Log;
  if(typeof module==='object'&&module.exports)module.exports={identity,same,pathModel,series,peers,role};
  else if(V)V.matchFocus=build;
 })(globalThis);

@@ -19,8 +19,11 @@ never becomes "no data" (transient-failure rule).
 
 The current map pool (pool_for): the match's own pool from veto-1 (veto_serve - the pool of the event's real HLTV vetoes), else
 the most common complete pool of the last 7 days of HLTV vetoes (veto_serve's table), else ACTIVE_DUTY below."""
+import math
+import re
 import threading
-from datetime import date, timedelta
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import hltv
@@ -38,7 +41,8 @@ SLOT_WAIT = 2.0
 LOADER = None             # tests / local renders: loader(nick, team, since) -> (hltv id, rows) in place of the database read
 
 _SQL = """
-SELECT mp.name, mo.date, ps.matchid, ps.k, ps.d, h.hs, own.score, opp.score, ps.rating, ps.adr, ps.kast
+SELECT mp.name, mo.date, ps.matchid, ps.k, ps.d, h.hs, own.score, opp.score, ps.rating, ps.adr, ps.kast,
+       ps.mapid, ps.teamid, opp.teamid, sides.ct, sides.t, ps.playerid
 FROM player_stats ps
 JOIN maps mp ON mp.mapid = ps.mapid
 JOIN match_overview mo ON mo.matchid = ps.matchid
@@ -46,9 +50,18 @@ JOIN matches own ON own.matchid = ps.matchid AND own.teamid = ps.teamid AND own.
 JOIN matches opp ON opp.matchid = ps.matchid AND opp.teamid <> ps.teamid AND opp.mapid = ps.mapid AND opp.sideid = 0
 LEFT JOIN match_maps mm ON mm.matchid = ps.matchid AND mm.mapid = ps.mapid
 LEFT JOIN map_headshots h ON h.mapstatsid = mm.mapstatsid AND h.playerid = ps.playerid
+LEFT JOIN (
+    SELECT s.playerid, s.matchid, s.mapid, s.teamid,
+           max(CASE WHEN s.sideid=1 THEN s.rating END) AS ct,
+           max(CASE WHEN s.sideid=2 THEN s.rating END) AS t
+    FROM player_stats s JOIN match_overview m ON m.matchid=s.matchid
+    WHERE s.playerid = ANY(%(ids)s) AND s.mapid<>0 AND s.sideid IN (1,2) AND m.date >= %(since)s
+    GROUP BY s.playerid, s.matchid, s.mapid, s.teamid
+    HAVING count(*)=count(DISTINCT s.sideid)
+) sides ON sides.playerid=ps.playerid AND sides.matchid=ps.matchid AND sides.mapid=ps.mapid AND sides.teamid=ps.teamid
 WHERE ps.playerid = ANY(%(ids)s) AND ps.mapid <> 0 AND ps.sideid = 0 AND mo.date >= %(since)s AND mo.source = 'hltv'
   AND ps.k IS NOT NULL AND ps.d IS NOT NULL AND own.score IS NOT NULL AND opp.score IS NOT NULL
-ORDER BY mo.date DESC, ps.matchid DESC
+ORDER BY mo.date DESC, ps.matchid DESC, mm.number DESC NULLS LAST
 LIMIT %(lim)s
 """
 
@@ -87,7 +100,7 @@ def totals(rows):
          "rating_x_rounds": 0.0, "rating_rounds": 0, "adr_x_rounds": 0.0, "adr_rounds": 0, "kast_x_rounds": 0.0, "kast_rounds": 0,
          "wins": 0, "decided": 0}
     for r in rows:
-        _, _, _, k, d, hs, own, opp, rating, adr, kast = r
+        _, _, _, k, d, hs, own, opp, rating, adr, kast = r[:11]
         rounds = int(own) + int(opp)
         t["maps"] += 1
         t["rounds"] += rounds
@@ -108,6 +121,42 @@ def totals(rows):
     for name in ("rating", "adr", "kast"):
         t[name + "_x_rounds"] = round(t[name + "_x_rounds"], 4) if t[name + "_rounds"] else None
     return t
+
+
+def _side_rows(rows, today, pid):
+    """Comparison's finished HLTV maps. Keep only the match ID and its two ratings in the player cache.
+    The fixture to exclude isn't known until a card uses that cache. Duplicate side rows are rejected by
+    the grouped join so a bad side record can neither multiply the ordinary map totals nor supply a rating.
+    """
+    counts = Counter((r[2], r[11]) for r in rows if len(r) >= 17 and r[16] == pid)
+    since = (today - timedelta(days=364)).isoformat()
+    end = today.isoformat()
+
+    def rating(value):
+        v = _num(value)
+        return round(v, 4) if v is not None and math.isfinite(v) and v >= 0 else None
+
+    for r in rows:
+        if len(r) < 17 or r[16] != pid or not r[0] or not since <= str(r[1])[:10] <= end:
+            continue
+        mid, map_id, team, opp = r[2], r[11], r[12], r[13]
+        if (not mid or not map_id or not team or not opp or team == opp or counts[mid, map_id] != 1
+                or min(r[3], r[4], r[6], r[7]) < 0 or max(r[6], r[7]) < 13 or abs(r[6] - r[7]) < 2):
+            continue
+        yield mid, rating(r[14]), rating(r[15])
+
+
+def _sides(rows, event, today):
+    """Same arithmetic means and independent per-side samples as web/v3/duos.js, never round-weighted."""
+    import cs2_matchups
+    skip = int(event.split(":")[1])
+    sample = [r for r in rows if r[0] != skip][:cs2_matchups.MAX_MAPS]
+    out = dict(days=365, since=(today - timedelta(days=364)).isoformat(), as_of=today.isoformat(), event=event)
+    for i, side in enumerate(("ct", "t"), 1):
+        values = [r[i] for r in sample if r[i] is not None]
+        out[side + "_maps"] = len(values)
+        out[side + "_rating"] = sum(values) / len(values) if values else None
+    return out if out["ct_maps"] or out["t_maps"] else None
 
 
 def build(rows, today=None, hltv_id=None):
@@ -149,6 +198,7 @@ def _load(nick, team, since):
                 if "source" not in str(e):
                     raise
                 cur.execute(_SQL.replace("AND mo.source = 'hltv'", ""), params)   # an older scraper database: no source column
+                return ids[0], [r[:11] for r in cur.fetchall()]  # no verified HLTV source for side ratings
             return ids[0], cur.fetchall()
     finally:
         con.close()
@@ -172,7 +222,7 @@ def for_player(nick, team=None, loader=None, today=None):
         return got
 
     def read():
-        day = today or date.today()
+        day = today or datetime.now(timezone.utc).date()
         since = (day - timedelta(days=max(d for _, d in WINDOWS))).isoformat()
         try:
             if not SLOTS.acquire(timeout=SLOT_WAIT):
@@ -186,7 +236,9 @@ def for_player(nick, team=None, loader=None, today=None):
                                   ok=False)
         if not pid or not rows:
             return hltv._remember(key, {"state": "none", "hltv_id": pid})
-        return hltv._remember(key, dict(build(rows, day, pid), state="ok"))
+        doc = dict(build(rows, day, pid), state="ok")
+        doc["_side_rows"] = tuple(_side_rows(rows, day, pid))
+        return hltv._remember(key, doc)
     try:
         return hltv.single_flight(key, read, lambda: hltv._peek(key))
     except Exception:                                            # noqa: BLE001
@@ -210,9 +262,16 @@ def pool_for(match_id=None):
     return list(ACTIVE_DUTY), "constant"
 
 
-def card_doc(nick, team, match_id=None, loader=None):
+def card_doc(nick, team, match_id=None, loader=None, *, player_id=None):
     """The /api/upgrade/player-maps answer: the player's totals + the pool (keys in display order + names)."""
     doc = dict(for_player(nick, team, loader=loader))
+    rows = doc.pop("_side_rows", ())
+    today = datetime.now(timezone.utc).date()
+    if (rows and doc.get("state") == "ok" and doc.get("source") == "HLTV" and doc.get("as_of") == today.isoformat()
+            and re.fullmatch(r"hltv:[1-9][0-9]{0,8}", str(match_id)) and re.fullmatch(r"[1-9][0-9]{0,8}", str(player_id))
+            and str(doc.get("hltv_id")) == str(player_id)):
+        if sides := _sides(rows, match_id, today):
+            doc["sides"] = sides
     keys, src = pool_for(match_id)
     doc["pool"] = {"keys": keys, "names": {k: display(k) for k in keys}, "source": src}
     names = dict(doc.get("names") or {})

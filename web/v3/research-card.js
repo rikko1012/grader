@@ -117,16 +117,28 @@
    return '<div class="rx-oprice" data-expire="'+until+'">'+panel('Game lines','Full game · American odds',first+
      (more.length?details('More prices',more.join('')):''))+'</div>';
  }
+ function peerTable(r,d){
+   const peers=arr(d?.matchup?.similar).filter(x=>n(x?.value));
+   if(!peers.length)return '';
+   const priced=peers.filter(p=>n(p.line)), hits=priced.filter(p=>p.value>p.line).length;
+   const cs2=r.sport==='cs2'&&V.matchFocus?.cs2Log;
+   const summary=stat(r)+' · '+r.market.period_label+'. '+(priced.length?hits+' of '+priced.length+' finished above their own '+label(r)+' line.':
+     cs2?'':'Lines appear only where we have a matching offer.');
+   return panel('Other players vs. '+(r.player.opponent||'this opponent'),summary.trim(),
+     cs2?cs2(r,peers.map(p=>({...p,player:p.name,book:p.book||r.offer.platform,win_p:n(p.win_pct)?p.win_pct/100:null}))):
+       table(['Player','Match','Result','Own line','Team win %'],peers.map(p=>row(marker(p.name,p.team),marker(day(p.date),arr(p.maps).join(' + ')),e(p.value),n(p.line)?marker(p.line,p.value===p.line?'Push':p.value>p.line?'Over':'Under'):'—',pct(p.win_pct)))));
+ }
  function matchup(r,d,now){
    const m=d?.matchup||{}, h=d?.tonight||{};
-   const f=teamForm(m), maps=mapForm(m), defense=arr(m.defense), peers=arr(m.similar).filter(x=>n(x.value));
+   const f=teamForm(m), maps=mapForm(m), defense=arr(m.defense);
    let content='';
    const time=Date.parse(h.odds_expires_at);
    if(n(h.win_pct)&&h.win_pct>=0&&h.win_pct<=100&&time>now&&
        (!h.odds_seen_at||Date.parse(h.odds_seen_at)<=now)&&Date.parse(r.event?.lock_utc||r.event?.start_utc)>now){
      const b=Math.min(4,Math.floor(h.win_pct/20)), matching=arr(d.series).filter(q=>n(q.win_pct)&&Math.min(4,Math.floor(q.win_pct/20))===b);
      const marks=matching.filter(x=>n(x.value)), mean=marks.length?marks.reduce((s,x)=>s+x.value,0)/marks.length:null;
-     content+='<div class="rx-oprice" data-expire="'+time+'">'+panel('Match price',h.odds_source||'Market', '<div class="rx-dual">'+metric(num(h.win_pct)+'%',r.player.team+' win')+(n(h.draw_pct)?metric(num(h.draw_pct)+'%','Draw'):'')+
+     const source=r.sport==='cs2'?['Now',h.odds_source,h.odds_seen_at?'Checked '+clock(h.odds_seen_at):''].filter(Boolean).join(' · '):h.odds_source||'Market';
+     content+='<div class="rx-oprice" data-expire="'+time+'">'+panel('Match price',source, '<div class="rx-dual">'+metric(num(h.win_pct)+'%',r.player.team+' win')+(n(h.draw_pct)?metric(num(h.draw_pct)+'%','Draw'):'')+
        (marks.length>=3?metric(num(mean),'Avg. '+stat(r)+' in '+marks.length+' at similar odds'):'')+'</div>'+
        (marks.length>=3?'<button type="button" data-split-action="odds" data-split-bin="'+b+'">See games at '+(20*b)+'–'+(20*b+20)+'% odds</button>':''))+'</div>';
    }
@@ -136,11 +148,7 @@
        '<div class="rx-stats">'+defense.map(x=>'<div>'+marker(num(x.per_player,2),statName(x.stat))+'<small>'+e(x.players)+' appearances'+(x.games?' · '+x.games+' series':'')+'</small></div>').join('')+'</div>');
    }
    content+=maps;
-   if(peers.length){
-     const priced=peers.filter(p=>n(p.line)), hits=priced.filter(p=>p.value>p.line).length;
-     content+=panel('Other players vs. '+(r.player.opponent||'this opponent'),stat(r)+' · '+r.market.period_label+'. '+(priced.length?hits+' of '+priced.length+' finished above their own '+label(r)+' line.':'Lines appear only where we have a matching offer.'),
-       table(['Player','Match','Result','Own line','Team win %'],peers.map(p=>row(marker(p.name,p.team),marker(day(p.date),arr(p.maps).join(' + ')),e(p.value),n(p.line)?marker(p.line,p.value===p.line?'Push':p.value>p.line?'Over':'Under'):'—',pct(p.win_pct)))));
-   }
+   if(r.sport!=='cs2')content+=peerTable(r,d);
    return content?'<div class="rx-detail">'+content+'</div>':'';
  }
 
@@ -252,7 +260,12 @@
    if(!r.player?.key||!r.event?.id||header.doc!==doc)return {};
    try{links=markets(r,arr(header.markets),header.now?.()??Date.now(),head);}catch{}
    try{matches=matchup(r,research,header.now?.()??Date.now());}catch{}
-   try{const extra=V.matchFocus?.({r,doc,head,header,research});if(extra)matches='<div class="rx-detail">'+extra+'</div>'+matches;}catch{}
+   // A CS2 card has two reads of opposing players. Use the short list only
+   // when the verified, filterable list is unavailable. Never join by name.
+   let fallback='', extra='';
+   try{if(r.sport==='cs2')fallback=peerTable(r,research);}catch{}
+   try{extra=V.matchFocus?.({r,doc,head,header,research,peerFallback:fallback});}catch{}
+   if(extra||fallback)matches='<div class="rx-detail">'+(extra||fallback)+'</div>'+matches;
    try{news=V.lineReplay?.({r,doc,head,header,side,offers,sample,local:rows=>replay(r,side,rows,sample)}) ?? replay(r,side,offers,sample);}catch{}
    try{news+=V.testLine?.({r,doc,head,header,side,sample}) || '';}catch{}
    try{news+=V.researchTape?.({r,doc,head,header,side,offers,research}) ?? timeline(r,doc,offers);}catch{try{news+=timeline(r,doc,offers);}catch{}}

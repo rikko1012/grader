@@ -1514,15 +1514,15 @@ def public_check(res):
 # ---------------------------------------------------------------------------------------------------------------- /line
 
 def _map_stats(maps):
-    """Player stats over his HLTV maps in the last year (every map, not only Maps 1-2 pairs): display only, read from the rows the
-    history already fetched, so no extra query."""
+    """HLTV recent_series returns only the first two maps of series with both on file.
+    The separate player-maps panel counts every map, including deciders and BO1s."""
     rows = sorted((r for r in maps if r.get("kills") is not None and r.get("rounds")), key=lambda r: str(r.get("date") or ""), reverse=True)
     if not rows:
         return None
     hs = [r for r in rows if r.get("headshots") is not None]
     won = [r for r in rows if r.get("won") is not None]
     last = rows[:20]
-    g = "Last 12 months (HLTV)"
+    g = "Maps 1 and 2 · last 12 months (HLTV)"
     out = [{"label": "Maps played", "value": len(rows), "group": g},
            {"label": "Kills per map", "value": round(sum(r["kills"] for r in rows) / len(rows), 1), "group": g},
            {"label": "Kills per map, last 20 maps", "value": round(sum(r["kills"] for r in last) / len(last), 1), "group": g}]
@@ -1714,6 +1714,47 @@ def _context(srv, fc, saved=None):
     return {"rows": out}
 
 
+def _forecast_team_market(saved, forecast, card, grade_inputs):
+    """Only the source of the displayed CS2 forecast price, never the fallback's skipped quote.
+
+    The in-memory card is refreshed more often than the saved forecast. Grader stores
+    its win chance rounded to three decimals. Only annotate that value when it agrees.
+    """
+    gi = saved.get("gi")
+    if not isinstance(gi, dict) or not forecast:
+        return None
+    p = gi.get("p_team_market")
+    if type(p) not in (int, float) or not 0 <= p <= 1:
+        return None
+    factor = next((f for f in grade_inputs.get("factors", ()) if f.get("id") == "p_team_market"), None)
+    if not factor:
+        return None
+    if factor.get("live"):
+        perf = gi.get("perf")
+        context = perf.get("match_context") if isinstance(perf, dict) else None
+        if not isinstance(context, dict) or context.get("price") != p:
+            return None
+    price = (card or {}).get("p_win")
+    out = {"card_matches": type(price) in (int, float) and price == round(p, 3)}
+    pv = gi.get("odds_provenance")
+    if not isinstance(pv, dict):
+        return out
+    selected = pv.get("selected")
+    sources = {"thunderpick": "Thunderpick", "polymarket": "Polymarket", "oddspapi": "OddsPapi"}
+    raw = pv.get("p_team")
+    if (not isinstance(selected, str) or selected not in sources or type(raw) not in (int, float)
+            or (factor.get("live") and context.get("source") != selected)
+            or not 0 <= raw <= 1 or round(raw, 6) != p):
+        return out
+    out["source"] = sources[selected]
+    at = pv.get("retrieved_at")
+    if isinstance(at, str) and "T" in at:
+        read, logged = _ts(at), _ts(forecast.get("logged_at"))
+        if read and logged and read <= logged:
+            out["retrieved_at"] = read.isoformat()
+    return out
+
+
 def _line_body(srv, book, rid, snap=None):
     snap = _SNAP if snap is None else snap
     x = snap["index"].get((book, rid))
@@ -1799,6 +1840,8 @@ def _line_body_timed(srv, x, tm, snap=None):
     gin = _grade_inputs(x, rec, saved, card)
     if gin:
         doc["grade_inputs"] = gin               # "Behind the grade" (card_grade_inputs.py): the record's numbers + the saved forecast's inputs
+        if team_market := _forecast_team_market(saved, forecast, card, gin):
+            forecast["team_market"] = team_market
     if os.environ.get("SCOUT_LINE_USUAL") == "1":
         luv = _line_usual(x, hist.get("line_history"))
         if luv:
@@ -3803,18 +3846,21 @@ def _v3_request(h):
 
 def _pmaps_job(x):
     """(shared key, compute) of the player-maps answer for a board row (the card's read and the card warm share both)."""
-    nick, team, mid = _nick(x), x.get("team_name") or x.get("team"), x.get("match_id")
+    nick, team, pid = _nick(x), x.get("team_name") or x.get("team"), x.get("player_id")
+    mid, kind = event_id(x)
+    if kind != "canonical":
+        mid = None  # A derived book slug can resemble an HLTV ID without establishing the match.
 
     def compute():
         import hltv_maps
-        doc = hltv_maps.card_doc(nick, team, mid)
+        doc = hltv_maps.card_doc(nick, team, mid, player_id=pid)
         import two_map_history
         if two_map_history.on():
             doc["tmh"] = 1                          # tm-1: the card may read /player-series (flag off: no field, no request)
         if doc.get("state") == "unavailable":
             return 503, json.dumps({"error": "hltv_unavailable"}).encode()
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return ("ws_pmaps", _norm(nick), _norm(team), str(mid or "")), compute
+    return ("ws_pmaps", _norm(nick), _norm(team), str(mid or ""), str(pid or ""), datetime.now(timezone.utc).date().isoformat()), compute
 
 
 def get_player_maps(h, srv, q, member, scratch, name):

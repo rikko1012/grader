@@ -23,7 +23,15 @@ export function panels(X) {
     rows.filter(x => x && x[1] != null && x[1] !== '').map(([f, v, used]) => `<tr><td>${f}</td><td>${v}</td>${showUse ? `<td>${used === true ? '<b class="h-fx-used">Used</b>' : used ? esc(used) : '<span class="h-fx-w0">Weight 0</span>'}</td>` : ''}</tr>`), 'h-fx-factors');
 
   /* ---------------------------------------------------------------- CS2: the classic card's panels (web/index.html render) */
-  const mapName = m => String(m || '').replace(/^de_/, '').replace(/^./, c => c.toUpperCase());
+  const mapName = m => String(m || '').replace(/^de_/i, '').replace(/^dust2$/i, 'Dust 2').replace(/^./, c => c.toUpperCase());
+  function teamMarketNote(doc, card = false) {
+    const fc = doc?.forecast, market = fc?.team_market;
+    if (!market || (card && !market.card_matches)) return '<small>At grading</small>';
+    const time = at => typeof at === 'string' && num(Date.parse(at)) ? when(at) : '';
+    const read = time(market.retrieved_at), made = time(fc.logged_at);
+    const info = [made ? 'Forecast ' + made : 'At forecast time', market.source, read && read !== made ? 'read ' + read : ''].filter(Boolean);
+    return '<small>' + esc(info.join(' · ')) + '</small>';
+  }
   const lanWord = e => e === 'lan' ? 'LAN' : e === 'online' ? 'online' : '';
   function awpReading(note_) {
     const m = /^(?:AWPer|Rifler)\s*\((.+)\)\s*$/i.exec(note_ || '');
@@ -73,7 +81,7 @@ export function panels(X) {
       ['Round Swing', hl && num(hl.round_swing) ? sgn(hl.round_swing, 2) + '%' : null, 0],
       ['Recent kills per round', !ho && num(s.kpr_recent) ? `${n(s.kpr_recent, 3)}${num(s.trend_pct) ? ` <small>(${sgn(s.trend_pct, 0)}% vs the player’s window)</small>` : ''}` : null, 0],
       ['Head-to-head, team vs opponent', hc.h2h ? `${esc(hc.h2h.wins)}–${esc(hc.h2h.losses)} in series <small>12 months</small>` : null, 0],
-      ['Win chance, betting markets', num(c?.p_win) ? pct(c.p_win) : null, 0],
+      ['Win chance, betting markets', num(c?.p_win) ? `${pct(c.p_win)} ${teamMarketNote(doc, true)}` : null, 0],
       ['Opening kills', !ho && num(ck.opening?.kills_per_round) ? `${n(ck.opening.kills_per_round, 3)}/round · ${pc0(ck.opening.duel_win)} duels won` : null, 0],
       ['Trade kills', !ho && num(ck.trade_pr) ? n(ck.trade_pr, 3) + '/round' : null, 0],
       ho ? ['Days since last map', num(hv.days) ? `${esc(hv.days)} ${hl3(`last map ${shortDate(hv.newest)}`)}` : ck.rest_rule ? '30 or more' : null, ck.rest_rule ? 'Stake rule: max 1U' : 0]
@@ -108,7 +116,7 @@ export function panels(X) {
     const matchBody = kv([['Opponent', mt.opponent ? esc(mt.opponent) + (mt.opponent_country ? ` <small>(${esc(mt.opponent_country)})</small>` : '') : null],
       ['Event', mt.event ? esc(mt.event) : null], ['Format', mt.bo ? 'Best of ' + esc(mt.bo) : null],
       ['Maps announced', (mt.maps || []).length ? mt.maps.map(x => esc(mapName(x))).join(' · ') : null],
-      ['Team win chance', num(c?.p_win) ? `${pct(c.p_win)} <small>betting markets</small>` : null]]);
+      ['Team win chance', num(c?.p_win) ? `${pct(c.p_win)} ${teamMarketNote(doc, true)}` : null]]);
     if (matchBody || vh) out.push(sec('cs2-match', 'Match and map veto', matchBody + (vh ? `<p class="h-fx-lab">Map veto</p>${vh}` : '')));
     if (hl || hc.eco || hc.ranking || (hc.last5 || []).length) {
       const last = (hc.last5 || []).map(m => `<tr><td class="h-nw">${shortDate(m.date)}</td><td>${esc(m.map)}${m.number ? ` <small>M${esc(m.number)}</small>` : ''}</td><td>${esc(m.opponent)}</td><td class="h-nw">${esc(String(m.score ?? '–').replace(/-/g, '–'))}</td><td class="h-nw">${esc(String(m.kd ?? '–').replace(/-/g, '–'))}</td><td>${n(m.rating, 2)}</td></tr>`);
@@ -520,10 +528,11 @@ export function panels(X) {
     ].filter(Boolean);
     const fs = same && Array.isArray(g.factors) ? g.factors.filter(f => f && f.label && f.value != null) : [];
     const live = fs.filter(f => f.live === true), ctx = fs.filter(f => f.live !== true);
+    const factorLabel = f => esc(f.label) + (r.sport === 'cs2' && f.id === 'p_team_market' ? ' ' + teamMarketNote(doc) : '');
     const liveT = giTable('h-gi-live', 'What moved the projection', ['Factor', 'Value', 'Effect'],
-      live.map(f => `<tr><th scope="row">${esc(f.label)}</th><td class="h-gi-num">${esc(f.value)}</td><td class="h-gi-num">${giEffect(f)}</td></tr>`));
+      live.map(f => `<tr><th scope="row">${factorLabel(f)}</th><td class="h-gi-num">${esc(f.value)}</td><td class="h-gi-num">${giEffect(f)}</td></tr>`));
     const ctxT = giTable('h-gi-ctx', 'Shown for context', ['Factor', 'Value'],
-      ctx.map(f => `<tr><th scope="row">${esc(f.label)}</th><td class="h-gi-num">${esc(f.value)}</td></tr>`));
+      ctx.map(f => `<tr><th scope="row">${factorLabel(f)}</th><td class="h-gi-num">${esc(f.value)}</td></tr>`));
     const mt = giTable('h-gi-matchup', 'Matchup', null, (Array.isArray(g.matchup) ? g.matchup : []).filter(m => m && m.label && m.value != null).map(m => `<tr><th scope="row">${esc(m.label)}</th><td>${esc(m.value)}</td></tr>`));
     const hold = same && g.hold && Array.isArray(g.hold.reasons) ? giTable('h-gi-hold', 'Hold reasons', null,
       [...g.hold.reasons.map(t => `<tr><th scope="row">Held</th><td>${esc(t)}</td></tr>`), ...(g.hold.rule ? [`<tr><th scope="row">Rule</th><td>${esc(g.hold.rule)}</td></tr>`] : [])]) : '';
@@ -535,6 +544,7 @@ export function panels(X) {
 
   return {
     grade: gradeHtml,
+    mapName,
     modelWord,        /* qa-boards-1210 (boards-10): the hub's Stats / Forecast "Model" row reads the same member words */
     lvu: lvuOf,       /* the hub's facts list reads the same checked item (Why: "Also good to know") */
     factors(r, doc) {

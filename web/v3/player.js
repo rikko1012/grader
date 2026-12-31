@@ -3038,10 +3038,40 @@
     var S = doc && doc.sports_card;
     return S && Array.isArray(S.games) ? S.games.filter(function (g) { return g && g.pl && num(g.p); }) : [];
   }
+  /* The map read is shared across a player's offers. Only use the finished-map sample
+     for this exact player, fixture and UTC day. Never mix the two rating windows. */
+  function sideFacts(r, doc) {
+    var out = [], url = r.offer && hmUrl(r, doc), entry = url && HM[url], maps = entry && entry.state === 'ok' && entry.doc;
+    var s = maps && maps.sides, pid = r.player && r.player.id, event = r.event || {};
+    function add(label, rating, n, windowLabel) {
+      if (num(rating) && rating >= 0 && Number.isSafeInteger(n) && n > 0) {
+        out.push({k: label + ' side rating', v: rating.toFixed(2), n: 'HLTV · ' + windowLabel + ' · ' + n + (n === 1 ? ' map' : ' maps')});
+      }
+    }
+    if (s && maps.source === 'HLTV' && maps.state === 'ok' && (typeof pid === 'string' || num(pid)) && /^[1-9]\d{0,8}$/.test(pid)
+        && (typeof maps.hltv_id === 'string' || num(maps.hltv_id)) && String(maps.hltv_id) === String(pid)
+        && /^hltv:[1-9]\d{0,8}$/.test(event.id) && s.event === event.id && s.days === 365
+        && s.as_of === maps.as_of && s.as_of === new Date(ladderTime()).toISOString().slice(0, 10)
+        && s.since === new Date(Date.parse(s.as_of) - 364 * 86400000).toISOString().slice(0, 10)
+        && (!event.start_utc || Date.parse(event.start_utc) >= Date.parse(s.as_of))) {
+      var overall = ((maps.windows || {})['12m'] || {}).overall;
+      if (overall && Number.isSafeInteger(overall.maps)) {
+        var limit = Math.min(400, overall.maps);
+        if (s.ct_maps <= limit) add('CT', s.ct_rating, s.ct_maps, 'last 365 days');
+        if (s.t_maps <= limit) add('T', s.t_rating, s.t_maps, 'last 365 days');
+      }
+    }
+    var hl = (doc.cs2_card || {}).hltv || {};
+    if (!out.length && typeof hl.window === 'string' && /^(3|6|12)\s*(m|months?)$/i.test(hl.window)) {
+      add('CT', hl.ct_rating, hl.maps, 'last ' + hl.window);
+      add('T', hl.t_rating, hl.maps, 'last ' + hl.window);
+    }
+    return out;
+  }
   function gameOf(r, doc) {
     if (!doc || !r) return null;
     var s = r.sport, S = doc.sports_card, pd = doc.player_data;
-    if (s === 'cs2') return doc.cs2_card ? {label: 'Sides & setting', hub: 'stats'} : null;
+    if (s === 'cs2') return doc.cs2_card ? {label: sideFacts(r, doc).length ? 'Sides & setting' : 'Setting', hub: 'stats'} : null;
     if (s === 'lol') { var ch = series(doc).some(function (g) { return (g.champs || []).some(Boolean); }); return ch || doc.lol_card ? {label: ch ? 'Champions' : 'Lane & team', hub: 'stats'} : null; }
     if (s === 'dota') return pd && typeof pd === 'object' && ((pd.games || []).length || pd.shares || pd.lanes) ? {label: 'Heroes & lanes', hub: 'overview'} : null;
     if (s === 'nba' || s === 'nfl') return S ? {label: S.part_label && partGames(doc).length ? S.part_label : 'Splits', hub: 'stats'} : null;
@@ -3051,9 +3081,8 @@
     var s = r.sport, out = [], add = function (k, v, n) { if (v != null && v !== '' && !HEDGE3.test(String(v))) out.push({k: k, v: String(v), n: n || ''}); };
     var role = String((r.player && r.player.role) || '').trim();
     if (s === 'cs2') {
-      var c = doc.cs2_card || {}, hl = c.hltv || {}, env = c.environment || {}, hn = 'HLTV' + (hl.window ? ' · last ' + hl.window : '') + (num(hl.maps) ? ' · ' + hl.maps + ' maps' : '');
-      if (num(hl.ct_rating)) add('CT side rating', hl.ct_rating.toFixed(2), hn);
-      if (num(hl.t_rating)) add('T side rating', hl.t_rating.toFixed(2), hn);
+      var env = (doc.cs2_card || {}).environment || {};
+      out = sideFacts(r, doc);
       if (env.tonight === 'lan' || env.tonight === 'online') add('Tonight', env.tonight === 'lan' ? 'LAN' : 'Online', env.event || '');
     } else if (s === 'lol') {
       var L = doc.lol_card || {}, tw = L.team_win || {}, mk = tw.market || {};
@@ -3142,6 +3171,7 @@
     var fs = factsOf(r, doc);
     if (!fs.length) return '';
     var title = GTITLE[r.sport] || 'Player profile';
+    if (r.sport === 'cs2' && !fs.some(function (f) { return / side rating$/.test(f.k); })) title = 'Setting';
     if (r.sport === 'tennis') {
       var hasSurface = fs.some(function (f) { return /surface/i.test(f.k); });
       var hasFormat = fs.some(function (f) { return /format|best of/i.test(f.k); });
@@ -3282,9 +3312,27 @@
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }
-  /* the CS2 map tiles: the photo stays clear, the facts sit under it. Historical average and its sample, the veto estimate, a confirmed
-     position and the member's own pick are five separate lines of plain words. */
-  function maps3Html(r, doc, k) {
+  /* splits.prepare has verified this research against the offer. Keep the two teams'
+     past veto records separate from the current veto, its estimate and member picks. */
+  function pastVetoes(r, doc, study, key) {
+    var data = study && study.doc === doc && study.researchState === 'ready' && study.research;
+    var rows = data && data.source === 'HLTV' && data.matchup && data.matchup.maps;
+    var player = r.player || {}, teams = [player.team, player.opponent], result = {html: '', label: ''};
+    if (!Array.isArray(rows) || teams[0] === teams[1]) return result;
+    teams.forEach(function (team) {
+      if (typeof team !== 'string' || !team.trim()) return;
+      var matches = rows.filter(function (m) { return m && m.team === team && typeof m.name === 'string' && mapKey(m.name) === key; });
+      if (matches.length !== 1) return;
+      var row = matches[0], n = row.vetoes, p = row.picked, b = row.banned;
+      if (![n, p, b].every(Number.isSafeInteger) || n < 1 || n > 30 || p < 0 || b < 0 || p + b > n) return;
+      var picked = Math.round(100 * p / n) + '%', banned = Math.round(100 * b / n) + '%';
+      result.label += ', ' + team + ' picked ' + p + ' and banned ' + b + ' in ' + n + (n === 1 ? ' past veto' : ' past vetoes');
+      result.html += '<span class="v3p-t3__past"><span><b>' + esc(team) + '</b> · ' + n + (n === 1 ? ' veto' : ' vetoes') + '</span>'
+        + '<span>Picked <b>' + picked + '</b></span><span>Banned <b>' + banned + '</b></span></span>';
+    });
+    return result;
+  }
+  function maps3Html(r, doc, k, study) {
     var pool = mapPool(r, doc);
     if (pool.state === 'skip') return '';
     var head = '<header><div><h4>Maps</h4><p>Pick up to two maps to study. HLTV, last 12 months.</p></div><span class="v3p-tag3">Research only</span></header>';
@@ -3292,17 +3340,21 @@
     var sel = defaultPick(k, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; });
     var inv = r.scout && r.scout.side === 'under', base = pool.base, hsP = isHsProp(r), word = hsP ? 'headshots' : 'kills';
     var per = String(r.market.period_label || '').replace(/^(Maps?)\s+/i, function (a, w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() + ' '; });
+    var hasPast = false;
     var tiles = pool.list.map(function (m) {
       var on = sel.indexOf(m.key), has = m.n > 0, mv = hsP ? (m.t && m.t.hs_maps ? m.t.hs / m.t.hs_maps : null) : R.kpm(m.t), a = V.mapArt(m.key);
+      var past = pastVetoes(r, doc, study, m.key);
+      if (past.html) hasPast = true;
       var veto = pool.veto ? (m.inP != null ? 'Veto estimate · ' + fx(m.inP, 1) + '% in ' + per : '') : (m.chance != null ? 'HLTV map chance · ' + fx(+m.chance, 1) + '%' : '');
       var conf = m.conf ? 'Confirmed: ' + (m.conf.slot || 'in this series') + (m.conf.by ? ' · ' + m.conf.by + ' pick' : '') : '';
       return '<button type="button" class="v3p-t3' + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled')
-        + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', no maps here in the last 12 months')) + '">'
+        + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', no maps here in the last 12 months') + past.label) + '">'
         + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true"' + (PHOTO[m.key] ? '' : ' data-v3p-art="' + esc(a) + '"') + '>' + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '') + '<i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
         + '<span class="v3p-t3__nm"><b class="v3p-mapname">' + esc(m.name) + '</b>' + (on >= 0 ? '<em>Pick ' + (on + 1) + '</em>' : '') + '</span>'
         + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'No maps here in 12 months') + '</span>'
-        + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + '</button>';
+        + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + past.html + '</button>';
     }).join('');
+    if (hasPast) head += '<p class="v3p-note3">Past picks and bans cover up to 30 series per team in the last 120 days.</p>';
     var said = SAID[k] || (sel.length === 2 ? 'Two maps picked. Picking a third replaces Pick 1.' : sel.length === 1 ? 'One map picked. Pick one more to combine them.' : 'Pick two maps to combine them.');
     var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps for this player in the last 12 months, so no combined number includes it.') + '</p>' : '';
     var pair = '', p = pooled(r, pool, sel);
@@ -3416,6 +3468,8 @@
       html += '<div class="sc-match-head"><strong>vs ' + esc(hh.opponent) + '</strong><span>' + esc(hh.n) +
         (hh.n === 1 ? ' meeting' : ' meetings') + '</span></div><p>' + esc(hh.over) + ' over &middot; ' +
         esc(hh.under) + ' under' + (hh.push ? ' &middot; ' + esc(hh.push) + ' push' : '') + ' &middot; Avg <b>' + esc(hh.avg) + '</b></p>';
+      var prior = r.sport === 'cs2' && V.splits && typeof V.splits.priorTeams === 'function' && V.splits.priorTeams(hh);
+      if (prior) html += '<small>' + esc(prior) + '</small>';
       if (doc.matchup_estimate != null) html += '<p>Opponent-adjusted comparison <b>' + esc(doc.matchup_estimate) +
         '</b></p><small>Each past meeting counts once. The ' + (form ? 'form projection' : 'original projection') + ' counts ten times. This comparison does not change the grade.</small>';
     }
@@ -3566,7 +3620,7 @@
     var grid = doc && !r.cs2_research_only ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
     anchor = put(box, 'v3p-res3', grid + summaryHtml(r, doc), anchor);
     if (r.sport === 'cs2' && !r.cs2_research_only) {
-      var mh = maps3Html(r, doc, id);
+      var mh = maps3Html(r, doc, id, study);
       if (mh) { anchor = put(box, 'v3p-maps', mh, anchor); mountArts(anchor); } else drop(box, 'v3p-maps');
       var th = mh ? tmhHtml(r, doc, id) : '';
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');

@@ -77,15 +77,23 @@ def _picks(ids):
         db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1500)
         # A member opening a published grade sets test=0 but preserves recorded board provenance.
         # Inferred (on_board=2), private and owner test entries are not public evidence.
+        names = ",CASE WHEN length(CAST(actual_maps AS BLOB)) BETWEEN 2 AND 1024 THEN actual_maps END AS actual_maps"
         sql = ("SELECT id,player_id,player,team,opponent,match_slug,match_start,logged_at,book,prop,scope,"
-               "line,line_type,lambda,actual,status,test,on_board,result FROM picks INDEXED BY picks_match "
+               "line,line_type,lambda,actual,status,test,on_board,result" + names + " FROM picks INDEXED BY picks_match "
                "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") "
                "AND (test=2 OR (test=0 AND on_board=1)) AND book IN ('prizepicks','underdog') "
                "AND prop IN ('kills','hs') AND scope IN ('1','12','123') AND line_type='standard' "
                "AND status IN ('settled','push') AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
         rows, size = [], 0
-        for r in db.execute(sql, keys):
-            size += len(r["result"])
+        try:
+            records = db.execute(sql, keys)
+        except sqlite3.OperationalError as exc:
+            # Older read-only archives contain only full per-map settlements.
+            if str(exc) != "no such column: actual_maps":
+                raise
+            records = db.execute(sql.replace(names, ""), keys)
+        for r in records:
+            size += len(r["result"]) + (len(str(r["actual_maps"])) if "actual_maps" in r.keys() else 0)
             if len(rows) == 5000 or size > 4 * 1024 * 1024 or time.monotonic() >= deadline:
                 return []   # Never report a clipped sample.
             rows.append(dict(r))
@@ -117,6 +125,54 @@ def _settled(p, event, scope, stat):
         maps.append({"number": i, "kills": k, "headshots": hs})
     value, positions = scope_total(maps, scope, stat)
     return value is not None and value == p["actual"] and evidence.get("maps_used") == positions
+
+
+def _pair_evidence(R, p, event, v, stat, start):
+    """The native Maps 1-2 settler writes schedule + ordered actual_maps.
+
+    Re-prove just that format against opponent_rows (completed, non-forfeit
+    HLTV scoreboards). Never replace conflicting or incomplete per-map proof.
+    The caller already checked public provenance, identity, scope and total.
+    """
+    if str(p.get("scope")) != "12" or p.get("on_board") != 1 or not p.get("actual_maps"):
+        return False
+    try:
+        evidence = json.loads(p["result"])
+        names = json.loads(p["actual_maps"])
+    except (TypeError, ValueError, RecursionError, KeyError):
+        return False
+    if (not isinstance(evidence, dict) or set(evidence) != {"schedule"}
+            or not isinstance(names, list) or len(names) != 2 or not all(isinstance(n, str) for n in names)):
+        return False
+    s = evidence["schedule"]
+    if (not isinstance(s, dict) or s.get("source") != f"HLTV schedule time of match {event}"
+            or _utc(s.get("start_lo")) != start or _utc(s.get("start_hi")) != start):
+        return False
+    from platform_rules import reschedule_decision
+    original = _utc(s.get("original"))
+    logged = _utc(p.get("logged_at"))
+    if not original or not logged or (original - logged).total_seconds() < 1800:
+        return False
+    policy = reschedule_decision(p["book"], original, start, start, s["source"])
+    if policy["action"] != s.get("decision") or policy["verified"] is not s.get("rule_verified"):
+        return False
+    # PrizePicks records "unchanged" for an on-time series without a published
+    # reschedule policy. Do not infer that decision for a moved series.
+    if s.get("decision") == "unchanged":
+        if (p["book"] != "prizepicks" or s.get("rule_verified") is not False
+                or original != start or s.get("relisted") != []):
+            return False
+    elif s.get("decision") != "grade" or s.get("rule_verified") is not True:
+        return False
+    maps = [m for m in v["maps"] if isinstance(m, (list, tuple)) and len(m) >= 8 and m[0] in (1, 2)]
+    if len(maps) != 2 or len(set(map(R.map_key, names))) != 2:
+        return False
+    for i, m in enumerate(sorted(maps, key=lambda m: m[0]), 1):
+        if (type(m[0]) is not int or m[0] != i or not m[1] or R.map_key(names[i - 1]) != m[1]
+                or not R._final_score(m[6], m[7]) or type(m[2]) is not int or m[2] < 0
+                or (stat == "hs" and (type(m[5]) is not int or not 0 <= m[5] <= m[2] or R.verified_hs(m[2], m[5]) is None))):
+            return False
+    return True
 
 
 def _verified(R, x, od, rows, now):
@@ -153,7 +209,9 @@ def _verified(R, x, od, rows, now):
                 or not R._same_team(p.get("opponent"), opp) or R._same_team(p.get("team"), opp)):
             continue
         value = R.scope_value(v["maps"], stat, scope)
-        if value is None or value != p["actual"] or not _settled(p, ref[1], scope, stat):
+        if value is None or value != p["actual"]:
+            continue
+        if not _settled(p, ref[1], scope, stat) and not _pair_evidence(R, p, ref[1], v, stat, start):
             continue
         order = (logged, str(p.get("id") or ""))
         if key not in chosen or order > chosen[key][0]:
@@ -174,8 +232,19 @@ def _peer_doc(api, srv, x):
         verified = {}
     price = api._cs2_tonight(srv, x)
     doc = R.similar(x, data, R.prices(), list(verified.values()), (price or {}).get("p_team"))
+    import hltv_maps
+    names = {}
+    want = sorted(R.SCOPES[str(x["scope"])])
+    for v in data["series"]:
+        key = (str(v["id"]), R._norm(v.get("player") or ""))
+        by_number = {m[0]: m[1] for m in v["maps"] if m[0] in want and m[1]}
+        names[key] = ([hltv_maps.display(by_number[i]) for i in want]
+                      if key not in names and len(by_number) == len(want) else None)
     for r in doc.get("rows") or []:
-        p = verified.get((str(r.get("id")), R._norm(r.get("player") or "")))
+        key = (str(r.get("id")), R._norm(r.get("player") or ""))
+        if names.get(key):
+            r["maps"] = names[key]
+        p = verified.get(key)
         if p:
             r.update(book=p["book"], at=p["logged_at"])
     return doc
@@ -198,6 +267,8 @@ def _public(doc, sport, tab, tag):
         return None
     if tab == "similar":
         fields = ("date", "player", "team", "value", "role", "awper", "spot", "win_p", "line", "projection", "book", "at")
+        if sport == "cs2":
+            fields += ("maps",)
         samples = [{k: r[k] for k in fields if k in r} | ({"result": r["result"]} if r.get("result") in ("W", "L") else {})
                    for r in doc.get("rows", [])
                    if r.get("player") and _num(r.get("value")) and r.get("date")]

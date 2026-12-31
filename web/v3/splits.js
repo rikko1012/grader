@@ -171,7 +171,7 @@
     const start = Math.min(Date.parse(r.event.start_utc || ''), Date.parse(r.event.lock_utc || r.event.start_utc || ''));
     const now = Date.now() + (feed?.served && feed?.at ? feed.served - feed.at : c.timeOffset || 0);
     let until = Math.min(start, Date.parse(t.odds_expires_at || ''));
-    if (!(now < until && validPct(t.win_pct))) {
+    if (!(now < until && validPct(t.win_pct) && (r.sport !== 'cs2' || !t.odds_seen_at || Date.parse(t.odds_seen_at) <= now))) {
       for (const key of ['win_pct', 'opponent_pct', 'draw_pct', 'market_quotes', 'odds_source', 'odds_kind', 'odds_expires_at']) delete t[key];
     }
     /* The shared event quote may arrive after the supplemental document. Resolve
@@ -599,9 +599,28 @@
         && details.reduce((sum, d) => sum + d[stat], 0) === g.value;
     });
   }
+  // The research sample can be shorter than the saved season or the
+  // forecast sample. Only date the rows actually available in this chart.
+  function sampleSince(c) {
+    if (c.r.sport !== 'cs2' || !isList(c.research?.series) || !c.rows.length) return '';
+    const day = plain(c.rows[c.rows.length - 1].date).slice(0, 10);
+    const stamp = Date.parse(day + 'T00:00:00Z');
+    return num(stamp) && new Date(stamp).toISOString().slice(0, 10) === day ? 'since ' + niceDay(day) : '';
+  }
+  // A core can change organizations. Name a prior team only for verified
+  // roster meetings with enough distinct players from the current core.
+  function priorTeams(hh) {
+    if (!plain(hh?.opponent) || !isList(hh?.core?.players) || !isList(hh.series)) return '';
+    const players = new Set(hh.core.players.map(plain).filter(Boolean));
+    const minimum = Math.max(3, Number.isInteger(hh.core.min) ? hh.core.min : 3);
+    const names = unique(hh.series.filter(g => g?.via === 'roster' && isList(g.faced)
+      && unique(g.faced.map(plain).filter(name => players.has(name))).length >= minimum)
+      .map(g => plain(g.opponent)).filter(name => name && name.toLowerCase() !== hh.opponent.trim().toLowerCase()));
+    return names.length ? 'Faced ' + minimum + '+ of ' + hh.opponent + '’s current players when they played as ' + names.join(', ') + '.' : '';
+  }
   function controls(c, shown) {
     c.shown = shown;
-    const count = keyCount(c.filters), preset = tonight(c);
+    const count = keyCount(c.filters), preset = tonight(c), since = sampleSince(c);
     const top = button('open', sliders + 'Splits' + (count ? ' · ' + count : ''), 'aria-haspopup="dialog" class="v3s-filter" aria-label="Split filters' + (count ? ' · ' + count + ' active' : '') + '"')
       + (keyCount(preset) ? button('tonight', moon + 'Tonight', 'aria-label="Tonight’s setting" title="' + esc(Object.entries(preset).map(([k, vs]) => caption(c, k, vs)).join(', ')) + '"') : '');
     const stepper = !c.comparable || c.line == null || c.offeredLine < 0 ? '' : '<div class="v3s-step" role="group" aria-label="Test a line">'
@@ -622,7 +641,7 @@
       + (chips ? '<div class="v3s-chips">' + chips + button('clear', 'Clear all') + '</div>' : '')
       + '<div class="v3s-readout" aria-live="polite"><span class="v3s-count">' + (count ? '<b>' + c.filtered.length + ' of ' + c.rows.length + '</b> ' + esc(c.unit) + ' match'
         + (shown.length < c.filtered.length ? ' · Last ' + shown.length : '') : 'Last ' + shown.length + ' of ' + c.rows.length)
-      + '</span>' + rates(c, shown) + sample(c, shown) + '</div>'
+      + (since ? ' · All ' + esc(since) : '') + '</span>' + rates(c, shown) + sample(c, shown) + '</div>'
       + '<div class="v3s-estimate" data-split-estimate="chart" aria-live="polite"></div></section>';
   }
   function segments(g) {
@@ -1294,26 +1313,39 @@
     const deltaLabel = change => num(change) ? delta(change) + '%' : '—';
     const short = ['<20%', '20–40%', '40–60%', '60–80%', '80%+'];
     const countsOnly = !groups.some(g => num(g.mean));
+    const cs2 = c.r.sport === 'cs2', showChange = !cs2 || groups.some(g => num(g.change));
     const chart = '<div class="v3s-buckets' + (countsOnly ? ' is-counts' : '') + '" role="group" aria-label="Results by pregame win chance">'
       + groups.map(({label, n, mean, now},i) => {
         const tip = (now ? 'Tonight · ' : '') + label + ' · ' + n + (n === 1 ? ' result' : ' results')
           + (num(mean) ? ' · Average ' + one(mean) : ' · Fewer than three results');
         const fill = num(mean) ? '<i style="height:' + height(mean) + ';bottom:' + height(Math.min(0,mean)-base) + '"></i>'
           : '<em>n=' + n + '</em>';
-        return button('odds', '<b>' + one(mean) + '</b><span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
+        return button('odds', (cs2 && countsOnly ? '' : '<b>' + one(mean) + '</b>') + '<span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
           'data-split-bin="' + i + '" class="' + (now ? 'is-now' : '') + '" aria-label="' + (n ? 'Show ' : '')
           + esc(tip) + '" title="' + esc(tip) + '"' + (n ? '' : ' disabled'));
       }).join('') + '</div>';
     const rows = groups.map(({label,n,mean,now,change}, i) => {
+      if (cs2 && !n) return '';
       return '<tr' + (now ? ' class="is-now"' : '') + '><th scope="row">' + esc(label) + (now ? '<small>Tonight</small>' : '')
-        + '</th><td>' + n + '</td><td>' + one(mean) + '</td><td>' + deltaLabel(change)
-        + '</td><td>' + (n ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + n + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
+        + '</th><td>' + n + '</td><td>' + one(mean) + '</td>' + (showChange ? '<td>' + deltaLabel(change) + '</td>' : '')
+        + '<td>' + (n ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + n + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
     }).join('');
     const note = c.stat + ' by pregame win chance. Odds recorded for ' + known.length + ' of ' + c.rows.length + ' ' + c.unit + '.';
+    const t = c.context?.tonight, at = Date.parse(t?.odds_seen_at);
+    const source = cs2 ? [plain(t?.odds_source), num(at) ? 'Checked ' + new Date(at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : ''].filter(Boolean).join(' · ') : '';
+    // When every group is too small to average, the actual priced series
+    // still answer the question. At most two per bucket, ten in all.
+    const sparse = cs2 && countsOnly;
+    const table = sparse ? '<thead><tr><th>Series</th><th>Win chance</th><th>' + esc(c.stat) + '</th></tr></thead><tbody>'
+      + known.map(g => '<tr><th scope="row">' + esc(niceDay(g.date)) + (plain(g.opponent) ? '<small>' + esc(g.opponent) + '</small>' : '')
+        + '</th><td>' + one(g.win_pct) + '%</td><td>' + fmt(g.value) + '</td></tr>').join('')
+      : '<thead><tr><th>Win chance</th><th>Count</th><th>Avg</th>' + (showChange ? '<th>vs avg</th>' : '') + '<th><span class="v3s-sr">Results</span></th></tr></thead><tbody>' + rows;
     return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>Overall average</small><b>' + one(overall) + '</b></div>'
-      + (num(tonight) ? '<div><small>Tonight’s win chance</small><b>' + one(tonight) + '%</b></div>' : '') + '</div>'
-      + '<div class="v3s-odds">' + chart + '<div class="v3s-table"><table><thead><tr><th>Win chance</th><th>Count</th><th>Avg</th><th>vs avg</th><th><span class="v3s-sr">Results</span></th></tr></thead><tbody>'
-      + rows + '</tbody></table></div></div><p>Averages need three results. Percentages compare each group with the overall average. Choose a group to replace the active split.</p>');
+      + (num(tonight) ? '<div><small>' + (cs2 ? 'Win chance now' : 'Tonight’s win chance') + '</small><b>' + one(tonight) + '%</b>'
+        + (source ? '<small>' + esc(source) + '</small>' : '') + '</div>' : '') + '</div>'
+      + '<div class="v3s-odds">' + chart + '<div class="v3s-table"><table>' + table + '</tbody></table></div></div>'
+      + '<p>' + (sparse ? 'Each group has fewer than three results, so individual series are shown.' : 'Averages need three results.'
+        + (showChange ? ' Percentages compare each group with the overall average.' : '')) + ' Choose a group to replace the active split.</p>');
   }
   function ratio(rows, a, b, scale = 1) {
     const paired = rows.filter(g => num(g[a]) && num(g[b]));
@@ -1440,7 +1472,7 @@
       html += '<h5>Kills per round</h5><p>Selected maps · appearances in parentheses</p>'
         + mapStats.map(([map, count, value]) => meter(map + ' (' + count + ')', value, max, two(value))).join('');
     }
-    return panel(c, 'Player role', 'Across ' + rows.length + ' ' + c.unit + ' on file. Each measure uses only recorded values.', html + performance);
+    return panel(c, 'Player role', 'Across ' + rows.length + ' ' + c.unit + ' ' + (sampleSince(c) || 'on file') + '. Each measure uses only recorded values.', html + performance);
   }
 
   /* Additional sport records are optional and independent of the history filters.
@@ -1685,5 +1717,5 @@
     if (c.r.sport === 'soccer') Object.assign(extras, soccerPanel(c, data.soccer));
     return extras;
   }
-  V.splits = {prepare, release, picked, panels, controls, log, segments, flags, capture, restore};
+  V.splits = {prepare, release, picked, panels, controls, log, segments, flags, capture, restore, priorTeams};
 })();

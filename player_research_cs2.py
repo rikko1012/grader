@@ -374,17 +374,45 @@ def _moneyline(games, ids):
     return prices
 
 
-def _markets(srv, games):
+def _kept_prices(games, primary):
+    """Reuse the same pregame market as the matchup tab without a second source read."""
+    try:
+        import research_cs2 as R
+    except ImportError:
+        return  # The optional research package is independent of the base card.
+    kept = R.cache.peek(("r1220-prices",)) or {}
+    for mid, g in games.items():
+        quote = kept.get(mid)
+        if not quote or g.get("best_of") == 2 or any((mid, tid) in primary for tid in g["teams"]):
+            continue
+        # Match both sides. A coincidentally equal team name is insufficient.
+        if not any(R._same_team(g["names"][0], quote[j]) and R._same_team(g["names"][1], quote[1-j])
+                   for j in (0, 1)):
+            continue
+        a, b = (R.team_price(quote, t) for t in g["names"])
+        if num(a) and num(b) and 0 < a < 1 and 0 < b < 1 and abs(a + b - 1) < .00001:
+            primary[mid, g["teams"][0]] = round(100 * a, 3)
+            primary[mid, g["teams"][1]] = round(100 * b, 3)
+
+
+def _markets(srv, games, peer_ids=()):
     ids = tuple(sorted(games))
     db = getattr(getattr(srv, "picklog", None), "DB", None)
     if not ids:
         return {}, {}
     primary = _moneyline(games, ids)
+    _kept_prices(games, primary)
     if not db:
         return primary, {}
     # Distinct prices with the same timestamp are ambiguous. Never choose one by query order.
     prices, lines = {}, {}
     rows = _cached(("board", str(db)) + ids, 300, lambda: _market_rows(db, ids)) or ()
+    # A player's full year plus two teams can exceed the all-or-nothing archive
+    # limit. Rescue the visible opponent games as a separate, complete batch.
+    if not rows and peer_ids:
+        recent = tuple(dict.fromkeys(i for i in peer_ids if i in games))[:8]
+        if recent and len(recent) < len(ids):
+            rows = _cached(("peers", str(db)) + recent, 300, lambda: _market_rows(db, recent)) or ()
     for slug, team, opp, start, logged, chance, pid, name, stat, scope, book, kind, line, actual in rows:
         when, kickoff = ts(logged), ts(start)
         if not when or not kickoff or not timedelta(0) < kickoff - when <= timedelta(days=7):
@@ -402,13 +430,19 @@ def _markets(srv, games):
                 prices[pair] = (when, set())
             if when == prices[pair][0]:
                 prices[pair][1].add(round(chance * 100, 3))
-        if (pid and num(line) and num(actual) and kind in (None, "", "standard")
-                and any(m["players"].get(pid, {}).get("team") == tid
-                        and hltv._norm(m["players"][pid]["name"]) in hltv.player_nicks(name) for m in game["maps"])):
-            lines.setdefault((game["mid"], pid, stat, scope, book, actual), set()).add(line)
+        n = {"1": 1, "12": 2, "123": 3}.get(str(scope))
+        if (pid and name and n and len(game["maps"]) >= n and stat in ("hs", "kills")
+                and num(line) and line > 0 and num(actual) and kind in (None, "", "standard")
+                and all(m["players"].get(pid, {}).get("team") == tid
+                        and hltv._norm(m["players"][pid]["name"]) in hltv.player_nicks(name) for m in game["maps"][:n])):
+            key = (game["mid"], pid, stat, str(scope), book, actual)
+            if key not in lines or when > lines[key][0]:
+                lines[key] = (when, set())
+            if when == lines[key][0]:
+                lines[key][1].add(line)
     fallback = {k: next(iter(v)) for k, (_, v) in prices.items() if len(v) == 1}
     fallback.update(primary)
-    return fallback, {k: next(iter(v)) for k, v in lines.items() if len(v) == 1}
+    return fallback, {k: next(iter(v)) for k, (_, v) in lines.items() if len(v) == 1}
 
 
 def _team(games, mid_list, tid, name, now, ranking):
@@ -513,7 +547,7 @@ def enrich(srv, rec, doc, result, now):
     if not games:
         return
     pid = int(player["id"])
-    prices, lines = _markets(srv, games)
+    prices, lines = _markets(srv, games, lists[1])
     series, roster = [], []
     # Historical names must also agree with the known HLTV player. Never resolve a nick from the request.
     nicks = hltv.player_nicks(player.get("name"))
