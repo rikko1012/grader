@@ -495,8 +495,6 @@ def current(root, sport, env, now=None):
         if sport in ("wnba","cbb","cfb","nhl","mlb") and captures and base and result and base.get("research_boxes") and research_on:
             from offer_contracts import research_maps
             research_maps.attach(result, base["research_boxes"], m.MAX_BYTES, m._canon, field="research_boxes")
-        if captures and base and result and research_on and base.get("game_teams") and m._size(result) + m._size(base["game_teams"]) + 128 <= m.MAX_BYTES:
-            result["game_teams"] = base["game_teams"]          # whom he played: past games, no clock of their own
         if captures and result and research_on and (any(price_sources.values()) or (base or {}).get("research_prices")):
             from . import price_options
             price_options.attach(result, price_sources, now, m.MAX_BYTES, previous=base, locks_from=prior)
@@ -514,6 +512,9 @@ def current(root, sport, env, now=None):
         if (sport == "nhl" and histories and captures and research_on and result and base
                 and (named := base.get("nhl_named_games")) and m._size(result) + m._size(named) + 128 <= m.MAX_BYTES):
             result["nhl_named_games"] = named  # web rechecks original offer, sources and all clocks
+        if (captures and base and result and result is not base and research_on and (teams := base.get("game_teams"))
+                and m._size(result) + m._size(teams) + 128 <= m.MAX_BYTES):
+            result["game_teams"] = teams  # last: whom a player met in past games, no clock of its own
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:

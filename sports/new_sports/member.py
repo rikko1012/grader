@@ -705,10 +705,10 @@ def add_weather(doc, data, max_bytes, *, measure=None):
             doc["research_weather"] = data
 
 
-GAME_TEAMS_BYTES = 262_144
+GAME_TEAMS_BYTES = 524_288
 
 
-def add_game_teams(doc, path, sport, known, as_of, max_bytes, seconds, *, measure=None):
+def add_game_teams(doc, path, sport, known, as_of, max_bytes, seconds):
     """{player: {game: [opponent, home]}} of the games a forecast card shows (PC-07). The receipt keeps only a game's id, start and value;
     the stored final box of that very player and game says whom he played and where. `known`: what the research pass just read. The rest
     is looked up by its full key for a moment at most. A game without that box is left out. Display only: no receipt, chance or row changes."""
@@ -730,15 +730,14 @@ def add_game_teams(doc, path, sport, known, as_of, max_bytes, seconds, *, measur
                 box = json.loads(got[0]) if got else {}
                 if box.get("opponent"):
                     known.setdefault(p, {})[e] = [str(box["opponent"]), (box.get("context") or {}).get("home")]
-    out = {}
-    for p, games in want.items():
+    out, left = {}, min(GAME_TEAMS_BYTES, max_bytes - _size(doc) - 128)
+    for p, games in want.items():                                # graded players first; the rest as far as the spare bytes go
         got = {e: [known[p][e][0], known[p][e][1] if type(known[p][e][1]) is bool else None] for e in games if e in known.get(p, {})}
-        if got:
-            out[p] = got
+        size = _size({p: got}) if got else 0
+        if 0 < size <= left:
+            out[p], left = got, left - size
     if out:
-        size = _size(out)
-        if size <= GAME_TEAMS_BYTES and size + 128 + (measure or _size)(doc) <= max_bytes:
-            doc["game_teams"] = out
+        doc["game_teams"] = out
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic,
@@ -1165,11 +1164,6 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 research_maps.attach(doc, data, max_bytes, _canon, measure=measure)
         except Exception:
             measure = _size
-    if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
-        try:
-            add_game_teams(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4, measure=measure)
-        except Exception as exc:  # Optional: the games keep their dates and values.
-            counts["game_teams_unavailable"] = type(exc).__name__
     if gaps and budget_s - (clock() - t0) > .25:
         # The receipt and current game log must still be the same player in the same fixture.
         # Allocate these optional details last so no offer or research log is displaced.
@@ -1238,6 +1232,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
     if named and budget_s - (clock()-t0) > .5 and _size(doc) + _size(named) + 128 <= max_bytes:
         doc["nhl_named_games"] = named
+    # Last of all: names of past opponents never take a byte or a moment from a line, a price or a log.
+    if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
+        try:
+            add_game_teams(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4)
+        except Exception as exc:  # Optional: the games keep their dates and values.
+            counts["game_teams_unavailable"] = type(exc).__name__
     return doc
 
 

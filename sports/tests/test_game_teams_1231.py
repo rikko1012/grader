@@ -49,6 +49,14 @@ def test_games_already_read_cost_no_lookup_and_a_full_board_goes_first(tmp_path)
     assert fill(doc(1, 2), path, known, seconds=0) == {HIM: {"nhl:nhl:1": ["22", None]}}
     assert fill(doc(1, 2), path, room=200) is None
     assert fill({"rows": []}, path) is None
+    two = doc(1)
+    other = doc(3, player="nhl:nhl:9000002")["rows"][0]
+    two["rows"].insert(0, dict(other, policy={}))
+    store.append(path, [box(3, 8, True, player="9000002")])
+    full = fill(deepcopy(two), path)
+    assert set(full) == {HIM, "nhl:nhl:9000002"}
+    room = member._size(two) + 128 + member._size({HIM: full[HIM]}) + 5
+    assert set(fill(two, path, room=room)) == {HIM}                 # short of space: the graded player keeps his, never all or nothing
 
 
 def test_the_whole_build_names_the_games_and_moves_nothing_else(tmp_path):
