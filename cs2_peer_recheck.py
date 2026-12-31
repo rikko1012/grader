@@ -20,15 +20,11 @@ _MAX_RECEIPT = 96 * 1024
 
 
 def _stamp(path):
-    # File replacement and in-place changes (including a WAL commit) both
-    # invalidate receipts. A read-only open can create an empty WAL.
+    # Grading commits for unrelated players continually change both the
+    # database and its WAL. Bind to this database's identity instead.
+    # Receipt lifetime still bounds corrections in the same file to 25 s.
     db = path.stat()
-    try:
-        wal = path.with_name(path.name + "-wal").stat()
-    except FileNotFoundError:
-        wal = None
-    journal = (wal.st_ino, wal.st_size, wal.st_mtime_ns) if wal and wal.st_size else None
-    return (str(path), db.st_dev, db.st_ino, db.st_size, db.st_mtime_ns, journal)
+    return (str(path), db.st_dev, db.st_ino)
 
 
 def identity(opponent, x, data, since):
@@ -73,7 +69,7 @@ def lookup(key):
 
 def _finish(key, initial, read, deadline):
     global _ACTIVE
-    keep, pending = {}, True
+    keep, pending = initial, True
     try:
         import research_cs2 as R
         _, _, _, _, opponent, prop, scope, snapshot = key
@@ -89,9 +85,9 @@ def _finish(key, initial, read, deadline):
         if clean is not None:
             if all(clean.get(k) == p for k, p in initial.items()):
                 keep, pending = clean, incomplete
-            elif not incomplete:
-                # New evidence contradicts a previous line. Re-read it on
-                # demand instead of extending that line's lifetime.
+            elif not incomplete or any(k in clean and clean[k] != p for k, p in initial.items()):
+                # A complete withdrawal or even a partial contradiction
+                # needs a fresh read. A timeout alone cannot erase a line.
                 keep = None
     except Exception:
         # A recheck cannot invalidate the first receipt or fail a foreground read.
@@ -116,6 +112,8 @@ def submit(key, verified, read):
         return
     now = time.monotonic()
     with _LOCK:
+        for old in [k for k, entry in _RECENT.items() if entry[0] <= now]:
+            del _RECENT[old]
         if _ACTIVE is not None or (key in _RECENT and _RECENT[key][0] > now):
             return
         while len(_RECENT) >= 4:
