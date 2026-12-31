@@ -414,8 +414,10 @@
     'batter_strikeouts stolen_bases rbi hits_runs_rbi pitcher_outs pitcher_strikeouts walks_allowed hits_allowed earned_runs runs ' +
     'breakpoints_won passes_attempted goals_assists clearances shots_assisted').split(' '));
   // A half line can tie only on a stat that is itself scored in parts.
-  const inParts = m => /fantasy|fpts|sacks?\b(?!_taken)|%|percent|\brat(?:e|ing)|\btime\b|minutes|distance|average/i.test(m.stat + ' ' + (m.stat_label || ''));
+  const inParts = m => /(?:^|[ _])per[ _]|fantasy|fpts|sacks?\b(?!_taken)|%|percent|\brat(?:e|ing)|\btime\b|minutes|distance|average/i.test(m.stat + ' ' + (m.stat_label || ''));
   const countLine = (m, l) => counts.has(m.stat) || Number.isInteger(l * 2) && !Number.isInteger(l) && !inParts(m);
+  // Yards and plus/minus can end below 0, so their Under has no floor.
+  const belowZero = m => /plus|yds|yards|longest/i.test(m.stat + ' ' + (m.stat_label || ''));
   const setMarket = c => c.r.sport === 'tennis' && c.r.market.stat === 'games_won' && c.r.market.period === 'set1';
   function setScores(c, prefs) {
     const lost = prefs.set === 'lost';
@@ -439,7 +441,7 @@
       rows.map(g=>'<div><dt>'+esc(window.scoutNames?.measureName?.(g.label) || g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
   }
   function guide(c, prefs) {
-    const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l);
+    const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l), signed = belowZero(c.r.market);
     const threshold = (name,str) => {
       const blocked = c.r.offer[name.toLowerCase()]?.offered === false;
       return '<div' + (blocked ? ' class="is-off"' : '') + '><span>' + name + '</span><b>' + esc(str) + '</b>'
@@ -451,7 +453,7 @@
     const sides = ['over','under'].filter(s=>c.r.offer[s]?.offered === true);
     return '<section class="pgs-guide">' + heading('Reading the line',esc(basis(c) + l))
       + (extra ? '<p>' + esc(extra) + '</p>' : '') + '<div class="pgs-goals">'
-      + (l > 0 || !integer ? threshold('Under', integer ? (l <= 1 ? '0' : (Math.ceil(l)-1) + ' or fewer') : 'Below ' + l) : '')
+      + (l > 0 || !integer || signed ? threshold('Under', integer ? (l <= 1 && !signed ? '0' : (Math.ceil(l)-1) + ' or fewer') : 'Below ' + l) : '')
       + threshold('Over', integer ? (Math.floor(l)+1) + ' or more' : 'Above ' + l) + '</div>'
       + '<p class="pgs-note">' + (sides.length === 1 ? 'Only ' + cap(sides[0]) + ' is offered. ' : '')
       + ((whole || !integer) ? 'Exactly ' + l + ' is on the line. Check the book’s tie rules. ' : '')
