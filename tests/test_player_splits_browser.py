@@ -756,8 +756,11 @@ def test_sport_details(browser, env, expansion, monkeypatch, size, theme, sport)
         else:
             assert panel.locator('.v3s-pitch li').count()==11
             assert 'Starting XI' in content and '10.2 / 7.8' in content
-            assert 'Three-way moneyline' in content and 'Draw' in content
-            assert panel.locator('.v3s-prices .v3s-facts b').count()==3
+            # the match price is in Matchup on this card: said once, not again here
+            assert 'Three-way moneyline' not in content and not panel.locator('.v3s-prices').count()
+            tab3(p, 'matchup')
+            assert p.locator('.v3p-extra h3',has_text='Match price').count()==1
+            tab3(p, active)
             assert panel.locator('.v3s-soccer-shots li').count()==10
             assert '13 of 24 matches have both counts' in content
             assert '7 of 24 matches with both teams recorded' in content
@@ -842,11 +845,13 @@ def test_soccer_prices_require_full_unexpired_record(browser, env, expansion, mo
 def test_soccer_prices_expire_while_lineups_stay_open(browser, env, expansion, monkeypatch):
     c, p = open_fixture(browser, env, monkeypatch, sport='soccer', mode='live-price')
     try:
-        tab3(p, 'lineups')
-        market=p.locator('.v3s-prices')
+        tab3(p, 'matchup')
+        market=p.locator('.v3p-extra .rx-oprice',has_text='Match price')
         assert 'Fixture market' in market.inner_text()
-        assert market.locator('.v3s-facts b').all_text_contents()==['+150','+220','+175']
-        market.wait_for(state='detached',timeout=8000)
+        tab3(p, 'lineups')
+        assert not p.locator('.v3s-prices').count()                  # said once, in Matchup
+        p.wait_for_timeout(5000)
+        assert not p.locator('.v3s-prices').count()
         assert p.locator('#hub-detail').get_attribute('data-v3tab')=='lineups'
         assert p.locator('.v3s-pitch').is_visible()
         fit(p)

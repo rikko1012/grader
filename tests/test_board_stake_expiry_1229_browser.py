@@ -58,7 +58,7 @@ def test_expiry_during_split_paint_clears_the_source_note(phone, monkeypatch):
     assert head.evaluate("h=>h.__v3pStep") == 2
     assert not card.locator('[data-hub="build-around"]').count()
     assert "1U" not in line.inner_text()
-    assert not note.count(), note.inner_text()
+    assert note.inner_text() == "Board stake expired. Refresh this line. Stake 0U."
     assert "74.3%" in card.inner_text() and not page.errors
 
 

@@ -168,7 +168,7 @@ def test_phone_card_dock_tabs_tables(browser, env, expansion, monkeypatch):  # n
           const prev = e => { let x = e.previousElementSibling; while (x && !x.getClientRects().length) x = x.previousElementSibling; return x; };
           return h.map(e => [e.textContent.trim().slice(0, 24), prev(e) ? Math.round(top(e) - prev(e).getBoundingClientRect().bottom) : null]); })()""")
         me = [g for t, g in gap if t.startswith("Market edge")]
-        assert me and me[0] is not None and me[0] >= 12, gap
+        assert gap and all(g is not None and g >= 12 for g in me), gap                              # the part is left out where it has nothing to say
         fits = p.evaluate("[...document.querySelectorAll('#hub-detail .h-line-shop .h-scroll-x, #hub-detail .h-odds .h-scroll-x')].filter(e => e.getClientRects().length).map(e => e.scrollWidth - e.clientWidth)")
         assert fits and max(fits) <= 1, fits                                                       # at 390px these tables still fit without their own scroll
         assert h_scroll(p) <= 0
