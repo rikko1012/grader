@@ -48,13 +48,22 @@ def light(p, books):
 
 
 # ---------------------------------------------------------------------------------------------------------------- Slips opened first
-def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site):  # noqa: F811
+@pytest.mark.parametrize("read", ["one board", "nothing"])
+def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site, read):  # noqa: F811
     p = tab()
-    asked = light(p, {})
-    builder(p, site)
+    if read == "one board":                                                                       # CS2 only, and the line checks of the others did not answer
+        asked = light(p, lambda s: None)
+        board(p, site, "/#/board?sport=cs2")
+        p.wait_for_timeout(1200)
+        p.evaluate("location.hash = '#/slips?tab=build'")
+        p.wait_for_function(READY, timeout=30000)
+        assert not [u for u in p.api if re.search(r"/upgrade/board\?.*sport=(nba|nfl|lol)", u)], p.api
+    else:
+        asked = light(p, {})
+        builder(p, site)
     p.wait_for_timeout(2500)
     shown = p.evaluate(SHOWN)
-    assert {"nba", "nfl"} <= set(shown), shown
+    assert {"cs2", "lol", "nba", "nfl"} <= set(shown), shown
     assert "No open lines" not in p.locator(".h-generator").inner_text()
     assert not p.locator(".sb-qs-jump-n").inner_text().startswith("0 ")
     for text in p.locator(".gb-chip").all_inner_texts():
@@ -71,7 +80,8 @@ def test_slips_opened_first_shows_the_sports_and_no_false_no_lines(tab, site):  
                          ids=["none", "other-app", "this-app", "starting", "starting-empty", "failed"])
 def test_a_sport_is_put_away_only_when_it_is_known_to_have_no_line_here(tab, site, answer, seen):  # noqa: F811
     p = tab()
-    asked = light(p, lambda s: answer if s == "lol" else ["prizepicks", "underdog"])
+    asked, held = light(p, lambda s: answer if s == "lol" else ["prizepicks", "underdog"]), []
+    p.route(re.compile(r"/api/upgrade/board\?(.*&)?sport=lol"), lambda r: held.append(r))         # its board is still on the way
     builder(p, site)
     for _ in range(60):
         if "lol" in asked:
@@ -84,6 +94,8 @@ def test_a_sport_is_put_away_only_when_it_is_known_to_have_no_line_here(tab, sit
     if answer == ["underdog"]:
         p.evaluate("() => { const s = document.getElementById('hub-generation-book'); s.value = 'underdog'; s.dispatchEvent(new Event('change', {bubbles: true})); }")
         p.wait_for_function("(%s).closest('label').getClientRects().length > 0" % (BOX % "lol"))
+    for r in held:
+        r.abort()
 
 
 def test_no_open_lines_is_said_when_every_sport_is_known_to_have_none(tab, site):  # noqa: F811
