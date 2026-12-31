@@ -70,7 +70,8 @@ def test_same_offer_can_lose_and_recover_an_independent_chance(phone, monkeypatc
     detail["forecast"] = deepcopy(native["scout"])
     page.evaluate("""document.querySelector('#u-hub .h-refresh[data-hub="refresh"]').click()""")
     page.wait_for_function("() => document.querySelector('#hub-decision')?.innerText.includes('61.5%')", timeout=6500)
-    assert "61.5%" in line.inner_text()
+    # a new read reaches the board under a phone's open card when the member rests, or as the card closes (test_card_smooth_1231_browser.py)
+    line.filter(has_text="61.5%").wait_for(state="attached", timeout=6500)
     assert "74.3%" not in card.inner_text()
     no_h_scroll(page)
     assert not page.errors

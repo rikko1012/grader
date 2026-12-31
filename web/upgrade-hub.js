@@ -971,7 +971,7 @@ export function mount(C) {
       if(until>t){noteDeadline(until);continue;}
       if(H.bookFresh?.delete('dabble|'+s))reread=true;
     }
-    if(H.section==='board')paintBoard();
+    if(H.section==='board'){paintBoard();expireRows();}
     if(H.section==='books')paintBookStrip();
     if(cardOpen())paintDetail();
     if(H.section==='studio'&&H.studioTab==='build'&&$('hub-build-q')?.value)aroundHits($('hub-build-q').value);
@@ -3573,7 +3573,7 @@ export function mount(C) {
      is seen. The clock of the open line and of the slip's picks goes on meanwhile. The desktop board, in sight beside the card, is
      painted at once as before. */
   const REST_MS=1500;
-  let owed=false,owedTimer=0,lastTouch=0;
+  let owed=false,owedTimer=0,lastTouch=0,drawn=[];
   const boardCovered=()=>cardOpen()&&!DESKTOP.matches&&isOpen()&&H.section==='board';
   function payBoard(now){
     clearTimeout(owedTimer);owedTimer=0;
@@ -3583,6 +3583,21 @@ export function mount(C) {
       if(rest>0){owedTimer=setTimeout(payBoard,rest);return;}
     }
     paintBoard(true);
+  }
+  /* what ran out while the board is owed (a price, a stake, an estimate) leaves the rows drawn on this page at its own moment, as it
+     leaves the card: only those rows are read and written again, the order and the rest of the board follow with the owed paint */
+  function expireRows(){
+    if(!owed||NEXT)return;
+    const all=!LIVE;if(all){LIVE=new Map();LIVE.wide=innerWidth;}
+    try{
+      const gone=r=>!r||C.started(r)||!!unavailableReason(r), parts=[];
+      for(const d of drawn){
+        const r=d.id&&rec(d.id);
+        if(!d.id)parts.push(d.part);
+        else if(!gone(r)){const g=d.group?.map(x=>rec(key(x))).filter(x=>!gone(x));parts.push(d.part=rowPart(r,()=>row(r,g)));}
+      }
+      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));
+    }finally{if(all)LIVE=null;}
   }
   for(const type of ['pointerdown','touchmove','scroll','wheel','keydown'])document.addEventListener(type,()=>{lastTouch=performance.now();},{capture:true,passive:true});
   function paintBoard(due) {
@@ -3648,9 +3663,9 @@ export function mount(C) {
     setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r));
-      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
-        parts.push(rowPart(r,()=>row(r,group)));if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))parts.push(rowPart(x,()=>row(x)));}
+    else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r)),put=(r,g)=>{const p=rowPart(r,()=>row(r,g));parts.push(p);drawn.push({id:key(r),group:g,part:p});};drawn=[];
+      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last){part(gameRow(r,list,cols));drawn.push({part:parts.at(-1)});}last=g;
+        put(r,group);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))put(x);}
       putRows($('hub-rows'),parts);rowFlags($('hub-rows'));if(firsts)R.first.painted(visibleSports());}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
@@ -8851,7 +8866,7 @@ export function mount(C) {
     if(T.legs.length&&(document.querySelector('#u-hub .u-leg-pick .u-pays')||T.legs.some(legPay)))refreshSlip();
   });
   return {refreshSlip,noteDeadline,historyTick(sports=[]){
-    if(H.section==='board')paintBoard();
+    if(H.section==='board'){paintBoard();expireRows();}
     if(cardOpen()&&(rec(H.detail)?.sport==='nhl'||sports.includes(rec(H.detail)?.sport)))paintDetail();
     const retired=l=>sports.includes(l.sport)&&R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id))?.scout?.donor_expired;
     if(T.legs.some(retired))refreshSlip();

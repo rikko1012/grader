@@ -199,6 +199,8 @@ def test_the_open_line_still_leaves_on_its_second(big):
     tick(p, 400)
     p.wait_for_timeout(300)
     assert p.locator("#hub-decision").count() == 1 and p.evaluate("paints") == before
+    now = p.evaluate(ROWS)                                                          # the other line left the board under the card at its own second, without a rebuild
+    assert rows[5] not in now and now == [x for x in rows if x != rows[5]]
     tick(p, 899.9)
     assert not p.evaluate("document.querySelector('#hub-card').hidden")
     tick(p, 900)
