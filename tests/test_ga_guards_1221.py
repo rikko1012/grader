@@ -288,6 +288,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        "landing_v3.py", "research_api.py",
                        # Owner-only checks of the finished board. Neither reader builds a board or selects a pick.
                        "cs2_line_watch.py", "member_coverage.py",
+                       # nowait-1231: takes the picks off rows of a finished member board whose source line left. It selects and grades nothing
+                       "board_nowait.py",
                        # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
                        "genie_board.py",
                        # Exact form evidence and held alternate lines are member displays.
