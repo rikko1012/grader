@@ -3128,10 +3128,10 @@ export function mount(C) {
     const moved=/^<span class="h-bump[^"]*" title="([^"]*)"/.exec(bumpHtml(r));
     if(moved)out.push(figure('Opened',`<b>${esc(r.offer.moved_from)}</b>`).replace('<span ',`<span title="${moved[1]}" `));
     if(a){
-      const most=a.rank<=a.total/2, n=most?a.rank:a.total-a.rank+1, to=a.role?' to '+a.role:'', few=a.total<=40, off=a.mean>0?100*(a.rate/a.mean-1):0;
+      const most=a.rank<=a.total/2, n=most?a.rank:a.total-a.rank+1, to=a.role?' to '+a.role:'', dp=r.sport==='nhl'&&a.mean<2?2:1, few=a.total<=40, off=a.mean>0?100*(a.rate/a.mean-1):0;
       out.push(figure(short?`${esc(opp)} ${a.role&&a.role.length<4?'vs '+esc(a.role):'allow'}`:'Opp allow',few?`<b>${n===1?'':nth(n)+' '}${most?'most':'least'}</b>`:`<b>${Math.abs(off)<.5?'average':(off>0?'+':'−')+Math.abs(off).toFixed(0)+'%'}</b>`,
         ' pc-n-opp'+((few?n<=a.total/3:Math.abs(off)>=5)?sideTone(few?most:off>0,sd):''),
-        `${opp} allow ${a.rate.toFixed(1)} ${r.market.stat_label} per player a ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(1)}`));
+        `${opp} allow ${a.rate.toFixed(dp)} ${r.market.stat_label} per player a ${a.unit}${to}: ${nth(n)} ${most?'most':'fewest'} of ${a.total} teams, average ${a.mean.toFixed(dp)}`));
     }
     if(m&&m.total>3)out.push(figure('In match',`<b>#${m.rank}<i> of ${m.total}</i></b>`,'',`Number ${m.rank} of ${m.total} players listed in this match for this stat, by ${m.basis}${m.share!=null?`; ${m.share}% of the team’s listed total`:''}`));
     if(num(f?.win)&&!sub){const t=String(r.player.team||''), tm=/^[A-Z]{2,4}$/.test(t)?t:r.player.team_abbr&&r.player.team_abbr.length<6?r.player.team_abbr:'';   /* the name the card's own line has (NYK, not ESPN's NY) */out.push(figure(tm?esc(tm)+' win':'Team win',`<b>${pct(f.win)}</b>`,'',`${r.player.team} to win: ${pct(f.win)}, from the match odds`));}

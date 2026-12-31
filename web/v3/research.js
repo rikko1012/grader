@@ -1444,8 +1444,7 @@
        let by=allowedBy.get(c);
        if(!by)allowedBy.set(c,by={roles:new Set(c.defense.map(x=>x[8])),read:new Map()});
        const read=role=>{if(!by.roles.has(role))return null;if(!by.read.has(role))by.read.set(role,D.clubIndex(c,role));return by.read.get(role)(r);};
-       const x=(r.player.role&&read(r.player.role))||read('');
-       if(x)out.allowed={rate:x[2],mean:x[5],rank:x[6],total:x[7],unit:c.unit,role:x[8]||''};
+       out.allowed=D.allowedTo(c,r,read);
      }
      return out;
    }
@@ -1740,7 +1739,7 @@
         (positions.length>1?sel('position',position,positions.map(x=>[x,x||'All roles']),'Role'):'')+
         sel('rank',orderDef,[['soft','Most allowed'],['tough','Least allowed'],['today','On this board first']],'Order opponent ranks'));
      const rows=eligible.filter(x=>x[1]===market&&x[8]===position);
-     const opponent=D.clubIndex(c,position);
+     const opponent=D.clubIndex(c,position,true);
      for(const r of list){
        if(r.sport!==sp||unavailable(r))continue;
        const x=opponent(r);

@@ -4203,17 +4203,27 @@
      match price. A row nothing is known for is not there. */
   /* what an opponent allows is counted per player and game (the list averages over every player who met that team), so the row says so */
   function matchRows3(r, doc, study, side) {
-    if (!part('matchup') || !/^(nba|nfl|soccer)$/.test(r.sport)) return '';
+    if (!part('matchup') || !/^(nba|nfl|nhl|soccer)$/.test(r.sport)) return '';
     var rows = [], line = lineNum(r.offer.line), stat = stat3(r), f = null, opp = oppOf(r);
     var nth = function (n) { return n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'); };
     var add = function (label, big, small) { rows.push('<div><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(big) + '</b><small>' + esc(small) + '</small></dd></div>'); };
     var at = function (over, under) { return side === 'under' ? 'Under ' + line + ' in ' + under + ' of ' + (over + under) : 'Over ' + line + ' in ' + over + ' of ' + (over + under); };
     try { f = V.matchFacts ? V.matchFacts(r) : null; } catch (e) { f = null; }
-    var a = f && f.allowed, m = f && f.match, hh = samePeriod3(r, doc) && (!study || study.comparable) && doc.h2h;
+    /* audit-cards-1231: football counts what an opponent allows to a position in a game (the card's own matchup rows, rank 1 = fewest);
+       an average over every player who met that team mixes passers with receivers and is never printed */
+    var S = doc.sports_card, inp = r.sport === 'nfl' && opp && S && (!S.next_opp || S.next_opp === opp) && S.engine && S.engine.rows || [];
+    var dvp = function (k) { return inp.filter(function (x) { return x && x.key === k && num(x.value) && x.pos && x.status !== 'proxy'; })[0]; }, pos = dvp('dvp_allowed_pg'), rk = dvp('dvp_rank');
+    var allows = function (to) { return opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (to ? ' to ' + to : ''); };
+    if (pos) {
+      var tn = rk && rk.pos === pos.pos && num(rk.teams) && rk.value >= 1 && rk.value <= rk.teams ? rk.teams : 0, high = rk && rk.value > tn / 2, k = tn ? high ? tn - rk.value + 1 : rk.value : 0;
+      add(allows(pos.pos), pos.value.toFixed(1) + ' per game', (k ? (k === 1 ? '' : nth(k) + ' ') + (high ? 'most' : 'fewest') + ' of ' + tn + ' teams' : '') + (num(pos.n) ? (k ? ', ' : '') + 'over ' + pos.n + (pos.n === 1 ? ' game' : ' games') : ''));
+    }
+    var a = f && r.sport !== 'nfl' && f.allowed, m = f && f.match, hh = samePeriod3(r, doc) && (!study || study.comparable) && doc.h2h;
     if (a && opp && num(a.rate) && num(a.mean) && num(a.rank) && num(a.total)) {
       var most = a.rank <= a.total / 2, n = most ? a.rank : a.total - a.rank + 1;
-      add(opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (a.role ? ' to ' + a.role : ''), a.rate.toFixed(1) + ' per player a ' + a.unit,
-        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(1) + ' per player');
+      var dp = r.sport === 'nhl' && a.mean < 2 ? 2 : 1;      /* 0.16 goals and 0.24 goals are not both 0.2 */
+      add(allows(a.role), a.rate.toFixed(dp) + ' per player a ' + a.unit,
+        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(dp) + ' per player');
     }
     if (hh && hh.opponent && line != null && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
       add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, 1) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));

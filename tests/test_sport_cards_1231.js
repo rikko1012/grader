@@ -97,6 +97,47 @@ const cases = {
     edge = {fav: {side: 'over', p: .5, edge: .01}}; best = null;
     assert.match(all(demon), /h-medge-list/); assert.doesNotMatch(all(demon), /Best line per side/);
   },
+  allowed() {
+    const D = require('../web/v3/research-defense.js');
+    // [club, stat, rate, appearances, games, mean, rank (1 = most), total, position]
+    const row = (club, role, rate, rank = 3) => [club, 'goals', rate, 60, 20, .2, rank, 32, role, '', ''];
+    const index = rows => ({sport: 'nhl', unit: 'game', min_games: 5, defense: rows});
+    const rec = (role, opponent = 'TB', x = {}) => ({sport: 'nhl', player: {role, opponent}, event: {}, offer: {line: .5}, market: {stat: 'goals', stat_label: 'Goals', period: 'full_game', ...x}});
+    const c = index([row('TBL', 'C', .3), row('TBL', 'L', .25), row('TBL', 'R', .22), row('TBL', 'D', .1), row('TBL', 'G', 27), row('TBL', '', .16), row('BOS', 'C', .4), row('BOS', '', .2)]);
+    const got = (role, opp, x) => D.allowedTo(c, rec(role, opp, x));
+    for (const [role, rate, label] of [['C', .3, 'C'], ['LW', .25, 'LW'], ['RW', .22, 'RW'], ['D', .1, 'D'], ['G', 27, 'G'], ['F', .16, 'all skaters'], ['', .16, 'all skaters']])
+      assert.deepEqual([got(role).rate, got(role).role], [rate, label], role);
+    assert.equal(got('C', 'TBL').rate, .3);                           // the long code too
+    assert.equal(got('C', 'BOS').rate, .4);
+    assert.equal(got('G', 'BOS'), null);                              // no cell: no row, and never a skater's number for a goalie
+    assert.equal(got('LW', 'BOS'), null);
+    assert.equal(got('C', 'TB', {period: 'first_period'}), null);
+    assert.equal(D.allowedTo(index([row('TB', 'C', .9), row('TBL', 'C', .3)]), rec('C')).rate, .9);   // its own code first
+    for (const [a, b] of [['NJ', 'NJD'], ['LA', 'LAK'], ['SJ', 'SJS'], ['TBL', 'TB']]) { assert.equal(D.sameClub('nhl', a, b), true); assert.equal(D.sameClub('nba', a, b), false); }
+    assert.equal(D.sameClub('nhl', '', ''), true); assert.equal(D.sameClub('nhl', 'ZZZ', ''), false);
+    const other = (sport, role, rows) => D.allowedTo({...index(rows), sport}, {...rec(role), sport});
+    assert.equal(other('nba', 'LA', [row('LAK', '', .3)]), null);
+    assert.equal(other('nfl', 'QB', [row('TB', '', 25)]), null);      // an average of passers and receivers belongs to nobody
+    assert.equal(other('nfl', 'QB', [row('TB', '', 25), row('TB', 'QB', 240)]).rate, 240);
+    assert.deepEqual([other('nba', 'G', [row('TB', '', 5), row('TB', 'G', 6)]).role, other('nba', 'F', [row('TB', '', 5)]).rate], ['G', 5]);
+  },
+  matchup() {
+    const say = (r, doc, allowed) => load(PLAYER, ['matchRows3'], {num, esc, V: {matchFacts: () => ({allowed})}, part: () => true, lineNum: Number, stat3: x => x.market.stat_label, oppOf: x => x.player.opponent,
+      samePeriod3: () => true, fx: (v, n) => v.toFixed(n)}).matchRows3(r, doc, null, 'over').replace(/<[^>]+>/g, '|');
+    const r = sport => ({sport, player: {opponent: 'ZZZ'}, offer: {line: 60.5}, market: {stat: 'x', stat_label: 'Yards'}});
+    const mean = {rate: 25.07, mean: 24, rank: 10, total: 32, unit: 'game', role: ''};
+    const doc = (value, rank, x = {}) => ({sports_card: {next_opp: 'ZZZ', ...x, engine: {rows: [{key: 'dvp_allowed_pg', value, pos: 'WR', n: 15, teams: 32}, {key: 'dvp_rank', value: rank, pos: 'WR', n: 15, teams: 32}]}}});
+    let t = say(r('nfl'), doc(143.42, 12), mean);
+    assert.match(t, /ZZZ allow to WR/); assert.match(t, /143\.4 per game/); assert.match(t, /12th fewest of 32 teams, over 15 games/); assert.doesNotMatch(t, /per player/);
+    assert.match(say(r('nfl'), doc(245.7, 25), mean), /8th most of 32 teams/);
+    assert.match(say(r('nfl'), doc(245.7, 32), mean), /\|most of 32 teams/);
+    assert.match(say(r('nfl'), doc(90, 1), mean), /\|fewest of 32 teams/);
+    assert.equal(say(r('nfl'), {}, mean), '');                        // nothing by position: no row at all
+    assert.equal(say(r('nfl'), doc(90, 1, {next_opp: 'YYY'}), mean), '');   // the numbers are about another opponent
+    t = say(r('nba'), doc(143.42, 12), {...mean, role: 'G'});
+    assert.match(t, /ZZZ allow to G\|+25\.1 per player a game\|+10th most of 32 teams, average 24\.0 per player/); assert.doesNotMatch(t, /143/);
+    assert.match(say(r('nhl'), {}, {...mean, rate: .163, mean: .201, rank: 30, role: 'all skaters'}), /ZZZ allow to all skaters\|+0\.16 per player a game\|+3rd fewest of 32 teams, average 0\.20 per player/);
+  },
 };
 const name = process.argv[2];
 if (name === 'list') console.log(JSON.stringify(Object.keys(cases)));

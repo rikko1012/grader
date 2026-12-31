@@ -12,6 +12,7 @@
   const mean = rows => rows.reduce((s, g) => s + g.value, 0) / rows.length;
   const one = n => n.toFixed(1);
   const rowName = (c, n) => c.r.sport === 'tennis' || c.r.sport === 'soccer' ? (n === 1 ? 'match' : 'matches') : (n === 1 ? 'game' : 'games');
+  const sameClub = (sport, a, b) => window.ScoutDefense?.sameClub ? window.ScoutDefense.sameClub(sport, a, b) : a.toLowerCase() === b.toLowerCase();
   const nLabel = (c, n) => n + ' ' + rowName(c, n);
   const observed = (c, n) => c.r.sport === 'nhl' ? Math.round(n * 60) / 60 : n;
   const sports = new Set(['nba','wnba','cbb','nfl','cfb','nhl','mlb','tennis','soccer']);
@@ -109,7 +110,7 @@
     binary('starter','Starting role',g => g.starter,['Starts','Off bench']);
     binary('home','Venue',g => g.home,['Home','Away']);
     const opp = text(c.r.player?.opponent);
-    if (opp) binary('opponent','Opponent',g => text(g.opponent) ? text(g.opponent).toLowerCase() === opp.toLowerCase() : null,['vs ' + opp,'Other opponents']);
+    if (opp) binary('opponent','Opponent',g => text(g.opponent) ? sameClub(c.r.sport, text(g.opponent), opp) : null,['vs ' + opp,'Other opponents']);
     // A teammate missing from a box score has unknown status. Both cohorts
     // require an explicit positive or negative appearance, never name absence.
     if (['nba','nfl','wnba','cbb','cfb'].includes(c.r.sport)) {
