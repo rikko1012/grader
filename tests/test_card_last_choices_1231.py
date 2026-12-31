@@ -134,7 +134,7 @@ def test_dota_choices_come_from_the_board_in_memory(isolated, monkeypatch):  # n
     price[0]["over_multiplier"] = .5
     assert now() != was
     dota._SNAP["ud_ladders"] = {}
-    assert now() == ([], [None] * 4)
+    assert now()[:2] == ([], [None] * 4)
 
 
 def test_soccer_choices_come_from_the_board_in_memory(soccer):  # noqa: F811
@@ -147,7 +147,7 @@ def test_soccer_choices_come_from_the_board_in_memory(soccer):  # noqa: F811
     x["primary"] = [rid, 99.5, True, True]
     assert now() != was
     x["ladder"] = []
-    assert now() == ([], [None] * 4)
+    assert now()[:2] == ([], [None] * 4)
 
 
 def test_new_sports_choices_and_ends_come_from_the_board_in_memory(ns, monkeypatch):  # noqa: F811

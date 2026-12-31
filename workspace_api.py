@@ -130,6 +130,7 @@ class _Steps:
         self.t0 = self.last = time.perf_counter()
         self.steps = []
         _LINE_TL.hist_busy, _LINE_TL.hist_wait_ms, _LINE_TL.hist_read_ms = False, None, None
+        _LINE_TL.fc_busy = False
 
     def mark(self, name):
         now = time.perf_counter()
@@ -1800,6 +1801,8 @@ def _line_body_timed(srv, x, tm, snap=None):
         ctx = _context(srv, fc, saved)
     except Exception:
         ctx = {}
+    # last-1231: the saved forecast or its inputs could not be read now (every place busy, a locked file). A row that exists is never {}.
+    _LINE_TL.fc_busy = fc.get("state") == "busy" or fc.get("state") == "ok" and not saved
     tm.mark("saved")
     forecast = None
     if fc.get("state") == "ok":
@@ -3657,8 +3660,10 @@ def _line_for(srv, sport, book, rid, published=None):
             _LINE_TL.rec = None
             rec["steps"].append(("encode", round((time.perf_counter() - t) * 1000, 1)))
             rec["bytes"] = len(body)
+            if getattr(_LINE_TL, "fc_busy", False):    # built without its saved forecast: this copy is shared for LINE_TTL, and
+                __import__("card_ready").line_cut((sport, book, rid), LINE_TTL)      # never the last finished card
             if rec.get("history") == "busy":           # built while every history slot was busy: never the last finished card, and
-                __import__("card_ready").line_cut((sport, book, rid))
+                __import__("card_ready").line_cut((sport, book, rid), LINE_BUSY_TTL)
                 return st, body, LINE_BUSY_TTL         # kept 2 s, not 15 (the next open reads the year, not a chartless copy)
         return st, body
     import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)

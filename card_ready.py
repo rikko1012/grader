@@ -224,6 +224,11 @@ def _graded(sport):
     return (grade_every._OUT.get((sport, None)) or {}) if grade_every.enabled() else {}
 
 
+def _entry(board, key):
+    """This row on the board, or the one it holds back for now and still opens a card for."""
+    return board["index"].get(key) or (board.get("pending_cards") or board.get("warming") or {}).get(key)
+
+
 def _read_row(sport, book, rid, board):
     """(record, the other lines its card prints, whatever else decides what the card may show) or None. Records as a member reads them."""
     import grade_every
@@ -232,11 +237,13 @@ def _read_row(sport, book, rid, board):
     if sport in ("nba", "nfl") and rid.startswith("i-"):
         got = board["cards"].get((book, rid))
         return None if got is None else (seen(json.loads(got[0])), [], hashlib.blake2b(repr(got[1:]).encode(), digest_size=8).hexdigest())
-    x = board["index"].get((book, rid))
+    x, more = _entry(board, (book, rid)), None if (book, rid) in board["index"] else "pending"
     if x is None:
-        x = (board.get("pending_cards") or board.get("warming") or {}).get((book, rid))
-        return None if x is None else (seen(_rec(x)), [], "pending")
-    props, more = board.get("props") or {}, None
+        return None
+    if sport == "dota":                               # its board has no list of one prop's rows: the card's own rule finds them
+        import workspace_dota
+        return seen(x), [seen(o) for _, o in workspace_dota.companions(board, book, x)], more
+    props = board.get("props") or {}
     if sport == "cs2":
         import cs2_personal
         rec = cs2_personal.kept(api.record_of(x), board, (book, rid))
@@ -351,8 +358,8 @@ def ready(key, now=None):
 # last-1231 (SCOUT_CARD_LAST_1231, on unless "0"): a card opened while its board is read or graded again waited for all of it (8 to 12 s).
 # Now it gets the last finished card of this very offer when the read is not over in LAST_WAIT_S. Kept: one answer per card, only one that
 # was finished on a proven board. Sent: only while the row in memory still says the same (signature: offer, revision, line, prices, holds,
-# letter, the other lines the card prints), the special and alternate lines printed on it are the ones their source gives now, and no clock of
-# the card is over. A clock is set once, when the card is kept, and never moved.
+# letter, the other lines the card prints), the special and alternate lines and the sportsbook prices printed on it are the ones their source
+# gives now, and no clock of the card is over. A clock is set once, when the card is kept, and never moved.
 # The read itself goes on, one per card and at most LAST_READS a sport, and its result takes the place of the old card.
 # Only GET line and player-research ask for it. Slips, Auto-build, tracking, stakes and Genie keep their own fresh reads.
 LAST_WAIT_S = .25           # the read has this long to answer by itself
@@ -363,9 +370,10 @@ _FLIGHTS = {}               # card -> its read behind the readers
 _KEEPING = set()            # cards being kept now: 700 readers of one card compress it once
 _NOT_KEPT = {}              # why a finished card was not kept -> how often (admin page)
 _ROWS = {}                  # sport -> (listing, {player: the offers he has on it})
-_LINE_CUT = {}              # card -> when its shared answer was last made without its history (every history place was busy)
+_LINE_CUT = {}              # card -> until when its shared answer may be one made without its history or its saved forecast
 _FAULTS = {}                # (sport, fault) -> when it was last printed
 _PRIMARY = ("primary_offer_id", "primary_line", "primary_over", "primary_under")
+_PRICE = ("platform", "platform_label", "line", "kind", "variant", "over", "under", "in_consensus")
 
 
 def last_on():
@@ -417,9 +425,12 @@ def _feed(sport, book, rid, now):
 
 
 def _printed(doc):
-    """The special and alternate lines a card prints beside its own, without their clocks (_ends has those)."""
+    """The special and alternate lines a card prints beside its own, without their clocks (_ends has those), the sportsbooks' and exchanges'
+    prices, and whether a Dota card prints its estimate. (A held card prints the prices without their chance, which follows from them.)"""
+    books = doc.get("market_books") or {}
     return ([{k: v for k, v in c.items() if k not in ("seen_at", "expires_at")} for c in doc.get("price_ladder") or ()],
-            [doc.get(k) for k in _PRIMARY])
+            [doc.get(k) for k in _PRIMARY],
+            [[[b.get(k) for k in _PRICE] for b in books.get(part) or ()] for part in ("same", "other")], "dota" in doc)
 
 
 def _choices(sport, book, rid, head, now):
@@ -428,12 +439,15 @@ def _choices(sport, book, rid, head, now):
         import workspace_ladders
         import workspace_listings
         got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, (200, head), now)
-        return _printed(json.loads(got[1]))
+        same, other = (_board(sport)["index"].get((book, rid)) or {}).get("books") or ([], [])
+        return _printed(dict(json.loads(got[1]), market_books={"same": same, "other": other}))
     from history_point import ud_prices
     s, doc = _board(sport), {}
-    x = (s["index"].get((book, rid)) or (s.get("pending_cards") or s.get("warming") or {}).get((book, rid)))
+    x = _entry(s, (book, rid))
     if sport == "dota":
         import workspace_dota
+        if workspace_dota.estimate_shown(s, book, rid, x):
+            doc["dota"] = True
         if book == "underdog" and s.get("ud_ladders") and not x.get("stale"):
             doc["price_ladder"] = ud_prices.fresh(s["ud_ladders"].get(workspace_dota._ud_price_key(x)), x["event"].get("lock_utc"), now)
     elif sport in ("cs2", "lol"):
@@ -454,16 +468,16 @@ def _choices(sport, book, rid, head, now):
     return _printed(doc)
 
 
-def line_cut(key):
-    """workspace_api's card build says that it found no free history place. Its answer is shared (LINE_BUSY_TTL), so the thread that keeps
-    it can be another one, which knows nothing of that."""
+def line_cut(key, ttl):
+    """workspace_api's card build says that it found no free place to read the history or the saved forecast. Its answer is shared for ttl
+    seconds, so the thread that keeps it can be another one, which knows nothing of that."""
     if not last_on():
         return
     now = time.time()
     with _LOCK:
-        for k in [k for k, t in _LINE_CUT.items() if now - t > 600]:
+        for k in [k for k, t in _LINE_CUT.items() if t < now]:
             _LINE_CUT.pop(k)
-        _LINE_CUT[key] = now
+        _LINE_CUT[key] = max(_LINE_CUT.get(key, 0), now + ttl + 1)
 
 
 def _ends(sport, key, doc, others, now):
@@ -478,7 +492,12 @@ def _ends(sport, key, doc, others, now):
         ahead += read.donor_until, read.exchange_until
     ahead += [_epoch(b["expires_at"]) for b in [*(doc.get("books") or ()), *(doc.get("price_ladder") or ())]
               if isinstance(b, dict) and b.get("expires_at")]
-    x = ((_board(sport) or {}).get("index") or {}).get(key[1:])
+    s = _board(sport)
+    x = s and _entry(s, key[1:])
+    if sport in ("soccer", "tennis"):                 # workspace_expansion._open_card: this row's and the other printed rows' last seconds
+        prop = rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"]
+        for y in [x, *(s["index"][k] for k in s["props"].get(prop, ()))]:
+            ahead += (y.get("retry_log") or (None,))[0], y.get("form_until")
     if isinstance(x, dict) and "row" in x and sport not in ("nba", "nfl"):
         import workspace_newsports
         ends.append(workspace_newsports._tab_deadline(x["row"]))
@@ -492,6 +511,17 @@ def _ends(sport, key, doc, others, now):
         ends += seen and seen + wl.FRESH, v.get("proof_until"), v["stop"] if v["stop"] < v["limit"] else None
     ends = [e if type(e) in (int, float) else _epoch(e) or 0 for e in ends if e is not None]
     return min(ends + [e for e in ahead if e and e > now])
+
+
+def _books_stand(sport, book, rid, doc, row, s):
+    """The app lines this card lists are the rows its check (signature) covers, at their present numbers. NBA / NFL board rows: _is_now."""
+    if sport in ("nba", "nfl"):
+        return True
+    face = lambda o: [o.get(k) for k in ("line", "over", "under")]
+    now = {(r["offer"]["platform"], str(r["offer"]["offer_id"])): face(r["offer"]) for r in (row[0], *row[1])}
+    then = {(b.get("platform"), str(b.get("row_id"))): face(b) for b in doc.get("books") or ()}
+    # CS2 and Dota list every one of these rows; the other sports leave out one that has just ended.
+    return all(now.get(k) == v for k, v in then.items()) and (sport not in ("cs2", "dota") or len(then) == len(now))
 
 
 def _not_kept(why):
@@ -511,8 +541,10 @@ def _keep(srv, key, raw, sig, at, doc=None, piece=None):
     rec, row = doc["record"], _read_row(sport, book, rid, here[0])
     if row is None or rec.get("price_ladder_only") or (rec["offer"].get("platform"), rec["offer"].get("offer_id")) != (book, rid):
         return _not_kept("row")
-    if at < _LINE_CUT.get(key, -math.inf) + api.LINE_BUSY_TTL + 1:        # it may be the shared answer without its history
+    if at < _LINE_CUT.get(key, -math.inf):            # it may be the shared answer without its history or its saved forecast
         return _not_kept("history")
+    if not _books_stand(sport, book, rid, doc, row, here[0]):
+        return _not_kept("books")
     if piece is None:
         same = lambda r: [r["offer"].get(k) for k in ("line", "revision", "over", "under")]
         if not _whole_line(srv, api, sport, book, rid):
@@ -540,6 +572,9 @@ def _keep(srv, key, raw, sig, at, doc=None, piece=None):
         return _not_kept("moved")
     if until <= now:
         return _not_kept("clock")
+    e = _LAST.get(key)
+    if e is not None and e["sig"] == sig[0] and e["at"] > at:             # a read that began earlier never replaces a newer card
+        return _not_kept("older")
     _LAST.put(key, {"piece": piece or Piece(raw), "sig": sig[0], "at": at, "until": until, "who": who, "offers": offers, "panel": panel,
                     "feed": _feed(sport, book, rid, now), "head": head, "choices": choices})
     STATS["last_kept"] += 1

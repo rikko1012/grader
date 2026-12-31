@@ -1074,6 +1074,30 @@ def _book_row(rec, rid):
             'grade':sc.get('grade')}
 
 
+def companions(snap, book, rec):
+    """[(key, row)] of the other app's lines this row's card prints, only when same_prop proves it (never by name alone)."""
+    conflicts = snap.get("conflicts") or ()
+    return [(k, x) for k, x in snap['index'].items()
+            if k[0] != book and k not in conflicts and (same_prop(rec, x) or _same_dltv_market(rec, x, snap))]
+
+
+def _estimate(snap, book, rid, rec):
+    """(this row's estimate, its history is in dispute, the card may print the estimate now)."""
+    import dota_estimates
+    est = (snap.get('estimates') or {}).get((book, rid))
+    source = snap.get('player_src', {}).get((book, rid)) or {}
+    bound = _alias_bound(rec, est or {}, source)
+    disputed = (book, rid) in (snap.get("conflicts") or ()) or bound is False or _history_conflict(rec, est, source)
+    return est, disputed, not (not est or disputed or rec.get('stale') or (bound and not dota_estimates.bound_current(rec, est)))
+
+
+def estimate_shown(snap, book, rid, rec):
+    """last-1231: line_doc made now would print this row's estimate (an account forecast can be withdrawn between two boards)."""
+    import dota_estimates
+    return bool(dota_estimates.show_enabled() and (snap.get('estimates') or {}).get((book, rid))
+                and _estimate(snap, book, rid, rec)[2])
+
+
 def line_doc(srv, sport, book, rid, snap=None):
     snap = _SNAP if snap is None else snap
     rec = (snap or {}).get('index', {}).get((book,rid))
@@ -1096,9 +1120,7 @@ def line_doc(srv, sport, book, rid, snap=None):
                 and identity.get('scope')==rec['market']['period'] and identity.get('stat')==rec['market']['stat']):
             lane_rows=item['rows']
             break
-    # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
-    others = [_book_row(x, k[1]) for k, x in snap['index'].items()
-              if k[0] != book and k not in conflicts and (same_prop(rec, x) or _same_dltv_market(rec, x, snap))]
+    others = [_book_row(x, k[1]) for k, x in companions(snap, book, rec)]
     doc = {'record':rec,'forecast':None}
     if book == 'underdog' and snap.get('ud_ladders') and not rec.get('stale'):
         ladder = ud_prices.fresh(snap['ud_ladders'].get(_ud_price_key(rec)), rec['event'].get('lock_utc'))
@@ -1128,10 +1150,8 @@ def line_doc(srv, sport, book, rid, snap=None):
     est = (snap.get('estimates') or {}).get((book, rid))
     if est is None and not rec.get('dota_estimate') and not traced:
         return 200, doc
-    source = snap.get('player_src', {}).get((book, rid)) or {}
-    bound = _alias_bound(rec, est or {}, source)
-    disputed = traced or bound is False or _history_conflict(rec, est, source)
-    if not est or disputed or rec.get('stale') or (bound and not dota_estimates.bound_current(rec, est)):
+    est, disputed, shown = _estimate(snap, book, rid, rec)
+    if not shown:
         if not traced:  # already counted on the board
             dota_estimates.count_conflict()
         if 'player_data' in doc:
