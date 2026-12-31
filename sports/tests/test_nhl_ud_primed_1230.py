@@ -49,6 +49,7 @@ def _stalled(board, monkeypatch, *, middle=False):
         for name, data in saved.items():
             name.write_bytes(data)
         elapsed, reads, started = [0.], [], monotonic()
+        planned = set()
 
         @contextmanager
         def delayed(**options):
@@ -67,6 +68,7 @@ def _stalled(board, monkeypatch, *, middle=False):
             elapsed[0] += 1.85 if stall_at is None else .5
 
         def partial(self, roster, stop):
+            planned.add(self.path)
             for pid in cold:
                 self.slots.pop(pid, None)
             if self.path.parent.name == "splits":
@@ -77,13 +79,15 @@ def _stalled(board, monkeypatch, *, middle=False):
         with monkeypatch.context() as mp:
             mp.setattr(store, "history_batch", delayed)
             mp.setattr(mr, "time", SimpleNamespace(monotonic=lambda: started+elapsed[0]))
-            if middle:
-                mp.setattr(pages, "time", mr.time)
+            # Both planners must see the simulated delay. Real disk latency
+            # can otherwise bypass partial() and leave the cold pages warm.
+            mp.setattr(pages, "time", mr.time)
             mp.setattr(pages.Slate, "prime", slow)
             mp.setattr(pages.Pages, "plan", partial)
             mp.setenv(SWITCH, str(int(enabled)))
             mp.setenv(LATE, str(int(late)))
             n, current, metrics = build(active, 60)
+        assert planned == {root / "history.db", root / "splits" / "history.db"}
         assert metrics["nhl_wall_deferred"]
         if stall_at is None:
             assert metrics["nhl_primed_reordered"] > 0
