@@ -2923,6 +2923,12 @@ def _ready_board(srv, sport):
         return None, None
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
+    return _assemble_ready_board(sport, snap), snap
+
+
+def _assemble_ready_board(sport, snap):
+    """Apply the complete member pipeline to a published snapshot without fetching another one."""
+    import workspace_ready
     workspace_ready.phase("grades")
     body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
     import member_coverage
@@ -2930,7 +2936,7 @@ def _ready_board(srv, sport):
     with member_coverage.preparing(sport, snap, None, body, grade_every):
         attached = _with_comparison(sport, snap, body, workspace_ready.LEAD_S if workspace_ready.behind() else 0.0)
         workspace_ready.phase("tail")
-        return grade_every.tail_body(sport, body, attached, wait=True), snap
+        return grade_every.tail_body(sport, body, attached, wait=True)
 
 
 _STD_READY, _STD_FAILED = {}, {}                     # one lock per sport; when its board could not be made (asked again STD_AGAIN_S later)

@@ -108,7 +108,7 @@ def _why_not(sport, e, now):
     snap = _slot(sport)
     if not snap or snap.get("body") is None or snap["at"] < e["snap_at"] or now < e["at"]:
         return "board replaced"
-    if snap.get("hold_rev", 0) != e.get("hold_rev", 0):
+    if snap.get("hold_rev", 0) != e.get("hold_rev", 0) or e.get("nhl_retired"):
         return "switch or hold changed"
     if now >= e["hard"]:
         return "document too old"
@@ -206,7 +206,7 @@ def answer(srv, sport, make):
     return e
 
 
-def _repair_deliverable(sport, current, prior):
+def _repair_deliverable(sport, current, prior, run=None):
     """The waiting reader may use the new copy under the next reader's age rule.
 
     Only the soft board refresh threshold can have passed. Neither the old
@@ -216,6 +216,22 @@ def _repair_deliverable(sport, current, prior):
         return False
     now = time.time()
     why = _why_not(sport, current, now)
+    followed = getattr(run, "nhl_follow", None)
+    if followed:
+        # Check the exact publication again after the reader's price check.
+        # A different hold, a switch or a crossed clock cannot reuse this pass.
+        identity, published, stamp = followed
+        if id(current) != identity:
+            return False
+        if (not why and _sources(sport, time.time()) == (current["same"], current["have"], current["prices"])
+                and _nhl_matches(current, stamp) and not current.get("nhl_retired")):
+            return True
+        # A rejected follow-up must not return through ordinary price grace.
+        # Leave ended comparisons to the separately verified row filter.
+        if (_READY.get(sport) is current and current["at"] == published
+                and time.time() < current.get("comparisons_end", float("inf"))):
+            current["nhl_retired"] = True
+        return False
     if not why:
         return (_READY.get(sport) is current
                 and (sport != "nhl" or time.time() < current.get("comparisons_end", float("inf"))))
@@ -250,7 +266,7 @@ def _nhl_current(current, why, remainder=None):
                 or current["hard"] != current["comparisons_end"] or now < remainder["checked"]):
             return False
         stop = min(remainder["hard"], current["board_end"])
-    if (not snap.get("built_at") or snap["built_at"] > now or snap.get("body") is None
+    if (current.get("nhl_retired") or not snap.get("built_at") or snap["built_at"] > now or snap.get("body") is None
             or hash(snap["body"]) != current["src"] or snap.get("hold_rev", 0) != current.get("hold_rev", 0)
             or not current["snap_at"] <= current["at"] <= now
             or now >= min(stop, _hard(sport, snap))
@@ -272,7 +288,7 @@ def _nhl_comparisons(srv, e):
     """
     import supplemental_quotes as sq
     now, why = time.time(), "price or list ended"
-    if (not e or not e.get("comparison_cut") or e.get("unknown_prices")
+    if (not e or e.get("nhl_retired") or not e.get("comparison_cut") or e.get("unknown_prices")
             or not e["hard"] == e["comparisons_end"] <= now < e["board_end"]
             or not warm_on() or not sq.keep_on() or not wr._late_ok(e, why, now)):
         return
@@ -365,6 +381,7 @@ def _first(srv, sport, make, now, *, repair=False):
     if not repair and (sport in LIVE or not board_handoff.on() or now <= _FAILED.get(sport, 0) + FAIL_S):
         return None
     prior = _READY.get(sport) if repair else None
+    deadline = time.monotonic() + board_handoff.FIRST_WAIT_S if repair else None
     with _GUARD:
         run, mine = _RUNS.get(sport), sport not in _RUNS
         if mine:
@@ -381,8 +398,14 @@ def _first(srv, sport, make, now, *, repair=False):
                 if reason and (not repair or _FAILED.get(sport, 0) < now):
                     STATS["inline"] += 1
                     WAITED[reason] = WAITED.get(reason, 0) + 1
-                    if _make(srv, sport, make) is None:
+                    made = _make(srv, sport, make)
+                    if made is None:
                         _FAILED[sport] = time.time()
+                    elif repair and sport == "nhl":
+                        try:
+                            _follow_nhl(srv, made, run, deadline)
+                        except Exception:  # Keep the original retry response if the optional assembly failed.
+                            STATS["errors"] += 1
         except Exception:                                           # noqa: BLE001 - the reader's own path says what is wrong
             _FAILED[sport] = time.time()
         finally:
@@ -411,7 +434,7 @@ def _first(srv, sport, make, now, *, repair=False):
             # A new verified answer can publish before the worker has
             # finished preparing the small first page and signaled the event.
             current = _READY.get(sport)
-            if (repair and _repair_deliverable(sport, current, prior)) or (
+            if (repair and _repair_deliverable(sport, current, prior, run)) or (
                     not repair and current is not None and not _why_not(sport, current, time.time())
                     and _READY.get(sport) is current
                     and (sport != "nhl" or time.time() < current.get("comparisons_end", float("inf")))):
@@ -424,13 +447,13 @@ def _first(srv, sport, make, now, *, repair=False):
         current = _READY.get(sport)
         if current is None:
             return None
-        if not _repair_deliverable(sport, current, prior):
+        if not _repair_deliverable(sport, current, prior, run):
             if sport == "nhl" and current is not prior and (kept := _nhl_comparisons(srv, current)):
                 return kept
             if _FAILED.get(sport, 0) >= now:
                 return None
-            # A second hold, withdrawal or deadline raced grading or compression.
-            # No previous bytes or extra attempt. Let the normal retry recheck.
+            # The shared worker has finished. No reader can reuse rejected
+            # bytes or start another pass here.
             raise board_handoff.NotYet()
         return current
     return {"etag": got["etag"], "br": got["br"], "gz": None, "raw": got["body"] if len(got["body"]) < srv.GZIP_MIN else None,
@@ -456,7 +479,58 @@ def _hard(sport, snap):
                snap.get("price_due", float("inf")))
 
 
-def _keep(srv, sport, body, snap, src):
+def _nhl_stamp(snap):
+    return _nhl_clock(snap), snap.get("at"), snap.get("hold_rev"), hash(snap.get("body"))
+
+
+def _nhl_matches(owner, stamp):
+    import workspace_newsports as wn
+    snap = _slot("nhl")
+    if not snap or not on() or "nhl" not in wn.enabled() or snap.get("price_flags") != wn._price_flags("nhl"):
+        return False
+    now = time.time()
+    return (_READY.get("nhl") is owner and _slot("nhl") is snap and _nhl_stamp(snap) == stamp
+            and owner["at"] <= now < min(owner["hard"], owner["until"], _hard("nhl", snap))
+            and (owner.get("proof_until") is None or now < owner["proof_until"])
+            and 0 <= now - snap["at"] < wn.SNAP_TTL)
+
+
+def _follow_nhl(srv, made, run, deadline):
+    """A stale snapshot read can start a renewal which retires this very repair.
+    Use its completed publication once, under the original event and league lock.
+    No further snapshot request, wait or attempt on a moving publication.
+    """
+    snap = _slot("nhl")
+    if (not snap or not snap.get("body") or not snap.get("price_due")
+            or not 0 < made["hold_rev"] < snap.get("hold_rev", 0)
+            or not made["snap_at"] < snap.get("built_at", 0) <= snap["at"]
+            or hash(snap["body"]) == made["src"] or time.monotonic() >= deadline):
+        return
+    import workspace_api as api
+    original = _nhl_stamp(snap)
+    src = _sources("nhl", time.time())
+    if (src[0] != made["same"] or not made["have"] <= src[1]
+            or not _nhl_matches(made, original) or time.monotonic() >= deadline):
+        return
+    # This revision lost ownership. A failed follow-up or slot rollback
+    # cannot revive it, including through the ordinary refresh shortcut.
+    made["nhl_retired"] = True
+    body = api._assemble_ready_board("nhl", snap)
+    wr.phase("publication")
+
+    def checked(e):
+        # Compression, grading and even the source check can cross a deadline.
+        if (e["unknown_prices"] or e["etag"] == made["etag"] or _sources("nhl", time.time()) != src
+                or not _nhl_matches(made, original) or not e["at"] <= time.time() < min(e["hard"], e["until"])):
+            return False
+        run.nhl_follow = (id(e), e["at"], original)
+        return True
+
+    if body is not None and _nhl_matches(made, original):
+        _keep(srv, "nhl", body, snap, src, checked)
+
+
+def _keep(srv, sport, body, snap, src, checked=None):
     import grade_every
     import supplemental_quotes as sq
     now, until = time.time(), float("inf")
@@ -497,6 +571,8 @@ def _keep(srv, sport, body, snap, src):
         e.update(br=old["br"], gz=old["gz"])
     elif br is None and e["raw"] is None:                           # no brotli on this machine
         e["gz"] = gzip.compress(body, 6, mtime=0)
+    if checked is not None and not checked(e):
+        return None
     with _GUARD:
         _READY[sport] = e
     import board_handoff
@@ -697,7 +773,8 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
             if covered is not None:
                 _first_page(srv, sport, None, covered, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1
-            elif (not older and e and now < e["until"] - wr.LEAD_S and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
+            elif (not older and e and not e.get("nhl_retired") and now < e["until"] - wr.LEAD_S
+                  and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
                   and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
                 # An unchanged upstream body does not renew the price behind its grade.
                 hard = min(_hard(sport, snap), e.get("comparisons_end", float("inf")))
