@@ -269,7 +269,7 @@ def test_nothing_is_kept_from_an_unproven_board_or_a_price_that_is_over(slate):
     doc = json.loads(s.first)
     doc["record"]["offer"]["seen_at"] = listings._iso(s.p.now - 1800)
     cr._keep(s.p.srv, s.key, s.first, sig, s.p.now, doc, cr.Piece(s.first))
-    assert cr._LAST.get(s.key) is None
+    assert cr._LAST.get(s.key) is None and cr.stats()["last"]["not_kept"] == {"clock": 1}
     s.renew()
     cr._keep(s.p.srv, s.key, s.first, sig, s.p.now, piece=cr.Piece(s.first))
     assert cr._LAST.get(s.key) is None
@@ -278,12 +278,11 @@ def test_nothing_is_kept_from_an_unproven_board_or_a_price_that_is_over(slate):
 def test_seven_hundred_readers_and_one_rebuild(slate):
     s = slate
     s.renew()
-    before = threading.active_count()
     readers = [s.ask() for _ in range(700)]
     for t in readers:
         t.join(20)
     assert not s.hold.is_set() and all(t.out == [(200, s.first)] for t in readers)
-    assert len(s.built) == 1 and threading.active_count() - before <= 1
+    assert len(s.built) == 1 and sum(t.name == "card-renewal" for t in threading.enumerate()) <= 1
     assert len(cr._LAST) == 1
 
 

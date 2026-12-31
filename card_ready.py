@@ -99,7 +99,7 @@ def reset():
         MEMBER_STEPS.clear()
         for k in STATS:
             STATS[k] = 0
-        for d in (_ROWS, _FLIGHTS, _KEEPING):
+        for d in (_ROWS, _FLIGHTS, _KEEPING, _NOT_KEPT):
             d.clear()
     _STORE.clear()
     _LAST.clear()
@@ -358,6 +358,7 @@ LAST_AGAIN_S = 15.0         # a kept card is made anew at most this often
 _LAST = membudget.BudgetLRU("cards_last", membudget.env_mb("SCOUT_CARD_LAST_MB", 8), max_items=600, cost=lambda e: len(e["piece"].data) + 2000)
 _FLIGHTS = {}               # card -> its read behind the readers
 _KEEPING = set()            # cards being kept now: 700 readers of one card compress it once
+_NOT_KEPT = {}              # why a finished card was not kept -> how often (admin page)
 _ROWS = {}                  # sport -> (listing, {player: the offers he has on it})
 
 
@@ -433,6 +434,10 @@ def _ends(sport, key, doc, others, now):
     return min(ends + [e for e in ahead if e and e > now])
 
 
+def _not_kept(why):
+    _NOT_KEPT[why] = _NOT_KEPT.get(why, 0) + 1
+
+
 def _keep(srv, key, raw, sig, at, doc=None, piece=None):
     """Keep this finished card. sig: its row before the read. doc, piece: given by prepare, which has checked the answer itself."""
     import grade_every
@@ -441,30 +446,34 @@ def _keep(srv, key, raw, sig, at, doc=None, piece=None):
     now = time.time()
     here = _current(sport, rid, now)
     if here is None or grade_every.regrading(sport):         # not finished on a proven board
-        return
+        return _not_kept("board")
     doc = doc or json.loads(raw)
     rec, row = doc["record"], _read_row(sport, book, rid, here[0])
     if row is None or rec.get("price_ladder_only") or (rec["offer"].get("platform"), rec["offer"].get("offer_id")) != (book, rid):
-        return
+        return _not_kept("row")
     if piece is None:
         same = lambda r: [r["offer"].get(k) for k in ("line", "revision", "over", "under")]
-        if not _is_now(srv, api, sport, book, rid, doc) or not _whole_line(srv, api, sport, book, rid):
-            return
+        if not _whole_line(srv, api, sport, book, rid):
+            return _not_kept("player file")
+        if not _is_now(srv, api, sport, book, rid, doc):
+            return _not_kept("moved")
         if not (sport in ("nba", "nfl") and rid.startswith("s-")) and same(rec) != same(row[0]):      # those rows: _is_now
-            return
+            return _not_kept("moved")
     offers = who = panel = None
     if sport in ("nba", "nfl"):
         who = grade_every._name(sport, rec["player"]["name"])
         offers = _offers_of(sport, who)
         if not offers or (book, rid) not in offers:
-            return
+            return _not_kept("list")
     if (rec.get("scout") or {}).get("listing_price"):
         import nfl_listing_prices
         panel = nfl_listing_prices.token(now, sport)
     until = min(_ends(sport, key, doc, row[1], now), sig[2] or math.inf)
     after = signature(*key)
-    if after is None or after[0] != sig[0] or until <= now:
-        return
+    if after is None or after[0] != sig[0]:
+        return _not_kept("moved")
+    if until <= now:
+        return _not_kept("clock")
     _LAST.put(key, {"piece": piece or Piece(raw), "sig": sig[0], "at": at, "until": until, "who": who, "offers": offers, "panel": panel,
                     "feed": _feed(sport, book, rid, now)})
     STATS["last_kept"] += 1
@@ -1344,5 +1353,5 @@ def stats():
         wanted = len(_WANT)
         asked = sum(w["asked"] is not None for w in _WANT.values())
     return {"on": on(), **STATS, "wanted": wanted, "asked_for": asked, "store": _STORE.stats(),
-            "last": {"on": last_on(), "reading": len(_FLIGHTS), **_LAST.stats()}, "slow_reads": slow_reads(),
+            "last": {"on": last_on(), "reading": len(_FLIGHTS), "not_kept": dict(_NOT_KEPT), **_LAST.stats()}, "slow_reads": slow_reads(),
             "ms": {s: {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in d.items()} for s, d in steps.items()}}
