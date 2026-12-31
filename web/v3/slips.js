@@ -173,8 +173,10 @@
       var b = leg.querySelector('.sb-read > b'), nm = leg.querySelector('.u-leg-name');
       var pct = b ? parseFloat(b.textContent) : NaN;
       if (isFinite(pct) && (!lowest || pct < lowest.pct)) lowest = {pct: pct, name: textOf(nm) || 'Pick'};
-      var x = leg.querySelector('[data-u="leg-x"]'), r = x && ix[x.getAttribute('data-id')];
-      var lk = r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
+      /* the pick's own time, as its pill says it (legStake). The index knows Grader's side at the line of the last board only: a pick on
+         the other side, or one whose line or start moved, was left out and a later game was named. */
+      var x = leg.querySelector('[data-u="leg-x"]'), checked = leg.dataset.draftTerms === '1', r = !checked && x && ix[x.getAttribute('data-id')];
+      var lk = checked ? fmtLock(leg.dataset.draftLock) : r && r.event ? fmtLock(r.event.lock_utc || r.event.start_utc) : null;
       if (lk) {
         if (lk.ms <= 0) startedN++;
         else if (!soonest || lk.ms < soonest.ms) soonest = lk;
