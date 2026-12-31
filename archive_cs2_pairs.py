@@ -24,7 +24,9 @@ class Index(dict):
         if market is not None and market[1] != "12":
             return
         rows = sum(len(calls) for events in self.pairs.values() for calls in events.values())
-        _log.log(logging.WARNING if self.room < 0 else logging.INFO,
+        # Production emits warnings by default. Signal the final eighth of
+        # capacity while there is still space to finish building the index.
+        _log.log(logging.WARNING if self.room <= PAIR_BYTES // 8 else logging.INFO,
                  "cs2_pair_index market=%s rows=%d room_bytes=%d overflow=%s",
                  market[0] if market else "all", rows, max(0, self.room), self.room < 0)
 

@@ -1,4 +1,5 @@
 """The real player card handles a deferred calls archive without leaking between players."""
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -203,6 +204,148 @@ def test_score_recheck_keeps_partial_history(phone, env, monkeypatch, view, outc
         assert "vs Recovered opponent" in panel.inner_text()
         assert asked == [asked[0]] * (count + 1)
     assert len(scores) == 1 and not p.errors, p.errors
+
+
+def _partial_history(phone, env, monkeypatch, mode):
+    """Open a real card with six verified calls and control replies to its score recheck."""
+    monkeypatch.setenv("SCOUT_ARCHIVE_1220", "1")
+    monkeypatch.setenv("SCOUT_WB_CALLS", "1")
+    rows = {r["id"]: r for r in env.rows}
+    f = SimpleNamespace(mode=mode, asked=[], held=[], scores=[])
+
+    def handle(route):
+        q = parse_qs(urlsplit(route.request.url).query)
+        if q.get("tab") != ["calls"]:
+            return route.fulfill(json={"available": False})
+        f.asked.append(q)
+        if len(f.asked) == 1:
+            packet = archive(rows[q["id"][0]])
+            original = packet["calls"][0]
+            calls = [dict(original, match=f"hltv-{7000100 + day}", opponent=f"Verified {day}",
+                          start=f"2023-01-{day:02}T18:00:00Z", logged_at=f"2023-01-{day:02}T17:00:00Z")
+                     for day in range(1, 7)]
+            f.full = dict(packet, calls=[dict(original, opponent="Recovered opponent"), *calls], complete=True)
+            return route.fulfill(json=dict(packet, calls=calls, complete=False))
+        if f.mode == "hold":
+            f.held.append(route)
+            return
+        if f.mode == "pending":
+            return route.fulfill(status=202, json=dict(sport="cs2", tab="calls", pending=True))
+        if f.mode == "503":
+            return route.fulfill(status=503, json={"error": "unavailable"})
+        route.fulfill(json=f.full)
+
+    def setup(page):
+        page.route("**/api/upgrade/archive?*", handle)
+        page.route("**/api/upgrade/player-research?*", lambda route: f.scores.append(route))
+
+    p = f.page = phone("/#/board?sport=cs2", w=375, h=812, setup=setup)
+    f.panel = p.locator("#hub-detail .rc-panel")
+    f.picker = p.locator("#hub-detail .v3p-picker3 select")
+    p.locator('#hub-rows tr[data-record^="cs2|"]').filter(has_text="vargo").first.locator(".h-player").first.click()
+    f.picker.select_option("history")
+    f.panel.get_by_text("Only part of this archive", exact=False).wait_for()
+    f.rows = f.panel.locator("tbody .rc-who small").all_text_contents()
+    assert set(f.rows) == {f"vs Verified {i}" for i in range(1, 7)}
+    assert len(f.asked) == len(f.scores) == 1
+    shorten_calls_wait(p)
+    f.scores[0].fulfill(json=score_packet(p))
+    return f
+
+
+def _held_check(f):
+    for _ in range(60):
+        if f.held:
+            return f.held.pop(0)
+        f.page.wait_for_timeout(50)
+    pytest.fail("No calls recheck arrived")
+
+
+@pytest.mark.parametrize("outcome", ["503", "pending"])
+def test_score_recheck_offscreen_timer_return_and_twenty_repaints(phone, env, monkeypatch, outcome):
+    f = _partial_history(phone, env, monkeypatch, "pending")
+    f.panel.get_by_role("button", name="Check now").wait_for()
+    assert len(f.asked) == 8
+    f.picker.select_option("results")
+    assert not f.panel.is_visible()
+    f.page.evaluate("() => window.delayedCalls()")
+    assert len(f.asked) == 8
+    f.mode = outcome
+    f.picker.select_option("history")
+    label = "Retry" if outcome == "503" else "Check now"
+    retry = f.panel.get_by_role("button", name=label, exact=True)
+    retry.wait_for()
+    # Returning consumes the one spaced check. It must not restart the
+    # seven short checks, even when the answer is still pending.
+    count = 9
+    assert f.asked == [f.asked[0]] * count
+    # Re-enter the same rendering hook the card runs for each repaint. Let
+    # its queued microtask and browser events run between individual draws.
+    states = f.panel.evaluate("""async el => {
+        const s = el.__rc, states = [];
+        for (let i=0; i<20; i++) {
+            window.ScoutV3.researchCalls(s.ctx);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            states.push([s.pending, s.archive.rows.length, s.incomplete]);
+        }
+        return states;
+    }""")
+    assert states == [[False, 6, True]] * 20
+    assert f.panel.locator("tbody .rc-who small").all_text_contents() == f.rows
+    assert retry.is_visible() and not f.panel.locator(".rc-summary").count()
+    assert f.asked == [f.asked[0]] * count and len(f.scores) == 1
+    assert not f.page.errors, f.page.errors
+
+
+def test_score_recheck_returns_after_leaving_with_request_in_flight(phone, env, monkeypatch):
+    f = _partial_history(phone, env, monkeypatch, "hold")
+    held = _held_check(f)
+    state = f.panel.evaluate_handle("el => el.__rc")
+    f.picker.select_option("results")
+    assert not f.panel.is_visible()
+    # The first recheck fails offscreen. Only a fresh read on return can
+    # recover the seventh result, and nothing should load on Results.
+    with f.page.expect_response(lambda res: res.url == held.request.url):
+        held.fulfill(status=503, json={"error": "unavailable"})
+    f.page.wait_for_function("s => !s.pending", arg=state)
+    assert f.asked == [f.asked[0]] * 2 and f.picker.input_value() == "results"
+    f.mode = "complete"
+    f.picker.select_option("history")
+    f.panel.get_by_text("vs Recovered opponent", exact=True).wait_for()
+    assert f.panel.evaluate("el => el.__rc.archive.rows.length") == 7
+    assert not f.panel.locator(".rc-retry").count()
+    assert f.asked == [f.asked[0]] * 3 and len(f.scores) == 1
+    assert not f.page.errors, f.page.errors
+
+
+@pytest.mark.parametrize("initial,label", [("503", "Retry"), ("pending", "Check now")])
+def test_score_recheck_manual_keyboard_focus_through_failure_and_success(phone, env, monkeypatch, initial, label):
+    f = _partial_history(phone, env, monkeypatch, initial)
+    button = f.panel.locator('[data-rc-action="retry"]')
+    f.panel.get_by_role("button", name=label, exact=True).wait_for()
+    before = len(f.asked)
+    f.mode = "hold"
+    button.focus()
+    for attempt in (1, 2):
+        f.page.keyboard.press("Enter")
+        held = _held_check(f)
+        assert button.is_visible() and button.get_attribute("aria-disabled") == "true"
+        assert button.evaluate("el => el === document.activeElement")
+        assert "Checking" in f.panel.locator('[role="status"]').first.inner_text()
+        assert f.panel.locator("tbody .rc-who small").all_text_contents() == f.rows
+        f.page.keyboard.press("Enter")
+        if attempt == 1:
+            held.fulfill(status=503, json={"error": "unavailable"})
+            f.panel.locator('[data-rc-action="retry"]:not([aria-disabled="true"])').wait_for()
+            assert button.inner_text() == "Retry" and button.evaluate("el => el === document.activeElement")
+        else:
+            held.fulfill(json=f.full)
+            f.panel.get_by_text("vs Recovered opponent", exact=True).wait_for()
+            assert not button.count()
+            assert f.panel.evaluate("""el => el.contains(document.activeElement)
+                && document.activeElement.matches('button,select,a[href]')""")
+        assert f.asked == [f.asked[0]] * (before + attempt) and not f.held
+    assert len(f.scores) == 1 and not f.page.errors, f.page.errors
 
 
 @pytest.mark.parametrize("mode", ["complete", "leave", "close", "switch", "late", "long", "manual", "abandon"])

@@ -196,7 +196,7 @@
     html += '</header>';
     // A background score check must not push the selected row down or
     // replace its sort control and the member's focus with a loading label.
-    if ((!rows.length && s.pending) || s.reading) html += '<p role="status" class="rc-note">' +
+    if ((!rows.length && s.pending && !s.manual) || s.reading) html += '<p role="status" class="rc-note">' +
       (s.loadingCalls ? 'Checking past calls for this line…' : 'Checking saved records…') + '</p>';
     if (s.error) html += '<div class="rc-retry"><p>Past calls are unavailable.</p>' + button('retry','Retry') + '</div>';
     if (rows.length) {
@@ -216,6 +216,8 @@
         html += '<div class="rc-retry"><p>No calls verified yet for this line.</p>' + button('retry','Check again') + '</div>';
       else html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
     }
+    if (s.pending && s.manual) html += '<div class="rc-retry"><p role="status">Checking past calls…</p>'
+      + button('retry',e(s.manual),'aria-disabled="true"') + '</div>';
     if (s.queued && !s.pending) html += '<div class="rc-retry"><p role="status">Still checking past calls…</p>' + button('retry','Check now') + '</div>';
     if (s.recheckFailed && !s.pending) html += '<div class="rc-retry"><p role="status">Showing the last verified calls.</p>' + button('retry','Retry') + '</div>';
     if (panel.__rcHtml === html) return;
@@ -224,7 +226,12 @@
     if (!active) return;
     const next = active.matches('[data-rc-sort]') ? panel.querySelector('[data-rc-sort]')
       : [...panel.querySelectorAll('[data-rc-action]')].find(el => el.dataset.rcAction === active.dataset.rcAction && el.dataset.key === active.dataset.key);
-    (next || panel.querySelector('a'))?.focus({preventScroll:true});
+    // A successful retry removes its button. Pick the visible phone or
+    // desktop sort control without scrolling the sheet back to the table.
+    const fallback = !next && [...panel.querySelectorAll('[data-rc-sort],[data-rc-action="sort"],a')]
+      .find(el => el.getClientRects().length);
+    if (!next && !fallback) panel.tabIndex = -1;
+    (next || fallback || panel).focus({preventScroll:true});
   }
   function bind(panel,s) {
     panel.addEventListener('change', event => {
@@ -239,7 +246,7 @@
       const b = event.target.closest('[data-rc-action]');
       if (!b || current(s) !== panel) return;
       const cmd = b.dataset.rcAction;
-      if (cmd === 'retry') { request(s); return; }
+      if (cmd === 'retry') { request(s,b.textContent); return; }
       if (cmd === 'calls' || cmd === 'picks') {
         s.mine = cmd === 'picks'; s.sort = 't'; s.dir = -1; s.limit = 6;
       } else if (cmd === 'sort') {
@@ -332,6 +339,7 @@
       if (s.resume !== resume) return;
       if (!current(s)) {
         s.queued = s.read = false;
+        s.continueRound = true;
         s.resume = null;
         return;
       }
@@ -363,11 +371,15 @@
     request(s);
     return true;
   }
-  async function request(s) {
+  async function request(s,manual='') {
     if (!s.enabled || s.pending || !current(s)) return;
     if (s.onScoresVisible) document.removeEventListener('visibilitychange',s.onScoresVisible);
     s.onScoresVisible = null;
-    const follow = !!s.queued;
+    // Returning after a spaced check was interrupted consumes that check,
+    // without restarting all the initial waits or the six-round budget.
+    const follow = !!(s.queued || s.continueRound);
+    s.continueRound = false;
+    s.manual = manual;
     if (s.resume) document.removeEventListener('visibilitychange',s.resume);
     clearTimeout(s.nextCheck);
     s.resume = null;
@@ -397,26 +409,40 @@
           render(current(s),s);
         }
       }
-    } catch (error) { reply = null; denied = [401,403].includes(error?.status); }
-    finally { s.pending = false; s.loadingCalls = false; }
+    } catch (error) { reply = null; denied = [401,403].includes(Number(error?.status)); }
+    finally {
+      s.pending = false; s.loadingCalls = false; s.manual = '';
+      if (!current(s)) {
+        // The tab went away during a delay or while awaiting the reply.
+        // Re-read once on return. Never publish an answer on another tab.
+        s.read = false;
+        s.continueRound = follow;
+        if (denied) {
+          s.archive = null; s.incomplete = s.waitForScores = s.recheckFailed = false;
+          s.error = s.read = true;
+        }
+      }
+    }
     const panel = current(s);
     if (!panel) return;
     if (progressing && s.round < spacedChecks.length) scheduleCheck(s);
     // current(s) checked the member, offer revision, market, side and
     // active tab again after awaiting the request. Keep only this card's
-    // verified rows on a failed or unfinished check. A valid final result
-    // (including an empty one) replaces them, as does a loss of access.
+    // verified rows on a failure or an explicit pending reply. A valid
+    // scoreboard can revoke earlier proof, even if still partial, so its
+    // rows always replace the old ones. Loss of access clears them too.
     const verified = verify(s.ctx,reply);
     const keep = s.incomplete && s.archive?.rows.length && !denied
       && (!verified || reply?.pending === true || reply?.available === false);
     s.recheckFailed = !!keep && !s.queued;
+    s.read = true;
     if (keep) {
       s.error = false;
       render(panel,s);
       return;
     }
     const archive = reply?.available === false ? {rows:[]} : verified;
-    s.archive = archive; s.error = !archive && !s.queued; s.read = true;
+    s.archive = archive; s.error = !archive && !s.queued;
     s.incomplete = r.sport === 'cs2' && !!archive?.partial && reply?.complete === false;
     s.waitForScores = s.incomplete && waiting && !s.recheckedScores;
     if (scoresArrived(s)) return;
