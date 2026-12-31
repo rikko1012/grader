@@ -69,6 +69,34 @@ const cases = {
     assert.doesNotMatch(guide(c(3.5), {}), /tie rules/);
     assert.match(guide(c(4), {}), /tie rules/);
   },
+  lines() {
+    const row = (platform, over, under) => ({sport: 'nhl', offer: {platform, platform_label: platform, line: 5.5, over, under}, market: {line_type: 'standard'}, scout: {}, player: {}, event: {}});
+    const off = {offered: false}, on = (x = {}) => ({offered: true, ...x}), none = 'No verified price for this exact player market.';
+    let doc = {}, best = null, quotes = [], edge = null;
+    const env = {num, esc, MX: {}, H: {detail: 'k'}, key: () => 'k', EXTRA: [], PICKEM: ['prizepicks', 'underdog'], exchanges: new Set(), pct: v => v + '%', sideWord: s => s === 'over' ? 'Over' : 'Under',
+      C: {PLATFORMS: {underdog: {}, fanduel: {kind: 'decimal'}}, lineLabel: () => 'Demon', oneSided: () => null, verdictText: () => ''}, age: () => '', PX: () => ({odds: () => ''}),
+      pxCtx: () => ({}), mxDoc: () => doc, mxRow: () => edge, bestOf: () => best, visibleSiblings: () => quotes, myBooks: x => x, bestLinesHtml: r => fns.bestLinesHtml(r),
+      mxWhy: () => doc.why || 'No sportsbook prices this line right now.', mxSay: () => 'edge', ptsText: () => '+1.0'};
+    const fns = load(HUB, ['bestLinesHtml', 'sportsbookId'], env), {linesHtml} = load(HUB, ['linesHtml', 'sportsbookId'], env);
+    const all = r => { env.H.detailDoc = {market: {available: false, reason: none}}; quotes = [r]; return linesHtml(r); };
+    const demon = row('prizepicks', on(), off); demon.market.line_type = 'demon';
+    doc = {why: 'Market edge is measured on NBA and NFL lines.'};
+    assert.match(all(demon), /No verified price/);                   // nothing on the card has a price
+    assert.doesNotMatch(all(demon), /Best line per side|Across|No book lists|Market edge/);
+    assert.doesNotMatch(all(row('fanduel', on({payout: 1.82}), on({payout: 1.93}))), /No verified price/);
+    assert.doesNotMatch(all(row('underdog', on({payout: 1.07}), off)), /No verified price/);
+    best = {n: 3, over: {line: 5.5, label: 'FanDuel', book: 'fanduel', price: '+116', needs: .46}, under: null, bk: [['FanDuel', 5.5, 'fanduel', '+116', null]]};
+    const nhl = all(demon);
+    assert.doesNotMatch(nhl, /No verified price|Market edge/);
+    assert.match(nhl, /Best line per side/); assert.match(nhl, /\+116/); assert.match(nhl, /Across 3 books/); assert.match(nhl, /No book lists this side now/);
+    best.n = 1; assert.doesNotMatch(all(demon), /Across/);
+    doc = {why: null};                                                // a measured sport
+    assert.doesNotMatch(all(demon), /No sportsbook prices|Market edge/); // FanDuel prices this very line
+    best.over.line = 6.5; best.bk = [];
+    assert.match(all(demon), /Market edge/); assert.match(all(demon), /No sportsbook prices this line right now/);
+    edge = {fav: {side: 'over', p: .5, edge: .01}}; best = null;
+    assert.match(all(demon), /h-medge-list/); assert.doesNotMatch(all(demon), /Best line per side/);
+  },
 };
 const name = process.argv[2];
 if (name === 'list') console.log(JSON.stringify(Object.keys(cases)));

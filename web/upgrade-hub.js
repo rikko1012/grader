@@ -5553,7 +5553,10 @@ export function mount(C) {
     const mb=doc?.market_books, extra=mb?(mb.same||[]).filter(b=>!quotes.some(q=>q.offer.platform===b.platform&&q.offer.line===r.offer.line)):[], other=mb?.other||[];
     const price=v=>v==null?'—':esc(v);
     const mrow=(b,showLine)=>`<tr><td>${H.research?.bookLogo?.(b.platform)||''}${esc(b.platform_label)}${showLine?` <small>${esc(b.line)}</small>`:''}</td><td>${price(b.over)}</td><td>${price(b.under)}</td><td>${num(b.chance)?pct(b.chance):'—'}</td></tr>`;
-    const reason=doc?.market?.reason;
+    /* audit-cards-1231: "No verified price" is about a market nobody prices: never beside a price this card shows */
+    const best=MX?bestOf(r):null, compared=comparisonLines(r), priced=!!compared||quotes.some(q=>['over','under'].some(sd=>/\d/.test(quoteText(q,sd))))
+      ||[...extra,...other].some(b=>b.over!=null||b.under!=null)||(best?.bk||[]).some(x=>!!x[3]||!!x[4])||['over','under'].some(sd=>!!best?.[sd]?.price);
+    const reason=priced&&/^No verified price/.test(doc?.market?.reason||'')?null:doc?.market?.reason;
     const market=doc?.market?.available?`<p class="h-history-note">Market chance from ${esc(doc.market.source||'the market')}: Over ${pct(doc.market.p_over)}, Under ${pct(doc.market.p_under)}.</p>`:reason?`<p class="h-history-note">${reason==='No market price at this exact line.'?'No market estimate for this exact line.':esc(reason)}</p>`:'';
     /* site audit 2026-11-06 N8: every book the Best line count names is listed here too - the books that are not a board line of
        this prop (Sleeper, Dabble) come from the market-edge build's book list, with the same price text */
@@ -5568,7 +5571,7 @@ export function mount(C) {
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
     const ctx=pxCtx(r);
     if(V3UI())ctx.selectable=quotes;
-    const odds=PX().odds(r,doc,ctx), comparison=comparisonLines(r)+(MX?bestLinesHtml(r):'');
+    const odds=PX().odds(r,doc,ctx), comparison=compared+(MX?bestLinesHtml(r):'');
     return targetTrigger(r)+(V3UI()?shop+comparison+odds:odds+comparison+shop);
   }
   /* SCOUT_MARKET_EDGE on the card's Lines tab: the best line and price for each side across every book, the discrepancy chip, and
@@ -5580,11 +5583,16 @@ export function mount(C) {
       return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${globalThis.ScoutResearch?.bookLogo?.(v.book)||''}${esc(v.label)}</small></td><td>${esc(v.price||(!num(v.needs)?'—':v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
     const edges=[x?.fav,x?.scout].filter(v=>v&&num(v.p));
     const edgeLine=v=>`<li><b class="h-medge${num(v.edge)&&v.edge>0?' positive':''}">${sideWord(v.side)} ${num(v.edge)?ptsText(v.edge)+' pts':'—'}</b> <span>${esc(mxSay(v))}${v===x?.scout?' (Grader’s side)':''}.</span></li>`;
-    const why=x?.fav?'':`<p class="h-history-note">${esc(mxWhy(r))}</p>`;
-    return `<section class="h-best-lines"${['over','under'].some(sd=>sportsbookId(b?.[sd]?.book))?' data-sportsbook="1"':''}><div class="h-sec-head"><h4>Best line per side</h4>${MX?gapChip(r):''}</div>
+    /* audit-cards-1231: no table of two empty sides (goblin, demon and unlisted props have no best line), no comparison sentence for one book,
+       and no "Market edge" part where it is not measured or where it would deny a sportsbook price this card shows */
+    const listed=!!(b?.over||b?.under), at=Number(r.offer.line), books=[...['over','under'].map(sd=>b?.[sd]).filter(Boolean).map(v=>[v.line,v.book]),...(b?.bk||[]).map(v=>[v[1],v[2]])];
+    const says=x?.fav?'':mxWhy(r), silent=!edges.length&&(!!mxDoc(r).why||/^No sportsbook prices/.test(says)&&books.some(([line,book])=>Number(line)===at&&sportsbookId(book)));
+    if(!listed&&silent)return '';
+    const why=says?`<p class="h-history-note">${esc(says)}</p>`:'';
+    return `<section class="h-best-lines"${['over','under'].some(sd=>sportsbookId(b?.[sd]?.book))?' data-sportsbook="1"':''}>${listed?`<div class="h-sec-head"><h4>Best line per side</h4>${MX?gapChip(r):''}</div>
       <div class="h-scroll-x"><table><thead><tr><th>Side</th><th>Best line</th><th>Price</th><th>Needs</th></tr></thead><tbody>${cell('over')}${cell('under')}</tbody></table></div>
-      <p class="h-history-note">Across ${b?.n||1} ${b?.n===1?'book':'books'}: the Over's best line is the lowest, the Under's the highest; at the same line, the payout that needs the lowest chance to break even. Payouts and rules differ by app.</p>
-      <div class="h-sec-head"><h4>Market edge</h4><small>books vs break-even</small></div>${edges.length?`<ul class="h-medge-list">${edges.map(edgeLine).join('')}</ul><p class="h-history-note">The books’ number, not Grader’s grade.</p>`:why}</section>`;
+      ${b.n>1?`<p class="h-history-note">Across ${b.n} books: the Over's best line is the lowest, the Under's the highest; at the same line, the payout that needs the lowest chance to break even. Payouts and rules differ by app.</p>`:''}`:''}
+      ${silent?'':`<div class="h-sec-head"><h4>Market edge</h4><small>books vs break-even</small></div>${edges.length?`<ul class="h-medge-list">${edges.map(edgeLine).join('')}</ul><p class="h-history-note">The books’ number, not Grader’s grade.</p>`:why}`}</section>`;
   }
   function statsTabHtml(r) {
     const doc=H.detailDoc, all=(doc?.history?.series||[]).filter(g=>num(g.value));
