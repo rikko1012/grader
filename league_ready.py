@@ -9,6 +9,7 @@ When a kept answer may be served, else the reader waits for a new one:
   - no price row inside it has ended, no hold or switch changed, no price source was withdrawn (workspace_ready's own comparison).
 A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
 while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
+For NHL an expired comparison leaves at once. At most one compressed copy of the surviving rows shares the same memory budget.
 Readers of one league share one build and all wait for the whole answer. Everything behind the readers is made by ONE thread, one league
 at a time, and never beside an NBA / NFL remake (workspace_ready.ONE).
 
@@ -150,7 +151,14 @@ def answer(srv, sport, make):
             return first
         e = _READY.get(sport)
     why = _why_not(sport, e, now if e is None else max(now, e["at"]))
-    if why and _late_ok(sport, e, why, now):
+    late = why and _late_ok(sport, e, why, now)
+    if sport == "nhl" and e and e.get("comparisons_end", float("inf")) <= time.time():
+        # Reading sources can span the last instant of a comparison.
+        remainder = _nhl_comparisons(srv, e)
+        if remainder:
+            return remainder
+        why, late = "document too old", False
+    if late:
         STATS["late"] += 1
         _DUE.add(sport)
         _WAKE.set()
@@ -209,10 +217,21 @@ def _repair_deliverable(sport, current, prior):
     now = time.time()
     why = _why_not(sport, current, now)
     if not why:
-        return _READY.get(sport) is current
+        return (_READY.get(sport) is current
+                and (sport != "nhl" or time.time() < current.get("comparisons_end", float("inf"))))
     if (sport != "nhl" or current is prior or why != "board too old" or not warm_on()
             or current.get("unknown_prices") or not wr._late_ok(current, why, now)):
         return False
+    return _nhl_current(current, why)
+
+
+def _nhl_clock(snap):
+    return id(snap), snap.get("built_at"), snap.get("price_due"), snap.get("history_until"), snap.get("price_flags")
+
+
+def _nhl_current(current, why, remainder=None):
+    """The same checked publication must still own the answer after any work."""
+    sport, now = "nhl", time.time()
     snap = _slot(sport)
     if not snap or _sources(sport, now) != (current["same"], current["have"], current["prices"]):
         return False
@@ -223,10 +242,18 @@ def _repair_deliverable(sport, current, prior):
     # The full source read may block. Check the exact clocks and identities
     # after it without issuing another read of a partial source generation.
     now = time.time()
+    if remainder is None:
+        stop = min(current["hard"], current["until"])
+    else:
+        import supplemental_quotes as sq
+        if (not sq.keep_on() or current.get("unknown_prices") or _nhl_clock(snap) != current["comparison_snap"]
+                or current["hard"] != current["comparisons_end"] or now < remainder["checked"]):
+            return False
+        stop = min(remainder["hard"], current["board_end"])
     if (not snap.get("built_at") or snap["built_at"] > now or snap.get("body") is None
             or hash(snap["body"]) != current["src"] or snap.get("hold_rev", 0) != current.get("hold_rev", 0)
             or not current["snap_at"] <= current["at"] <= now
-            or now >= min(current["hard"], current["until"], _hard(sport, snap))
+            or now >= min(stop, _hard(sport, snap))
             or not warm_on() or not wr._late_ok(current, why, now)
             or _READY.get(sport) is not current or _slot(sport) is not snap
             or snap["at"] != current["snap_at"]):
@@ -235,6 +262,98 @@ def _repair_deliverable(sport, current, prior):
     _DUE.add(sport)
     _WAKE.set()
     return True
+
+
+def _nhl_comparisons(srv, e):
+    """Only expired comparisons leave during the original grace window.
+
+    Keep the published answer's hard deadline for pages, handoff and the warmer.
+    Share one compressed remainder per expiry, with no grades or clocks renewed.
+    """
+    import supplemental_quotes as sq
+    now, why = time.time(), "price or list ended"
+    if (not e or not e.get("comparison_cut") or e.get("unknown_prices")
+            or not e["hard"] == e["comparisons_end"] <= now < e["board_end"]
+            or not warm_on() or not sq.keep_on() or not wr._late_ok(e, why, now)):
+        return
+    snap = _slot("nhl")
+    if not snap or _nhl_clock(snap) != e["comparison_snap"]:
+        return
+    with e["lock"]:
+        now = time.time()
+        stop = min(e["board_end"], e["comparisons_end"] + wr.GRACE_S, _hard("nhl", snap))
+        if (not e["comparisons_end"] <= now < stop or _READY.get("nhl") is not e
+                or _slot("nhl") is not snap or not wr._late_ok(e, why, now)):
+            return
+        kept = e.get("remainder")
+        if not kept or now >= kept["hard"]:
+            try:
+                # Budget for unpacking, the suffix, joining and compression.
+                with membudget.optional_turn(max(64, 6 * (1 + e["size"] // (1024 * 1024)))) as allowed:
+                    if not allowed:
+                        return
+                    kept = _nhl_remainder(srv, e, now, stop)
+            except Exception:  # Malformed or unavailable bytes take the ordinary repair path.
+                e.pop("comparison_cut", None)
+                return
+            kept["checked"] = now
+            e["remainder"] = kept
+            _trim()
+    if _nhl_current(e, why, kept):
+        return kept
+
+
+def _nhl_remainder(srv, e, now, stop):
+    """Read only the appended arrays. Keep each surviving graded row byte for byte."""
+    import json
+    import workspace_newsports as wn
+    body, cut = _text(srv, e), e["comparison_cut"]
+    text = str(memoryview(body)[cut:], "ascii")
+    read = json.JSONDecoder().raw_decode
+    parts, i, expired = [], 0, False
+    for field in (',"novig_rows":[', ',"comparison_rows":['):
+        if not text.startswith(field, i):
+            continue
+        i += len(field)
+        live = []
+        while True:
+            row, j = read(text, i)
+            seen = wn._ts(row["offer"]["seen_at"])
+            end = wn._ts(row["offer"]["expires_at"])
+            if (not seen or not end or seen > now or seen >= end or row["sport"] != "nhl"
+                    or row["comparison_only"] is not True or row["slip_ok"] is not False):
+                raise ValueError("unknown comparison")
+            if now < end:
+                # Keep the grade's own proof bound even if the grader's
+                # transient cache changed before publication.
+                for key in ("donor_until", "stake_until", "exchange_until", "alternate_until"):
+                    due = (row.get("scout") or {}).get(key)
+                    if due is not None:
+                        if not now < due:
+                            raise ValueError("ended comparison proof")
+                        stop = min(stop, due)
+                live.append(text[i:j])
+                stop = min(stop, end)
+            else:
+                expired = True
+            i = j + 1
+            if text[j:j+1] == "]":
+                break
+            if text[j:j+1] != ",":
+                raise ValueError("invalid comparison")
+        if live:
+            parts.extend((field, ",".join(live), "]"))
+    if not i or text[i:] != "}":
+        raise ValueError("unexpected comparison suffix")
+    if not expired:  # the earliest price was on a card only
+        kept = {k: e[k] for k in ("etag", "br", "gz", "raw", "size", "lock")}
+        kept["hard"] = stop
+        return kept
+    body = b"".join((memoryview(body)[:cut], "".join(parts).encode("ascii"), b"}"))
+    etag, br = srv.compress_br(body, "application/json")
+    raw = body if len(body) < srv.GZIP_MIN else None
+    gz = gzip.compress(body, 6, mtime=0) if not br and raw is None else None
+    return dict(etag=etag, br=br, gz=gz, raw=raw, size=len(body), lock=threading.Lock(), hard=stop)
 
 
 def _first(srv, sport, make, now, *, repair=False):
@@ -293,8 +412,12 @@ def _first(srv, sport, make, now, *, repair=False):
             # finished preparing the small first page and signaled the event.
             current = _READY.get(sport)
             if (repair and _repair_deliverable(sport, current, prior)) or (
-                    not repair and current is not None and not _why_not(sport, current, time.time()) and _READY.get(sport) is current):
+                    not repair and current is not None and not _why_not(sport, current, time.time())
+                    and _READY.get(sport) is current
+                    and (sport != "nhl" or time.time() < current.get("comparisons_end", float("inf")))):
                 return current
+            if sport == "nhl" and current is not prior and (kept := _nhl_comparisons(srv, current)):
+                return kept
             raise
         if not repair:
             return None
@@ -302,6 +425,8 @@ def _first(srv, sport, make, now, *, repair=False):
         if current is None:
             return None
         if not _repair_deliverable(sport, current, prior):
+            if sport == "nhl" and current is not prior and (kept := _nhl_comparisons(srv, current)):
+                return kept
             if _FAILED.get(sport, 0) >= now:
                 return None
             # A second hold, withdrawal or deadline raced grading or compression.
@@ -348,7 +473,9 @@ def _keep(srv, sport, body, snap, src):
     base = cur[0] if cur and cur[5] is rows else None
     retry, proof_until = grade_every.cache_limits(sport, body, base, snap.get("history_until"))
     coverage = member_coverage.bind(sport, snap, None, base or body, now, grade_every)
-    hard = min(_hard(sport, snap), retry, comparisons_end)
+    board_end = min(_hard(sport, snap), retry)
+    hard = min(board_end, comparisons_end)
+    comparison_snap = _nhl_clock(snap) if comparisons_end < board_end else None
     until = min(until, hard, retry)
     del rows, cur
     grade_every.forget_tail(sport)                                  # the graded copy with the price rows: compressed now, not needed as text
@@ -360,6 +487,10 @@ def _keep(srv, sport, body, snap, src):
          "proof_until": proof_until}
     if sport == "nhl":
         e.update(comparisons_end=comparisons_end, unknown_prices=unknown_prices)
+        if (comparison_snap and snap.get("price_due") and base
+                and base.endswith(b"}") and body.startswith(memoryview(base)[:-1])
+                and body[len(base)-1:len(base)+1] == b',"'):
+            e.update(comparison_cut=len(base)-1, board_end=board_end, comparison_snap=comparison_snap)
     if sport in ("soccer", "tennis") and snap.get("quote_only"):
         e.update(quote_only=True, retry_research=bool(snap.get("retry_research")))
     if old and old["etag"] == etag:
@@ -391,7 +522,10 @@ def _first_page(srv, sport, body, snap, src, hard):
 
 
 def _weight(e):
-    return sum(len(e[k] or b"") for k in ("br", "gz", "raw"))
+    later = e.get("remainder") or {}
+    fields = ("br", "gz", "raw")
+    size = sum(len(e[k] or b"") for k in fields)
+    return size + sum(len(later[k] or b"") for k in fields if later and later[k] is not e[k])
 
 
 def _trim(now=None):
