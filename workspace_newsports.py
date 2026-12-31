@@ -344,8 +344,9 @@ def met(item, eid, sport):
         opp, home = item["teams"][eid]
     except (KeyError, TypeError, ValueError):
         return {}
-    club = _past_club(sport, opp)
-    return {**({"opponent": club} if club else {}), **({"home": home} if type(home) is bool else {})}
+    club = _past_club(sport, opp)                       # a bare provider number is no club
+    return {**({"opponent": club} if club and not club.isdecimal() else {}),
+            **({"home": home} if type(home) is bool else {})}
 
 
 def _past_games(row, sport):

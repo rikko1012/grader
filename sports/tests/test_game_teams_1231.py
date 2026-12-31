@@ -47,6 +47,7 @@ def test_games_already_read_cost_no_lookup_and_a_full_board_goes_first(tmp_path)
     store.append(path, [box(1, 15, True), box(2, 14, False)])
     known = {HIM: {"nhl:nhl:1": ["22", None]}}
     assert fill(doc(1, 2), path, known, seconds=0) == {HIM: {"nhl:nhl:1": ["22", None]}}
+    assert fill(doc(1), path, known) == {HIM: {"nhl:nhl:1": ["15", True]}}          # read without home or away: its box has it
     assert fill(doc(1, 2), path, room=200) is None
     assert fill({"rows": []}, path) is None
     two = doc(1)
@@ -90,6 +91,10 @@ def test_the_whole_build_names_the_games_and_moves_nothing_else(tmp_path):
     member.write(tmp_path / "wnba" / member.SNAPSHOT_NAME, doc)
     served = current_quotes.current(tmp_path, "wnba", env, now + timedelta(seconds=1))
     assert served["rows"] and served["game_teams"] == doc["game_teams"]
+    for flag in ("1", "0"):                                          # the research switch takes it off a file built before, too
+        import json
+        status, body = member.board(tmp_path, "wnba", env=dict(env, SCOUT_RESEARCH_1220=flag), now=now)
+        assert status == 200 and ("game_teams" in json.loads(body)) == (flag == "1")
     off = member.build(tmp_path, "wnba", now=now, env=dict(env, SCOUT_RESEARCH_1220="0"))
     assert "game_teams" not in off
 

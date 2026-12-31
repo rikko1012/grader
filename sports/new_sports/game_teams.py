@@ -22,6 +22,8 @@ def add(doc, path, sport, known, as_of, max_bytes, seconds):
             games = want.setdefault(row["identity"]["player_id"], {})
             games.update((g["event_id"], None) for g in (row.get("history") or {}).get("games") or () if g.get("event_id"))
     missing = [(p, e) for p, games in want.items() for e in games if e not in known.get(p, {})]
+    if sport in ("nhl", "mlb"):                     # only these boxes say home or away; a reader without it gave the opponent alone
+        missing += [(p, e) for p, games in want.items() for e in games if e in known.get(p, {}) and type(known[p][e][1]) is not bool]
     if missing and seconds > 0:
         stop = time.monotonic() + seconds
         with source_archive.history_snapshot(path) as con:       # None = a store in segments: only what the research pass read

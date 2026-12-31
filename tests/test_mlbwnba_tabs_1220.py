@@ -114,4 +114,13 @@ def test_mw1_card_detail_lists_the_matchup_and_hand_split(monkeypatch):
     after = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]
     assert [(g["opponent"], g.get("home")) for g in after["history"]["series"]] == [("TB", True), ("", None), ("", None)]
     assert after["record"] == before["record"] and after["forecast"] == before["forecast"]
+    import player_research
+    import time
+    drawn = player_research.for_line(None, after)["series"]
+    assert [(g.get("opponent") or "", g.get("home")) for g in drawn] == [("TB", True), ("", None), ("", None)]
+    monkeypatch.setattr(wn, "_row_problem", lambda *a, **k: None)
+    logs = player_research._logs(item, "mlb", time.time())
+    assert [(g.get("opponent"), g.get("home")) for g in logs] == [("TB", True), (None, None), (None, None)]
+    assert wn.met({"teams": {"g": ["2132", True]}}, "g", "cbb") == {"home": True}           # a bare number is never shown as a club
+    assert wn.met({"teams": {"g": ["UNCA", None]}}, "g", "cbb") == {"opponent": "UNCA"}
     assert [(g["date"], g["value"]) for g in after["history"]["series"]] == [(g["date"], g["value"]) for g in before["history"]["series"]]

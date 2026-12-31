@@ -1566,6 +1566,7 @@ def board(root, sport, env=None, now=None):
         public.pop("research_maps", None)
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
+        public.pop("game_teams", None)
     body = _canon(public).encode("utf-8")
     if ((sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
             or physical_key != physical_release.board_key(root, sport, env)
