@@ -7901,7 +7901,9 @@ export function mount(C) {
     // By game keeps the board's filters: the games listed are the ones those filters show
     'game-board'(id){H.research?.home();H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
     /* qol-1223: "Add 1 more pick" on an entry: the board on that app, and on that sport when the entry has one */
-    'slip-more'(id){const [app,sport]=id.split('|');H.research?.home();if(sport&&allowed().includes(sport)&&H.sport!==sport)Object.assign(H,{sport,stat:'all',league:'all',game:'all'});
+    'slip-more'(id){const [app,sport]=id.split('|');H.research?.home();
+      /* a search, a typed request or one game would list the pick that is already on the slip */
+      askDrop();A.offer=H.asking=H.q='';$('hub-q').value='';H.game='all';paintAsk();if(sport&&allowed().includes(sport)&&H.sport!==sport)Object.assign(H,{sport,stat:'all',league:'all',game:'all'});
       if(boardBook(app))H.book=app;H.view='list';H.page=0;section('board');scrollTop();load(false);},
     /* qol-1223: a pick on the slip opens its card; closing the card goes back to the slip where the member was */
     async 'slip-card'(id){
