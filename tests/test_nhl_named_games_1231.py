@@ -369,3 +369,70 @@ def test_no_room_never_displaces_quotes(slate):
     limit = member._size(plain) + 1200
     off, on = [build(v,max_bytes=limit) for v in ("0","1")]
     assert FIELD not in on and on["research_prices"] == off["research_prices"] and on["rows"] == off["rows"]
+
+
+def test_large_pp_mixed_slate_retains_verified_names(slate, monkeypatch):
+    build, snapshot, clock, offers, events, players = slate
+    original, collect = member.read_offers, nhl_named_games.collect
+    captured = []
+
+    def read(root, sport, now, counts, feeds, sources):
+        result = original(root, sport, now, counts, feeds, sources)
+        for i in range(398):
+            o = dict(offers[1], offer_id=str(200+i), player_id=f"nhl:prizepicks:{500000+i}", player=f"Test Player {i}")
+            if i == 397:
+                o["scope"] = "first_period"
+            sources[PP]["other"].append(compact(seal(o)))
+        return result
+
+    def inspect(primary, extra, *args):
+        row, = [r for r in extra if r["offer"]["player_id"] == IDS[1]]
+        before = deepcopy(row)
+        collect(primary, extra, *args)
+        assert row == before
+        captured.append(row)
+
+    monkeypatch.setattr(member, "read_offers", read)
+    monkeypatch.setattr(nhl_named_games, "collect", inspect)
+    monkeypatch.setenv("SPORTS_NHL_PP_COLUMNS_1230", "0")
+    control = build()
+    monkeypatch.setenv("SPORTS_NHL_PP_COLUMNS_1230", "1")
+    doc = build()
+    assert doc["counts"]["nhl_pp_candidates"] == 401 and doc["counts"]["nhl_pp_1p_candidates"] == 1
+    plain, marked = captured
+    assert marked == dict(plain, _nhl_attempted=True) and marked["_nhl_attempted"] is True
+    assert nhl_names.target(plain) and not nhl_names.target(marked)
+    assert len(control[FIELD]) == 5 and doc[FIELD] == control[FIELD]
+    assert doc["rows"] == control["rows"] and doc["research_prices"] == control["research_prices"]
+
+
+def test_busy_pp_marker_is_private_and_exact(slate, monkeypatch):
+    build, snapshot, clock, offers, events, players = slate
+    original = nhl_named_games.collect
+    checks = []
+
+    def inspect(primary, extra, result, *args):
+        original(primary, extra, result, *args)
+        row, = [r for r in extra if r["offer"]["player_id"] == IDS[1]]
+        marked = dict(row, _nhl_attempted=True)
+        assert not nhl_names.target(marked)
+        for prim, more in [
+                ([marked], []), ([], [dict(marked, _nhl_attempted=1)]),
+                ([], [dict(marked, _nhl_attempted=False)]), ([], [dict(marked, inferred_roster=True)]),
+                ([], [dict(marked, _ladder_key="")]), ([], [dict(marked, _ladder_key=None)]),
+                ([], [dict(marked, link={})]),
+                ([], [dict(marked, offer=dict(marked["offer"], revision="0"*64))]),
+                ([], [dict(marked, quote=dict(marked["quote"], missing_reason="refresh_pending"))]),
+                ([], [marked, row])]:
+            blocked = {}
+            original(prim, more, blocked, *args)
+            assert not blocked
+        ok = {}
+        original([], [marked], ok, *args)
+        assert ok == {row["row_id"]: result[row["row_id"]]}
+        assert marked == dict(row, _nhl_attempted=True)
+        checks.append(True)
+
+    monkeypatch.setattr(nhl_named_games, "collect", inspect)
+    build()
+    assert checks == [True]
