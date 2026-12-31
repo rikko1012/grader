@@ -49,6 +49,39 @@ def test_remains_exact_after_early_and_late_time_stops(board, monkeypatch, cut, 
         assert not wire.extra("nhl", seen, b, wire.ts(seen)+wire.LIFE, wire.proof_life(current))
 
 
+@pytest.mark.parametrize("lead", [1.55, .30])
+def test_stall_near_local_cutoff_preserves_only_timely_verified_prefix(board, monkeypatch, clock, lead):
+    replay, _, _ = board
+    rate = (3 - lead) / 543.5
+    args = dict(cut=543.5, lead=lead, cost=rate, seconds=5)
+    with monkeypatch.context() as mp:
+        mp.setenv(SWITCH, "0")
+        _, off, _ = replay(**args)
+    expected = replay(pressure=False)[0]
+    original, read = columns.batch, columns._current
+    timing = {}
+
+    def pause(*args):
+        clock[0] += rate * .8
+        if not timing.get("paused") and clock[0] >= timing["pause_at"]:
+            clock[0] += .05
+            timing["paused"] = True
+        return read(*args)
+
+    def checked(*args, **kwargs):
+        timing["pause_at"] = min(args[5], clock[0] + .60) - .03
+        result = original(*args, **kwargs)
+        assert clock[0] < args[5]
+        return result
+
+    monkeypatch.setattr(columns, "_current", pause)
+    monkeypatch.setattr(columns, "batch", checked)
+    result, on, _ = replay(**args)
+    assert timing.get("paused") and on["nhl_pp_column_logs"] > 0
+    assert on["nhl_pp_sent_logs"] >= off["nhl_pp_sent_logs"]
+    assert all(a == b for a, b in zip(result["other"], expected["other"], strict=True) if a[2])
+
+
 def test_unavailable_pin_correction_and_admission_do_not_produce_a_log(board, monkeypatch, clock):
     replay, offers, players = board
     args = dict(cut=230.5, cost=.0027)

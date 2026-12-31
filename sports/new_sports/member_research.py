@@ -1096,7 +1096,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     metrics["_nhl_pp_goalie_tail"] = (history, path, ordered, offset, nhl_tail, events, players)
         if (short_open is not None and not warm and metrics.get("_nhl_pp_short")
                 and not mixed and not staged and not reserves and not compact
-                and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .60)
+                and 0 < end - tick <= (.35 if row.get("price_ladder_only") else .75)
                 and len(ordered) - offset >= 200 and room >= 400
                 and archived_games and waited and archived_games.hits >= 50
                 and (tick - short_open) > .002 * archived_games.hits
@@ -1106,8 +1106,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 and archived_games.rink and archived_games.box and archived_games.pinned
                 and all(pin() for pin in archived_games.pinned)):
             # With no spare finish time, reserve part of the original
-            # deadline only for a completely pinned suffix. A cold line
-            # always keeps its ordinary turn. A full game in this batch
+            # deadline only for a completely pinned prefix. Start a full
+            # batch with 150ms left for scheduling jitter and pin checks.
+            # A cold line always keeps its turn. A full game in this batch
             # uses the ordinary point calculation under the same clock.
             metrics.pop("_nhl_pp_short")
             from . import nhl_pp_columns

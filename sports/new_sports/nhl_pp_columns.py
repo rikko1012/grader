@@ -99,8 +99,10 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
     if not inputs or clock() >= stop or ordinary and not eligible:
         return []
     reader, pins, waited, tail, events, players, memo = inputs
-    stop = min(stop, clock() + .6)
-    collect = stop - .015  # retain a completed prefix only if it can still be sealed
+    publish_by = stop
+    stop = min(publish_by, clock() + .6)
+    # A shorter pass also needs room for a scheduler delay before rechecking both pins.
+    collect = min(stop - .015, publish_by - .075)
     if reader.at != checked or not all(pin() for pin in pins) or not reader.seen <= wire.ts(seen) < reader.seen + nhl_pp_keep.LIFE:
         return []
     grouped, touched, locked = defaultdict(list), set(), set()
@@ -163,7 +165,10 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
                     out.append((entry, extra, cost, row, proof))
             except BAD:
                 continue
-    if not all(pin() for pin in pins) or clock() >= stop:
+    # A scheduling pause can straddle the local CPU-saving cutoff. Entries
+    # appended above were completed before collect. Seal that prefix only
+    # while both files still match and the original worker budget is open.
+    if not all(pin() for pin in pins) or clock() >= publish_by:
         return []
     for _, _, _, row, _ in out:
         waited.had.add(row["_ladder_key"][:16])
