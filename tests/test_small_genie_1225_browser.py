@@ -14,6 +14,7 @@ from tests.test_genie_everywhere_browser import tell as told
 from tests.test_launch_board_browser import ROW
 from tests.test_app_feel_1222_browser import APP
 from tests.test_upgrade_browser import OWNER
+from tests.workspace_other_fixture import games, quote
 
 SHOTS = os.environ.get("GENIE_SHOTS")
 OUT = "#hub-ask-out"
@@ -53,22 +54,23 @@ def ask(p, words, name):
 
 
 @pytest.fixture
-def with_games(monkeypatch):
-    """the card's line with this many saved results, and another book at a quarter line"""
-    real = genie.answer
+def with_games(site, env):  # noqa: F811
+    """Seed the card itself. The dialog selects results and other lines outside genie.answer."""
 
     def on(n, line=None):
-        def answer(doc, *a, **k):
-            own = doc["record"]["offer"]["line"] if line is None else line
-            ser = [{"value": v} for v in ([4, 1, 5, 3, 2, 6, 3, 1, 4, 2, 3, 5] * 2)[:n]]
-            ten = [g["value"] for g in ser[:10]]
-            rec = dict(doc["record"], offer=dict(doc["record"]["offer"], line=own))
-            doc = dict(doc, record=rec, history={"series": ser, "avg": sum(ten) / len(ten), "tally": {"n": len(ten), "over": sum(v > own for v in ten),
-                       "under": sum(v < own for v in ten), "push": sum(v == own for v in ten)}})
+        values = ([4, 1, 5, 3, 2, 6, 3, 1, 4, 2, 3, 5] * 2)[:n]
+        board, view = env.sports.boards["nba"]
+        for m in board["markets"]:
+            if m["st"] != "threes":
+                continue
+            env.sports.history[m["pid"]] = dict(games("threes", values), player_id=m["pid"])
+            own = m["q"][0]["l"] if line is None else line
+            view["rows"][m["k"]].update(played=n, lines={str(own): [6, 4, 0, 10, 3, 2, 0, 5]})
             if line is not None:
-                doc["books"] = [{"platform": "betrivers", "platform_label": "BetRivers", "row_id": "b1", "line": 2.25, "line_type": "standard", "over": -110, "under": -110}]
-            return real(doc, *a, **k)
-        monkeypatch.setattr(genie, "answer", answer)
+                for q in m["q"]:
+                    q["l"] = line
+                    board["fc"][q["f"]]["ln"] = line
+                m["q"].append(quote("betrivers", f"br:{m['pid']}", 2.25, decimal=[1.91, 1.91]))
     return on
 
 
@@ -137,15 +139,16 @@ def test_past_fifteen_with_twelve_saved_says_twelve(site, with_games):  # noqa: 
     p = site("/#/board?sport=nba")
     card(p)
     said = ask(p, "how often did it clear in the past 15 games", "past-15")
-    assert "8 of 12" in said and "12 results are saved" in said, said
+    assert "Over 2.5 3-PT Made in 8 of 12 recent results." in said and "Only 12 results are saved on this card." in said, said
 
 
 def test_past_thirty_with_the_latest_twenty_says_latest(site, with_games):  # noqa: F811
-    with_games(20)
+    with_games(24)  # the card sends only the latest 20 of the 24 matching games
     p = site("/#/board?sport=nba")
     card(p)
     said = ask(p, "how often did it clear in the last 30 games", "last-30")
-    assert " of 20" in said and "Only the latest 20 results are counted in this answer." in said and "saved" not in said, said
+    assert "Over 2.5 3-PT Made in 13 of 20 recent results." in said, said
+    assert "Only the latest 20 results are counted in this answer." in said and "saved" not in said, said
 
 
 def test_a_quarter_line_is_printed_as_offered(site, with_games):  # noqa: F811
@@ -153,7 +156,8 @@ def test_a_quarter_line_is_printed_as_offered(site, with_games):  # noqa: F811
     p = site("/#/board?sport=nba")
     card(p)
     said = ask(p, "is there a better line elsewhere", "quarter-line")
-    assert "Over 2.25" in said and "2.2\n" not in said + "\n", said
+    assert "For Over, 2.25 on BetRivers is easier to clear than 2.75 on " in said, said
+    assert not re.search(r"\b2\.[2378](?!\d)", said), said
 
 
 def test_a_slip_is_one_slip_and_undo_brings_the_number_back(site):  # noqa: F811

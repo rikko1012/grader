@@ -270,13 +270,26 @@ def test_a_browser_tab_is_untouched(app, monkeypatch):
     assert not p.errors
 
 
-@pytest.mark.parametrize("sheet", ["app-feel.css", "app-like.css", "app-live.css"])
-def test_every_rule_needs_the_app_mark(sheet):
-    css = re.sub(r"/\*.*?\*/", "", (V3 / sheet).read_text(encoding="utf-8"), flags=re.S)
+def _check_app_rules(css, sheet):
+    # ui_v3.APP_MARK and board.js reserve data-pg-iphone for PropGraderApp/1.0.
+    # app-feel.js adds data-fe-fit only on its compact viewport.
+    roots = ("html[data-app-feel]",)
+    if sheet == "app-feel.css":
+        roots += ("html[data-pg-iphone][data-fe-fit]",)
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     css = re.sub(r"@keyframes [\w-]+\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}", "", re.sub(r'url\("[^"]*"\)', "url()", css))
-    selectors = [s.strip() for s in re.findall(r"(?:^|[{}])\s*([^{}@]+?)\s*\{", css)]
-    assert len(selectors) > 5
-    for group in selectors:
+    scoped, rules = [False], 0
+    for header, brace in re.findall(r"([^{}]*)([{}])", css):
+        if brace == "}":
+            assert len(scoped) > 1
+            scoped.pop()
+            continue
+        # Nested selectors may follow declarations. A media/container query
+        # carries its parent's scope but cannot establish one by itself.
+        group = header.rsplit(";", 1)[-1].strip()
+        if group.startswith(("@media", "@container")):
+            scoped.append(scoped[-1])
+            continue
         depth, parts, last = 0, [], 0
         for i, c in enumerate(group):
             depth += (c in "([") - (c in ")]")
@@ -284,7 +297,25 @@ def test_every_rule_needs_the_app_mark(sheet):
                 parts.append(group[last:i])
                 last = i + 1
         for part in [*parts, group[last:]]:
-            assert part.strip().startswith("html[data-app-feel]"), part
+            selector = part.strip()
+            assert selector.startswith(roots) or (scoped[-1] and selector.startswith("&")), part
+        scoped.append(True)
+        rules += 1
+    assert scoped == [False]
+    return rules
+
+
+@pytest.mark.parametrize("sheet", ["app-feel.css", "app-like.css", "app-live.css"])
+def test_every_rule_needs_the_app_mark(sheet):
+    assert _check_app_rules((V3 / sheet).read_text(encoding="utf-8"), sheet) > 5
+
+
+@pytest.mark.parametrize("selector", ["body", "html[data-fe-fit]", "& .card", "html[data-app-feel] .a, .b"])
+def test_unscoped_rules_after_a_nested_card_are_rejected(selector):
+    card = "html[data-pg-iphone][data-fe-fit] .card { @media (width < 600px) { & button { color:red } } }"
+    assert _check_app_rules(card, "app-feel.css") == 2
+    with pytest.raises(AssertionError):
+        _check_app_rules(card + "@media (width < 600px) {" + selector + "{color:red}}", "app-feel.css")
 
 
 def test_the_apps_own_header_is_gone_for_good():
