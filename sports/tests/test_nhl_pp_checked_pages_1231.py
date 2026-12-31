@@ -33,7 +33,7 @@ def prices(db, monkeypatch, clock):
     return board
 
 
-def slow_pass(board, monkeypatch, *, enabled=True, failure="", seek=.0067):
+def slow_pass(board, monkeypatch, *, enabled=True, failure="", seek=.0067, missing=()):
     board.price = .035
     tick = board.clock
     lookup, prime = keep.Source._one, keep.Source.prime_marks
@@ -56,14 +56,17 @@ def slow_pass(board, monkeypatch, *, enabled=True, failure="", seek=.0067):
         if failure == "busy":
             failed.add(ids[-1])
             return False
-        if failure == "missing":
-            ids[-1] = "nhl:nhl:999999"
         if failure == "expired":
             tick[0] = stop
         ok = prime(source, ids, stop)
+        if missing and ok:
+            for pid in ids:
+                assert (source.marks[pid] is None) == (pid in missing)
+                if pid in missing:
+                    assert not source.complete(pid)
         if failure == "pin":
             source.alive = lambda: False
-        if failure in ("missing", "expired"):
+        if failure == "expired":
             assert not ok and not any(k in source.marks for k in ids)
         return ok
 
@@ -73,12 +76,17 @@ def slow_pass(board, monkeypatch, *, enabled=True, failure="", seek=.0067):
         patch.setattr(keep.Source, "prime_marks", grouped)
         fresh = board.work(90)
     counts = board.doc["counts"]
-    assert len(board.shown) == 1202 and len(fresh) == 675
-    assert counts["nhl_pp_time_deferred"] == 527
-    assert counts["nhl_pp_fact_hits"] == 353 and counts["nhl_pp_box_reads"] == 86
+    assert len(board.shown) == 1202
+    if not missing:
+        assert len(fresh) == 675 and counts["nhl_pp_time_deferred"] == 527
+        assert counts["nhl_pp_fact_hits"] == 353 and counts["nhl_pp_box_reads"] == 86
     assert (counts["nhl_pp_facts_kept"] + counts.get("nhl_pp_unverified_lines", 0)
             + counts.get("nhl_pp_unstored_lines", 0)) == len(fresh)
-    assert tick[0] <= 3.26 + seek
+    if missing:
+        # A final cold read can start immediately before the three-second cutoff.
+        assert tick[0] <= turns.PASS + board.price + keep.TAIL + seek
+    else:
+        assert tick[0] <= 3.26 + seek
     return fresh, counts, batches
 
 
@@ -101,20 +109,42 @@ def test_incomplete_pass_retains_newly_read_full_games(prices, monkeypatch):
     assert prices.doc["counts"]["nhl_pp_fact_hits"] == len(fresh)
 
 
-@pytest.mark.parametrize("failure", ["pin", "busy", "missing", "expired"])
+@pytest.mark.parametrize("failure", ["pin", "busy", "expired"])
 def test_failed_group_cannot_certify_a_partial_result(prices, monkeypatch, failure):
     fresh, counts, groups = slow_pass(prices, monkeypatch, failure=failure)
     assert len(groups) == 1 and counts["nhl_pp_facts_kept"] < len(fresh)
     prices.price = 0.
     prices.work(180)
     assert prices.doc["counts"]["nhl_pp_fact_hits"] == counts["nhl_pp_facts_kept"]
-    if failure == "missing":
-        assert not counts.get("nhl_pp_grouped_keys")
-        assert "nhl:nhl:999999" not in prices.read
-        assert all(row.get("research_log", {}).get("player_id") != "nhl:nhl:999999"
-                   for row in prices.shown.values() if row.get("research_log"))
-    else:
-        assert groups[0][-1] in prices.read
+    assert groups[0][-1] in prices.read
+
+
+@pytest.mark.parametrize("seek", [.002, .004, .0067])
+def test_empty_player_does_not_discard_the_group(prices, monkeypatch, seek):
+    # Remove only previously unread skaters, leaving the saved 353 intact.
+    missing = {"nhl:nhl:" + str(4000 + i) for i in range(100, 181, 20)}
+    with closing(sqlite3.connect(prices.db / "history.db")) as con, con:
+        con.executemany("DELETE FROM observations WHERE player=?", [(pid,) for pid in missing])
+    saved = {p: p.read_bytes() for p in prices.db.glob(".nhl-pp-*.bin")}
+    before, old, calls = slow_pass(prices, monkeypatch, enabled=False, seek=seek, missing=missing)
+    ungrouped_time = prices.clock[0]
+    assert not calls and 353 < len(before) < 675
+    old_payload = prices.doc["research_prices"]
+    for path, raw in saved.items():
+        path.write_bytes(raw)
+    fresh, counts, groups = slow_pass(prices, monkeypatch, seek=seek, missing=missing)
+    assert prices.clock[0] <= ungrouped_time
+    assert fresh == before and prices.doc["research_prices"] == old_payload
+    for key in ("nhl_pp_time_deferred", "nhl_pp_fact_hits", "nhl_pp_box_reads"):
+        assert counts[key] == old[key] > 0
+    assert any(missing.intersection(batch) for batch in groups[:-1])
+    assert counts["nhl_pp_facts_kept"] >= old["nhl_pp_facts_kept"]
+    assert counts["nhl_pp_grouped_keys"] == sum(map(len, groups))
+    prices.price = 0.
+    prices.work(180)
+    assert prices.doc["counts"]["nhl_pp_fact_hits"] == counts["nhl_pp_facts_kept"]
+    assert not any((row.get("research_log") or {}).get("player_id") in missing
+                   for row in prices.shown.values())
 
 
 def test_slow_per_skater_disk_uses_single_checks(prices, monkeypatch):

@@ -113,9 +113,11 @@ class Source:
                 rows = self.con.execute(sql, keys).fetchall()
             finally:
                 self.con.set_progress_handler(None, 0)
-            # Missing players, interruptions or an ended transaction cannot
-            # certify even a prefix. Let the normal per-player checks decide.
-            marks = {pid: [count, latest, observed] for pid, count, latest, observed in rows if count}
+            # One aggregate per requested ID, including zero rows. Mirror
+            # mark() so complete() rejects just the player with no games.
+            # An incomplete query or lost transaction still invalidates all.
+            marks = {pid: [count, latest, observed] if count else None
+                     for pid, count, latest, observed in rows}
             if len(rows) != len(keys) or marks.keys() != set(keys) or time.monotonic() >= stop or not self.alive():
                 return False
             self.marks.update(marks)
