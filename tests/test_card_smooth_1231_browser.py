@@ -1,0 +1,205 @@
+"""smooth-1231: on a phone the open card lies over the whole board. A board nobody can see is not rebuilt with every read, price that ran
+out, saved pick or tap on another prop: it is owed, and painted once, when the member rests or as the card closes. Counts, never times.
+Made-up players and games; the page's clock stands still and is moved by the tests."""
+import re
+from copy import deepcopy
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+import server
+from tests.test_app_native_1223_browser import env, phone, webkit  # noqa: F401
+from tests.test_board_first_1222 import board_of
+from tests.test_contract_expiry_1229_browser import tick
+from tests.test_grade_donor_clock_1228_browser import sample
+from tests.test_grade_every_1223 import NOW
+
+GAMES, PLAYERS = 6, 60                                       # players a game
+STATS = ("points", "rebounds", "assists", "steals", "blocks", "threes", "turnovers")
+ROWS = "[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(n => n.dataset.record)"
+PLACE = f"({{rows: {ROWS}, top: document.querySelector('#hub-center').scrollTop, focus: document.activeElement.closest('tr')?.dataset.record || null, html: document.querySelector('#hub-count').textContent}})"
+SPY = """
+  window.paints = 0;                                         /* every paint of the board ends with writing its filters down */
+  const set = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('scout-board-state:')) window.paints++; return set.call(this, k, v); };
+  window.finger = () => { window.fingers = setInterval(() => document.dispatchEvent(new Event('pointerdown')), 200); };
+  window.firstFrame = () => new MutationObserver((l, o) => { if (document.querySelector('#hub-card').hidden) { o.disconnect(); requestAnimationFrame(() => { window.seen = %s; }); } })
+    .observe(document.querySelector('#hub-card'), {attributes: true, attributeFilter: ['hidden']});
+""" % ROWS
+
+
+def lines():
+    out = []
+    for g in range(GAMES):
+        for n in range(PLAYERS):
+            for k, stat in enumerate(STATS):
+                i = len(out)
+                r = sample(i, "underdog", round(.75 - i * .0001, 4), 7200)
+                r["event"].update(id=f"nba:espn:{800 + g}", teams=[f"H{g}", f"A{g}"], label=f"A{g} at H{g}")
+                r["player"].update(id=f"nba:player:espn:{g}{n:03}", key=f"made{g}x{n}", name=f"Made Up {chr(65 + g)}{n}", team=f"H{g}", opponent=f"A{g}")
+                r["market"].update(stat=stat, stat_label=stat.title())
+                r["offer"].update(offer_id=f"made-{i}", line=4.5 + k)
+                r["key"] = f"nba.made.{i}"
+                out.append(r)
+    return out
+
+
+@pytest.fixture
+def big(phone, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server.Handler, "date_time_string", lambda self, timestamp=None: "")
+    monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
+    book = {"rows": lines()}
+
+    def serve(p):
+        p.add_init_script("let now = %d; Date.now = () => now; window.afterDeadline = at => { now += at - window.scoutNow(); document.dispatchEvent(new Event('visibilitychange')); };"
+                          % ((NOW + 10) * 1000) + SPY)
+
+        def route(call):
+            url = urlsplit(call.request.url)
+            q = parse_qs(url.query)
+            if url.hostname not in ("127.0.0.1", "localhost"):
+                return call.abort()
+            if url.path == "/api/upgrade/me":
+                res = call.fetch()
+                me = res.json()
+                me["sports"] = {"nba": True}
+                return call.fulfill(response=res, json=me)
+            if url.path in ("/api/upgrade/board-first", "/api/upgrade/lines"):
+                return call.fulfill(status=404, json={})
+            if url.path == "/api/upgrade/board":
+                return call.fulfill(content_type="application/json", body=board_of(book["rows"] if q["sport"] == ["nba"] else [], sport=q["sport"][0]))
+            if url.path == "/api/upgrade/line":
+                r = next((r for r in book["rows"] if [r["offer"]["offer_id"]] == q.get("id")), None)
+                return call.fulfill(json=dict(record=r, forecast=deepcopy(r["scout"]), books=[], history=dict(series=[], scope="full_game"))) if r else call.fulfill(status=404, json={})
+            if url.path.startswith("/img/"):
+                return call.fulfill(json={"p": {}, "n": {}, "tn": {}})
+            return call.fallback()
+        p.route("**/*", route)
+
+    def start(w=402):
+        p = phone("/#/board?sport=nba", w=w, h=860 if w > 1100 else 778, setup=serve)
+        p.wait_for_timeout(2500)
+        p.book = book
+        return p
+    return start
+
+
+def open_row(p, n=0):
+    row = p.locator("#hub-rows>tr[data-record]").nth(n)
+    rid = row.get_attribute("data-record")
+    row.evaluate("n => n.scrollIntoView({block: 'center'})")
+    p.wait_for_timeout(300)
+    row.evaluate("n => (n.querySelector('.h-player') || n).click()")
+    p.wait_for_selector("#hub-decision")
+    p.wait_for_timeout(900)
+    return rid
+
+
+def read_again(p):
+    with p.expect_response(re.compile(r"/api/upgrade/board[?]")):
+        p.evaluate("document.querySelector('[data-hub=refresh]').click()")
+    p.wait_for_timeout(700)
+
+
+def back(p):
+    p.evaluate("firstFrame()")
+    p.go_back()
+    p.wait_for_function("window.seen")
+    return p.evaluate("window.seen")
+
+
+def test_another_prop_never_paints_the_board_and_back_is_the_same_place(big):
+    p = big()
+    p.locator("#hub-rows>tr[data-record]").nth(12).evaluate("n => n.scrollIntoView({block: 'center'})")
+    p.wait_for_timeout(400)
+    was = p.evaluate(PLACE)
+    assert len(was["rows"]) >= 20 and was["top"] > 500, was
+    before = p.evaluate("paints")
+    rid = open_row(p, 12)
+    first = p.locator("#hub-decision").inner_text()
+    for _ in range(3):
+        p.evaluate("(() => { const q = [...document.querySelectorAll('#hub-detail [data-hub=player-market]')], i = q.findIndex(b => b.getAttribute('aria-pressed') === 'true'); q[(i + 1) % q.length].click(); })()")
+        p.wait_for_timeout(700)
+    assert p.locator("#hub-decision").inner_text() != first
+    p.wait_for_timeout(2000)                                                       # nothing is owed either: nothing on the board changed
+    assert p.evaluate("paints") == before
+    assert back(p) == was["rows"]
+    p.wait_for_timeout(500)
+    now = p.evaluate(PLACE)
+    assert now == {**was, "focus": now["focus"]} and p.evaluate("paints") == before
+    assert now["focus"] in (rid, None) and not p.locator("#hub-rows>tr.is-expanded").count()
+    assert not p.errors, p.errors
+
+
+def test_a_read_under_the_card_is_painted_once_as_it_closes(big):
+    p = big()
+    rows = p.evaluate(ROWS)
+    open_row(p, 2)
+    p.evaluate("finger()")                                                         # the member keeps reading the card
+    top, before = p.evaluate("document.querySelector('#hub-center').scrollTop"), p.evaluate("paints")
+    gone = rows[7].split("|")[2]
+    p.book["rows"] = [r for r in p.book["rows"] if r["offer"]["offer_id"] != gone]
+    read_again(p)
+    read_again(p)
+    assert p.evaluate("paints") == before and p.evaluate(ROWS) == rows              # two reads: the covered board was left alone
+    seen = back(p)
+    assert rows[7] not in seen and seen[:7] == rows[:7]                             # the first frame of the board is the new board
+    assert p.evaluate("paints") == before + 1
+    p.wait_for_timeout(2500)
+    assert p.evaluate(ROWS) == seen and p.evaluate("paints") == before + 1
+    assert abs(p.evaluate("document.querySelector('#hub-center').scrollTop") - top) <= 1
+    assert not p.errors, p.errors
+
+
+def test_a_resting_member_has_the_board_ready_before_back(big):
+    p = big()
+    rows = p.evaluate(ROWS)
+    open_row(p, 2)
+    before = p.evaluate("paints")
+    p.book["rows"] = [r for r in p.book["rows"] if r["offer"]["offer_id"] != rows[7].split("|")[2]]
+    read_again(p)
+    p.wait_for_function(f"paints === {before + 1}", timeout=8000)
+    assert p.locator("#hub-decision").is_visible() and rows[7] not in p.evaluate(ROWS)
+    back(p)
+    p.wait_for_timeout(500)
+    assert p.evaluate("paints") == before + 1 and not p.errors, p.errors
+
+
+def test_the_open_line_still_leaves_on_its_second(big):
+    """a board price that runs out first wakes the same clock: with the board only owed, the open line's own time must still be known"""
+    p = big()
+    rows = p.evaluate(ROWS)
+    by = {r["offer"]["offer_id"]: r for r in p.book["rows"]}
+    stamp = lambda s: __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime(NOW + s))
+    by[rows[2].split("|")[2]]["offer"]["expires_at"] = stamp(900)
+    by[rows[5].split("|")[2]]["offer"]["expires_at"] = stamp(400)
+    read_again(p)
+    assert open_row(p, 2) == rows[2]
+    p.evaluate("finger()")
+    p.evaluate("document.querySelector('#hub-detail').scrollTo(0, 9e3)")            # the card's own Add is out of sight: the bar is up
+    p.wait_for_timeout(600)
+    before = p.evaluate("paints")
+    tick(p, 400)
+    p.wait_for_timeout(300)
+    assert p.locator("#hub-decision").count() == 1 and p.evaluate("paints") == before
+    tick(p, 899.9)
+    assert not p.evaluate("document.querySelector('#hub-card').hidden")
+    tick(p, 900)
+    p.wait_for_function("document.querySelector('#hub-card').hidden", timeout=4000)
+    now = p.evaluate(ROWS)
+    assert rows[2] not in now and rows[5] not in now and rows[3] in now
+    assert "This line has expired" in p.locator("#u-toast").inner_text()
+    assert not p.evaluate("document.documentElement.classList.contains('v3p-dock-up')")      # the message stands where the board has it, not above a bar that is gone
+    assert not p.errors, p.errors
+
+
+def test_the_desktop_board_beside_the_card_is_painted_at_once(big):
+    p = big(1360)
+    rows = p.evaluate(ROWS)
+    open_row(p, 2)
+    p.evaluate("finger()")
+    before = p.evaluate("paints")
+    p.book["rows"] = [r for r in p.book["rows"] if r["offer"]["offer_id"] != rows[7].split("|")[2]]
+    read_again(p)
+    assert p.evaluate("paints") > before and rows[7] not in p.evaluate(ROWS)
+    assert p.locator("#hub-decision").is_visible() and not p.errors, p.errors
