@@ -4,16 +4,19 @@ import copy
 import json
 import re
 from collections import Counter
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
+import server
+import workspace_api
 from tests.test_board_first_phone_1222_browser import CARD, Site, big, chrome, env, members, pack_of, play, today  # noqa: F401
 
 SHUT = "()=>document.querySelector('#hub-card').hidden"
 OPEN = "()=>{const c=document.querySelector('#hub-card');return c&&!c.hidden&&c.innerText.length>80}"
 ADD = "()=>[...document.querySelectorAll('#hub-card [data-hub=\"detail-add\"],#hub-card [data-v3p=\"add\"],#hub-card .h-dec-alt,#hub-card .h-dec-add')].map(b=>!b.disabled&&!b.inert)"
 SAID = "()=>(document.getElementById('u-toast')||{}).textContent||''"
+READY = "()=>!!document.querySelector('#hub-decision')?.innerHTML"          # a card that could not be read has no decision
 LEGS = "()=>fetch('/api/upgrade/state').then(r=>r.json()).then(d=>d.slip.legs.length)"
 NOTES = re.compile("no longer on the board|is not offered now|line changed", re.I)
 
@@ -39,6 +42,20 @@ def shared(chrome, members):  # noqa: F811
 def site(chrome, members, tag, old, hold=True, **kw):  # noqa: F811
     s = Site(chrome, members, tag, **kw)
     s.pack, s.hold = copy.deepcopy(pack_of(old, members)), hold
+    # the fixture copies its board rows but has a card for its first ones only: the same card around the row asked for
+    s.cards = {rid(r): r for r in (json.loads(s.boards["cs2"]) if s.boards else old["board"])["records"]}
+    first = next(iter(workspace_api.snapshot(server)["index"]))
+
+    def card(route):
+        path = route.request.url.split("/api/upgrade/", 1)[1]
+        s.calls.append(("GET", path))
+        q = {k: v[0] for k, v in parse_qs(urlsplit(path).query).items()}
+        row = s.cards.get("|".join([q["sport"], q["book"], q["id"]]))
+        if row is None:
+            return s.send(route, {"error": "not found"}, 404)
+        doc = route.fetch(url=members.url + "/api/upgrade/line?" + urlencode({"sport": "cs2", "book": first[0], "id": first[1]})).json()
+        s.send(route, {**doc, "record": row})
+    s.c.route("**/api/upgrade/line?**", card)
     s.p.add_init_script("addEventListener('DOMContentLoaded',()=>{window.__said=[];new MutationObserver(()=>{const t=(document.getElementById('u-toast')||{}).textContent;"
                         "if(t&&__said.at(-1)!==t)__said.push(t)}).observe(document.documentElement,{childList:true,subtree:true,characterData:true})})")
     return s
@@ -86,7 +103,7 @@ def test_the_card_opens_before_the_board_and_ends_as_todays_card(chrome, members
         p = s.open(link(rec), rows=False)
         p.wait_for_function(OPEN, timeout=15000)
         settled(p)
-        assert p.evaluate("GraderBell().records.length") == 0 and s.held, "opened while the full board was away"
+        assert p.evaluate("GraderBell().records.length") == 0 and s.held and p.evaluate(READY), "opened while the full board was away"
         lines = {u for m, u in s.calls if u.startswith("line?")}
         assert lines and all(str(rec["offer"]["offer_id"]) in u for u in lines), lines
         assert not any(p.evaluate(ADD)), p.evaluate(ADD)
@@ -130,7 +147,8 @@ def test_nothing_else_is_opened_and_the_board_opens_the_link(chrome, members, sh
         assert p.evaluate(SHUT) and not said(p)
         s.release()
         p.wait_for_function(OPEN, timeout=20000)
-        assert rid(rec) == p.evaluate("document.querySelector('#hub-detail').dataset.id") and not said(p) and not s.errs, (said(p), s.errs)
+        settled(p)
+        assert p.evaluate(READY) and rid(rec) == p.evaluate("document.querySelector('#hub-detail').dataset.id") and not said(p) and not s.errs, (said(p), s.errs)
     finally:
         s.close()
 
@@ -164,9 +182,13 @@ def test_the_full_board_has_the_last_word(chrome, members, shared, what):  # noq
     else:
         full["records"] = [r for r in full["records"] if not same(r)]
     s = site(chrome, members, "share" + what, old, boards={"cs2": json.dumps(full)})
+    now, s.cards = s.cards, {rid(rec): rec}                         # the server's card is still the shared line's while the board is away
     try:
         p = s.open(link(rec), rows=False)
         p.wait_for_function(OPEN, timeout=15000)
+        settled(p)
+        assert p.evaluate(READY) and s.held
+        s.cards = now
         s.release()
         s.live()
         p.wait_for_timeout(1500)
@@ -186,6 +208,7 @@ def test_a_closed_card_stays_closed(chrome, members, shared):  # noqa: F811
     try:
         p = s.open(link(rec), rows=False)
         p.wait_for_function(OPEN, timeout=15000)
+        settled(p)
         p.keyboard.press("Escape")
         p.wait_for_function(SHUT, timeout=5000)
         s.release()
@@ -199,10 +222,12 @@ def test_a_closed_card_stays_closed(chrome, members, shared):  # noqa: F811
 def test_the_card_goes_when_the_copy_is_over_or_access_is(chrome, members, shared):  # noqa: F811
     old, rec = shared
     s = site(chrome, members, "shareend", old)
-    s.pack["first"]["until"] = members.at + 6
+    s.pack["first"]["until"] = members.at + 10
     try:
         p = s.open(link(rec), rows=False)
         p.wait_for_function(OPEN, timeout=15000)
+        p.wait_for_timeout(1500)
+        assert p.evaluate(READY)
         p.wait_for_function(SHUT, timeout=15000)
         s.release()
         p.wait_for_function(OPEN, timeout=20000)
@@ -213,6 +238,8 @@ def test_the_card_goes_when_the_copy_is_over_or_access_is(chrome, members, share
     try:
         p = s.open(link(rec), rows=False)
         p.wait_for_function(OPEN, timeout=15000)
+        settled(p)
+        assert p.evaluate(READY)
         s.fail = 403
         s.release()
         p.wait_for_function("()=>{const c=document.querySelector('#hub-card');return !c||c.hidden}", timeout=8000)
