@@ -97,6 +97,17 @@ def _readable(srv, sport):
             not background_turn.discovery_deferred() and 0 <= time.time() - snap["at"] < SNAP_TTL))
 
 
+KNOWN_EMPTY_S = 300                 # a complete read without a single row stands this long as "nothing listed" while it is read again
+
+
+def _known_empty(snap, now):
+    """The last complete read ("at" moves on nothing else) listed nothing, and it is recent: every app that was read says so itself
+    ("empty"). A missing copy, an app that was not read or whose lines only aged out ("failed", "stale") and an older zero stay unknown."""
+    feeds = (snap or {}).get("feeds")
+    return (bool(feeds) and not snap.get("rows") and not snap.get("index") and 0 <= now - snap["at"] < KNOWN_EMPTY_S
+            and all(f.get("state") == "empty" for f in feeds.values()))
+
+
 def inventory(srv, sports, budget=1.5):
     from concurrent.futures import wait
     reads, listed = {}, set()
@@ -111,6 +122,7 @@ def inventory(srv, sports, budget=1.5):
                 listed.add(sport)
             continue
         shown = me_nowait() and snap is not None and visible(sport)
+        empty = me_nowait() and _known_empty(snap, now)
         with _INVENTORY_LOCK:
             future = _INVENTORY.get(sport)
             if future is None or future.done():
@@ -122,7 +134,7 @@ def inventory(srv, sports, budget=1.5):
             # The same test as after the timeout below, made before the wait: a tab with an open, in-date offer is listed now and its
             # copy is read again behind this answer. Not a retry: the member already has the tab.
             listed.add(sport)
-        else:
+        elif not empty:                 # empty a moment ago: read again behind this answer, and the page's own minute check finds it filled
             reads[sport] = future
     if not reads:
         return listed, False

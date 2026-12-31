@@ -26,7 +26,7 @@ def busy(ns, monkeypatch):  # noqa: F811
         monkeypatch.setenv(SW[sport], "1")
     monkeypatch.setenv(SW["mlb"], "1")
     now, build = time.time(), wn._build
-    wn._SNAP["mlb"] = dict(body=b"{}", index={}, props={}, feeds={}, rows=0, open_until=0, at=now - 30, built_at=now - 30)
+    wn._SNAP["mlb"] = dict(body=b"{}", index={}, props={}, feeds={"prizepicks": {"state": "empty"}}, rows=0, open_until=0, at=now - 30, built_at=now - 30)
 
     def slow(srv, sport):
         if sport == "mlb":
