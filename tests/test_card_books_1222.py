@@ -132,6 +132,17 @@ def test_a_short_quote_leaves_the_board_with_what_replaces_it():
     assert [x["line"] for x in d["after_expiry"]["over"]] == [7.5] and d["under"]["line"] == 7.5 and d["n"] == 3
 
 
+def test_a_book_on_the_card_shows_both_sides_and_only_a_closed_side_reads_not_offered():
+    xs = [ln("fanduel", 6.5, 1.8, 1.95), ln("bovada", 7.5, 1.9, None), ln("betrivers", 7.5, 1.7, False),
+          dict(ln("prizepicks", 7.5, kind="app", pk="multiplier"), id="pp1")]
+    rows = {r[2]: r[3:5] for r in cb.summarise({}, {"p": xs}, NOW)["p"]["bk"]}
+    assert rows["fanduel"] == ["1.80", "1.95"]                                  # best on the Over only; its Under price was "Not offered"
+    assert rows["bovada"] == ["1.90", ""]                                       # offered without a price: listed, never a price made up
+    kept = {"p": {"ls": [], "bk": [["Betrivers", 6.0, "betrivers", None, None]]}}
+    one = [ln("betrivers", 6.0, 1.7, False), ln("fanduel", 7.5, 1.8, 1.95)]
+    assert {r[2]: r[3:5] for r in cb.summarise(kept, {"p": one}, NOW)["p"]["bk"]}["betrivers"] == ["1.70", None]
+
+
 def test_the_board_keeps_its_summary_when_the_index_cannot_be_read(board):
     assert wme.build(None, "nba")[1]["props"]                                    # no shared cache to read from: the old answer
 
