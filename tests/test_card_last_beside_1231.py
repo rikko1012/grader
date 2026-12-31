@@ -16,12 +16,15 @@ import server
 import workspace_api as api
 import workspace_dota as dota
 import workspace_expansion as expansion
+import workspace_newsports as newsports
 import workspace_sports as ws
+from tests import test_new_sports_prices_1226_web as nhl
 from tests.test_card_last_1231 import Slate
 from tests.test_card_last_choices_1231 import _over, _renewal
 from tests.test_cards_ready_1222 import cards, env, every_prop_graded, raw, still  # noqa: F401
 from tests.test_expansion_ladder_1226 import data as soccer  # noqa: F401
 from tests.test_workspace_dota_ud import build, feed, isolated, one_line, pp_ok, ud_loaded  # noqa: F401
+from tests.test_workspace_newsports_1211 import board, ns  # noqa: F401
 
 BUSY = type("Taken", (), {"_value": 0, "acquire": lambda *a, **k: False, "release": lambda s: None})
 
@@ -129,6 +132,52 @@ def test_a_dota_estimate_withdrawn_between_two_boards_is_not_sent(two_apps, monk
     assert cr._last(b.key) is not None
     stands[0] = False
     assert "dota" not in json.loads(b.read()[1]) and cr._last(b.key) is None
+
+
+def test_a_dota_companion_whose_proof_ended_is_not_sent(two_apps, monkeypatch):
+    """Team tag here, full name there: only the DLTV receipts tie the two lines, and those can end between two boards."""
+    _, card = two_apps
+    b = card()
+    proven = [True]
+    monkeypatch.setattr(dota, "same_prop", lambda *a: False)
+    monkeypatch.setattr(dota, "_same_dltv_market", lambda *a: proven[0])
+    first = cr.line(None, b.key, b.read)
+    assert _books(first) == [("prizepicks", 15.5), ("underdog", 15.5)] and cr._last(b.key) is not None, cr._NOT_KEPT
+    proven[0] = False
+    assert _books(b.read()) == [("underdog", 15.5)] and cr._last(b.key) is None
+
+
+def test_a_card_from_the_apps_own_list_is_kept_without_a_board(monkeypatch):
+    """An NBA / NFL list can be there before the first board: its rows have no sportsbook prices to compare."""
+    s = Slate(monkeypatch, "nba", "prizepicks")
+    try:
+        head = json.dumps({"record": json.loads(s.first)["record"]}).encode()
+        ws._SNAP["nba"] = None
+        assert cr._choices("nba", "prizepicks", "i-made-up", head, time.time())[2] == [[], []]
+    finally:
+        ws._SNAP["nba"] = s.p.snap
+        s.settle()
+        cr.reset()
+
+
+@pytest.mark.parametrize("sport", ["dota", "soccer", "nhl"])
+def test_a_graded_card_is_kept(sport, request, monkeypatch, clean):
+    """The grade put on after the board never hides that the lines on the card are the board's own."""
+    every_prop_graded(monkeypatch)
+    if sport == "dota":
+        key = request.getfixturevalue("two_apps")[1]().key
+        read = lambda: dota.line_doc(None, *key)
+    elif sport == "soccer":
+        snap = request.getfixturevalue("soccer")[2]()[0]
+        key = "soccer", *list(snap["index"])[0]
+        read = lambda: expansion.line_doc(None, *key, snap)
+    else:
+        srv = request.getfixturevalue("ns")
+        key = "nhl", nhl.PP, nhl.fixture(monkeypatch)[1]
+        assert board(srv, "nhl")[0] == 200
+        read = lambda: newsports.line_doc(None, *key)
+    cr._keep(None, key, grades.card_body(*key, json.dumps(read()[1], default=str).encode()), cr.signature(*key), time.time())
+    assert cr._LAST.get(key) is not None, cr._NOT_KEPT
 
 
 @pytest.mark.parametrize("held_back", [True, False], ids=["pending", "board"])

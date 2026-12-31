@@ -1081,6 +1081,15 @@ def companions(snap, book, rec):
             if k[0] != book and k not in conflicts and (same_prop(rec, x) or _same_dltv_market(rec, x, snap))]
 
 
+def bridged(snap, book, rec):
+    """last-1231: the companions only the DLTV receipts prove. That proof can end between two boards (_same_dltv_market reads clocks)."""
+    return [k for k, x in companions(snap, book, rec) if not same_prop(rec, x)]
+
+
+def still_bridged(snap, rec, keys):
+    return all(k in snap['index'] and _same_dltv_market(rec, snap['index'][k], snap) for k in keys)
+
+
 def _estimate(snap, book, rid, rec):
     """(this row's estimate, its history is in dispute, the card may print the estimate now)."""
     import dota_estimates

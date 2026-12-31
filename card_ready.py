@@ -439,7 +439,7 @@ def _choices(sport, book, rid, head, now):
         import workspace_ladders
         import workspace_listings
         got = workspace_ladders.attach(workspace_listings.LIVE.get(sport), rid, (200, head), now)
-        same, other = (_board(sport)["index"].get((book, rid)) or {}).get("books") or ([], [])
+        same, other = (((_board(sport) or {}).get("index") or {}).get((book, rid)) or {}).get("books") or ([], [])
         return _printed(dict(json.loads(got[1]), market_books={"same": same, "other": other}))
     from history_point import ud_prices
     s, doc = _board(sport), {}
@@ -468,7 +468,7 @@ def _choices(sport, book, rid, head, now):
     return _printed(doc)
 
 
-def line_cut(key, ttl):
+def line_cut(key, ttl=2):
     """workspace_api's card build says that it found no free place to read the history or the saved forecast. Its answer is shared for ttl
     seconds, so the thread that keeps it can be another one, which knows nothing of that."""
     if not last_on():
@@ -566,6 +566,10 @@ def _keep(srv, key, raw, sig, at, doc=None, piece=None):
     choices = _printed(doc)
     if choices != _choices(*key, head, now):
         return _not_kept("choices")
+    bridged = ()
+    if sport == "dota":
+        import workspace_dota
+        bridged = workspace_dota.bridged(here[0], book, _entry(here[0], (book, rid)))
     until = min(_ends(sport, key, doc, row[1], now), sig[2] or math.inf)
     after = signature(*key)
     if after is None or after[0] != sig[0]:
@@ -576,7 +580,7 @@ def _keep(srv, key, raw, sig, at, doc=None, piece=None):
     if e is not None and e["sig"] == sig[0] and e["at"] > at:             # a read that began earlier never replaces a newer card
         return _not_kept("older")
     _LAST.put(key, {"piece": piece or Piece(raw), "sig": sig[0], "at": at, "until": until, "who": who, "offers": offers, "panel": panel,
-                    "feed": _feed(sport, book, rid, now), "head": head, "choices": choices})
+                    "feed": _feed(sport, book, rid, now), "head": head, "choices": choices, "bridged": bridged})
     STATS["last_kept"] += 1
 
 
@@ -601,6 +605,11 @@ def _last(key, now=None):
     if e["panel"] is not None:
         import nfl_listing_prices
         if nfl_listing_prices.token(now, sport) != e["panel"]:
+            return None
+    if e["bridged"]:                                         # Dota: another app's line that only a proof with clocks ties to this one
+        import workspace_dota
+        board = _board(sport)
+        if not workspace_dota.still_bridged(board, _entry(board, (book, rid)), e["bridged"]):
             return None
     return e if _choices(*key, e["head"], now) == e["choices"] else None
 
