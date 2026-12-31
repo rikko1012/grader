@@ -194,7 +194,8 @@
       + button('calls','Calls · ' + calls.length,'aria-pressed="' + !personal + '"')
       + button('picks','My picks · ' + mine.length,'aria-pressed="' + !!personal + '"') + '</div>';
     html += '</header>';
-    if (s.pending || s.reading) html += '<p role="status" class="rc-note">Checking saved records…</p>';
+    if (s.pending || s.reading) html += '<p role="status" class="rc-note">' +
+      (s.loadingCalls ? 'Checking past calls for this line…' : 'Checking saved records…') + '</p>';
     if (s.error) html += '<div class="rc-retry"><p>Past calls are unavailable.</p>' + button('retry','Retry') + '</div>';
     if (rows.length) {
       html += (personal ? '<p class="rc-note">Private · The lines you tracked in your loaded picks.</p>' : summary(s)) + table(s,rows,mine,personal);
@@ -315,14 +316,29 @@
   }
   async function request(s) {
     if (!s.enabled || s.pending || !current(s)) return;
-    s.pending = true; s.error = false;
+    s.pending = true; s.error = false; s.loadingCalls = false;
     const {r,header} = s.ctx;
     render(current(s),s);
     let reply;
+    const query = new URLSearchParams({tab:'calls',sport:r.sport,book:r.offer.platform,id:r.offer.offer_id});
+    if (r.sport === 'cs2') query.set('defer','1');
+    // Only an explicit pending response may schedule another read. A changed
+    // card, tab or account cancels it. Never redraw the player or move focus.
     try {
-      reply = await header.api('archive?' + new URLSearchParams({tab:'calls',sport:r.sport,book:r.offer.platform,id:r.offer.offer_id}));
-    } catch (_) {}
-    s.pending = false;
+      for (const delay of [0, 3000, 4000, 6000, 8000, 10000, 12000]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve,delay));
+        if (!current(s)) return;
+        reply = await header.api('archive?' + query);
+        if (r.sport !== 'cs2' || reply?.sport !== 'cs2' || reply.tab !== 'calls' || reply.pending !== true) break;
+        reply = null;
+        if (!current(s)) return;
+        if (!s.loadingCalls) {
+          s.loadingCalls = true;
+          render(current(s),s);
+        }
+      }
+    } catch (_) { reply = null; }
+    finally { s.pending = false; s.loadingCalls = false; }
     const panel = current(s);
     if (!panel) return;
     const archive = reply?.available === false ? {rows:[]} : verify(s.ctx,reply);

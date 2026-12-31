@@ -380,6 +380,12 @@ def line_doc(srv, x, siblings, now=None, reader=None):
 # ================================================================================================================ calls (P1 index)
 
 _IDX = {"key": None, "checked": 0.0, "by_id": {}, "at": None, "rule": None, "lock": threading.Lock()}
+_FLIGHT = {"gate": threading.Lock(), "event": None, "retry": 0.}
+_MEMBER_WAIT = .32
+
+
+class CallsPending(RuntimeError):
+    """An archive read is already running. Its completion is not an empty record."""
 
 # sel-1 (letter_containment, CS2_SEL1, live main 003d64298 since 2026-12-18 03:02 UTC): CS2 kills letters show as Lean on the board.
 # A display layer (the logged grade keeps the model's letter), so a call logged after it is shown as Lean - by its logged time,
@@ -391,6 +397,8 @@ _HLTVP = re.compile(r"hltvp-(\d+)")
 def reset():
     with _IDX["lock"]:
         _IDX.update(key=None, checked=0.0, by_id={}, at=None, rule=None)
+        with _FLIGHT["gate"]:
+            _FLIGHT["retry"] = 0.
 
 
 def _filtered(export):
@@ -554,6 +562,18 @@ def call_dict(t):
     return d
 
 
+def _candidate(r):
+    """Reject only rows that cannot pass _call, regardless of the metadata.
+
+    Run after both the whole-record Map 1 hold and duplicate forecast check.
+    Unit deduplication still includes every platform, direction and push.
+    """
+    if not re.fullmatch(r"hltv[-:][1-9][0-9]{0,14}", str(r.get("match"))):
+        return False
+    logged, start = _stamp(r.get("logged")), _stamp(r.get("start"))
+    return bool(logged and start and logged >= _SWITCH and (start - logged).total_seconds() >= 1800)
+
+
 def build_index(export, reader):
     """Only canonical, unique P1 units. No name index or source-ID fallback."""
     rows, pushes = _filtered(export)
@@ -566,7 +586,7 @@ def build_index(export, reader):
     units = {}
     con = reader()
     try:
-        ids = [fid for fid in pending if pending[fid]]
+        ids = [fid for fid, pair in pending.items() if pair and _candidate(pair[0])]
         for start in range(0, len(ids), 500):
             for fid, m in _meta_for(con, ids[start:start + 500]).items():
                 call = _call(*pending[fid], m)
@@ -658,27 +678,38 @@ def _export_key(srv):
         return None
 
 
-def p1_index(srv, reader=None, now=None):
-    """The per-process call index, rebuilt only when the Record's export changes (looked at every CALLS_CHECK_S, one builder;
-    other callers use the index as it stands)."""
+def _current_index(now):
+    # A new database at boot may not have received its first export yet.
+    ttl = CALLS_CHECK_S if _IDX["at"] else 3.
+    return _IDX["key"] is not None and 0 <= now - _IDX["checked"] < ttl
+
+
+def p1_index(srv, reader=None, now=None, *, require_generation=False):
+    """Synchronous builder. The member route bounds the entire read, including the key lookup."""
     now = time.time() if now is None else now
-    if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
+    if _current_index(now):
         return _IDX
-    # built once already: a rebuild in progress never holds a caller - the index as it stands is the answer
-    if not (_IDX["lock"].acquire(blocking=False) if _IDX["key"] is not None else _IDX["lock"].acquire(timeout=20)):
-        if _IDX["key"] is None:                            # never built: a retry (503), never an empty list as an answer
-            raise RuntimeError("calls index is being built")
-        return _IDX
+    if not _IDX["lock"].acquire(timeout=0):
+        raise CallsPending("calls index is being built")
     try:
-        if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
+        if _current_index(now):
             return _IDX
-        key = _export_key(srv)
+        stored_key = key = _export_key(srv)
         if key is None or key != _IDX["key"]:
             export = _load_export(srv)
+            if (_IDX["at"] or key is not None) and not (export or {}).get("at"):
+                raise RuntimeError("record temporarily unavailable")
+            if require_generation and (export or {}).get("at") and (
+                    stored_key is None or stored_key[0] != export["at"]):
+                raise RuntimeError("record version unavailable")
             if key is None:
                 key = ("loaded", (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or []))
             if key != _IDX["key"]:
                 by_id = build_index(export, reader or srv.picklog._read_db)
+                # Learning can replace the source while the pick log is being
+                # read. Never mark a mixed read fresh for another five minutes.
+                if stored_key != _export_key(srv):
+                    raise RuntimeError("record changed while reading")
                 import results_stated as rs
                 _IDX.update(key=key, by_id=by_id, at=(export or {}).get("at"),
                             rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
@@ -687,6 +718,41 @@ def p1_index(srv, reader=None, now=None):
         return _IDX
     finally:
         _IDX["lock"].release()
+
+
+def _finish_index(srv, done):
+    # All SQLite readers are opened and closed on this thread. Never retain
+    # a request, a handler, or an exception traceback with the large export.
+    ok = False
+    try:
+        p1_index(srv, require_generation=True)
+        ok = True
+    except Exception:  # noqa: BLE001 - repeatable read failure, not data
+        pass
+    finally:
+        with _FLIGHT["gate"]:
+            _FLIGHT.update(event=None, retry=0. if ok else time.monotonic() + 1.)
+            done.set()
+
+
+def _member_index(srv):
+    """One refresh per process across every offer. Keep member threads free on cold disk."""
+    with _FLIGHT["gate"]:
+        if _current_index(time.time()):
+            return _IDX
+        done = _FLIGHT["event"]
+        if done is None:
+            if time.monotonic() < _FLIGHT["retry"]:
+                raise RuntimeError("calls index unavailable")
+            done = threading.Event()
+            loader = threading.Thread(target=_finish_index, args=(srv, done), daemon=True, name="cs2-past-calls")
+            loader.start()
+            _FLIGHT["event"] = done
+    if not done.wait(_MEMBER_WAIT):
+        raise CallsPending("calls index is being built")
+    if not _current_index(time.time()):
+        raise RuntimeError("calls index unavailable")
+    return _IDX
 
 
 def _potd_keys(reader):
@@ -715,7 +781,7 @@ def _closing_by(nick, calls):
     return out
 
 
-def calls_doc(srv, x, reader=None, now=None):
+def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
     """Verified identity and exact board market only. No cross-source name aliasing."""
     import workspace_api as wa
     pid, nick = x.get("player_id"), wa._nick(x)
@@ -728,7 +794,7 @@ def calls_doc(srv, x, reader=None, now=None):
         return {"sport": "cs2", "version": VERSION, "tab": "calls", "available": False,
                 "calls": [], "summary": None, "player": None, "rule": None,
                 "reason": "No verified call history for this market."}
-    idx = p1_index(srv, reader, now)
+    idx = _member_index(srv) if bounded else p1_index(srv, reader, now)
     until = min(active.timestamp(), time.time() if now is None else now)
     calls = [call_dict(c) for c in idx["by_id"].get(str(pid), [])
              if _norm(c.nick) == _norm(nick) and c.stat == stat and c.scope == scope

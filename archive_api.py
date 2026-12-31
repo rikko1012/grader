@@ -108,6 +108,9 @@ def _serve(h, srv, key, fn, ttl):
         st, body = srv.shared(key, compute, ttl=ttl, wait=WAIT_S)
     except Exception:                                # noqa: BLE001 - SharedWaitTimeout and the like
         return _unavailable(h)
+    if st == 202:
+        # A transient read is never stored as a five-minute result or ETag.
+        return h.send(st, body, headers={"Retry-After": "3", "Cache-Control": "no-store"})
     if st == 503:
         return h.send(st, body, headers={"Retry-After": "5"})
     # review #8: the shared body goes with its once-made ETag + compressed copy (304 on If-None-Match), as the board does
@@ -165,9 +168,24 @@ def _cs2(h, srv, q, tab):
         return _serve(h, srv, key,
                       lambda: A.line_doc(srv, x, sib), TTL["line"])
     if tab == "calls":
+        deferred = q.get("defer") == "1"
+
+        def calls():
+            try:
+                doc = A.calls_doc(srv, x, bounded=True)
+                if deferred and doc.get("available") is not False and not doc.get("as_of"):
+                    # The first learning export isn't available yet. Leave the
+                    # card in progress instead of caching a false empty history.
+                    return 202, {"sport": "cs2", "tab": "calls", "pending": True}
+                return doc
+            except A.CallsPending:
+                if not deferred:
+                    raise
+                return 202, {"sport": "cs2", "tab": "calls", "pending": True}
+
         return _serve(h, srv, ("arch_calls", str(x.get("player_id")), wa._nick(x), x.get("book"), str(x.get("id")),
-                               str(x.get("match_id")), str(x.get("start")), x.get("prop"), x.get("scope"), wa.line_type_of(x), wa.offer_rev(x)),
-                      lambda: A.calls_doc(srv, x), TTL["calls"])
+                               str(x.get("match_id")), str(x.get("start")), x.get("prop"), x.get("scope"), wa.line_type_of(x),
+                               wa.offer_rev(x), deferred), calls, TTL["calls"])
     mid, _ = wa.event_id(x)
     return _serve(h, srv, ("arch_odds", mid, tuple(rec["event"]["teams"] or ())), lambda: A.odds_doc(srv, x), TTL["odds"])
 
