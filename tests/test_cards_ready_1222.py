@@ -111,8 +111,14 @@ def test_a_copy_carries_the_grade_of_its_board_row_and_ends_when_that_changes(en
     real = every.view
 
     def stakes(u):                                                             # the layer gives every open row this stake
-        monkeypatch.setattr(every, "view", lambda rec, read=None, now=None: (
-            rec if every.closed(rec, time.time()) else (lambda r: dict(r, scout=dict(r["scout"], units=u)))(real(rec, read, now))))
+        def adjusted(rec, read=None, now=None, **kwargs):
+            if every.closed(rec, time.time()):
+                return rec
+            # Preserve the NBA/NFL board's exact observation and donor clock.
+            r = real(rec, read, now, **kwargs)
+            return dict(r, scout=dict(r["scout"], units=u))
+
+        monkeypatch.setattr(every, "view", adjusted)
     stakes(2.25)
     keys = cards(env, sport)
     shown = {(sport, r["offer"]["platform"], str(r["offer"]["offer_id"])): r["scout"] for r in get(env, f"board?sport={sport}")[1]["records"]}
