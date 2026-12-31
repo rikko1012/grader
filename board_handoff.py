@@ -26,6 +26,7 @@ from pathlib import Path
 NAME = "board_handoff.bin"
 MAGIC = b"PGBOARDS1\n"
 MOST_BYTES = 12 * 1024 * 1024        # all answers together (a full NBA board is 0.8 MB)
+MOST_HEAD = 4 * 1024 * 1024          # the text in front of them (two leagues' held rows and the lines the apps took down: under 1 MB)
 FIRST_WAIT_S = 9.0                   # the page gives up on a board read after 15 s
 RETRY_S = 2
 ASKED_S = 1800                       # a sport asked for this recently is made first by the next process
@@ -126,10 +127,20 @@ def note(sport, body, snap, now=None):
 
 def _answers(srv, now):
     """[(sport, entry)] of what this process holds finished and compressed right now. Nothing is made here."""
+    import board_nowait
     import league_ready
     import workspace_ready as wr
     out = []
     for sport, e in list(wr._READY.items()):
+        if e.get("nowait"):                              # as members read it at this moment, or not at all
+            sent = None if wr._why_not(srv, sport, e, now) else board_nowait.ready(e, now)
+            if sent and sent.get("br"):
+                until, proof = min(e["nowait"].first, e["until"]) if sent is e else sent["until"], e.get("proof_until")
+                if sent is not e:                        # what ended before is out of it: the copy's own end is the hard one
+                    proof = sent["until"]
+                out.append((sport, {"body": sent["body"], "br": sent["br"], "etag": sent["etag"], "at": e["at"], "snap_at": e["snap_at"],
+                                    "until": until if until < 1e12 else None, "proof_until": proof, "odd": board_nowait.odd(e["nowait"])}))
+            continue
         if e.get("br") and not wr.withdrawn(sport, e.get("listing_basis"), now):
             until = e["until"]
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
@@ -178,13 +189,15 @@ def save(srv, folder, now=None):
                 continue  # a new process must reacquire this panel
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
                    "proof_until": e.get("proof_until"), "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
-                   "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest()}
+                   "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest(), **({"odd": e["odd"]} if "odd" in e else {})}
         except Exception:                                # noqa: BLE001 - this one is not carried over
             continue
         done.append(row)
         parts.append(e["br"])
         total += len(e["br"])
-    head = json.dumps({"saved_at": now, "code": code(), "asked": _asked(now), "boards": done}, separators=(",", ":")).encode()
+    import board_nowait
+    head = json.dumps({"saved_at": now, "code": code(), "asked": _asked(now), "boards": done,
+                       **({"gone": board_nowait.ledger()} if board_nowait.on() else {})}, separators=(",", ":")).encode()
     path = Path(folder) / NAME
     tmp = path.with_name(NAME + ".tmp")
     with open(tmp, "wb") as f:
@@ -222,7 +235,7 @@ def _load(folder, now=None):
     try:
         path.with_name(NAME + ".tmp").unlink(missing_ok=True)
         if path.is_file():
-            if path.stat().st_size <= MOST_BYTES + 256 * 1024:
+            if path.stat().st_size <= MOST_BYTES + MOST_HEAD:
                 raw = path.read_bytes()
             path.unlink()
     except OSError:
@@ -236,6 +249,9 @@ def _load(folder, now=None):
         size = int(raw[len(MAGIC):cut])
         doc = json.loads(raw[cut + 1:cut + 1 + size])
         FIRST[:] = [s for s in doc["asked"] if isinstance(s, str)][:20]
+        import board_nowait
+        if board_nowait.on():
+            board_nowait.recall(doc.get("gone"), now)
         at, got = cut + 1 + size, []
         same = doc["code"] == code()
         for r in doc["boards"]:
@@ -282,7 +298,32 @@ def _why_not(sport, e, now):
     return None
 
 
-def first(sport, now=None):
+def _checked(srv, sport, e, now):
+    """nowait-1231: as soon as this process has read a board or an app list itself, the carried answer goes out without what left since."""
+    import board_nowait
+    import workspace_listings as wl
+    import workspace_ready as wr
+    import workspace_sports as ws
+    if srv is None or sport not in wr.SPORTS or not board_nowait.on(sport):
+        return e
+    if not e.get("nowait"):
+        if not (ws._SNAP.get(sport) or {}).get("body") and not wl.LIVE.get(sport) and not board_nowait._GONE.get(sport):
+            return e
+
+        def work():                                      # reads the whole answer once: up to a second, for everybody who came meanwhile
+            if not e.get("nowait"):
+                e["nowait"] = board_nowait.Carried(sport, e["at"], e["body"], e.get("odd"))
+        board_nowait.alone(e.setdefault("flights", {}), "rows", work, time.monotonic() + board_nowait.WAIT_S)
+        if not e.get("nowait"):
+            return None
+        now = time.time()
+
+    def check(at):
+        return _why_not(sport, e, at) if e["nowait"].look(at) else "changed during build"
+    return board_nowait.deliver(srv, e, check, now)
+
+
+def first(sport, now=None, srv=None):
     """The carried answer {"body", "etag", "br"} of a sport this process has no board of yet, or None."""
     if not _READ.is_set():
         _READ.wait(READ_WAIT_S)
@@ -292,8 +333,10 @@ def first(sport, now=None):
     now = time.time() if now is None else now
     why = _why_not(sport, e, now)
     if why is None and e["body"] is None:
-        with _LOCK:                                      # one unpacking, however many readers came at once
-            if e["body"] is None:
+        import board_nowait
+
+        def unpack():                                    # one unpacking, however many readers came at once
+            if e["body"] is None and not e.get("damaged"):
                 try:
                     import brotli
                     body = brotli.decompress(e["br"])
@@ -301,10 +344,22 @@ def first(sport, now=None):
                         raise ValueError("other bytes")
                     e["body"] = body
                 except Exception:                        # noqa: BLE001
-                    why = "damaged"
+                    e["damaged"] = True
+        board_nowait.alone(e.setdefault("flights", {}), "body", unpack, time.monotonic() + board_nowait.WAIT_S)
+        if e["body"] is None and not e.get("damaged"):
+            return None                                  # it took too long: this reader waits for the first own board
+        why = "damaged" if e["body"] is None else None
     if why:
         if _KEPT.pop(sport, None) is not None:
             _refuse(why)
+        return None
+    try:
+        e = _checked(srv, sport, e, now)
+    except Exception:                                    # noqa: BLE001 - not proved = not sent, and not read again for every reader
+        _KEPT.pop(sport, None)
+        _refuse("rows cannot be read")
+        e = None
+    if e is None:
         return None
     STATS["sent"] += 1
     return e

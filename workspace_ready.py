@@ -23,6 +23,7 @@ import time
 from typing import NamedTuple
 
 import background_turn
+import board_nowait
 import membudget
 
 SPORTS = ("nba", "nfl")
@@ -34,6 +35,7 @@ WARM_EVERY_S = 5.0
 AGAIN_S = 15.0           # an answer that cannot be served although a pass just made it: the warm pass tries again after this long
 PRICES_S = 90.0          # an answer whose price sources published again is served no longer than this. 45 s (Dec 22) ended it before the
 #                          warm pass had made the next one, and whoever opened a quiet board just then waited for the whole build
+CUT_FIRST_S = 10.0       # the small first page is cut from a corrected board at most this often without being asked for (0.4 to 0.9 s each)
 GRACE_S = 45.0           # an answer that ended this recently is still served while the next one is made (SCOUT_BOARD_GRACE=0: never), ...
 BOARD_S = 110.0          # ... never on a board older than this (a slip check refuses a board at 120 s)
 SOFT = ("price or list ended", "board too old", "price source gone", "newer prices")   # a switch or a hold counts at once
@@ -52,6 +54,7 @@ _PANELS = {}       # sport -> (last observation, token hash, changed at, count, 
 _PANEL_LOCK = threading.Lock()
 _PANEL_WAKE = threading.Event()
 _NO_BOARD = object()
+_CUT_AT = {}       # sport -> when the first page was last made from a corrected board
 _KEEP = {s: threading.Lock() for s in SPORTS}    # one hash + compression per new answer, however many readers made it at once
 STATS = {"served": 0, "late": 0, "carried": 0, "inline": 0, "refreshed": 0, "same": 0, "errors": 0, "last_s": None,
          "joined": 0, "deferred": 0, "superseded": 0, "unkept": 0, "early_pulls": 0,
@@ -103,10 +106,11 @@ def warm_on():
 
 def reset():
     _PANEL_WAKE.clear()
+    board_nowait.reset()
     with _PANEL_LOCK:
         _PANELS.clear()
     with _GUARD:
-        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, WAITED):
+        for d in (_READY, _RUNNING, _ASKED, _FAILED, _ENDED, _TRIED, _CARD_READ, _CUT_AT, WAITED):
             d.clear()
 
 
@@ -354,6 +358,9 @@ def listing_guard(sport, listing, snap):
     import nfl_listing_prices as lp
     import self_audit
     basis = _basis(snap, listing)
+    if board_nowait.on(sport):
+        # A withdrawal, a hold or a new price panel is worked into the finished bytes (board_nowait). Only an older forecast is not.
+        return lambda: not _earlier(sport, basis, time.time())
     holds, panel = self_audit.gen(), lp.token(time.time(), sport)
 
     def current():
@@ -384,7 +391,11 @@ def _make_checked(srv, sport, make, read=True):
 
 
 def _assembly(srv, sport, make, panel_retry=False):
-    src = _sources(sport, time.time())
+    began = time.time()
+    src = _sources(sport, began)
+    if board_nowait.on(sport):
+        src = board_nowait.sources(sport, src, began)
+        return (*_make_checked(srv, sport, make), src)
     if os.environ.get("SCOUT_BOARD_PANEL_PROOF_1231", "1") != "1":
         return (*_make_checked(srv, sport, make), src)
     read = _PanelRead(sport, src, panel_retry)
@@ -420,6 +431,8 @@ def _why_not(srv, sport, e, now):
         return "board replaced"
     if _earlier(sport, e.get("listing_basis"), now):
         return "forecast replaced"
+    if e.get("nowait"):
+        return _against(srv, sport, e, now)
     if withdrawn(sport, e.get("listing_basis"), now):
         return "offer withdrawn"                      # a hard stop even if a price deadline also just passed
     same, have, prices = _sources(sport, now)
@@ -430,6 +443,62 @@ def _why_not(srv, sport, e, now):
     if not e["have"] <= have:
         return "price source gone"
     return "newer prices" if now - e["at"] >= PRICES_S and prices != e["prices"] else None
+
+
+def _against(srv, sport, e, now):
+    """nowait-1231: what stands against the WHOLE kept answer. Everything that concerns single lines is noted in e["nowait"] and taken out
+    of the bytes by board_nowait.deliver, without which no such answer goes out."""
+    b = e["nowait"]
+    same, have, _ = _sources(sport, now)
+    if board_nowait.standing(same) != board_nowait.standing(e["same"]):
+        return "switch or hold changed"
+    if not e["have"] <= have:
+        board_nowait.drop_tail(b)
+    if not b.look(now, same):
+        return "changed during build"
+    if now - e["snap_at"] >= BOARD_S:
+        return "board too old"
+    return b.dead
+
+
+def _deliver(srv, sport, e, first=True):
+    """The answer as it may be sent now. Anything but a board_nowait answer was already decided by the rules of before."""
+    if not isinstance(e, dict) or "same" not in e or not e.get("nowait"):
+        return e
+    got = board_nowait.deliver(srv, e, lambda at: _why_not(srv, sport, e, at), time.time())
+    if first and got is not None and got is not e and not got.get("noted") and got["made"] - _CUT_AT.get(sport, 0) >= CUT_FIRST_S:
+        got["noted"], _CUT_AT[sport] = True, got["made"]    # the first page is cut from what members are sent. Between two: when asked (preview)
+        _note_cut(srv, sport, e, got)
+    return got
+
+
+def _note_cut(srv, sport, e, got):
+    try:
+        import board_first
+        b, same = e["nowait"], got is e
+        snap = {"at": e["snap_at"], "gen": e["gen"], "listing_basis": e["listing_basis"], "portraits": e.get("portraits"),
+                "nowait": (b, None if same else got["serial"])}
+        return board_first.note(srv, sport, got["body"], snap, (e["same"], e["have"]), min(b.first, e["until"]) if same else got["until"])
+    except Exception:                                   # noqa: BLE001 - never the board's problem
+        STATS["errors"] += 1
+        return False
+
+
+def preview(srv, sport):
+    """The first page is asked for and there is none: from the board in hand, when it can be sent, before a new one is built for it."""
+    e = _READY.get(sport)
+    got = _deliver(srv, sport, e, first=False) if e is not None and e.get("nowait") else None
+    return got is not None and _note_cut(srv, sport, e, got)
+
+
+def pack_ok(srv, sport, pack, now):
+    """May the first page made from (Board, change) still be shown? Any later change of a line = no: its counts are of the whole board."""
+    b, serial = pack["nowait"]
+    same, have, _ = _sources(sport, now)
+    if (board_nowait.standing(same) != board_nowait.standing(pack["same"]) or not pack["have"] <= have
+            or _earlier(sport, pack.get("listing_basis"), now)):
+        return False
+    return b.look(now, same) and not b.dead and (b.serial == serial if serial is not None else b.clean == b.serial and now < b.first)
 
 
 def _lead_time():
@@ -455,6 +524,28 @@ def _late_ok(e, why, now):
 
 def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
+    e = _READY.get(sport)
+    if e is None or not e.get("nowait"):
+        got = _answer(srv, sport, make)
+    else:
+        now = _ASKED[sport] = time.time()
+        got = _deliver(srv, sport, e)
+        if got is not None:
+            _cards(srv, sport)
+            if _due(srv, sport, e, now, FRESH_S):
+                _start(srv, sport, make)
+            STATS["served"] += 1
+            return got
+        got = _replacement(srv, sport, make, _why_not(srv, sport, e, time.time()) or "changed during build", e)
+        _cards(srv, sport)
+    sent = _deliver(srv, sport, got)
+    if sent is None and got is not None:
+        import board_handoff
+        raise board_handoff.NotYet("changed during build")
+    return sent
+
+
+def _answer(srv, sport, make):
     now = time.time()
     _ASKED[sport] = now
     e = _READY.get(sport)
@@ -586,6 +677,13 @@ def _inline(srv, sport, make, why):
         # A snapshot read can publish a new price panel before grading,
         # or a hold can arrive during compression. Use the same two tries
         # as a withdrawal. Never relabel the first body with newer inputs.
+        if got is not None and got.get("nowait"):
+            return got                              # checked line by line before it is sent (_deliver)
+        if got is None and board_nowait.on(sport) and (_sources(sport, time.time())[0] != src[0]
+                                                  or (_current_gen(sport) or 0) > ((snap or {}).get("gen") or 0)):
+            continue                                # not kept = not checked line by line: only while nothing changed at all
+        if got is None and board_nowait.returning(sport, snap, listing):
+            continue                                # it would bring back a line its app took down after this primary board was read
         if (got is not None and _READY.get(sport) is got
                 and _why_not(srv, sport, got, time.time()) == "switch or hold changed"):
             continue
@@ -593,6 +691,11 @@ def _inline(srv, sport, make, why):
             return got or {"body": body, "etag": None, "br": None}
     import board_handoff
     raise board_handoff.NotYet("changed during build")  # never send superseded bytes or spin on a changing board
+
+
+def _current_gen(sport):
+    import workspace_sports as ws
+    return (ws._SNAP.get(sport) or {}).get("gen")
 
 
 def _first(srv, sport, make, now):
@@ -603,7 +706,7 @@ def _first(srv, sport, make, now):
     if not board_handoff.on() or now - _TRIED.get(sport, 0) < LEAST_S or now < _FAILED.get(sport, 0):
         return None
     run = _start(srv, sport, make, first=True)
-    got = board_handoff.first(sport, now)
+    got = board_handoff.first(sport, now, srv)
     if got is not None:
         STATS["carried"] += 1
         return got
@@ -670,7 +773,9 @@ def keep(srv, sport, body, snap, listing, src):
     if not isinstance(body, bytes) or not snap or not snap.get("at"):
         return None
     basis = _basis(snap, listing)
-    if withdrawn(sport, basis, now):
+    # nowait-1231: a finished board is kept and the lines that left meanwhile are taken out before it is sent
+    left = _earlier if board_nowait.on(sport) and getattr(src, "held", None) is not None else withdrawn
+    if left(sport, basis, now):
         return None
     due = snap.get("price_due")                         # already passed: a board kept through a failed read, served as before
     ends = [x for x in (snap.get("exchange_due"), due if due and due > now else None, (listing or {}).get("stop")) if x is not None]
@@ -690,8 +795,24 @@ def keep(srv, sport, body, snap, listing, src):
     coverage = member_coverage.bind(sport, snap, listing, base or body, now, grade_every)
     until = min(min(ends, default=float("inf")), retry)
     same, have, prices = src
+    nowait = None
+    if left is _earlier:
+        tail = cur[6] if cur and cur[5] is grade_every.origin(sport, body) else None
+        clocks = [(snap.get("exchange_due"), True), (due if due and due > src.at else None, False), ((listing or {}).get("stop"), False),
+                  (retry if proof_until is None or retry < proof_until else None, False), (proof_until, True),
+                  ((listing or {}).get("proof_until"), True)]
+        try:
+            nowait = board_nowait.major(sport, src, snap, listing, basis, clocks, tail, base or body, body)
+        except Exception:                               # noqa: BLE001 - its rows cannot be told apart
+            board_nowait.failed(sport)
+        if nowait is None:
+            left = withdrawn                            # kept, served and retired whole, by the rules of before
+        else:                                           # the panel that graded this board may have come after the build began
+            same = (*same[:2], (*same[2][:-1], nowait.panel), *same[3:])
+    if nowait is None and board_nowait.returning(sport, snap, listing):
+        return None                                     # nobody takes a line out of this one: it must not have one that left
     with _KEEP[sport]:
-        if withdrawn(sport, basis, time.time()):
+        if left(sport, basis, time.time()):
             return None
         old = _READY.get(sport)
         if read and old and ((old["gen"], old["at"]) > (snap["gen"], now)
@@ -704,11 +825,13 @@ def keep(srv, sport, body, snap, listing, src):
             STATS["same"] += 1
         else:
             etag, br = srv.compress_br(body, "application/json")
-        if withdrawn(sport, basis, time.time()):
+        if left(sport, basis, time.time()):
             return None                             # an older background pass cannot overwrite the corrected answer
         e = {"body": body, "etag": etag, "br": br, "at": now, "snap_at": snap["at"], "gen": snap["gen"], "until": until, "same": same,
              "proof_until": proof_until, "have": have, "prices": prices, "coverage": coverage, "listing_basis": basis,
              "pp_sources": (listing or {}).get("pp_sources", {})}
+        if nowait:
+            e["nowait"] = nowait
         if old is None or (old["gen"], old["at"]) <= (e["gen"], now):   # a slower pass never replaces a newer board
             try:
                 import img_index
@@ -730,7 +853,8 @@ def keep(srv, sport, body, snap, listing, src):
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
-        board_first.note(srv, sport, body, dict(snap, listing_basis=basis), src, until)
+        extra = {"nowait": (nowait, None)} if nowait else {}
+        board_first.note(srv, sport, body, dict(snap, listing_basis=basis, **extra), src, min(until, nowait.first) if nowait else until)
     except Exception:                                   # noqa: BLE001 - never the board's problem
         STATS["errors"] += 1
     import board_handoff
@@ -912,7 +1036,7 @@ def _warm_attempt(srv, sport, make, optional, token, missing, retry):
             raise ValueError("no board")
         phase("publication")
         got = keep(srv, sport, body, snap, listing, src)
-        if snap is not None and withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
+        if snap is not None and not (got or {}).get("nowait") and withdrawn(sport, got["listing_basis"] if got else _basis(snap, listing), time.time()):
             raise Superseded()
         if got is None or _READY.get(sport) is not got:
             STATS["unkept"] += 1
@@ -1075,7 +1199,7 @@ def state(srv):
     now = time.time()
     with _PANEL_LOCK:
         panels = {s: {"changes": x[3], "last_gap_s": x[4]} for s, x in _PANELS.items()}
-    return {"on": on(), "warm": warm_on(), **STATS, "waited": dict(WAITED), "without_prices": dict(sq.BARE), "panels": panels,
+    return {"on": on(), "warm": warm_on(), **STATS, "nowait": board_nowait.state(), "waited": dict(WAITED), "without_prices": dict(sq.BARE), "panels": panels,
             "kept": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "ends_in_s": round(_end(srv, e) - now),
                          "servable": _why_not(srv, s, e, now) or "yes"} for s, e in list(_READY.items())}}
 
