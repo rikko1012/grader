@@ -36,6 +36,30 @@ const balance = r => { const ps = prices(r); return ps.length ? Math.max(...ps.m
 export const playerId = r => r.player.group || r.player.key;
 export const propKey = r => [r.sport, r.event.id, playerId(r), r.market.stat, r.market.period].join('|');
 export const playerKey = r => [r.sport, r.event.id, playerId(r)].join('|');
+/* Stars (PC-02). A star is saved under the player id of the line it was tapped on (sport|player.key), which is one app's id. Where the server
+   proved that two apps' ids are one athlete (player.group), a star on any of them is a star on the player, and taking it off takes them all.
+   recs = the sport's board rows. -> the saved stars that stand for this row's player. */
+const ATHLETES = new WeakMap(), NO_ONE = new Map();
+function athletes(recs) {
+  if (!recs) return NO_ONE;
+  let x = ATHLETES.get(recs);
+  if (!x) { x = new Map(); for (const r of recs.values()) if (r.player.group) x.set(r.player.key, r.player.group); ATHLETES.set(recs, x); }
+  return x;
+}
+export const athleteOf = (key, recs) => athletes(recs).get(key) || key;
+export function starsOf(r, watch, recs) {
+  const own = r.sport + '|' + r.player.key, sport = r.sport + '|';
+  if (!r.player.group && !athletes(recs).size) return watch.includes(own) ? [own] : [];
+  const who = r.player.group || athleteOf(r.player.key, recs);
+  return watch.filter(k => k === own || k.startsWith(sport) && athleteOf(k.slice(sport.length), recs) === who);
+}
+/* a new star on a card that holds several app ids of one athlete is saved for each of them, so the bell, the notices and a watchlist build
+   (they read sport|player.key) follow every line of the card */
+export function starKeys(r, recs) {
+  const who = r.player.group || athleteOf(r.player.key, recs), keys = new Set([r.player.key]);
+  if (recs && athletes(recs).size) for (const x of recs.values()) if (playerId(x) === who) keys.add(x.player.key);
+  return [...keys].map(k => r.sport + '|' + k);
+}
 export const lineId = r => [r.sport, r.offer.platform, r.offer.offer_id].join('|');
 
 /* The line a row shows when the sort does not rank lines itself (start time, player name): a line the model itself picked first (every

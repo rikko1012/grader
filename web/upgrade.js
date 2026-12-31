@@ -367,7 +367,8 @@
     boards: Object.fromEntries(Object.keys(SPORTS).map((k) => [k, { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map() }]))
   };
   const offerKey = (book, id) => book + "|" + id;
-  const propKey = (r) => [r.event.id, r.player.key, r.market.stat, r.market.period].join("|");
+  /* player.group: two apps' ids the server proved to be one athlete are one prop (upgrade-lines.js). own = the app's own id, to compare one offer with itself */
+  const propKey = (r, own) => [r.event.id, !own && r.player.group || r.player.key, r.market.stat, r.market.period].join("|");
   const sportKey = (ev, pkey, stat, period, line, book) => [ev, pkey, stat, period, Number(line), book].join("|");
   /* a board read sends back the ETag of the copy it holds: an unchanged board answers 304 with no body (audit 2026-11-04, polling).
      Its own path, so a 304 is never an error and the browser cache never adds a second copy. A busy server is retried as api() does. */
@@ -3050,7 +3051,7 @@
     if (!now || now.sport !== rec.sport || now.offer.platform !== rec.offer.platform
       || now.offer.offer_id !== rec.offer.offer_id || now.offer.revision !== rec.offer.revision || now.offer.line !== rec.offer.line)
       throw new Error('offer_changed');
-    if (propKey(now) !== propKey(rec)) {
+    if (propKey(now, true) !== propKey(rec, true)) {
       // A quote-only board can use source IDs instead of resolved player and
       // event IDs. Ask for the board again, never follow a different identity.
       const changed = new Error('offer_changed');

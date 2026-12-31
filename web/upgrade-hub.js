@@ -2,7 +2,7 @@
  * No grades or prices are calculated here. The original pages and their tools stay intact.
  */
 import {panels as cardPanels} from '/upgrade/cards.js';
-import {groupProps,groupPlayers,lineId,playerId,propKey as linePropKey,playerAlternate} from '/upgrade/lines.js';
+import {groupProps,groupPlayers,lineId,playerId,athleteOf,starKeys,starsOf,propKey as linePropKey,playerAlternate} from '/upgrade/lines.js';
 export function mount(C) {
   /* UI_NEXT (redesign 2026-11-11): the page's head script chose the design (UI_NEXT=1 or the member's /preview/next cookie) and
      loaded its sheets; hub.css is not loaded with it. Display only: no number on the board or a card differs between the designs. */
@@ -136,13 +136,14 @@ export function mount(C) {
     &&!r.extra&&!r.exchange_only&&!r.comparison_only&&!C.oneSided(r)&&!offFact(r)&&r.offer[s.side]?.offered===true&&!C.started(r)&&!unavailableReason(r);};
   function starLines(){
     const want=new Map(),got=new Map();
-    for(const k of H.watch){const i=k.indexOf('|'),s=k.slice(0,i);if(i>0){if(!want.has(s))want.set(s,new Set());want.get(s).add(k.slice(i+1));}}
+    for(const k of H.watch){const i=k.indexOf('|'),s=k.slice(0,i);if(i>0){if(!want.has(s))want.set(s,new Set());want.get(s).add(athleteOf(k.slice(i+1),starRecs(s)));}}
     for(const [s,players] of want){
       const b=allowed().includes(s)?R.boards[s]:null;if(!b?.at)continue;
-      for(const r of b.recs.values())if(players.has(r.player.key)&&starLine(r)){const k=playerKey(r),l=got.get(k);if(l)l.push(r);else got.set(k,[r]);}
+      for(const r of b.recs.values()){const who=r.player.group||athleteOf(r.player.key,b.recs);if(players.has(who)&&starLine(r)){const k=s+'|'+who,l=got.get(k);if(l)l.push(r);else got.set(k,[r]);}}
     }
     const letter=r=>r.scout.letter_held?-1:gradeAll.indexOf(r.scout.grade), chance=r=>disp(r.scout).p_side;
-    return H.watch.map(k=>got.has(k)?myBooks(got.get(k)).slice().sort((a,b)=>PICKEM.includes(b.offer.platform)-PICKEM.includes(a.offer.platform)||letter(b)-letter(a)||(chance(b)||0)-(chance(a)||0))[0]:null).filter(Boolean);
+    const people=new Set(H.watch.map(k=>{const i=k.indexOf('|'),s=k.slice(0,i);return s+'|'+athleteOf(k.slice(i+1),starRecs(s));}));   /* two saved ids of one athlete are one chip */
+    return [...people].map(k=>got.has(k)?myBooks(got.get(k)).slice().sort((a,b)=>PICKEM.includes(b.offer.platform)-PICKEM.includes(a.offer.platform)||letter(b)-letter(a)||(chance(b)||0)-(chance(a)||0))[0]:null).filter(Boolean);
   }
   window.GraderStars={
     lines:()=>starLines().map(r=>{const s=r.scout,g=String(s.grade||'').trim();return {key:key(r),name:r.player.name,side:s.side,line:r.offer.line,stat:r.market.stat_label,period:r.market.period_label,app:r.offer.platform_label,
@@ -693,6 +694,9 @@ export function mount(C) {
   const dotaSlips = () => { const b = R.boards && R.boards.dota; return !!(b && b.recs && [...b.recs.values()].some(r => r && r.slip_ok)); };
   const key = r => [r.sport,r.offer.platform,r.offer.offer_id].join('|');
   const playerKey = r => r.sport+'|'+r.player.key;
+  /* a star is saved under one app's id; a card can hold two apps' ids of one athlete (upgrade-lines.js starsOf) */
+  const starRecs = s => {const b=R.boards[s];return b?.early?b.first?.recs:b?.recs;};
+  const starsFor = r => starsOf(r,H.watch,starRecs(r.sport)), starred = r => starsFor(r).length>0;
   /* speed-1217 (SCOUT_FAST_PAGES, default on; "0" = every paint as before): the same board, drawn with less work. The page head sets
      window.scoutFast. Display mechanics only: no row, count, order, text or price age changes.
      - LIVE: the open lines of one paint (not started, source current), filtered once and read by every counter of that paint
@@ -1006,7 +1010,7 @@ export function mount(C) {
       && (!f.stat||f.stat==='all'||statKey(r)===f.stat) && (!f.league||f.league==='all'||leagueKey(r)===f.league) && (!f.game||f.game==='all'||gameKey(r)===f.game)
       && (isExchange(f.book)?H.research.exchange.matches(r,f.side):f.side==='all'||sideMatches(r,f.side)) && (!f.onlyDiff||different(r))
       && gradeMatches(r,f.minGrade)
-      && (!f.watched||H.watch.includes(playerKey(r)))
+      && (!f.watched||starred(r))
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
@@ -3025,7 +3029,7 @@ export function mount(C) {
   function row(r, group=null, g=null) {
     if(r.scout.stake_basis==='board')displayStake(r.scout);
     if(!g&&CARDS())return phoneCard(r,group);
-    const k=esc(key(r)), s=r.scout, watched=H.watch.includes(playerKey(r)), open=H.expanded===key(r)||H.detail===key(r)||(!!g&&g.lines.some(x=>key(x)===H.detail));
+    const k=esc(key(r)), s=r.scout, watched=starred(r), open=H.expanded===key(r)||H.detail===key(r)||(!!g&&g.lines.some(x=>key(x)===H.detail));
     const bk=boardPlayerKey(r), propsOpen=openPlayers.has(bk), more=moreProps(r,group);
     const toggle=g?'':more?`<button class="h-prop-toggle" data-hub="player-props" data-id="${esc(bk)}" aria-expanded="${propsOpen}" aria-label="${propsOpen?'Hide':'Show'} ${more} more ${more===1?'prop':'props'} for ${esc(r.player.name)}"${BF?'':` title="${esc(propLines(group))}"`}>${propsOpen?'−':'+'}${more}</button>`:'';
     // the matchup sits on the game header row; without headers (another sort) the row names the opponent itself
@@ -3225,7 +3229,7 @@ export function mount(C) {
      stand on the same six columns, so a number is always in the same place down the board. */
   function phoneCard(r, group=null) {
     const k=esc(key(r)), s=r.scout, name=esc(r.player.name), open=H.expanded===key(r)||H.detail===key(r), f=H.research?.card?.(r)||null, sub=!group;
-    const pick=C.offeredRead?.(r)?'over':s.side&&!notOffered(r)&&!C.oneSided(r)?s.side:'', seal=cardSeal(r), watched=H.watch.includes(playerKey(r));
+    const pick=C.offeredRead?.(r)?'over':s.side&&!notOffered(r)&&!C.oneSided(r)?s.side:'', seal=cardSeal(r), watched=starred(r);
     const full=cardMatch(r), at=cardWhen(r.event.start_utc), teams=r.sport==='soccer'&&emOf(full)*12.5>150?clubShort(full):full;
     const role=ROLE_SHORT[cardRole(r)]||cardRole(r), fits=[role,teams,at].filter(Boolean).join('....'), wide=x=>(emOf(fits+x)+3)*12.5+Math.min(emOf(r.market.stat_label)*13,175)<=280;   /* the league stands only where the line has room for it */
     const lg=[compOf(r)&&['soccer','tennis'].includes(r.sport)?compOf(r):'',H.sport==='all'?SPORTS[r.sport]||'':''].find(x=>x&&wide(x))||'';
@@ -3312,7 +3316,7 @@ export function mount(C) {
   }
   /* by player: one header per player (sticky while their props scroll), then their props by stat */
   function playerRow(p,cols) {
-    const r=p.first,watched=H.watch.includes(playerKey(r));
+    const r=p.first,watched=starred(r);
     return `<tr class="h-player-row h-span-row" data-player="${esc(p.key)}"><td colspan="${cols}"><div class="h-player-head" data-face-id="${esc(r.player.id||'')}">${faceOf(r,24)}<b>${esc(r.player.name)}</b>${rowRole(r)}<span>${esc(r.player.team)}${r.player.opponent?` vs ${esc(r.player.opponent)}`:''} · ${SPORTS[r.sport]}</span><small>${plural(p.props.length,'prop')} · ${plural(p.lines,'line')}</small><button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></div></td></tr>`;
   }
   /* ct-1204d (card speed): a prop group's line keys as the board last drew them, so markOpen can tell a group row its line is open */
@@ -5872,7 +5876,7 @@ export function mount(C) {
     const lineAnchor=lineRef?{id:lineRef.dataset.id,y:lineRef.getBoundingClientRect().top,left:lineRef.closest('.h-scroll-x')?.scrollLeft||0}:null;
     if(SWITCH()){if(H.propSeen?.who!==cardWho(r))H.propSeen={who:cardWho(r),ids:{}};H.propSeen.ids[r.market.stat+'|'+r.market.period]=key(r);}
     const playerMarkets=marketStrip(r);
-    const watched=H.watch.includes(playerKey(r));
+    const watched=starred(r);
     if(SWITCH())box.__hold?.();   /* where the member is in the card, before anything moves */
     const who=cardWho(r), inPlace=SWITCH()&&box.__card===who&&patchCard(box,r,playerMarkets,watched);
     if(!inPlace){
@@ -8016,7 +8020,7 @@ export function mount(C) {
       /* a second tap while the sheet is coming up is refused by the phone (InvalidStateError): the sheet is there, nothing to copy */
       const again=Date.now()-(H.sharedAt||0)<3000;H.sharedAt=Date.now();
       try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError'&&!(again&&e?.name==='InvalidStateError'))copy();});}catch(e){copy();}},
-    watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
+    watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const had=starsFor(r);H.watch=had.length?H.watch.filter(x=>!had.includes(x)):[...H.watch,...starKeys(r,starRecs(r.sport))].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,

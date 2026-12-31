@@ -97,6 +97,43 @@ def test_the_first_page_and_the_page_group_the_same_rows():
     assert [f"cfb|{wme.prop_key(rows[0])}", 2, 2] in props and [f"cfb|{GAME}|{HIM}", 2] in people and len(people) == 2
 
 
+def test_a_star_on_either_app_id_is_a_star_on_the_one_card():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    rows = [bare("prizepicks", "11", HIM), bare("underdog", "u-7", HIM, line=57.5), bare("underdog", "u-9", OTHER, line=20.5),
+            official(bare("prizepicks", "11", HIM, line=54.5), HIM)]
+    js = (ROOT / "web" / "upgrade-lines.js").read_text(encoding="utf8").replace("export ", "")
+    js += """
+const rows=JSON.parse(require('fs').readFileSync(0,'utf8')),recs=new Map(rows.map((r,i)=>[i,r])),[pp,ud,other,own]=rows,k=r=>r.sport+'|'+r.player.key;
+const tap=(r,w)=>{const had=starsOf(r,w,recs);return had.length?w.filter(x=>!had.includes(x)):[...w,...starKeys(r,recs)];};
+const out={lit:[pp,ud,own].map(s=>rows.map(r=>starsOf(r,[k(s)],recs).length)),off:[pp,ud,own].map(r=>tap(r,[k(ud),'cfb|someone',k(pp)])),
+  on:tap(pp,[]).sort(),again:tap(ud,tap(pp,[])),alone:tap(other,[]),sport:starsOf(pp,['nba|'+pp.player.key],recs),
+  noRows:starsOf(pp,[k(pp),k(ud)],undefined)};
+console.log(JSON.stringify(out));"""
+    got = subprocess.run([node, "-e", js], input=json.dumps(rows), capture_output=True, text=True, encoding="utf8", timeout=60)
+    assert got.returncode == 0, got.stderr[-600:]
+    out, mine = json.loads(got.stdout), ["cfb|cfb:prizepicks:11", "cfb|cfb:underdog:u-7", f"cfb|{HIM}"]
+    assert out["lit"] == [[1, 1, 0, 1]] * 3                                         # whichever line leads the card, and never the other player
+    assert out["off"] == [["cfb|someone"]] * 3                                      # one tap takes the old stars off, the rest stay
+    assert out["on"] == sorted(mine) and out["again"] == []                         # a new star follows every line of the card
+    assert out["alone"] == ["cfb|cfb:underdog:u-9"] and out["sport"] == [] and out["noRows"] == [mine[0]]
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf8")
+    assert "H.watch.includes(playerKey(r))" not in hub and hub.count("watched=starred(r)") == 4
+
+
+def test_the_books_table_reads_both_apps_and_an_offer_is_still_checked_by_its_own_id():
+    page = (ROOT / "web" / "upgrade.js").read_text(encoding="utf8")
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node")
+    js = re.search(r"const propKey = .*", page).group(0) + """
+const [a,b]=JSON.parse(require('fs').readFileSync(0,'utf8'));console.log(JSON.stringify([propKey(a)===propKey(b),propKey(a,true)===propKey(b,true)]))"""
+    rows = [bare("prizepicks", "11", HIM), bare("underdog", "u-7", HIM, line=57.5)]
+    got = subprocess.run([node, "-e", js], input=json.dumps(rows), capture_output=True, text=True, encoding="utf8", timeout=60)
+    assert json.loads(got.stdout) == [True, False] and "propKey(now, true) !== propKey(rec, true)" in page
+
+
 def test_the_card_the_strip_and_the_lines_block_use_the_one_key():
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf8")
     for name in ("boardPlayerKey", "propKeyOf", "cardWho"):
