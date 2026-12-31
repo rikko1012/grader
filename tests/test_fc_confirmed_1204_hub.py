@@ -65,9 +65,9 @@ const cases = JSON.parse(process.argv[2]);
 function block(start, end) { const i = src.indexOf(start); if (i < 0) throw new Error("no " + start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const code = block("  function age(iso) {", "\n  }\n") + block("  var STALE_DAYS", ";") + block("  function historyThrough(doc) {", "\n  }\n") + block("  function summaryHtml(r, doc) {", "\n  }\n");
-const make = new Function("esc", "sampleInfo", "unitOf", "inputsOf", "series", "SCOPE_NOTE",
+const make = new Function("esc", "sampleInfo", "unitOf", "inputsOf", "series", "SCOPE_NOTE", "ownNone", "statOf3",
                           code + "\nreturn summaryHtml;");
-const summaryHtml = make(esc, () => ({model: {n: 12, unit: "games"}}), () => "games", () => null, () => [], {});
+const summaryHtml = make(esc, () => ({model: {n: 12, unit: "games"}}), () => "games", () => null, () => [], {}, () => false, r => r.market.stat_label);
 const now = Date.now();
 console.log(JSON.stringify(cases.map(c => {
   const iso = m => m == null ? null : new Date(now - m * 60000).toISOString();

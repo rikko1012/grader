@@ -132,7 +132,7 @@ console.log(JSON.stringify([one(0),one(16.17),one(11.81),one(33),two(.7),two(1),
 """, ROOT / "web/v3/splits.js")
     assert out == ["0.0", "16.2", "11.8", "33.0", "0.70", "1.00", "\u2014", "Dec 24", "Nov 3, 2019", ""]
     js = (ROOT / "web/v3/splits.js").read_text(encoding="utf-8")
-    assert "one(z.pct) + '%</text>" in js and "numbers.push([label, one(avg(recorded)), avg(recorded)" in js
+    assert "one(z.pct) + '%</text>" in js and "iceTime(mean) : one(mean), mean" in js
 
 
 @node

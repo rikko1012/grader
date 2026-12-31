@@ -3,7 +3,7 @@ NBA, NFL, soccer and tennis, in a real browser against the real Handler (no netw
 light.
 
 Each card:
-- names its list in the list's own unit ("Recent series shown" for CS2 / LoL, "Recent matches shown" for tennis, "Recent games shown"
+- names its list in the list's own unit ("Recent series shown" for CS2 / LoL, "Recent matches shown" for tennis and soccer, "Recent games shown"
   otherwise) with the count the doc's list really holds, and never says "Games on file";
 - prints the newest result's date as "Latest result" (the list is newest first);
 - prints "Model sample" only when the doc carries a forecast count that belongs to this record (absent on a doc with none);
@@ -27,7 +27,7 @@ from tests.test_ui_v3_player_browser import setup, page, open_card, close, PHONE
 
 SHOTS = Path(os.environ.get("AR_SHOTS") or "")
 BEFORE = os.environ.get("AR_BEFORE") == "1"
-UNIT = {"cs2": "series", "lol": "series", "tennis": "matches"}
+UNIT = {"cs2": "series", "lol": "series", "tennis": "matches", "soccer": "matches"}
 
 
 def said(day):

@@ -143,6 +143,49 @@ def test_price_only_over_has_no_invitation_to_compare_missing_games(phone, monke
     assert not p.errors
 
 
+@pytest.mark.parametrize("kind,width", [("goblin",320), ("demon",390), ("goblin",1280)])
+def test_goblin_and_demon_lines_print_the_chance_without_a_letter(phone, monkeypatch, singles, kind, width):
+    """Letters stand on standard lines only. The chance, its note and Stake 0U stay."""
+    document(singles, monkeypatch)
+    r, detail, _ = copies()
+    now = r.pop("form_projection")["at"]
+    r.pop("research_sample")
+    r.pop("point_estimate")
+    end = now + 75
+    r.update(sport="cfb", price_ladder_only=True, view_only=True, research_only=True, slip_ok=False, inventory_until=end+60)
+    r["player"].update(name="Example Player", team="HOME", opponent="AWAY", role="WR")
+    r["event"].update(teams=["HOME","AWAY"], label="HOME vs AWAY", id_kind="canonical")
+    r["offer"].update(platform="prizepicks", platform_label="PrizePicks", over={"offered":True}, under={"offered":False}, line=44.5)
+    r["market"].update(stat="rec_yds", stat_label="Receiving Yards", period="full_game", period_label="Full game", line_type=kind)
+    s = r["scout"]
+    s.update(ap="history", side="over", grade=None, model_grade="A", units=0, units_model=0, p_side=.714286, p_over=.714286, p_under=None, p_push=0,
+             projection=58.4, alternate_until=end, hold=dict(short="Standard line 54.5", reason="A letter refers to the standard line only."),
+             validation=dict(kind="alternate_history", label="Recent form", detail="History estimate from 20 decided games at this line, adjusted toward even."))
+    detail.update(record=r, books=[], history=dict(series=[], scope="full_game"))
+    p = render(phone, monkeypatch, r, detail, int(now*1000), width)
+    p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7000)
+    row = p.locator("#hub-rows tr[data-record]").filter(has_text="Example Player").first
+    row.locator(".h-form-band").wait_for(state="attached", timeout=7000)
+    assert not row.locator(".h-form-band b").count() and "No grade" in row.inner_text() and "71.4%" in row.inner_text()
+    no_h_scroll(p)
+    snap(p, f"{kind}-row-{width}")
+    for sel in [".h-player",".pc-name",".h-c-player"]:
+        if row.locator(sel).first.is_visible():
+            row.locator(sel).first.tap()
+            break
+    else:
+        row.tap()
+    card = p.locator("#hub-decision")
+    card.locator(".h-form-band").wait_for(timeout=5000)
+    text = card.text_content()
+    assert not card.locator(".h-form-band b").count() and "Form grade" not in text and "Model grade" not in text
+    assert "No grade" in text and "Recent form" in text and "71.4%" in text and "0U" in text and "from 20 decided games at this line" in text
+    assert not card.locator("button.h-dec-add").count()
+    no_h_scroll(p)
+    snap(p, f"{kind}-open-{width}")
+    assert not p.errors, p.errors
+
+
 @pytest.mark.parametrize("sport,width", [("cfb",320), ("soccer",390), ("nba",320), ("nba",390), ("nba",1280), ("cfb",1280)])
 def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     document(singles, monkeypatch)
@@ -187,7 +230,11 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
         p.locator('#hub-empty [data-hub="include-alts"]').tap(timeout=7000)
     row=p.locator("#hub-rows tr[data-record]").filter(has_text="Example Player").first
     row.wait_for(timeout=7000)
-    assert row.locator(".h-offered-band b").inner_text()=="D"
+    # a demon line prints its chance and note, never a letter; the standard Over-only line keeps its own
+    if binary:
+        assert not row.locator(".h-offered-band b").count()
+    else:
+        assert row.locator(".h-offered-band b").inner_text()=="D"
     percent="16.7%" if triple else "17.9%" if binary else "47.1%"
     assert percent in row.inner_text()
     snap(p,f"one-row-{sport}-{width}")
@@ -198,7 +245,9 @@ def test_one_sided_display_only(phone, monkeypatch, singles, sport, width):
     else:
         row.tap()
     card=p.locator("#hub-decision")
-    card.locator(".h-offered-band b").wait_for(timeout=5000)
+    card.locator(".h-offered-band" if binary else ".h-offered-band b").wait_for(timeout=5000)
+    if binary:
+        assert not card.locator(".h-offered-band b").count() and "Form grade" not in card.text_content()
     snap(p,f"one-open-{sport}-{width}")
     assert "0U" in card.text_content() and not card.locator("button.h-dec-add").count()
     assert percent in card.inner_text() and "52.9%" not in card.inner_text()

@@ -114,7 +114,7 @@
     // Keep Map 1 etc. in the subtitle. Never expand a row into map results.
     const [unit,plural] = ['cs2','lol','dota','valorant','cod'].includes(r.sport) ? ['Series','series'] :
       r.sport === 'tennis' ? ['Match','matches'] : ['Game','games'];
-    const heading = esc(r.market.stat_label || r.market.stat) + ' · ' + esc(r.market.period_label || r.market.period);
+    const heading = esc(window.scoutNames?.statName?.(r) || r.market.stat_label || r.market.stat) + ' · ' + esc(r.market.period_label || r.market.period);
     const picker = cross.length > 1 ? '<label class="lr-choose">Compare with<select data-lr="alt">' +
       cross.map((q,i) => '<option value="' + i + '"' + (at === i ? ' selected' : '') + '>' + esc(option(q)) + '</option>').join('') +
       '</select></label>' : '';
@@ -347,7 +347,7 @@
     const err = 'ml-error-' + s.token;
     return '<details class="rx-panel lr-test" data-ml-test="'+s.token+'"><summary>' +
       '<span>Check another line</span><small>Manual</small></summary>' +
-      '<div class="ml-body"><p><b>' + esc(r.market.stat_label || r.market.stat) + '</b> · ' +
+      '<div class="ml-body"><p><b>' + esc(window.scoutNames?.statName?.(r) || r.market.stat_label || r.market.stat) + '</b> · ' +
       esc(r.market.period_label || r.market.period) + ' · ' + esc(label(r)) + ' ' + number(r.offer.line) + '</p>' +
       '<p>Use the same stat and period.</p>' +
       '<div class="ml-fields"><label>Your line<input type="text" inputmode="decimal" maxlength="12" autocomplete="off" '+

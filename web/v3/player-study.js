@@ -12,6 +12,7 @@
   const mean = rows => rows.reduce((s, g) => s + g.value, 0) / rows.length;
   const one = n => n.toFixed(1);
   const rowName = (c, n) => c.r.sport === 'tennis' || c.r.sport === 'soccer' ? (n === 1 ? 'match' : 'matches') : (n === 1 ? 'game' : 'games');
+  const sameClub = (sport, a, b) => window.ScoutDefense?.sameClub ? window.ScoutDefense.sameClub(sport, a, b) : a.toLowerCase() === b.toLowerCase();
   const nLabel = (c, n) => n + ' ' + rowName(c, n);
   const observed = (c, n) => c.r.sport === 'nhl' ? Math.round(n * 60) / 60 : n;
   const sports = new Set(['nba','wnba','cbb','nfl','cfb','nhl','mlb','tennis','soccer']);
@@ -21,7 +22,7 @@
   const pulse = icon('M3 19h18M3 14l6-6 4 4 8-9m-6 0h6v6',20);
   const sliders = icon('M3 6h3m4 0h11M3 18h11m4 0h3M8 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4m8 12a2 2 0 1 0 0 4 2 2 0 1 0 0-4');
   const section = (action, name) => '<button type="button" data-study-go="' + action + '">' + name + right + '</button>';
-  const title = c => c.stat || text(c.r.market.stat_label) || text(c.r.market.stat).replace(/_/g, ' ');
+  const title = c => c.stat || text(globalThis.scoutNames?.statName?.(c.r)) || text(c.r.market.stat_label) || text(c.r.market.stat).replace(/_/g, ' ');
   const active = c => num(c.line) && c.comparable && (!c.research?.history_scope || c.research.history_scope === c.r.market.period);
   const basis = c => c.line === c.offeredLine ? 'Line ' : 'Test line ';
   const side = c => c.side === 'over' || c.side === 'under' ? c.side : null;
@@ -109,7 +110,7 @@
     binary('starter','Starting role',g => g.starter,['Starts','Off bench']);
     binary('home','Venue',g => g.home,['Home','Away']);
     const opp = text(c.r.player?.opponent);
-    if (opp) binary('opponent','Opponent',g => text(g.opponent) ? text(g.opponent).toLowerCase() === opp.toLowerCase() : null,['vs ' + opp,'Other opponents']);
+    if (opp) binary('opponent','Opponent',g => text(g.opponent) ? sameClub(c.r.sport, text(g.opponent), opp) : null,['vs ' + opp,'Other opponents']);
     // A teammate missing from a box score has unknown status. Both cohorts
     // require an explicit positive or negative appearance, never name absence.
     if (['nba','nfl','wnba','cbb','cfb'].includes(c.r.sport)) {
@@ -237,12 +238,15 @@
     return '<div class="pgs-choices" role="group" aria-label="Recent sample">' +
       [...options,ln].map(v => pick('span',v,v === ln ? 'All ' + ln : 'Last ' + v,n)).join('') + '</div>';
   }
+  const WORK = new Set(['targets','rush_att','pass_att','offense_snaps','red_zone_targets','red_zone_carries','pass_air_yds']);
   function breakdown(c, cohorts, measures, options) {
     if (cohorts.length < 2) return '';
     const lines = [];
     for (const m of measures) {
       const sets = cohorts.map(gs => gs.map(m.read).filter(num));
       if (sets.some(s => !s.length)) continue;
+      // Work a football player never does is not a change. A 0 in one sample only is.
+      if (/^(nfl|cfb)$/.test(c.r.sport) && WORK.has(m.key) && sets.every(s => s.every(v => v === 0))) continue;
       const vals = sets.map(s => s.reduce((a,b)=>a+b,0)/s.length);
       const part = sets.some((s,i) => s.length !== cohorts[i].length);
       const display = i => (m.key === 'minutes' && c.r.sport === 'nhl' ? m.fmt(vals[i]) : one(vals[i]) +
@@ -407,7 +411,13 @@
     'aces double_faults games_won games_played sets_played sets_won break_points_won tie_breakers_played blocked_shots ' +
     'faceoffs_won shots_against power_play_points goals_allowed pass_cmp pass_att pass_td pass_int rush_att rec receptions ' +
     'targets rush_td rec_td rush_rec_td pass_rush_rec_td solo_tackles sacks_taken home_runs hits total_bases batter_walks ' +
-    'batter_strikeouts stolen_bases rbi hits_runs_rbi pitcher_outs pitcher_strikeouts walks_allowed hits_allowed earned_runs runs').split(' '));
+    'batter_strikeouts stolen_bases rbi hits_runs_rbi pitcher_outs pitcher_strikeouts walks_allowed hits_allowed earned_runs runs ' +
+    'breakpoints_won passes_attempted goals_assists clearances shots_assisted').split(' '));
+  // A half line can tie only on a stat that is itself scored in parts.
+  const inParts = m => /(?:^|[ _])per[ _]|fantasy|fpts|sacks?\b(?!_taken)|%|percent|\brat(?:e|ing)|\btime\b|minutes|distance|average/i.test(m.stat + ' ' + (m.stat_label || ''));
+  const countLine = (m, l) => counts.has(m.stat) || Number.isInteger(l * 2) && !Number.isInteger(l) && !inParts(m);
+  // Yards and plus/minus can end below 0, so their Under has no floor.
+  const belowZero = m => /plus|yds|yards|longest/i.test(m.stat + ' ' + (m.stat_label || ''));
   const setMarket = c => c.r.sport === 'tennis' && c.r.market.stat === 'games_won' && c.r.market.period === 'set1';
   function setScores(c, prefs) {
     const lost = prefs.set === 'lost';
@@ -428,10 +438,10 @@
     const rows = src.filter(g=>g?.group === allowed && num(g.value) && text(g.label) && g.label.length < 96).slice(0,6);
     if (!rows.length) return '';
     return '<section class="pgs-section">' + heading(allowed,'') + '<dl class="pgs-facts">' +
-      rows.map(g=>'<div><dt>'+esc(g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
+      rows.map(g=>'<div><dt>'+esc(window.scoutNames?.measureName?.(g.label) || g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
   }
   function guide(c, prefs) {
-    const l = c.line, integer = counts.has(c.r.market.stat), whole = Number.isInteger(l);
+    const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l), signed = belowZero(c.r.market);
     const threshold = (name,str) => {
       const blocked = c.r.offer[name.toLowerCase()]?.offered === false;
       return '<div' + (blocked ? ' class="is-off"' : '') + '><span>' + name + '</span><b>' + esc(str) + '</b>'
@@ -443,7 +453,7 @@
     const sides = ['over','under'].filter(s=>c.r.offer[s]?.offered === true);
     return '<section class="pgs-guide">' + heading('Reading the line',esc(basis(c) + l))
       + (extra ? '<p>' + esc(extra) + '</p>' : '') + '<div class="pgs-goals">'
-      + (l > 0 || !integer ? threshold('Under', integer ? (l <= 1 ? '0' : (Math.ceil(l)-1) + ' or fewer') : 'Below ' + l) : '')
+      + (l > 0 || !integer || signed ? threshold('Under', integer ? (l <= 1 && !signed ? '0' : (Math.ceil(l)-1) + ' or fewer') : 'Below ' + l) : '')
       + threshold('Over', integer ? (Math.floor(l)+1) + ' or more' : 'Above ' + l) + '</div>'
       + '<p class="pgs-note">' + (sides.length === 1 ? 'Only ' + cap(sides[0]) + ' is offered. ' : '')
       + ((whole || !integer) ? 'Exactly ' + l + ' is on the line. Check the book’s tie rules. ' : '')
@@ -484,7 +494,7 @@
     }
     const focus = compareMode ? (options.length ? compare(c,model,prefs) : '') + (teams.length ? teamCompare(c,model,prefs) : '') :
       rows.length ? trends(c,model,prefs) + (setMarket(c) && active(c) ? setScores(c,prefs) : '') : guide(c,prefs);
-    const note = text(c.doc.history?.research_note);
+    const said = text(c.doc.history?.research_note), note = V.researchNote ? V.researchNote(c.r, said) : said;
     if (rows.length && day(rows[0])) {
       const latest = text(rows[0].date).slice(0,10), before = Date.parse(c.r.event?.start_utc);
       const delay = before - Date.parse(latest);

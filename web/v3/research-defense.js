@@ -14,12 +14,20 @@
     if(r.sport==='tennis')return ['match','full_match'].includes(scope);
     return unit==='game'&&scope==='full_game';
   };
+  const sameClub=(sport,a,b)=>fold(a)===fold(b)||sport==='nhl'&&!!fold(a)&&CLUBS[fold(a)]===fold(b);
   const idx=(opp,stat)=>JSON.stringify([fold(opp),fold(stat)]);
   const metric=r=>{
     const stat=fold(r.market.stat).replace(/^maps? \d(-\d)? /,'');
     return r.sport==='cs2'&&stat==='hs'?'headshots':stat;
   };
-  function clubIndex(c,role=''){
+  // Hockey groups its wings by side (L, R) in the index. The app writes four clubs shorter than the index does: price_contracts/nhl_clubs.py.
+  const HOCKEY={c:'C',lw:'L',l:'L',rw:'R',r:'R',d:'D',g:'G'}, CLUBS={tb:'tbl',nj:'njd',la:'lak',sj:'sjs'};
+  Object.entries(CLUBS).forEach(([a,b])=>{CLUBS[b]=a;});
+  const cell=r=>r.sport==='nhl'?HOCKEY[fold(r.player.role)]||'':r.player.role||'';
+  // Football without positions averages passers with receivers, so that number belongs to no player (listing: the Research page's own list).
+  const FOOTBALL=/^(nfl|cfb)$/;
+  function clubIndex(c,role='',listing=false){
+    if(!role&&!listing&&FOOTBALL.test(c?.sport))return ()=>null;
     const names=new Map(), rows=(c?.defense||[]).filter(x=>comparable(x,c)&&x[8]===role);
     for(const x of rows){
       const k=idx(name(x),x[1]);
@@ -28,8 +36,9 @@
     }
     return r=>{
       if(!r||r.sport!==c?.sport||!safeUnit(r,c.unit)||!fold(r.player.opponent)||!metric(r))return null;
-      if(role&&fold(r.player.role)!==fold(role))return null;
+      if(role&&fold(cell(r))!==fold(role))return null;
       let set=names.get(idx(r.player.opponent,metric(r)));
+      if(!set?.length&&r.sport==='nhl')set=names.get(idx(CLUBS[fold(r.player.opponent)]||'',metric(r)));
       if(!set?.length)return null;
       const tid=r.player.opponent_id;
       const lg=fold(r.event.competition);
@@ -38,6 +47,12 @@
       set=set.filter(x=>!x[9]||fold(x[9])===lg);
       return set.length===1?set[0]:null;
     };
+  }
+  // One row for one player: the position's own cell first. A hockey player with a known position gets that cell or nothing;
+  // a forward without a side gets the row of all skaters.
+  function allowedTo(c,r,read=role=>clubIndex(c,role)(r)){
+    const role=cell(r), hockey=r.sport==='nhl', x=(role&&read(role))||(hockey&&role?null:read(''));
+    return x?{rate:x[2],mean:x[5],rank:x[6],total:x[7],unit:c.unit,role:hockey?(role?String(r.player.role).trim().toUpperCase():'all skaters'):x[8]||''}:null;
   }
   function spokes(rows,selected,c){
     const points=rows.filter(x=>comparable(x,c)&&key(x)===key(selected)&&x[8]===selected[8]&&x[2]>=0&&x[5]>0)
@@ -98,6 +113,6 @@
       '<div class="rx-comparison '+(plot?'has-radar':'')+'">'+plot+'<div><div class="rx-legend"><b>Opponent</b><em>League mean</em></div>'+body+'</div></div>'+
       (plot?'<p>Each spoke compares the opponent’s rate with the same stat’s league mean. Pick a stat to rank every opponent.</p>':'')+'</section>';
   }
-  const kit={key,comparable,clubIndex,render,spokes,radar};
+  const kit={key,comparable,clubIndex,allowedTo,sameClub,render,spokes,radar};
   if(typeof module==='object'&&module.exports)module.exports=kit;else root.ScoutDefense=kit;
 })(globalThis);

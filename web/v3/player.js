@@ -825,11 +825,13 @@
   /* ar-1130 (finding D): what a card's history list holds, in the list's own unit. CS2, LoL and Dota list one total per series (the
      line's maps of each series), tennis one value per match, the other sports one per game. */
   function unitOf(r, n) {
-    var many = r && (r.sport === 'cs2' || r.sport === 'lol' || r.sport === 'dota') ? 'series' : r && r.sport === 'tennis' ? 'matches' : 'games';
+    var many = r && /^(cs2|lol|dota|val|valorant|cod)$/.test(r.sport) ? 'series' : r && (r.sport === 'tennis' || r.sport === 'soccer') ? 'matches' : 'games';
     return n === 1 ? {series: 'series', matches: 'match', games: 'game'}[many] : many;
   }
   /* a window label with its real count: "Average L20" over 16 results reads "Average L20 · 16 games" (never a bare L20) */
   function winLabel(r, label, size, n) { return n < size ? label + ' · ' + n + ' ' + unitOf(r, n) : label; }
+  /* the printed name of the prop (web/upgrade-cards.js statName): one name per sport, stat and period */
+  function statOf3(r) { var ui = window.scoutNames; return String((ui && ui.statName ? ui.statName(r) : r.market.stat_label) || ''); }
   function genericGrid(r, doc) {
     var all = series(doc), line = samePeriod3(r, doc) ? lineNum(r.offer.line) : null, inv = r.scout && r.scout.side === 'under';
     if (!all.length) return '';
@@ -845,7 +847,7 @@
     var kept = r.history || {}, scope = samePeriod3(r, doc) ? r.market.period_label
       : rh.scope_label || (kept.scope === rh.scope && kept.scope_label) || String(rh.scope || '').replace(/_/g, ' ');
     return '<div class="sc-statgrid v3p-grid"><dl>' + left.join('') + '</dl><dl>' + right.join('') + '</dl>'
-      + '<p class="sc-statgrid__legend">' + esc('Past results' + ([r.market.stat_label, scope].filter(Boolean).length ? ', ' + [r.market.stat_label, scope].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
+      + '<p class="sc-statgrid__legend">' + esc('Past results' + ([statOf3(r), scope].filter(Boolean).length ? ', ' + [statOf3(r), scope].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
   }
   /* ar-1130 (finding D): the card's sample, each count under its own name. Shown = the list on this card (newest first); matching =
      every completed result of this exact stat and period that the card's read holds, counted from the date that read starts
@@ -860,7 +862,7 @@
     }
     var f = doc && doc.forecast;
     if ((r.sport === 'soccer' || r.sport === 'tennis') && f && num(f.sample) && f.side === side && near(lineNum(f.line), lineNum(r.offer.line))) {
-      return {n: f.sample, unit: r.sport === 'tennis' ? (f.sample === 1 ? 'match' : 'matches') : (f.sample === 1 ? 'game' : 'games')};
+      return {n: f.sample, unit: unitOf(r, f.sample)};
     }
     return null;
   }
@@ -910,12 +912,21 @@
     var d = sc.shown && sc.shown.basis === 'excl_push' && typeof sc.shown.p_side === 'number' ? sc.shown : sc;
     return (g.side || null) === side && near(g.chance, side ? d.p_side : null) && near(g.projection, sc.projection) && near(g.line, lineNum(r.offer.line));
   }
+  /* audit-cards-1231: the chance is withheld because the model read none of this player's results. Then no estimate is described
+     and no sample of 0 is counted; the reason above says it once. */
+  function ownNone(r) {
+    var sc = (r && r.scout) || {};
+    return !!sc.chance_withheld && /used none of this player/i.test([(sc.validation || {}).detail, (sc.hold || {}).reason].join(' '));
+  }
+  V.researchNote = function (r, note) { return ownNone(r) ? String(note || '').replace(/\s*The estimate uses[^.]*\./g, '').trim() : note; };
   var SCOPE_NOTE = {cs2: 'Each series counts once: the total of the line’s maps.', lol: 'Each series counts once: the total of the line’s games.',
-    tennis: 'Retired, walkover, abandoned and defaulted matches are left out.', soccer: 'Games the player did not play are left out; a substitute who came on counts.',
+    tennis: 'Retired, walkover, abandoned and defaulted matches are left out.', soccer: 'Matches the player did not play are left out; a substitute who came on counts.',
     nba: 'Games the player did not play are left out.', nfl: 'Games the player did not play are left out.'};
   function summaryHtml(r, doc) {
     if (!doc) return '';
-    var s = sampleInfo(r, doc), cells = [], h = doc.history || {}, f = doc.forecast || {};
+    var s = sampleInfo(r, doc);
+    if (ownNone(r)) s.model = null;
+    var cells = [], h = doc.history || {}, f = doc.forecast || {};
     var cell = function (k, label, v, sub) { return '<div data-v3p-sum="' + k + '"><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(v) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</dd></div>'; };
     if (s.shown) {
       var every = s.matching && s.matching.n === s.shown;
@@ -934,13 +945,13 @@
     var diff = s.model && rn && s.model.n !== rn ? '<p class="v3p-sum-note" data-v3p-sum-note>' + esc('Research: ' + rn + ' verified ' + unitOf(r, rn) + ' of this stat. Model estimate: '
       + s.model.n + ' ' + s.model.unit + ' at the same stat and period' + (/similar players/i.test(vd) ? ', plus the average of similar players' : '') + '.') + '</p>' : '';
     var inp = inputsOf(r, doc);
-    var rh = r.history || {}, scope = [r.market.stat_label, rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label].filter(Boolean).join(' · ');
+    var rh = r.history || {}, scope = [statOf3(r), rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label].filter(Boolean).join(' · ');
     var how = ['Scope: ' + scope + '.', 'Shown: the newest completed ' + unitOf(r, 2) + ' on this card, newest first.']
       .concat(s.matching && !every ? ['Matching: every completed ' + unitOf(r, 1) + ' of this stat and period in this card’s saved data since ' + niceDate(s.matching.since) + '.'] : [])
       .concat(s.model ? ['Model sample: the count the saved forecast used; it can reach further back than this list.'] : [])
       .concat(inp ? ['Forecast inputs: ' + inp.used + ' used in the forecast' + (inp.context ? ', ' + inp.context + ' shown for context only' : '') + ' (Behind the grade).'] : [])
       .concat([SCOPE_NOTE[r.sport] || '', series(doc).some(function (g) { return g.zero_filled; })
-        ? 'A game where the source did not list this stat counts as 0 here and is marked in the results table; other missing results are left out.'
+        ? 'A ' + unitOf(r, 1) + ' where the source did not list this stat counts as 0 here and is marked in the results table; other missing results are left out.'
         : 'A missing result is left out, never counted as 0.', 'Pushes are listed apart from hits and misses.',
         'Hit counts use today’s line, not past closing lines. The forecast is shown separately.'])
       .filter(Boolean);
@@ -991,7 +1002,7 @@
     if (noRead) { scout = false; st = Object.assign({}, st, {pick: /Player research/.test(st.pick || '') || (researchRow(r) && />\s*Research\s*</.test(st.pick || '')) ? '' : st.pick}); }
     var book = esc(bookAge(r.offer));
     return '<div class="sc-pick v3p-pick" aria-label="Pick summary">'
-      + '<div class="sc-pick__side">' + (scout ? '<span class="sc-scout-tag">Grader</span>' : '') + '<b>' + esc((!noRead ? st.side : (r.market.stat_label || '')) + (r.offer.line != null ? ' ' + r.offer.line : '')) + '</b><small>' + esc((r.market.stat_label || '') + ' · ' + (r.market.period_label || '')) + '</small></div>'
+      + '<div class="sc-pick__side">' + (scout ? '<span class="sc-scout-tag">Grader</span>' : '') + '<b>' + esc((!noRead ? st.side : statOf3(r)) + (r.offer.line != null ? ' ' + r.offer.line : '')) + '</b><small>' + esc(statOf3(r) + ' · ' + (r.market.period_label || '')) + '</small></div>'
       + '<div class="sc-pick__chance"><b>' + esc(st.chance || '—') + '</b>' + (hasChance ? '<span class="sc-meter"><i style="width:' + Math.max(0, Math.min(100, pct)) + '%"></i></span><small>Model estimate</small>' : (st.proj && st.proj !== '—' ? '<small>Projection ' + esc(st.proj) + ' · Model estimate</small>' : '')) + '</div>'
       + '<div class="sc-pick__stake">' + (st.pick ? '<span class="v3p-pickchip">' + st.pick + '</span>' : '') + (st.stake ? '<small>' + esc(st.stake.replace(/^Stake\s*/, 'Stake ')).replace(/Stake (\S+)/, 'Stake <b>$1</b>') + '</small>' : '') + (st.below || '') + '</div>'
       + '<div class="sc-pick__foot">' + (sparkHtml(r, doc, side) || '<span></span>') + (book ? '<span class="sc-book">' + book + '</span>' : '') + '</div></div>';
@@ -1380,7 +1391,7 @@
   var LINE_TYPE = {standard: 'Standard line', goblin: 'Goblin line', demon: 'Demon line'};
   function lineHeadHtml(r) {
     if (r.offer.line == null) return '';
-    return '<small>' + esc((r.market.stat_label || '') + (r.market.period_label ? ', ' + r.market.period_label : '')) + '</small><b class="sc-num"' + (L2 && String(r.offer.line).length >= 5 ? ' data-long' : '') + '>' + esc(r.offer.line) + '</b>';
+    return '<small>' + esc(statOf3(r) + (r.market.period_label ? ', ' + r.market.period_label : '')) + '</small><b class="sc-num"' + (L2 && String(r.offer.line).length >= 5 ? ' data-long' : '') + '>' + esc(r.offer.line) + '</b>';
   }
   function lineMetaHtml(r) {
     var book = esc(bookAge(r.offer));
@@ -1528,7 +1539,7 @@
           if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
-      lab('v3p-gl', payoutOnly ? 'Grade' : (ch.querySelector('.h-form-band') && r.scout.ap === 'history' || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary') ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
+      lab('v3p-gl', payoutOnly || ch.querySelector('.h-offered-band') && r.scout.offered_estimate?.kind === 'binary' ? 'Grade' : ch.querySelector('.h-form-band b') && r.scout.ap === 'history' ? 'Form grade' : baseline ? 'Grade' : ch.querySelector('.h-model-band b') || (r.scout && r.scout.ga && r.scout.side === side) ? 'Model grade' : 'Grade', null);
       var sizeKind = sv && V.stakeLabel ? V.stakeLabel(r.scout, sv.replace(/U$/, '')) : 'Stake';
       lab('v3p-sk', '<span>' + sizeKind + '</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
@@ -1566,14 +1577,14 @@
   function dockPick(r, st) {
     var per = String(r.market.period_label || ''), odd = per && !/^(full|regulation|match|maps? ?1\D+\d)/i.test(per);
     return '<span class="v3p-dock-pick" aria-hidden="true">' + (V.bookLogo ? V.bookLogo(r.offer.platform) : '') + '<span><b class="sc-num">' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) + '</b> <i>'
-      + esc(String(r.market.stat_label || '').replace(/ on maps 1 ?\+ ?2$/i, '') + (odd ? ' · ' + per : '')) + '</i></span></span>';
+      + esc(statOf3(r).replace(/ on maps 1 ?\+ ?2$/i, '') + (odd ? ' · ' + per : '')) + '</i></span></span>';
   }
   function dockSlip() {
     var el = document.querySelector('.sc-v3-tabs [data-v3-count="slip"]'), n = el ? el.textContent.trim() : '';
     return '<button type="button" class="sc-btn v3p-dock-slip" data-v3p="slip"><span class="v3p-dock-l">Slip</span>' + ((V.ICON || {}).slip || '') + '<b class="sc-num v3p-dock-n" data-v3-count="slip"' + (+n > 0 ? '' : ' hidden') + '>' + esc(n || '0') + '</b></button>';
   }
   function dockHtml(r, doc, st, k) {
-    var who = '<span class="v3p-dock-who"><b>' + esc(r.player.name) + '</b> ' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line + ' ' : '') + (r.market.stat_label || '')) + '</span>';
+    var who = '<span class="v3p-dock-who"><b>' + esc(r.player.name) + '</b> ' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line + ' ' : '') + statOf3(r)) + '</span>';
     var sub = '';
     if (r.sport === 'cs2' && doc) { var pool = mapPool(r, doc); if (pool.state === 'ok') sub = comboText(r, pool, (SEL[k] || []).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; })); }
     if (!sub) sub = bookAge(r.offer);
@@ -2330,7 +2341,7 @@
     rows.sort(function (a,b) { return group(a).localeCompare(group(b)) || a.offer.line - b.offer.line || keyOf(a).localeCompare(keyOf(b)); });
     var buttons = rows.map(function (q) {
       var m = q.market, o = q.offer, side = o.over && o.over.offered ? 'over' : 'under', current = keyOf(q) === id;
-      var level = levels[m.line_type] || 'Standard', title = m.stat_label || m.stat, period = m.period_label || m.period;
+      var level = levels[m.line_type] || 'Standard', title = statOf3(q) || m.stat, period = m.period_label || m.period;
       var cut = (o.over && o.over.offered && o.under && o.under.offered ? 'Over / Under ' : cap1(side) + ' ') + raw(o.line);
       end = Math.min(end, lineEnd(q, now));
       return '<button type="button" data-id="' + esc(keyOf(q)) + '" data-cut="' + esc(String(o.line)) +
@@ -2634,7 +2645,7 @@
   function chart2Html(r, doc, st, id, study, selection) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
-    var all = study ? study.filtered : series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
+    var all = study ? study.filtered : series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : statOf3(r), per = L3 ? per3(r) : r.market.period_label || '';
     /* A soccer full-match line can have regulation-only history. Keep the offer's
        period on the selection while labelling every result with its actual scope. */
     var rh = r.history || {}, history = doc.history || {}, scope = history.scope || rh.scope;
@@ -2876,7 +2887,7 @@
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
       + (doc.history && typeof doc.history.research_note === 'string' && (r.sport === 'soccer'
         || (r.sport === 'tennis' && r.market.period === 'set1' && doc.history.competition === 'atp_challenger'))
-        ? '<p class="v3p-c2__ctx">' + esc(doc.history.research_note) + '</p>' : '')
+        ? '<p class="v3p-c2__ctx">' + esc(V.researchNote(r, doc.history.research_note)) + '</p>' : '')
       + (study ? V.splits.controls(study, list) : '')
       + '<div class="v3p-c2__sum' + (parlayStrip && !(t && t.push) ? ' is-compact' : '') + '" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + factBar
@@ -2897,6 +2908,12 @@
          and its regulation-time label even when extra split rows are available. */
       + (study && study.changed ? '' : formCompare3(r, study ? study.source : all, line, side, n, stat, per));
   }
+  /* audit-cards-1231: a rising or falling average speaks for a side only when the last five also sit on that side of the line.
+     Up but still under it (or down but still over it) is context: d = 0 for both sides alike. */
+  function formSide(a5, b5, line, up) {
+    var move = a5 - b5, at = a5 - line;
+    return Math.abs(move) < 1e-9 || Math.abs(at) < 1e-9 || (move > 0) !== (at > 0) ? 0 : move * up;
+  }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated
      here; nothing here is a model input unless the Overview's own "Why" list marks it so. */
@@ -2913,10 +2930,10 @@
       cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), 1)) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        cand.push({d: Math.abs(a5 - b5) < 1e-9 ? 0 : (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
+        cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
       }
       var hh = doc.h2h;
-      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
+      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
         cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unit(hh.n)});
     }
     if (sc.chance_withheld) item('is-ctx', 'Held', 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), '');
@@ -2942,7 +2959,7 @@
   /* a feed that names the period inside the stat ("MAPS 1-2 Kills" + "MAPS 1-2", live Dota 2026-12-04): the period is said once, in sentence case */
   function per3(r) { return String(r.market.period_label || '').replace(/^MAPS?\b/, function (m) { return m.charAt(0) + m.slice(1).toLowerCase(); }); }
   function stat3(r) {
-    var st = String(r.market.stat_label || ''), p = String(r.market.period_label || ''), i = p ? st.toLowerCase().indexOf(p.toLowerCase()) : -1;
+    var st = statOf3(r), p = String(r.market.period_label || ''), i = p ? st.toLowerCase().indexOf(p.toLowerCase()) : -1;
     return i < 0 ? st : (st.slice(0, i) + st.slice(i + p.length)).replace(/^[\s·,\-]+|[\s·,\-]+$/g, '') || st;
   }
   function sel3Html(r, st) {
@@ -3004,7 +3021,7 @@
     if (!out && recent) return recent + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');
     var size = st && /^(?:Stake|Board stake|Grade guide)\s*([\d.]+)U$/.exec(st.stake || '');
     var sizeKind = size && V.stakeLabel && V.stakeLabel(sc, size[1]);
-    var note = sizeKind === 'Board' || sizeKind === 'Guide'
+    var note = sizeKind === 'Guide' || sizeKind === 'Board' && !/sport model assigned 0U/i.test(sc.stake_reason || '')      /* the hub's own sentence says it already */
       ? '<p class="v3p-cmp3__t v3p-cmp3__why" data-size-source>' + (sizeKind === 'Board' ? 'Board stake' : 'Grade guide') +
         ' ' + esc(size[1]) + 'U · Sport model 0U</p>' : '';
     if (!out) return note + (say ? '<p class="v3p-cmp3__t v3p-cmp3__why">' + esc(say) + '</p>' : '');      /* no figures to fold: the last games alone */
@@ -3077,8 +3094,10 @@
     if (s === 'nba' || s === 'nfl') return S ? {label: S.part_label && partGames(doc).length ? S.part_label : 'Splits', hub: 'stats'} : null;
     return null;
   }
+  /* a source's own field name ("Xg", "Full Match Keeper Conceded") in the words the rest of the card uses */
+  function named3(k) { var ui = window.scoutNames; return ui && ui.measureName ? ui.measureName(k) : k; }
   function factsOf(r, doc) {
-    var s = r.sport, out = [], add = function (k, v, n) { if (v != null && v !== '' && !HEDGE3.test(String(v))) out.push({k: k, v: String(v), n: n || ''}); };
+    var s = r.sport, out = [], add = function (k, v, n) { if (v != null && v !== '' && !HEDGE3.test(String(v))) out.push({k: named3(k), v: String(v), n: n || ''}); };
     var role = String((r.player && r.player.role) || '').trim();
     if (s === 'cs2') {
       var env = (doc.cs2_card || {}).environment || {};
@@ -3123,7 +3142,7 @@
       if (role) add('Position', role, '');
       if (S.next_opp && S.next_opp === r.player.opponent && typeof S.next_home === 'boolean') add('This game', S.next_home ? 'Home' : 'Away', (S.next_home ? 'vs ' : 'at ') + S.next_opp);
       var rg = pg.filter(function (g) { return num(g.v) && g.p > 0; }).slice(0, 10), tp = rg.reduce(function (a, g) { return a + g.p; }, 0);
-      if (rg.length >= 3 && tp > 0 && PART1[S.part]) add((r.market.stat_label || 'Stat') + ' per ' + PART1[S.part], (rg.reduce(function (a, g) { return a + g.v; }, 0) / tp).toFixed(2), 'Last ' + rg.length + ' games played · ' + RES3.toLowerCase());
+      if (rg.length >= 3 && tp > 0 && PART1[S.part]) add((statOf3(r) || 'Stat') + ' per ' + PART1[S.part], (rg.reduce(function (a, g) { return a + g.v; }, 0) / tp).toFixed(2), 'Last ' + rg.length + ' games played · ' + RES3.toLowerCase());
     } else if (s === 'soccer') {
       /* audit-cards-1210: role-aware - the prop's own stat first, then the measures of the player's job (keepers saves and shots on
          target faced, attackers shots, pass props passes), then minutes. Only averages the doc carries; exact names only. */
@@ -3187,7 +3206,7 @@
     if (!S || !S.part_label || (r.sport !== 'nba' && r.sport !== 'nfl')) return '';
     var gs = partGames(doc).filter(function (g) { return num(g.v); }).slice(0, 10).reverse();
     if (gs.length < 3) return '';
-    var stat = r.market.stat_label || 'Result', part = S.part_label, vmax = Math.max.apply(null, gs.map(function (g) { return g.v; }).concat(num(line) ? [line] : [])) || 1, pmax = Math.max.apply(null, gs.map(function (g) { return g.p; })) || 1;
+    var stat = statOf3(r) || 'Result', part = S.part_label, vmax = Math.max.apply(null, gs.map(function (g) { return g.v; }).concat(num(line) ? [line] : [])) || 1, pmax = Math.max.apply(null, gs.map(function (g) { return g.p; })) || 1;
     var cls = function (g) { return !num(line) ? '' : g.v > line ? ' is-over' : g.v < line ? ' is-under' : ' is-push'; };
     var word = function (g) { return !num(line) ? '' : g.v > line ? 'Over' : g.v < line ? 'Under' : 'Push'; };
     var cols = gs.map(function (g) {
@@ -3207,6 +3226,20 @@
   var EXTRA_TABS = [['study', 'Trends'], ['conditions', 'Compare'], ['matchup', 'Matchup'], ['shooting', 'Shooting'], ['weather', 'Weather'], ['court', 'Opponent'],
     ['lineups', 'Lineups'], ['odds', 'Odds'], ['role', 'Role'], ['history', 'Line history']];
   function isExtraTab(key) { return EXTRA_TABS.some(function (tab) { return tab[0] === key; }); }
+  /* audit-cards-1231: right after Results stands what decides a pick in this sport, only when it has something to say. Matchup leads when
+     it holds this player's own rows (matchRows3), not when it is the match price or a link alone. Other sports keep the order below. */
+  var LEAD_TABS = {nfl: ['game', 'matchup'], nhl: ['matchup', 'role'], soccer: ['matchup', 'lineups'], tennis: ['court']};
+  function leadTabs(r, list, panels) {
+    var want = (LEAD_TABS[r.sport] || []).filter(function (k) { return k !== 'matchup' || panels.matchupLead; });
+    var lead = want.map(function (k) { return list.filter(function (t) { return t[0] === k; })[0]; }).filter(Boolean);
+    return list.slice(0, 1).concat(lead, list.slice(1).filter(function (t) { return lead.indexOf(t) < 0; }));
+  }
+  /* football and hockey draw Matchup for what the opponent allows alone; any other single row waits for company */
+  function matchPanel(r, facts, rest) {
+    if (rest) return facts + rest;
+    var enough = /^(nfl|nhl)$/.test(r.sport) && / allows?( to [^<]*)?<\/dt>/.test(facts) ? 1 : 2;
+    return (facts.match(/<dt>/g) || []).length >= enough ? facts : rest;
+  }
   function tabs3Html(box, r, cur, g, panels) {
     var hubTabs = [].slice.call(box.querySelectorAll(':scope > .h-card-tabs [data-hub="card-tab"]')).map(function (b) { return [b.getAttribute('data-id'), b.textContent.trim()]; }).filter(function (t) { return t[0] && t[0] !== 'overview'; });
     var more = EXTRA_TABS.filter(function (tab) { return panels[tab[0]]; }).map(function (tab) {
@@ -3214,6 +3247,7 @@
     });
     var first = more.filter(function (t) { return t[0] === 'study' || t[0] === 'conditions'; });
     var list = [['results', 'Results']].concat(first, r.sport === 'cs2' ? [['maps', 'Maps']] : [], r.sport === 'cs2' && V.duos ? [['duo', 'Head-to-head']] : [], g ? [['game', g.label]] : [], more.slice(first.length), [['evidence', 'Evidence']], hubTabs);
+    list = leadTabs(r, list, panels);
     if (r.cs2_research_only) list = list.slice(0, 1);
     return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
   }
@@ -3279,10 +3313,10 @@
       cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, ' + esc(fx(Math.abs(gap), 1)) + ' ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length), tag: RES});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
+        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
       }
       var hh = doc.h2h;
-      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
+      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
         cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unitOf(r, hh.n), tag: RES});
     }
     if (r.sport === 'cs2') {
@@ -3290,7 +3324,7 @@
       if (p && p.dv != null) cand.push({d: Math.abs(p.dv) < 1e-9 ? 0 : p.dv * up, html: 'On ' + esc(p.names) + ' the player averages <b class="sc-num">' + esc(fx(p.v, 1)) + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map, ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : 'below') + ' the line’s pace of ' + esc(p.pace.text) + '.', smp: p.n + ' HLTV maps, last 12 months', tag: RES});
     }
     if (!samePeriod3(r, doc) && series(doc).length) {
-      ctx.push({html:'The game log covers a different period from this line. View the recorded results in Trends.', smp:'', tag:''});
+      ctx.push({html:'The ' + unitOf(r, 1) + ' log covers a different period from this line. View the recorded results in Trends.', smp:'', tag:''});
     }
     if (sc.chance_withheld) ctx.push({html: 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), smp: '', tag: ''});
     if (r.offer.moved_from != null && line != null) ctx.push({html: 'This line opened at <b class="sc-num">' + esc(r.offer.moved_from) + '</b> and is now <b class="sc-num">' + esc(line) + '</b>.', smp: bookAge(r.offer), tag: ''});
@@ -3433,7 +3467,7 @@
         (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
           'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
         form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. The new role may differ.' :
-        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
+        'Based on ' + esc(form.n) + ' results for this stat and period. Recent ' + unitOf(r, 2) + ' carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);
         if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {
@@ -3532,7 +3566,12 @@
             sample: study ? {rows: study.rows, comparable: study.comparable, shown: function () { return study.shown || []; }} : null,
             research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
           var facts3 = matchRows3(r, doc, study, side);
-          panels.matchup = extra.matchup ? facts3 + extra.matchup : (facts3.match(/<dt>/g) || []).length > 1 ? facts3 : extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
+          panels.matchupLead = !!facts3;
+          panels.matchup = matchPanel(r, facts3, extra.matchup);
+          panels.history = extra.history;
+          /* the match price stands once: in Matchup when that tab has it, else with the lineups */
+          if (panels.lineupsBare != null && /<h3>Match price</.test(extra.matchup || '')) { panels.lineups = panels.lineupsBare; panels.lineupsLabel = panels.lineupsBareLabel; }
+          panels.markets = extra.markets;
           if (cur === 'role' && panels.role && panels.matchup && V.matchFocus && V.matchFocus.hasRole && V.matchFocus.hasRole(doc)) {
             panels.role = '<button type="button" class="v3p-rolejump3" data-v3p-role>View role &amp; results in Matchup'
               + '<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18"><path d="M3 9h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + panels.role;
@@ -4251,17 +4290,28 @@
      match price. A row nothing is known for is not there. */
   /* what an opponent allows is counted per player and game (the list averages over every player who met that team), so the row says so */
   function matchRows3(r, doc, study, side) {
-    if (!part('matchup') || !/^(nba|nfl|soccer)$/.test(r.sport)) return '';
+    if (!part('matchup') || !/^(nba|nfl|nhl|soccer)$/.test(r.sport)) return '';
     var rows = [], line = lineNum(r.offer.line), stat = stat3(r), f = null, opp = oppOf(r);
     var nth = function (n) { return n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'); };
     var add = function (label, big, small) { rows.push('<div><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(big) + '</b><small>' + esc(small) + '</small></dd></div>'); };
     var at = function (over, under) { return side === 'under' ? 'Under ' + line + ' in ' + under + ' of ' + (over + under) : 'Over ' + line + ' in ' + over + ' of ' + (over + under); };
     try { f = V.matchFacts ? V.matchFacts(r) : null; } catch (e) { f = null; }
-    var a = f && f.allowed, m = f && f.match, hh = samePeriod3(r, doc) && (!study || study.comparable) && doc.h2h;
+    /* audit-cards-1231: football counts what an opponent allows to a position in a game (the card's own matchup rows, rank 1 = fewest);
+       an average over every player who met that team mixes passers with receivers and is never printed. These are
+       whole games: a quarter or half line has no such row */
+    var S = doc.sports_card, inp = r.sport === 'nfl' && r.market.period === 'full_game' && opp && S && (!S.next_opp || S.next_opp === opp) && S.engine && S.engine.rows || [];
+    var dvp = function (k) { return inp.filter(function (x) { return x && x.key === k && num(x.value) && x.pos && x.status !== 'proxy'; })[0]; }, pos = dvp('dvp_allowed_pg'), rk = dvp('dvp_rank');
+    var allows = function (to) { return opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (to ? ' to ' + to : ''); };
+    if (pos) {
+      var tn = rk && rk.pos === pos.pos && num(rk.teams) && rk.value >= 1 && rk.value <= rk.teams ? rk.teams : 0, high = rk && rk.value > tn / 2, k = tn ? high ? tn - rk.value + 1 : rk.value : 0;
+      add(allows(pos.pos), pos.value.toFixed(1) + ' per game', (k ? (k === 1 ? '' : nth(k) + ' ') + (high ? 'most' : 'fewest') + ' of ' + tn + ' teams' : '') + (num(pos.n) ? (k ? ', ' : '') + 'over ' + pos.n + (pos.n === 1 ? ' game' : ' games') : ''));
+    }
+    var a = f && r.sport !== 'nfl' && f.allowed, m = f && f.match, hh = samePeriod3(r, doc) && (!study || study.comparable) && doc.h2h;
     if (a && opp && num(a.rate) && num(a.mean) && num(a.rank) && num(a.total)) {
       var most = a.rank <= a.total / 2, n = most ? a.rank : a.total - a.rank + 1;
-      add(opp + (/s$/i.test(opp) && opp.length > 4 || opp.length <= 4 ? ' allow' : ' allows') + (a.role ? ' to ' + a.role : ''), a.rate.toFixed(1) + ' per player a ' + a.unit,
-        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(1) + ' per player');
+      var dp = r.sport === 'nhl' && a.mean < 2 ? 2 : 1;      /* 0.16 goals and 0.24 goals are not both 0.2 */
+      add(allows(a.role), a.rate.toFixed(dp) + ' per player a ' + a.unit,
+        (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(dp) + ' per player');
     }
     if (hh && hh.opponent && line != null && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
       add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, 1) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));

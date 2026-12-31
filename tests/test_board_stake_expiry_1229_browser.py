@@ -47,8 +47,9 @@ def board_read(phone, monkeypatch, sport, pricing, seconds=28):
 def test_expiry_during_split_paint_clears_the_source_note(phone, monkeypatch):
     page, line, card = board_read(phone, monkeypatch, "nba", "0")
     page.locator("#hub-detail > .v3p-tabs3").wait_for(state="attached")
-    note = card.locator("[data-size-source]")
-    assert "Board stake 1U" in note.inner_text()
+    note = card.locator(".h-allocation")                     # the one sentence that says where the stake comes from
+    assert note.inner_text() == "Board stake 1U. The sport model assigned 0U."
+    assert not card.locator("[data-size-source]").count()
     # Exercise the interval before a slow second paint without relying on
     # how many milliseconds a given runner spends opening the card.
     head = page.locator("#hub-detail > .h-card-head")
@@ -57,7 +58,7 @@ def test_expiry_during_split_paint_clears_the_source_note(phone, monkeypatch):
     assert head.evaluate("h=>h.__v3pStep") == 2
     assert not card.locator('[data-hub="build-around"]').count()
     assert "1U" not in line.inner_text()
-    assert not note.count(), note.inner_text()
+    assert note.inner_text() == "Board stake expired. Refresh this line. Stake 0U."
     assert "74.3%" in card.inner_text() and not page.errors
 
 

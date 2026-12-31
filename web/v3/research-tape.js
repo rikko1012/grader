@@ -342,7 +342,10 @@
       : [...panel.querySelectorAll('[data-rt]')].find(b => b.dataset.rt === prior.dataset.rt && b.dataset.app === prior.dataset.app);
     (next || panel.querySelector('[data-rt=list]'))?.focus({preventScroll:true});
   }
+  const nothing = s => s.status === 'gone' && !s.apps.length && !s.summary;
   function render(panel, s) {
+    if (nothing(s)) { panel.hidden = true; panel.innerHTML = ''; return; }
+    panel.hidden = false;
     const active = panel.contains(document.activeElement) ? document.activeElement : null;
     const offsets = [...panel.querySelectorAll('.rt-apps')].map(el => el.scrollLeft);
     const d = s.graph = selectedEvents(s);
@@ -450,6 +453,7 @@
       && (p.revision == null || p.revision === r.offer.revision);
   }
   function archiveStatus(s, d) {
+    if (s.status === 'gone') return '';
     if (s.status === 'pending') return '<p class="rt-note" role="status">Loading earlier records…</p>';
     if (s.status === 'error') return '<div class="rt-error"><span>Earlier changes are unavailable.</span>' + button('retry','Retry') + '</div>';
     if (!d.items.length && !s.summary && s.status !== 'idle') return '<p class="rt-note">' + e(s.reason || 'No earlier line readings for this offer.') + '</p>';
@@ -496,12 +500,13 @@
     const query = new URLSearchParams({sport:r.sport, book:r.offer.platform, id:r.offer.offer_id, tab:'line'});
     s.status = 'pending';
     render(panel,s);
-    let reply;
-    try { reply = await header.api('archive?' + query); } catch (_) {}
+    let reply, missing = false;
+    try { reply = await header.api('archive?' + query); } catch (e) { missing = e?.status === 404; }
     const node = current(s);
     if (!node || !enabled(s.ctx)) { s.status = 'idle'; return; }
     s.reason = reply?.available === false && typeof reply.reason === 'string' ? reply.reason : '';
-    if (reply?.available === false) s.status = 'empty';
+    if (missing) s.status = 'gone';                 // no archive is kept for this listing: asking again cannot help
+    else if (reply?.available === false) s.status = 'empty';
     else if (!sameOffer(s.ctx.r, reply)) s.status = 'error';
     else {
       try {
@@ -531,6 +536,7 @@
     }
     s.ctx = ctx;
     if (!s.apps.length && !s.enabled && !s.summary) return null;
+    if (nothing(s)) return '';
     /* paint3 inserts only the active tab's HTML. A stable host lets the user
        scrub or filter without resetting replay controls in the same panel. */
     queueMicrotask(() => {

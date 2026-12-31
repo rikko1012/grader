@@ -989,12 +989,14 @@
      const marks=Array.from(ids).slice(0,2).map(bookLogo).join('');
      return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
    };
+   /* the name the row and the card print (upgrade-cards.js statName); the feed's own names stay searchable in labels */
+   const printed=r=>String(globalThis.scoutNames?.statName?.(r)||r.market.stat_label||r.market.stat);
    function collectMarket(x,r){
      x.n++;
      if(finite(r.scout?.projection))x.projected++;
      x.apps.add(r.offer.platform_label||display(r.offer.platform));
      x.ids.add(r.offer.platform);
-     x.labels.add(r.market.stat_label||x.name);
+     x.labels.add(r.market.stat_label||x.name);x.labels.add(x.name);
      if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
    }
    function loadMarkets(){
@@ -1007,7 +1009,7 @@
        const id=r.sport+'|'+r.market.stat;
        let x=groups.get(id);
        if(!x){
-         const name=String(r.market.stat_label||r.market.stat),pair=String(r.player.name||'').includes(' + ');
+         const name=printed(r),pair=String(r.player.name||'').includes(' + ');
          const short=pair?name.replace(/\s*\(combo\)$/i,'')+' duo':shortMarkets[r.market.stat]||name;
          x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
          x.periods=new Map();
@@ -1018,7 +1020,7 @@
        if(!period)continue;
        let bucket=x.periods.get(period);
        if(!bucket){
-         const name=M.familyName(r.market.stat_label||x.name);
+         const name=M.familyName(printed(r)||x.name);
          bucket={id,name,short:name,pair:x.pair,stat:x.stat,sport:x.sport,period,period_label:r.market.period_label||r.market.period,
            n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
          x.periods.set(period,bucket);
@@ -1172,7 +1174,7 @@
          if(!over&&!under||ctx.rows.has(id))continue;
          ctx.rows.set(id,r);
          const sides=over&&under?'Over / Under':over?'Over':'Under', kind=r.market.line_type==='goblin'?'Goblin':r.market.line_type==='demon'?'Demon':'Alternate';
-         const meta=[r.market.stat_label,r.market.period_label].filter(Boolean).map(e).join(' · ');
+         const meta=[printed(r),r.market.period_label].filter(Boolean).map(e).join(' · ');
          const options=r.ladder_size>1?r.ladder_size+' lines':kind;
          rows.push(button('more-open','<span class="rx-market-copy"><b>'+e(r.player.name)+'</b><small>'+meta+'</small><small>'+e(r.event.label||'')+'</small></span>'+
            '<span class="rx-more-offer"><small>'+sides+'</small><b>'+e(String(r.offer.line))+'</b><small>'+e(options)+'</small></span>',id));
@@ -1444,8 +1446,7 @@
        let by=allowedBy.get(c);
        if(!by)allowedBy.set(c,by={roles:new Set(c.defense.map(x=>x[8])),read:new Map()});
        const read=role=>{if(!by.roles.has(role))return null;if(!by.read.has(role))by.read.set(role,D.clubIndex(c,role));return by.read.get(role)(r);};
-       const x=(r.player.role&&read(r.player.role))||read('');
-       if(x)out.allowed={rate:x[2],mean:x[5],rank:x[6],total:x[7],unit:c.unit,role:x[8]||''};
+       out.allowed=D.allowedTo(c,r,read);
      }
      return out;
    }
@@ -1740,7 +1741,7 @@
         (positions.length>1?sel('position',position,positions.map(x=>[x,x||'All roles']),'Role'):'')+
         sel('rank',orderDef,[['soft','Most allowed'],['tough','Least allowed'],['today','On this board first']],'Order opponent ranks'));
      const rows=eligible.filter(x=>x[1]===market&&x[8]===position);
-     const opponent=D.clubIndex(c,position);
+     const opponent=D.clubIndex(c,position,true);
      for(const r of list){
        if(r.sport!==sp||unavailable(r))continue;
        const x=opponent(r);
