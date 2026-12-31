@@ -580,10 +580,11 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 from . import nhl_pp_columns
                 try:
                     columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
-                                                       nhl_finish or deadline, time.monotonic, _size))
+                                                       nhl_finish or deadline, time.monotonic, _size,
+                                                       ordinary=nhl_finish is None))
                 except nhl_pp_columns.BAD:
                     columns.clear()
-                return len(columns)
+                return {id(row) for _, _, _, row, _ in columns}
             metrics["_nhl_pp_columns"] = seal_columns
             if nhl_finish is None:
                 metrics["_nhl_pp_short"] = True
@@ -728,15 +729,15 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
     if columns:
         n = periods = 0
         affected = {r["offer"]["event_id"] for r in bare if r.get("source_lock")}
-        by_key = {r["_ladder_key"]: r for r in bare}
-        for entry, extra, size, key in columns:
-            row = by_key[key]
+        for entry, extra, size, row, proof in columns:
             if (entry[0] and entry[2] is None and size <= room and row["offer"]["event_id"] not in affected
                     and not row.get("_nhl_attempted") and not row.get("research_log")):
                 entry[2] = extra
                 room -= size
                 n += 1
                 periods += extra[3]["scope"] == "first_period"
+                if extra[3]["scope"] == "full_game" and "_nhl_full_proofs" in metrics:
+                    metrics["_nhl_full_proofs"][row["offer"]["offer_id"]] = proof
         if counts is not None:
             counts["nhl_pp_column_logs"] = n
             counts["nhl_pp_1p_attempted"] = min(period_count, counts["nhl_pp_1p_attempted"] + periods)

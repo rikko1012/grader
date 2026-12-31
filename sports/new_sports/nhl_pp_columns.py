@@ -77,7 +77,7 @@ def _current(row, proof, frame, key, now):
     return log
 
 
-def batch(inputs, refs, rows, seen, checked, stop, clock, size):
+def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=False):
     """Build optional envelopes only while both files remain pinned.
 
     The ordinary 3 second deadline does not move. Reuse only what remains
@@ -111,7 +111,8 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size):
         return []
     # Oldest turns first. Do not let the same late games lose every pass.
     def priority(i):
-        return min(waited.last.get(k[:16], waited.at) for _, _, k in grouped[i])
+        return min((ordinary and r.get("price_ladder_only", False), waited.last.get(k[:16], waited.at))
+                   for _, r, k in grouped[i])
     out = []
     for index in sorted(grouped, key=priority)[:MAX_FRAMES]:
         if clock() >= collect:
@@ -132,14 +133,23 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size):
                 log = _current(row, proof, frame, key, checked)
                 if not log:
                     continue
+                if ordinary and o["scope"] == "full_game":
+                    # Still inside the original deadline. Apply the same
+                    # current full-game estimate as the ordinary reader.
+                    # A late column is history only, even for full games.
+                    import history_point
+                    point = history_point.estimate(((g[0], g[1], g[3]) for g in log["games"]),
+                                                   proof["event_id"], before=checked)
+                    if point:
+                        log["point"] = point
                 extra = [wire.digest(["nhl", seen, entry[0], checked, None, log]), checked, None, log]
                 cost = size(extra) - size(None)
                 if clock() < collect:
-                    out.append((entry, extra, cost, key))
+                    out.append((entry, extra, cost, row, proof))
             except BAD:
                 continue
     if not all(pin() for pin in pins) or clock() >= stop:
         return []
-    for _, _, _, key in out:
-        waited.had.add(key[:16])
+    for _, _, _, row, _ in out:
+        waited.had.add(row["_ladder_key"][:16])
     return out

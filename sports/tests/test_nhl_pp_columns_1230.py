@@ -21,9 +21,15 @@ def test_remains_exact_after_early_and_late_time_stops(board, monkeypatch, cut, 
     current, after, now = replay(**args)
     normal = replay(pressure=False)[0]
     assert issued == now  # no new worker lookup turns
-    assert after["nhl_pp_sent_logs"] > 1500, after
-    assert after["nhl_pp_1p_attempted"] >= after["nhl_pp_1p_sent_logs"] >= 600
-    assert after["nhl_pp_sent_logs"] == counts["nhl_pp_sent_logs"] + after["nhl_pp_column_logs"]
+    assert after["nhl_pp_sent_logs"] == 1555, after
+    assert after["nhl_pp_1p_attempted"] == after["nhl_pp_1p_sent_logs"] == 607
+    if seconds <= 6:
+        # These are ordinary turns completed *within* the original
+        # deadline. The batch also handled part of the original prefix.
+        assert current == normal
+        assert after["nhl_pp_column_logs"] >= 1555 - counts["nhl_pp_sent_logs"] > 0
+    else:
+        assert after["nhl_pp_sent_logs"] == counts["nhl_pp_sent_logs"] + after["nhl_pp_column_logs"]
     assert all(after[k] == counts[k] == 0 for k in ("nhl_pp_box_reads", "nhl_pp_detail_reads"))
     for a, b, good in zip(old["other"], current["other"], normal["other"], strict=True):
         if a[2] or not b[2]:
@@ -31,8 +37,12 @@ def test_remains_exact_after_early_and_late_time_stops(board, monkeypatch, cut, 
             continue
         assert a[:2] == b[:2] == good[:2]
         _, stamp, lock, log = b[2]
-        assert stamp == AT.isoformat() and lock is None and "point" not in log
-        assert log == {k:v for k,v in good[2][3].items() if k != "point"}
+        assert stamp == AT.isoformat() and lock is None
+        if seconds <= 6:
+            assert log == good[2][3]
+        else:
+            assert "point" not in log
+            assert log == {k:v for k,v in good[2][3].items() if k != "point"}
         seen = current["seen"]
         live = wire.extra("nhl", seen, b, AT.timestamp(), wire.proof_life(current))[0]
         assert live["research_log"] == log and not live.get("forecast")
