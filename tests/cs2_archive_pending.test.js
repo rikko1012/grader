@@ -80,11 +80,15 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   // Exhaustion leaves an explicit check, never an extra automatic request.
   await page.evaluate(()=>{build();build();});
   assert.deepEqual(await schedule(),[]);
+  assert.match(await panel.locator('.rfo-notes').innerText(),/17 saved projections/);
   await panel.locator('[data-rf=archive]').click();
   assert.deepEqual(await schedule(),[0]);
   await page.evaluate(()=>{jobs.shift().fn();answer(reply(29));});
   assert.equal(await panel.locator('[data-rf=archive]').count(),0);
   assert.match(await panel.innerText(),/29 saved lines/);
+  assert.match(await panel.locator('.rfo-summary').innerText(),/1 push\b/);
+  assert.match(await panel.locator('.rfo-notes').innerText(),/29 saved projections/);
+  assert.doesNotMatch(await panel.innerText(),/17 saved projections/);
   for(const mode of ['tab','hidden','reopen','member','revision']){
     await start(true,17);
     await page.evaluate(()=>{jobs.shift().fn();answer(reply(17,true));});

@@ -53,8 +53,23 @@ def test_tools_on_demand(browser, env, monkeypatch, width, delayed_clock):
         el.locator("[data-rf-opt=role]").wait_for()
         assert requests == ["similar"]
         assert "above" in el.inner_text()
+        # Even on the smallest supported phone the CS2 evidence must fit in
+        # one row. Keep the explanation below the results for paired samples.
+        summary = el.locator(".rfo-summary")
+        assert summary.evaluate("""s => s.children.length === 3 &&
+            new Set([...s.children].map(c => c.offsetTop)).size === 1 &&
+            [...s.querySelectorAll("div, b, small")].every(c => c.scrollWidth <= c.clientWidth+1)""")
+        assert "Avg. of 18" in summary.inner_text() and "18 saved lines" in summary.inner_text()
+        assert el.locator(".rf-opponent-log").evaluate("""t => [...t.closest('.rf-panel').querySelectorAll('p')]
+          .some(p => p.textContent.includes('results averaged') && (t.compareDocumentPosition(p) & 4))""")
         el.locator("[data-rf-opt=role]").select_option("Entry")
         assert el.locator("tbody tr").count()==9
+        assert "Avg. of 9" in summary.inner_text() and "9 saved lines" in summary.inner_text()
+        el.locator("[data-rf-opt=spot]").select_option("1")
+        assert el.locator("tbody tr").count()==2
+        assert summary.locator("div").count()==2 and "2 saved lines" in summary.inner_text()
+        assert "five matched results" in el.inner_text()
+        el.locator("[data-rf-opt=spot]").select_option("")
         fit(p)
         if delayed_clock:
             # The last HTTP Date was rounded down to the second, plus transit.

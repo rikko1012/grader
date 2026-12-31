@@ -150,22 +150,29 @@
    if(!rows.length)return '';
    const role=[...new Set(rows.map(x=>x.role).filter(x=>typeof x==='string'&&x))].sort();
    const spots=[...new Set(rows.map(x=>x.spot).filter(x=>Number.isInteger(x)&&x>=1&&x<=5))].sort();
-   const price=rows.some(x=>prob(x.win_p));
+   const price=rows.some(x=>prob(x.win_p)), compact=r.sport==='cs2';
    const options=(role.length?opts('role','Filter by role',[['','All roles'],...role.map(x=>[x,x])],o.role):'')+
-     (spots.length?opts('spot','Filter by finish',[['','All finishes'],...spots.map(x=>[x,'Finished #'+x])],o.spot):'')+
+     (spots.length?opts('spot','Filter by finish',[['',compact?'All ranks':'All finishes'],...spots.map(x=>[x,(compact?'Rank #':'Finished #')+x])],o.spot):'')+
      (price?opts('odds','Prior win chance',[['','Any price'],['fav','Favorites'],['dog','Underdogs'],['even','40–60%']],o.odds):'');
    const selected=rows.filter(x=>(!o.role||o.role===x.role)&&(!o.spot||String(x.spot)===o.spot)&&
       (!o.odds||prob(x.win_p)&&(o.odds==='fav'?x.win_p>.5:o.odds==='dog'?x.win_p<.5:x.win_p>=.4&&x.win_p<=.6)));
    const header='<h4>Players who faced '+e(r.player.opponent)+'</h4>'+
      note(stat(r)+' · '+(r.market.period_label||r.market.period)+(n(d.days)?' · Last '+d.days+' days':'')+(d.trimmed?' · Latest results shown':''))+
-     (options?'<div class="rf-options">'+options+'</div>':'');
+     (options?'<div class="rf-options'+(compact?' rfo-filters':'')+'">'+options+'</div>':'');
    if(!selected.length)return header+note('No appearances match these filters.')+button('reset','Clear filters');
    const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
    const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
    const archive=s.cache?.get('similar');
    const recheck=r.sport==='cs2'&&d.archive_pending===true&&archive?.exhausted?
      button('archive',archive.checking?'Checking saved lines…':'Check saved lines','',archive.checking?'disabled':''):'';
-   const stats=group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
+   const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
+   const ties=priced.length-under-over;
+   const stats=compact?'<div class="rf-metrics rfo-summary">'+
+     metric(f(mean(selected.map(x=>x.value)),2)+unit,'Avg. of '+selected.length)+
+     (priced.length?metric(over+' O · '+under+' U',priced.length+(priced.length===1?' saved line':' saved lines')+
+       (ties?' · '+ties+(ties===1?' push':' pushes'):'')):'')+
+     (delta!=null?metric(signed(delta),'Avg. vs proj.'):'')+'</div>'+recheck:
+     group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
      priced.length?metric(over+' O · '+under+' U',priced.length+' saved lines · '+(priced.length-under-over)+' pushes'):'',
      delta!=null?metric(signed(delta),'Avg. result − projection'):'',recheck);
    const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
@@ -175,10 +182,16 @@
      shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),[['W','L'].includes(x.result)?x.result:'',x.spot?'Finished #'+x.spot:''].filter(Boolean).join(' · ')),
        text(f(x.value),n(x.line)?x.value>x.line?'Over':x.value<x.line?'Under':'Push':''),
        text(f(x.line),x.book),f(x.projection),n(x.projection)?signed(x.value-x.projection):'—',pct(x.win_p)]));
-   return header+stats+explain+log+(shown.length<selected.length?button('more','Show more · '+shown.length+' of '+selected.length):'')+
-     note(r.sport==='cs2'?'Rank compares teammates for this stat.'+(price?' Win % is the team’s pregame chance.':'')+
+   // Keep small samples and unequal coverage explicit above the list.
+   const after=compact&&scored.length>=8&&selected.every(x=>n(x.line)===n(x.projection));
+   const top=stats+(after?'':explain);
+   const notes=(after?explain:'')+
+     note(compact?'Rank compares teammates for this stat.'+(price?' Win % is the team’s pregame chance.':'')+
        (scored.length?' Diff is the result minus the saved projection.':''):
        'Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
+   const more=shown.length<selected.length?button('more','Show more · '+shown.length+' of '+selected.length):'';
+   return header+(compact?'<div class="rfo-top">'+top+'</div>':top)+log+more+
+     (compact?'<div class="rfo-notes">'+notes+'</div>':notes);
  }
 
  // Never fetch a price as a side effect of opening Role. The two permitted
@@ -283,14 +296,13 @@
    const next=document.createElement('template');
    next.innerHTML=markup;
    const rows=el.querySelectorAll('tbody tr'), fresh=next.content.querySelectorAll('tbody tr');
-   if(!rows.length||rows.length!==fresh.length||!el.querySelector('.rf-metrics'))return false;
+   const summary=el.querySelector('.rfo-top'), updated=next.content.querySelector('.rfo-top');
+   if(!rows.length||rows.length!==fresh.length||!summary||!updated)return false;
    const box=s.ctx.head.parentElement, top=box.getBoundingClientRect().top;
    const pin=rows[0].getBoundingClientRect().top<top&&
      ([...rows].find(row=>row.getBoundingClientRect().bottom>top)||rows[rows.length-1]);
    const y=pin&&pin.getBoundingClientRect().top;
-   const summary=next.content.querySelector('.rf-metrics'), detail=next.content.querySelector('.rf-metrics + p');
-   el.querySelector('.rf-metrics + p')?.remove();
-   el.querySelector('.rf-metrics').replaceWith(summary,...(detail?[detail]:[]));
+   summary.replaceWith(updated);
    rows.forEach((row,i)=>{if(row.innerHTML!==fresh[i].innerHTML)row.innerHTML=fresh[i].innerHTML;});
    el.lastElementChild.replaceWith(next.content.lastElementChild);
    if(pin)box.scrollTop+=pin.getBoundingClientRect().top-y;
