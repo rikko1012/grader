@@ -49,3 +49,9 @@ def test_switch_to_line_history_keeps_tabs_in_place(webkit, app, monkeypatch, na
     tape.evaluate("el=>el.style.height='1300px'")
     assert abs(rail.bounding_box()['y'] - y) < 4
     assert box.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    # Test the native picker too. A single offer or a short Ask panel should
+    # keep the same header, even on narrow screens.
+    for view in ("ask", "lines"):
+        rail.locator('select').select_option(view)
+        p.wait_for_function("t => document.querySelector('#hub-detail').dataset.v3tab === t", arg=view)
+        assert abs(rail.bounding_box()['y'] - y) < 4, view

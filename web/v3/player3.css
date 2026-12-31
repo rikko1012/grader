@@ -608,10 +608,22 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note+.h-sec
    temporary one-line status used to pull the player header back on screen.
    Every width: under the Lines block the desktop card moved 70px as well. */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=matchup]:has(.rf-panel:empty,.rf-panel [role=status]){min-height:calc(100svh - 12rem)}
-/* Line Replay and Past calls mount after the tab switch. Reserve the reading
-   area before the browser clamps scrollTop, including short histories. */
+/* Some views start empty, others have only one book or question. Keep room
+   below the phone header and tabs so switching views cannot pull the prop
+   summary into view. When there is a profile or ladder above the detail,
+   count the heading and first row as part of the reading area. */
 @media (max-width:1023px){
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=history]{min-height:calc(100% - 136px)}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-extra,.v3p-duo),
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3tab="ask"],[data-v3tab="lines"],[data-v3tab="game"])>#hub-card-body{
+    min-height:calc(100% - 136px - var(--v3p-prefix-height,0px))
+  }
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>.v3p-game3~#hub-card-body,
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="lines"]>.v3p-ladder~#hub-card-body{
+    --v3p-prefix-height:9rem
+  }
+}
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts>div:last-child:nth-child(odd){grid-column:1/-1}
 }
 /* The fixture belongs to all five players. Keep the result and the recorded
    line on one level, with the projection and difference directly beneath. */
