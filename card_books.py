@@ -875,8 +875,11 @@ def summarise(props, idx, now, *, check_apps=False):
                     row = [x["book_label"], x["line"], x["book"], None, None]
                     have[x["book"], x["line"]] = row
                     bk.append(row)
-                i = 3 if side == "over" else 4
-                row[i] = row[i] if row[i] is not None else _text(x, side) or ""
+                # Both sides, also the one this line is not the best on: an empty cell reads "Not offered" on the card. Offered
+                # without a price is "", and only a side the book does not take stays None.
+                for i, sd in ((3, "over"), (4, "under")):
+                    if row[i] is None and x[sd]:
+                        row[i] = _text(x, sd) or ""
                 if not _lasts(x, now):
                     while len(row) < 6:
                         row.append({})

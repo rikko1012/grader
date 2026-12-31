@@ -150,7 +150,9 @@ def enrich(doc):
             # Match only a full Unicode name; avoid joining distinct accented names.
             def exact(name):
                 return "".join(ch for ch in str(name).casefold() if ch.isalnum())
-            available = [g for g in available if exact(g["opponent"]) == exact(opponent)]
+            # The feed's other spellings of this very opponent (workspace_expansion.one_spelling, joined by the app's player ids).
+            names = {exact(x) for x in (opponent, *((rec.get("player") or {}).get("opponent_names") or ()))}
+            available = [dict(g, opponent=opponent) for g in available if exact(g["opponent"]) in names]
             hh = h2h(available, opponent, line)
             if hh and hh["n"]:
                 result["h2h"] = hh

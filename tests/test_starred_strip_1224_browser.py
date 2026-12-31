@@ -263,6 +263,25 @@ def test_starred_chip_drops_the_preview_after_failed_verification(open_page, fai
     assert p.errors == []
 
 
+def test_a_star_on_either_app_id_of_one_athlete_lights_the_card_and_one_tap_clears_it(open_page):
+    """PC-02: two apps' ids the server proved to be one athlete are one card; the stars saved before that stay on it and come off together."""
+    rows = [line(1, "Marlon Reyes", "pp", p=.602, player={"group": "nba:one"}),
+            line(2, "Marlon Reyes", "ud", app="underdog", line=23.5, p=.55, grade="C", player={"group": "nba:one"}), line(3, "Dario Pell", "x", p=.54)]
+    star = "[...document.querySelectorAll('#hub-rows [data-hub=watch]')].map(b => [b.getAttribute('aria-label').includes('Reyes'), b.getAttribute('aria-pressed')])"
+    p = open_page(rows, ["nba|player2"], path="/#/board?sport=nba")
+    p.wait_for_selector("#hub-rows [data-hub=watch]")
+    p.wait_for_timeout(500)
+    assert [s for s in p.evaluate(star) if s[0]] == [[True, "true"]], p.evaluate(star)            # one card, lit by the other app's star
+    tap = "[...document.querySelectorAll('#hub-rows [data-hub=watch]')].find(b => b.getAttribute('aria-label').includes('Reyes')).click()"
+    p.evaluate(tap)
+    assert p.evaluate("GraderBell().watch") == [] and [s for s in p.evaluate(star) if s[0]] == [[True, "false"]]
+    p.evaluate(tap)
+    assert sorted(p.evaluate("GraderBell().watch")) == ["nba|player1", "nba|player2"]
+    to(p, "picks")
+    p.wait_for_selector(STRIP)
+    assert p.evaluate(CHIPS) == [["Marlon Reyes", "B", "60.2%", "Over 22.5 Points \u00b7 PrizePicks"]] and p.errors == []         # one athlete, one chip
+
+
 def test_held_started_withheld_not_offered_and_hidden_lines_make_no_row(open_page):
     out = {"hold": {"short": "Ruled out", "reason": "Ruled out"}}
     rows = [line(1, "Marlon Reyes", "held", scout=out), line(2, "Teo Lindqvist", "none", scout={"chance_withheld": True}),

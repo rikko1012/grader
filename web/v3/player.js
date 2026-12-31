@@ -519,10 +519,11 @@
   }
   // An offer can include extra time or a shorter period than its saved games.
   // History stays visible, but these games cannot speak for the offered line.
+  // A soccer match without extra time ends with regulation time: the server says so (settles_line), the page never guesses it.
   function samePeriod3(r, doc) {
     var p = r.market && r.market.period;
-    var a = doc && doc.history && doc.history.scope, b = r.history && r.history.scope;
-    return (!a || a === p) && (!b || b === p);
+    var ok = function (h) { return !h || !h.scope || h.scope === p || r.sport === 'soccer' && p === 'full_game' && h.scope === 'regulation' && h.settles_line === true; };
+    return ok(doc && doc.history) && ok(r.history);
   }
   function series(doc) { return ((doc && doc.history && doc.history.series) || []).filter(function (g) { return g && num(g.value); }); }
   function ctxVal(doc, label) {
@@ -844,7 +845,7 @@
     var right = [row('Median L10', med, 10), all.length > 10 ? row('Average L20', avg(20), 20) : '', w10.length ? statRow(winLabel(r, 'Range L10', 10, w10.length), raw(w10[0]) + '–' + raw(w10[w10.length - 1]), '', '') : ''];
     /* soccer full-match lines: the history is regulation time (history.scope_label), never labelled with the line's own period */
     var rh = doc.history && doc.history.scope && doc.history.scope !== r.market.period ? doc.history : r.history || {};
-    var kept = r.history || {}, scope = samePeriod3(r, doc) ? r.market.period_label
+    var kept = r.history || {}, scope = samePeriod3(r, doc) && (!rh.scope || rh.scope === r.market.period) ? r.market.period_label
       : rh.scope_label || (kept.scope === rh.scope && kept.scope_label) || String(rh.scope || '').replace(/_/g, ' ');
     return '<div class="sc-statgrid v3p-grid"><dl>' + left.join('') + '</dl><dl>' + right.join('') + '</dl>'
       + '<p class="sc-statgrid__legend">' + esc('Past results' + ([statOf3(r), scope].filter(Boolean).length ? ', ' + [statOf3(r), scope].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
@@ -2250,7 +2251,7 @@
     var signed = (r.sport === 'nhl' && r.market.stat === 'plus_minus') || /fantasy/i.test(r.market.stat_label || '');
     if (!L3 || s.ap === 'payout' || !num(s.projection) || (!signed && s.projection <= 0) || s.chance_withheld || (s.offer_fact || {}).chance_withheld || r.forecast_pending) return null;
     if (!s.std && NO_PROJ.test(h.short || h.label || '')) return null;
-    if (study ? study.changed || !study.comparable : scope && r.market.period && scope !== r.market.period) return null;
+    if (study ? study.changed || !study.comparable : scope && r.market.period && !samePeriod3(r, null)) return null;
     return s.projection;
   }
   /* Provider-specific scoring. Never carry a profile across a player, period,
@@ -2465,7 +2466,7 @@
          entries.some(function(v) { return v.line_type !== 'standard' && v[other]; }))) which = other;
     var rows = entries.filter(function(v) { return v[which]; });
     var history = doc.history || {}, source = history.scope || (r.history || {}).scope;
-    var games = source && source !== r.market.period ? [] : series(doc).slice(0,10);
+    var games = source && !samePeriod3(r, doc) ? [] : series(doc).slice(0,10);
     var name = which === 'over' ? 'Over' : 'Under';
     var button = function (value) {
       var n = entries.filter(function(v) { return v[value]; }).length;
@@ -2653,7 +2654,10 @@
     if (!comparable) {
       per = (study && study.scope) || history.scope_label || rh.scope_label || String(scope || '').replace(/_/g, ' ');
       line = null; // Keep the game log, but never score it against another period's offer.
-    } else if (study) line = study.line;
+    } else {
+      if (study) line = study.line;
+      if (scope && scope !== r.market.period) per = (study && study.scope) || history.scope_label || rh.scope_label || per;
+    }
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     var dotaFormula = dotaThreeMapScoring(r, doc);
     if (study && !all.length && study.rows.length) {

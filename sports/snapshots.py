@@ -1489,7 +1489,8 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
         for mate in sorted(team_players.get(tid, ())):
             if mate != pid and mate in injuries and (next_ev is None or inj_shown(mate, next_ev["event_id"])):
                 mp = all_inj_players.get(mate) or players.get(mate)
-                mates_out.append({"player_id": mate, "player": mp.name if mp else mate, **injuries[mate]})
+                mates_out.append({"player_id": mate, "player": mp.name if mp else mate, **injuries[mate],
+                                  **({"position": mp.position} if mp and mp.position else {})})   # card: who matters is named first
         fdetail = {}
         for r in rows:
             book_lines = [q["line"] for q in r["quotes"] + r["alternates"]]

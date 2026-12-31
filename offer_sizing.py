@@ -5,6 +5,7 @@ particular offer. A second book at the same number can have a different
 decision. A board reference is never used to advertise EV for an entire slip.
 """
 import os
+import re
 
 from gradecore import parity
 from history_point import derived_forecast
@@ -236,6 +237,38 @@ def grade_reference(rec):
                 platform=o["platform"], p_side=s["p_side"])
 
 
+PRICE_PENDING = "Check the exact entry payout before sizing this pick."
+COMPARISON = "Research estimate. The sport model has no stake for this line."
+_NAMES_A_STAKE = re.compile(r"(?<![\d.])(?!0(?:\.0+)?U)\d+(?:\.\d+)?U\b|smallest stake", re.I)
+
+
+def _entry_text(q, ref, strict):
+    if strict:
+        label = "Listed odds" if ref[1] == "Listed price" else ref[1] + " reference"
+        return f"{label} needs {ref[0]:.2%}. The estimate is {q:.2%} excluding pushes."
+    return f"{ref[1]} needs {ref[0]:.1%} per pick. This estimate does not clear it."
+
+
+def _blocked_text(raw, s, why, q, ref, strict):
+    """Why this line has no stake, in the words of the rule that decided it. Only a line with a hold says it has one. A sentence about
+    a price is made from this offer's own price, never kept from an earlier one. Words only: the stake is 0 either way."""
+    if s.get("hold"):
+        return "The model has a hold on this offer."
+    if why == "entry_price" and ref and q is not None and q <= ref[0] + 5e-7:
+        return _entry_text(q, ref, strict)
+    if why == "price_pending" and ref is None:
+        return PRICE_PENDING
+    if why == "comparison":
+        return COMPARISON
+    for x in (raw, s) if why not in ("entry_price", "price_pending") else ():
+        own = x.get("stake_reason")
+        if x.get("no_stake") == why and isinstance(own, str) and "has a hold" not in own and "%" not in own:
+            own = own.removesuffix("Stake 0U.").strip()
+            if own and "Stake " not in own and not _NAMES_A_STAKE.search(own):          # "A Lean carries 0.5U." is no reason for 0U
+                return own if own.endswith(".") else own + "."
+    return "Research only."
+
+
 def _apply(rec, original, *, strict=False, board=False):
     s = _d(rec.get("scout"))
     side = s.get("side")
@@ -284,7 +317,8 @@ def _apply(rec, original, *, strict=False, board=False):
                or rec.get("view_only") or (rec.get("inventory_only") and ap not in COMPARABLE)
                or _d(rec.get("state")).get("kind") not in (None, "fresh", "ok", "ready", "live"))
     if blocked:
-        why, detail = raw.get("no_stake") or s.get("no_stake") or "model_hold", "The model has a hold on this offer."
+        why = raw.get("no_stake") or s.get("no_stake") or "model_hold"
+        detail = _blocked_text(raw, s, why, q, ref, strict)
     elif inventory:
         why, detail = "unmatched_forecast", "Research only. No sport model forecast matches this offer."
         if raw.get("period_forecast") or s.get("period_forecast"):                     # the sentence of grade_every._supported_stake, without its stake
@@ -292,12 +326,9 @@ def _apply(rec, original, *, strict=False, board=False):
     elif ap in SOURCE_ONLY or q is None:
         why, detail = "source_only", "This estimate lacks a priced forecast."
     elif ref is None:
-        why, detail = "price_pending", "Check the exact entry payout before sizing this pick."
+        why, detail = "price_pending", PRICE_PENDING
     elif q <= ref[0] + 5e-7:
-        why, detail = "entry_price", f"{ref[1]} needs {ref[0]:.1%} per pick. This estimate does not clear it."
-        if strict:
-            label = "Listed odds" if ref[1] == "Listed price" else ref[1] + " reference"
-            detail = f"{label} needs {ref[0]:.2%}. The estimate is {q:.2%} excluding pushes."
+        why, detail = "entry_price", _entry_text(q, ref, strict)
     elif raw.get("side") and raw.get("side") != side:
         why, detail = "model_hold", "The original forecast favors the other side."
     elif strict and raw.get("side") == side and native is None:
@@ -305,7 +336,7 @@ def _apply(rec, original, *, strict=False, board=False):
     elif native is not None and native <= ref[0] + 5e-7:
         why, detail = "entry_price", f"The original estimate of {native:.2%} does not clear {ref[0]:.2%} on this offer."
     elif ap in COMPARABLE:
-        why, detail = "comparison", "Research estimate. The sport model has no stake for this line."
+        why, detail = "comparison", COMPARISON
     elif board:
         return rec
     elif (rec.get("sport") in ("nba", "nfl") and _d(raw.get("validation")).get("kind") == "research"

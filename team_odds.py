@@ -399,7 +399,7 @@ def payload(srv, sport, snap, record, now=None):
             return 2 * any(lol_same(n, listed) for n in names)
     else:
         fit = fits(sport, norm)
-    return {"sport": sport, "events": games(sport, events, doc, fit, now)}
+    return {"sport": sport, "events": games(sport, events, doc, fit, now, (snap or {}).get("spellings"))}
 
 
 # A cold CS2 card need not queue behind three full slates if both its inputs
@@ -534,7 +534,7 @@ def _local_games(srv, sport):
             if len(events) * len(doc["games"]) > 4096:
                 return None
             now = datetime.now(timezone.utc)
-            rows = games(sport, events, doc, fits(sport, srv._norm_team()), now)
+            rows = games(sport, events, doc, fits(sport, srv._norm_team()), now, snap.get("spellings"))
             if not rows:
                 return None
             body = json.dumps({"sport": sport, "events": rows}, separators=(",", ":")).encode()

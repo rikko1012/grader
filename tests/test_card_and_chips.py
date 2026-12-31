@@ -31,6 +31,23 @@ def test_teammates_out_counts_the_whole_report_and_engine_rows_are_context():
     assert "Teammates out" not in {r["label"] for r in ws.context_of(_x(), player, "nfl")["rows"]}
 
 
+def test_the_absent_teammate_who_matters_is_named_first():
+    """The card shows four names: a receiver's are the quarterback and the receivers, a defender's are the defenders."""
+    pos = ["DT", "OT", "CB", "CB", None, "QB", "WR", "LB"]
+    items = [{"player": f"Mate {i}", "status": "out", **({"position": p} if p else {})} for i, p in enumerate(pos)]
+    items.append({"player": "Mate 8", "status": "questionable", "position": "QB"})
+
+    def names(position, lg="nfl", its=items):
+        player = {"position": position, "context": [{"key": "teammates_out", "label": "Teammates on the injury report", "value": 9, "items": its}]}
+        row = next(r for r in ws.context_of(_x(), player, lg)["rows"] if r["label"] == "Teammates out")
+        assert row["value"] == 8
+        return [int(n[-1]) for n in row["names"]]
+    assert names("WR") == [5, 6, 1, 0, 2, 3, 7, 4]
+    assert names("CB") == [0, 2, 3, 7, 5, 6, 1, 4]
+    assert names("G", "nba") == list(range(8))                                                # other sports keep the report's order
+    assert names("WR", its=[{k: v for k, v in i.items() if k != "position"} for i in items]) == list(range(8))   # a file from before
+
+
 def test_period_line_carries_the_full_game_log_as_context(monkeypatch):
     hist = {"games": [{"start_utc": f"2026-10-{d:02d}T17:00:00Z", "opponent": "KC", "played": True, "values": {"rec": v}} for d, v in ((20, 4), (13, 6), (6, 3))]}
     x = dict(_x("q1"), pid="nfl:player:espn:1", l=1.5, e="e", pkey="k", fid=None, books=([], []), at=None, model=None)

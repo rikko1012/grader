@@ -99,7 +99,17 @@ def bound(snap, ident):
     r = x.get("rec", x)
     if isinstance(r, (bytes, str)):
         r = json.loads(r)
-    return x if identity(r) == ident else None
+    mine = identity(r)
+    if "history_until" in ident and "history_until" not in mine:
+        # The served row gets this end from its own saved form (soccer_form / nfl_period_form); the snapshot keeps it inside the form.
+        end = _form_end(r)
+        mine = dict(mine, history_until=end) if end else mine
+    return x if mine == ident else None
+
+
+def _form_end(r):
+    form = r.get("soccer_form") if r.get("sport") == "soccer" else r.get("nfl_period_form") if r.get("sport") == "nfl" else None
+    return form[2] if isinstance(form, (list, tuple)) and len(form) == 4 and type(form[2]) in (int, float) else None
 
 
 def peek(srv, key):
@@ -474,10 +484,12 @@ def for_line(srv, doc):
     sport, period = ident["sport"], ident["period"]
     scope = history.get("scope") or period
     raw = history.get("series") or (history.get("hltv_series") if sport == "cs2" else None) or []
+    # settles_line beside comparable, never instead of it: a page opened before Dec 31 refuses comparable=true on another period's games
+    settles = sport == "soccer" and period == "full_game" and scope == "regulation" and history.get("settles_line") is True
     series = [row for g in raw[:MAX_SERIES] if isinstance(g, dict) and (row := _card_row(g, sport))]
     result = {"identity": ident, "source": SOURCES.get(sport, "Saved game logs"),
               "history_scope": scope, "comparable": bool(period and scope == period),
-              "series": series, "tonight": _tonight(rec, doc), "matchup": {}}
+              **({"settles_line": True} if settles else {}), "series": series, "tonight": _tonight(rec, doc), "matchup": {}}
     now = datetime.now(timezone.utc)
     try:
         result["tonight"].update(_odds(srv, rec, now))
@@ -623,7 +635,8 @@ def _logs(x, sport, now):
     if "forecast" not in raw:
         games = adapter._past_games(raw, sport)
         return [dict(g, event_id=data[0], start=data[1]) for g, data in zip(games, (raw.get("research_log") or {}).get("games") or [])]
-    return [dict(g, date=game_day(g.get("start"), sport)) for g in (raw.get("history") or {}).get("games", [])[:20]
+    return [dict(g, date=game_day(g.get("start"), sport), **adapter.met(x, g.get("event_id"), sport))
+            for g in (raw.get("history") or {}).get("games", [])[:20]
             if num(g.get("value"))]
 
 

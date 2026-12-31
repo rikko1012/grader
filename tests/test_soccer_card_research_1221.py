@@ -55,9 +55,10 @@ def test_position_prior_is_not_reported_as_using_the_player_log(monkeypatch, own
     hist = payload['history']
     assert hist['tally'] == dict(n=10, over=5, under=5, push=0)
     assert len(hist['series']) == 20 and hist['avg'] == 39.5
-    assert hist['scope'] == 'regulation' and 'midfielder average' in hist['research_note']
+    # No chance is shown, so nothing speaks of an estimate; the hold gives the one reason (cards audit, Dec 31, 2026).
+    assert hist['scope'] == 'regulation' and hist['research_note'] == 'Recent games are shown for research.'
     context = {row['label']:row['value'] for row in payload['context']['rows']}
-    assert context['Forecast sample'] == '0 completed games' and context['Verified results'] == 20
+    assert 'Forecast sample' not in context and context['Verified results'] == 20
     assert context['Prediction method'] == 'Midfielder average'
     assert payload['record'] == target['rec'] and payload['forecast']['sample'] == 0
     assert payload['record']['scout']['units'] == 0 and payload['forecast']['grade'] == 'Lean'
@@ -166,10 +167,9 @@ def test_card_attributes_the_offered_line_only_when_used(monkeypatch, enabled):
     payload = card(snap)
     context = {r["label"]: r["value"] for r in payload["context"]["rows"]}
     assert context["Verified results"] == 8
-    assert context["Forecast sample"] == "0 completed games"
+    assert "Forecast sample" not in context and payload["history"]["research_note"] == "Recent games are shown for research."
     assert payload["forecast"]["projection"] == pytest.approx(36.663713 if enabled else 29.7197)
     assert context["Prediction method"].startswith("Midfielder average")
-    for text in (context["Prediction method"], payload["history"]["research_note"]):
-        assert ("offered line" in text) is enabled
+    assert ("offered line" in context["Prediction method"]) is enabled
     assert payload["record"]["scout"]["p_side"] is None
     assert payload["record"]["scout"]["units"] == 0 and not payload["record"]["slip_ok"]

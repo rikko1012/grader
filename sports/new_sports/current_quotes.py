@@ -378,6 +378,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
+    doc.pop("game_teams", None)
     doc.pop("research_prices", None)
     doc.pop("nhl_named_games", None)  # Always give existing offers, prices and logs first claim.
     doc.pop("_nhl_full_pass", None)  # never propagate the worker's private proofs into a new generation
@@ -511,6 +512,9 @@ def current(root, sport, env, now=None):
         if (sport == "nhl" and histories and captures and research_on and result and base
                 and (named := base.get("nhl_named_games")) and m._size(result) + m._size(named) + 128 <= m.MAX_BYTES):
             result["nhl_named_games"] = named  # web rechecks original offer, sources and all clocks
+        if (captures and base and result and result is not base and research_on and (teams := base.get("game_teams"))
+                and m._size(result) + m._size(teams) + 128 <= m.MAX_BYTES):
+            result["game_teams"] = teams  # last: whom a player met in past games, no clock of its own
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:

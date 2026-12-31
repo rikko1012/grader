@@ -12,11 +12,13 @@ import itertools
 import json
 import math
 import os
+import re
 import threading
 import time
 
 import workspace_sports as core
 import workspace_points
+from game_day import game_day
 from history_point import derived_forecast, offer_stats, period_forecast, weighted
 from history_point import ladders as pp_ladders
 from history_point.offer_stats import binding as _binding
@@ -1178,6 +1180,7 @@ def build(lg, snap, src, now):
         "supporting": supporting,
         "fantasy_details": fantasy_details,
         "pair_details": pair_details,
+        "game_days": _game_days(lg, proof),
         "proof_until": proof_until,
         "stop": min(now + FRESH, limit),
         "limit": limit,
@@ -1360,6 +1363,36 @@ def line(view, book, rid):
     return _line(view, book, rid)
 
 
+def _game_days(lg, proof):
+    """{UTC day: ((away, home, the day at the arena), ...)} of the research file's games. {} = a file from before."""
+    out = {}
+    raw = proof.get("game_days")
+    for day, games in (raw.items() if isinstance(raw, dict) else ()):
+        got = []
+        for g in games if isinstance(games, list) and len(games) <= 64 else ():
+            m = re.fullmatch(r"([^@ ]+)@([^@ ]+) (\d\d:\d\d)", g if isinstance(g, str) else "")
+            if m:
+                got.append((_team(lg, m[1]), _team(lg, m[2]), game_day(f"{day}T{m[3]}:00+00:00", lg)))
+        if got:
+            out[day] = tuple(got)
+    return out
+
+
+def _dated(days, game, team, *, row=None):
+    """One printed game with its own calendar day, and home / away where this one match says it. The stored series keeps the UTC day (every
+    proof is bound to it); a game the file does not name, or names twice with two answers, stays as it was."""
+    day, opp = row[:2] if row else (game["date"], game["opponent"])
+    hits = [g for g in days.get(day, ()) if opp and opp in g[:2]]
+    if len(hits) > 1:
+        hits = [g for g in hits if team in g[:2] and team != opp] or hits
+    if hits and len({g[2] for g in hits}) == 1:
+        day = hits[0][2]
+        if row:
+            return [day, *row[1:]]
+        return dict(game, date=day, **({"home": hits[0][0] == opp} if len(hits) == 1 else {}))
+    return row or game
+
+
 def _line(view, book, rid):
     entry = (view or {}).get("cards", {}).get((book, rid))
     if not entry or time.time() >= view["stop"]:
@@ -1455,6 +1488,14 @@ def _line(view, book, rid):
             for row in context:
                 if row["label"] == "Source":
                     row["value"] = detail["source"]
+    # Last: every check above compares the stored UTC days. The card prints the arena's day, as its research tabs do (game_day.py).
+    if days := view.get("game_days"):
+        team = r["player"]["team"]
+        games[:] = [_dated(days, g, team) for g in games]
+        if hh:
+            doc["h2h"] = workspace_h2h.h2h([g for g in games if g["opponent"] == opp], opp, r["offer"]["line"])
+        if boxes := doc.get("related_boxes"):
+            boxes["games"] = [_dated(days, None, team, row=g) for g in boxes["games"]]
     detail = view.get("pair_details", {}).get((book, rid))
     if detail and not games and time.time() < detail[0]:
         doc["pair_history"] = pair = json.loads(detail[1])

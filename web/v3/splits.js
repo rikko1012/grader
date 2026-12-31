@@ -259,9 +259,14 @@
         return saved.length === 1 ? {...saved[0], ...g} : g;
       });
     }
+    /* a past meeting can carry the feed's other spelling of tonight's opponent: the card shows one (the server names them, TEN-2) */
+    const spelled = isList(c.r.player.opponent_names) ? c.r.player.opponent_names : [];
+    if (spelled.length) c.rows = c.rows.map(g => spelled.includes(g.opponent) ? {...g, opponent: c.r.player.opponent} : g);
     c.fields = fieldsFor(c);
     const scope = hist.scope || original.scope;
-    c.comparable = data?.comparable !== false && [hist.scope, original.scope, data?.history_scope].every(s => !s || s === c.r.market.period);
+    const settles = h => c.r.sport === 'soccer' && c.r.market.period === 'full_game' && h?.settles_line === true;   /* the server's word: no extra time in this match */
+    c.comparable = (data?.comparable !== false || settles(data)) && [[hist.scope, hist], [original.scope, original], [data?.history_scope, data]]
+      .every(([s, h]) => !s || s === c.r.market.period || s === 'regulation' && settles(h));
     c.scope = hist.scope_label || original.scope_label || (c.comparable ? c.period : fieldTitle(plain(data?.history_scope) || scope || ''));
   }
   /* cardswitch-1223: a prop the member comes back to within two minutes shows its research at once and asks the server nothing */

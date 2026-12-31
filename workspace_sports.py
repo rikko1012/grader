@@ -2561,6 +2561,21 @@ def card_h2h(hist, stat, opponent, oid, line, lg="nba"):
 ENGINE_GROUP = "Matchup numbers (not part of Grader's forecast)"
 
 
+_NFL_GROUP = {p: i for i, ps in enumerate((("QB",), ("WR", "TE", "RB", "FB", "HB"), ("OL", "C", "G", "T", "OG", "OT", "LG", "RG", "LT", "RT"),
+              ("DL", "DE", "DT", "NT", "EDGE", "LB", "ILB", "OLB", "MLB", "DB", "CB", "S", "FS", "SS"))) for p in ps}
+
+
+def _outs_first(outs, position, lg):
+    """The absent teammates in the order they bear on this player's line (NFL): the quarterback, the ball carriers and receivers, the
+    line, the defence; a defender's card has the defence first. Unknown and other positions last, the report's order inside a group.
+    Order only: the count and the names are the report's."""
+    if lg != "nfl":
+        return outs
+    group = lambda p: _NFL_GROUP.get(str(p or "").strip().upper(), 4)                       # noqa: E731
+    defender = group(position) == 3
+    return sorted(outs, key=lambda i: -1 if defender and group(i.get("position")) == 3 else group(i.get("position")))
+
+
 def context_of(x, player, lg):
     rows = []
 
@@ -2579,7 +2594,8 @@ def context_of(x, player, lg):
             items = c.get("items") or []
             # card-and-chips 2026-11-06: the definite outs over the WHOLE report (the rows below keep only the first six), so the
             # card's "teammates out" names and count are never cut short; day-to-day / questionable stay off it (no-hedge rule)
-            outs = [str(i.get("player")) for i in items if i.get("player") and str(i.get("status") or "").lower() in ("out", "injured_reserve", "suspended")]
+            outs = [i for i in items if i.get("player") and str(i.get("status") or "").lower() in ("out", "injured_reserve", "suspended")]
+            outs = [str(i["player"]) for i in _outs_first(outs, (player or {}).get("position"), lg)]
             if outs:
                 rows.append({"label": "Teammates out", "value": len(outs), "group": "Matchup", "names": outs[:12]})
             for i in items[:6]:

@@ -244,8 +244,11 @@ def _cfb(snap, ident, now, start):
 
 
 ZONES = ("At rim", "Short midrange", "Long midrange", "Corner three")
-TRACKING = ("Pull-up attempts", "Plain jump shot attempts", "Assisted makes",
-            "Own live misses on court", "Opponent live misses on court")
+TRACKING = ("Pull-up attempts", "Jump shots", "Assisted makes",
+            "Team misses while on court", "Opponent misses while on court")
+# a player file built before these words (each is made again within the day)
+_TRACKING_WAS = {"Plain jump shot attempts": "Jump shots", "Own live misses on court": "Team misses while on court",
+                 "Opponent live misses on court": "Opponent misses while on court"}
 
 
 def _shooting(row, now):
@@ -268,9 +271,10 @@ def _shooting(row, now):
                 zone.update(opp_rank=rank, teams=teams)
         zones.append(zone)
     for t in (row.get("tracking") or [])[:5]:
-        if (t.get("label") in TRACKING and count(t.get("n")) and 0 < t["n"] <= games
+        label = _TRACKING_WAS.get(t.get("label"), t.get("label"))
+        if (label in TRACKING and count(t.get("n")) and 0 < t["n"] <= games
                 and num(t.get("value")) and 0 <= t["value"] <= 200):
-            tracking.append(dict(label=t["label"], n=t["n"], value=t["value"], unit="per game"))
+            tracking.append(dict(label=label, n=t["n"], value=t["value"], unit="per game"))
     return compact(games=games, days=120, as_of=seen.isoformat(), zones=zones, tracking=tracking,
                    source="ESPN play-by-play") if zones or tracking else {}
 

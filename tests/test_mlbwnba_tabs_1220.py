@@ -97,3 +97,30 @@ def test_mw1_card_detail_lists_the_matchup_and_hand_split(monkeypatch):
     assert card["forecast"]["projection_model"] == "mw-1" and card["forecast"]["model_version"] == "ns-base-3"
     text = json.dumps(card).lower()
     assert "hit rate" not in text and " he " not in text and " his " not in text
+    # a total made by the workload read names its own games; the chance keeps the base forecast's (cards audit, Dec 31, 2026)
+    rec = wn._SNAP["mlb"]["index"][("prizepicks", row["row_id"])]["rec"]
+    rec["scout"].update(workload_games=12, projection_model="workload")
+    ctx = {c["label"]: c["value"] for c in wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]["context"]["rows"]}
+    assert rec["scout"]["p_side"] and ctx["Forecast sample"] == "12 completed games" and ctx["Chance sample"] == "40 completed games"
+    rec["scout"]["workload_games"] = 40
+    ctx = {c["label"]: c["value"] for c in wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]["context"]["rows"]}
+    assert ctx["Forecast sample"] == "40 completed games" and "Chance sample" not in ctx
+
+    # PC-07: a forecast card's games carry the opponent and home / away of the stored box, and nothing where there is none
+    item = wn._SNAP["mlb"]["index"][("prizepicks", row["row_id"])]
+    item["row"]["history"] = {"games": [{"event_id": f"mlb:mlb:{i}", "start": f"2027-06-1{i}T23:00:00+00:00", "value": i} for i in (3, 2, 1)]}
+    before = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]
+    item["teams"] = {"mlb:mlb:3": ["139", True], "mlb:mlb:2": ["999999", None]}
+    after = wn.line_doc(None, "mlb", "prizepicks", row["row_id"])[1]
+    assert [(g["opponent"], g.get("home")) for g in after["history"]["series"]] == [("TB", True), ("", None), ("", None)]
+    assert after["record"] == before["record"] and after["forecast"] == before["forecast"]
+    import player_research
+    import time
+    drawn = player_research.for_line(None, after)["series"]
+    assert [(g.get("opponent") or "", g.get("home")) for g in drawn] == [("TB", True), ("", None), ("", None)]
+    monkeypatch.setattr(wn, "_row_problem", lambda *a, **k: None)
+    logs = player_research._logs(item, "mlb", time.time())
+    assert [(g.get("opponent"), g.get("home")) for g in logs] == [("TB", True), (None, None), (None, None)]
+    assert wn.met({"teams": {"g": ["2132", True]}}, "g", "cbb") == {"home": True}           # a bare number is never shown as a club
+    assert wn.met({"teams": {"g": ["UNCA", None]}}, "g", "cbb") == {"opponent": "UNCA"}
+    assert [(g["date"], g["value"]) for g in after["history"]["series"]] == [(g["date"], g["value"]) for g in before["history"]["series"]]

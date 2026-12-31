@@ -23,7 +23,7 @@
   const sliders = icon('M3 6h3m4 0h11M3 18h11m4 0h3M8 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4m8 12a2 2 0 1 0 0 4 2 2 0 1 0 0-4');
   const section = (action, name) => '<button type="button" data-study-go="' + action + '">' + name + right + '</button>';
   const title = c => c.stat || text(globalThis.scoutNames?.statName?.(c.r)) || text(c.r.market.stat_label) || text(c.r.market.stat).replace(/_/g, ' ');
-  const active = c => num(c.line) && c.comparable && (!c.research?.history_scope || c.research.history_scope === c.r.market.period);
+  const active = c => num(c.line) && c.comparable && (!c.research?.history_scope || c.research.history_scope === c.r.market.period || c.research.settles_line === true);
   const basis = c => c.line === c.offeredLine ? 'Line ' : 'Test line ';
   const side = c => c.side === 'over' || c.side === 'under' ? c.side : null;
   const badge = (s, t) => '<span class="pgs-tag ' + s + '">' + esc(t) + '</span>';

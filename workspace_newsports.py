@@ -37,6 +37,7 @@ from game_day import game_day
 from offer_contracts import new_sports_prices as prices
 from offer_contracts import cfb_fantasy_prices
 from offer_contracts import pp_final, cfb_pairs
+from price_contracts.nhl_clubs import _NHL_SHORT
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -325,6 +326,7 @@ def shown_chance(p):
 # Presentation only. Keep original IDs for all joins, forecasts and settlements.
 # 2026-12-26 https://statsapi.mlb.com/api/v1/teams?sportId=1&season=2026
 # https://api.nhle.com/stats/rest/en/team
+# The league's own codes; _past_club gives the short ones the board prints (TB, LA, NJ, SJ).
 _PAST_CLUBS = {
     "mlb": {
         "108": "LAA", "109": "AZ", "110": "BAL", "111": "BOS", "112": "CHC", "113": "CIN",
@@ -347,8 +349,19 @@ _PAST_CLUBS = {
 def _past_club(sport, opponent):
     value = str(opponent or "").strip()
     if sport in _PAST_CLUBS and value.isdecimal():
-        return _PAST_CLUBS[sport].get(value, "")
-    return value
+        value = _PAST_CLUBS[sport].get(value, "")
+    return _NHL_SHORT.get(value, value) if sport == "nhl" else value
+
+
+def met(item, eid, sport):
+    """{"opponent", "home"} of one shown game of a forecast row, from the box stored for that player and game. {} = not stored."""
+    try:
+        opp, home = item["teams"][eid]
+    except (KeyError, TypeError, ValueError):
+        return {}
+    club = _past_club(sport, opp)                       # a bare provider number is no club
+    return {**({"opponent": club} if club and not club.isdecimal() else {}),
+            **({"home": home} if type(home) is bool else {})}
 
 
 def _past_games(row, sport):
@@ -485,6 +498,21 @@ def _history_reason(row, sport, fallback):
     return f"{n} usable {unit}{'' if n == 1 else 's'} {context}. The model needs {minimum}."
 
 
+def _same_athlete(row, sport, rec):
+    """The official id of this row's player, when the research log already proved it for this very game, or None (PC-02: an app's own id
+    and the official one split one college player into two or three cards). Display grouping only: the record's key, the player's id and
+    every join stay on the app's own ids. Never by name, never from a log that answers for another roster, partner or start time."""
+    log = row.get("research_log")
+    if (not isinstance(log, dict) or row.get("_nhl_reference") or row["offer"]["stat"] in cfb_pairs.LABELS
+            or any(log.get(k) for k in ("prior_only", "participants", "schedule_difference", "late_roster_at"))
+            or rec["event"]["id_kind"] != "canonical" or log.get("event_id") != rec["event"]["id"]):
+        return None
+    pid = log.get("player_id")
+    if not isinstance(pid, str) or pid == rec["player"]["key"] or pid.split(":")[0] != sport or pid.split(":")[1:2] == [row["offer"]["platform"]]:
+        return None
+    return pid
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -539,6 +567,8 @@ def _bare_record(row, sport):
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
             "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+    if games and (same := _same_athlete(row, sport, rec)):
+        rec["player"]["group"] = same
     if sport=="cfb" and o["stat"] in cfb_pairs.LABELS:
         proof = cfb_pairs.verified(row)
         rec["player"]["role"] = ""
@@ -1600,6 +1630,10 @@ def _build(srv, sport):
     price_due = _clock_records(index, built)
     body = _board_bytes(sport, records, feeds, coverage)
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
+    teams = doc.get("game_teams") if isinstance(doc.get("game_teams"), dict) else {}
+    for x in index.values():
+        if "forecast" in x["row"] and (own := teams.get((x["row"].get("identity") or {}).get("player_id"))):
+            x["teams"] = own
     spent.equal([x["rec"] for x in index.values()])
     spent.equal([x["row"] for x in index.values()])
     for x in index.values():
@@ -1874,10 +1908,15 @@ def line_doc(srv, sport, book, rid, snap=None):
              for g in (h.get("games") or [])[:20] if _num(g.get("value"))]
     for game, raw in zip(games, (g for g in (h.get("games") or [])[:20] if _num(g.get("value")))):
         game.update({k: raw[k] for k in ("volume", "unit", "splits") if k in raw})
+        game.update(met(x, raw.get("event_id"), sport))
     unit = "series" if sport in ESPORTS else "games"
+    # The projection on the card can come from the workload read, over its own games; the chance keeps the base forecast's.
+    layer, base = r["scout"].get("workload_games"), f.get("sample") or 0
     context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"},
                {"label": "Verified results", "value": len(games), "group": "Game log"},
-               {"label": "Forecast sample", "value": f"{f.get('sample') or 0} completed {unit}", "group": "Used in forecast"}]
+               {"label": "Forecast sample", "value": f"{layer or base} completed {unit}", "group": "Used in forecast"}]
+    if layer and base and layer != base and _num(r["scout"].get("p_side")):
+        context.append({"label": "Chance sample", "value": f"{base} completed {unit}", "group": "Used in forecast"})
     if r["player"]["role"]:
         context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
     # mw-1220 (mlb-wnba-1220): the matchup that moved an mw-1 chance (unknown parts are absent, never shown as 0)

@@ -1046,6 +1046,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
     cfb_calendar, map_logs, box_logs = [], {}, {}
+    game_teams = {} if sport in ("wnba", "cbb", "cfb", "nhl", "mlb") and env.get("SCOUT_RESEARCH_1220") != "0" else None
     # This dict never leaves a single build. Only the two research calls can share it.
     research_scope = ({"nhl_handoff": {}} if sport == "nhl" and price_sources
                  and env.get("SCOUT_RESEARCH_1220") != "0" and env.get("SPORTS_NHL_PP_REUSE_1226", "1") == "1" else {})
@@ -1072,7 +1073,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"cfb_calendar":cfb_calendar} if sport == "cfb" and
-                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}))
+                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}),
+                                       **({"game_teams":game_teams} if game_teams is not None and rows else {}))
             if n:
                 counts["research_logs"] = n
             if sport in ("cod","valorant"):
@@ -1195,6 +1197,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         nhl_full.issue(doc, price_sources["prizepicks"], max_bytes)
     if named and budget_s - (clock()-t0) > .5 and _size(doc) + _size(named) + 128 <= max_bytes:
         doc["nhl_named_games"] = named
+    # Last of all: names of past opponents never take a byte or a moment from a line, a price or a log.
+    if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
+        try:
+            from . import game_teams as teams
+            teams.add(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4)
+        except Exception as exc:  # Optional: the games keep their dates and values.
+            counts["game_teams_unavailable"] = type(exc).__name__
     return doc
 
 
@@ -1557,6 +1566,7 @@ def board(root, sport, env=None, now=None):
         public.pop("research_maps", None)
         public.pop("research_boxes", None)
         public.pop("research_weather", None)
+        public.pop("game_teams", None)
     body = _canon(public).encode("utf-8")
     if ((sport == "nhl" and nhl_key != nsp.nhl_board_key(env))
             or physical_key != physical_release.board_key(root, sport, env)

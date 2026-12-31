@@ -539,7 +539,7 @@ def _held_estimate(record, f):
     s.update(side=f['side'], read_rev=f['id'], projection=f['projection'], range80=f.get('range80'),
              grade=f['grade'], units=0.0, model_version=f['model_version'], forecast_at=f['made_at'],
              stake_reason=hold['reason'], reliability=reliability.RULE,
-             validation={'kind': 'history', 'label': hold['short'], 'detail': hold['reason']})
+             validation={'kind': 'history', 'label': hold['short'], 'detail': hold['reason'].rstrip('.') + '.'})
     record['slip_ok'] = False
     offer_sides.apply(record)
     withhold_record(record, hold)
@@ -556,6 +556,20 @@ def _unavailable_estimate(record, f):
     if (s.get('offer_fact') or {}).get('kind') == 'model_side_not_offered':
         _remove_missing_chance(s)
         s['offer_fact']['chance_withheld'] = True
+
+
+def settles_line(o, research, forecast=None):
+    """A full-match soccer line whose match has no extra time: the player's regulation-time games are the full matches this line
+    settles on, exactly as the forecast reads them (sports/expansion_forecasts.fit). True only on that proof."""
+    if o.get('sport') != 'soccer' or o.get('scope') != 'full_game' or research.get('scope') != 'regulation':
+        return False
+    f = forecast or {}
+    if f.get('settlement_scope') == 'regulation_plus_extra_time':
+        return False
+    rule = f.get('scope_rule') or research.get('scope_rule') or {}
+    if rule.get('extra_time') is not None:
+        return rule['extra_time'] == 'none'
+    return (research.get('identity') or {}).get('competition') in expansion_context.REGULATION_LEAGUES
 
 
 def _record(o, research, forecast=None):
@@ -611,7 +625,8 @@ def _record(o, research, forecast=None):
                   'validation': {'kind': 'history', 'label': _history_hold(o['sport'])['short'], 'detail': context_note}},
         'history': {**{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)},
                     'avg': sum(g['value'] for g in games[:10])/len(games[:10]) if games else None, 'recent': None,
-                    'scope': scope, 'scope_label': PERIODS.get(scope, scope)},
+                    'scope': scope, 'scope_label': PERIODS.get(scope, scope),
+                    **({'settles_line': True} if settles_line(o, research, forecast) else {})},
         'market_chance': None, 'state': {'kind': 'ok', 'reason': None},
         'research_only': True}
     if expansion_context.substitute(o, research, time.time()):
@@ -631,6 +646,11 @@ def _record(o, research, forecast=None):
         basis = (f"Model estimate from {f['sample']} completed {unit} at the same stat and period and the average of "
                  "similar players. " if f.get('thin_model') or f.get('population_model') else
                  f"Model estimate from {f['sample']} completed {unit} at the same stat and period. ")
+        if period == 'first_half' and f.get('component_model') == 'first_half_goals':
+            # This model reads goals of whole matches and scales them; no first-half goal of the player goes in.
+            basis = (f"Model estimate from {f['sample']} completed {unit} (regulation time)" +
+                     (" and the average of similar players" if f.get('thin_model') or f.get('population_model') else "") +
+                     ", scaled to the first half. ")
         detail = (basis +
                   f"The forecast allows for variation between {unit}. Chances are conditional on a non-push result.")
         record['scout'].update(side=f['side'],read_rev=f['id'],p_side=f['p_side'],
@@ -727,6 +747,54 @@ def _record(o, research, forecast=None):
         else:
             _unavailable_estimate(record, f)
     return record
+
+
+def _last_name(name):
+    import unicodedata
+    words = "".join(c for c in unicodedata.normalize("NFKD", str(name or "").casefold()) if c.isalnum() or c.isspace()).split()
+    return words[-1] if words else ""
+
+
+def one_spelling(records):
+    """Tennis: a match names both of its players, each in one spelling. The provider's own player ids in one of its events are the link
+    (the feed can write "Aleksandr" on a player's own lines and "Alexander" on the rival's); a name alone never joins anyone, and two
+    names whose last word differs are left as they are. Display names only: no id, key, offer, history or stake is touched. The other
+    spellings of the opponent stay on the record (player.opponent_names), because past meetings are found by name.
+    -> {event id: {name shown: {the other spellings}}} for the match price, which can be listed under either one."""
+    events, other = {}, {}
+    for r in records:
+        e, p = r["event"], r["player"]
+        if e.get("id") and p.get("id") and ":combo:" not in str(e["id"]):
+            events.setdefault(e["id"], {}).setdefault(p["id"], []).append(r)
+    for eid, people in events.items():
+        shown = {}
+        for pid, rows in people.items():
+            count = {}
+            for r in rows:
+                count[r["player"]["name"]] = count.get(r["player"]["name"], 0) + 1
+            shown[pid] = min(count, key=lambda n: (-count[n], n))
+        for pid, rows in people.items():
+            rival = next((n for q, n in shown.items() if q != pid), None) if len(people) == 2 else None
+            for r in rows:
+                e, p = r["event"], r["player"]
+                name, said = p["name"], p.get("opponent") or ""
+                if name != shown[pid] and _last_name(name) == _last_name(shown[pid]):
+                    p.setdefault("feed_name", name)
+                    p["name"] = shown[pid]
+                    if p.get("team") == name:
+                        p["team"] = shown[pid]
+                    other.setdefault(eid, {}).setdefault(shown[pid], set()).add(name)
+                if rival and said and said != rival and _last_name(said) == _last_name(rival):
+                    p["opponent"] = rival
+                    if e.get("label") == said:
+                        e["label"] = rival
+                    other.setdefault(eid, {}).setdefault(rival, set()).add(said)
+                if p["name"] and p.get("opponent") and p["name"] != p["opponent"] and p.get("team") in ("", None, p["name"]):
+                    e["teams"] = [p["name"], p["opponent"]]
+        for r in (r for rows in people.values() for r in rows):
+            if names := other.get(eid, {}).get(r["player"].get("opponent")):
+                r["player"]["opponent_names"] = sorted(names)       # past meetings can be saved under any of them (workspace_h2h.enrich)
+    return other
 
 
 def view_only_on():
@@ -1110,7 +1178,7 @@ def _soccer_retry(prev, o, sources, now, locks):
         if until > now:
             games = _soccer_log_games(q, ident, o['stat'], now - 600, published)
             if games and r['history'].get('l10') == _tally(games, o['line'], 10):
-                return until, binding, games
+                return until, binding, games, r['history'].get('settles_line') is True
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError):
         return
 
@@ -1513,7 +1581,7 @@ def _build(srv, sport):
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
             log = retry_logs.get((o['platform'], o['offer_id']))
             if log:
-                until, _, games = log
+                until, _, games, settles = log
                 item['retry_log'] = log
                 item['research']['scope'] = 'regulation'
                 r['inventory_until'] = min(r['inventory_until'], until)
@@ -1521,7 +1589,8 @@ def _build(srv, sport):
                 # projections, one-sided rates and automatic stakes.
                 r['history'].update(prior_only=True, scope='regulation', scope_label=PERIODS['regulation'],
                                     avg=sum(g['value'] for g in games[:10])/len(games[:10]),
-                                    **{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)})
+                                    **{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)},
+                                    **({'settles_line': True} if settles else {}))
             if o['platform'] in carried:
                 reason = ("The last price checked for this line, for research only." if remote.no_status_labels_on() else
                           "The app is reconnecting. This is the last price checked, for research only.")
@@ -1533,6 +1602,7 @@ def _build(srv, sport):
             records.append(r)
             shown_view += 1
     extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
+    spellings = one_spelling(records) if sport == 'tennis' else {}
     if sport == "soccer" and not quote_only:
         records = _soccer_board_games(records, index, cards, sources, now)
     sample_due = min((v[0] for v in retry_logs.values()), default=float('inf'))
@@ -1591,6 +1661,7 @@ def _build(srv, sport):
                         pending=pending, show_pending=view_only_on(), invalid=invalid, closed=closed),
                     'good_until': min(deadline, now + SAME_S) if etag else 0,
                     'price_due': deadline if deadline < float("inf") else None,
+                    **({'spellings': spellings} if spellings else {}),
                     'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
                     'ua': units_all.key(), 'pending': pending, 'pending_cards': cards, 'ladder_pages': pages,
                     'ladder_links': ladder.siblings(index, cards),
@@ -1911,18 +1982,22 @@ def line_doc(srv, sport, book, rid, snap=None):
     # say whether this offer was eligible for the line adjustment.
     if prior_method and x['forecast'].get('px') == expansion_px.VERSION:
         prior_method += ' adjusted toward the offered line'
+    # No chance is shown because the model read none of the player's games: the hold says that once, in one sentence.
+    unused = bool(r['scout'].get('chance_withheld')) and elig_hold(x.get('forecast')) == 'zero'
     if x.get('forecast'):
         f=x['forecast']
         # the board record's own unit (tennis counts matches; sweep 2026-11-23 ST-3: the card said "games" for tennis)
         tennis = r['sport'] == 'tennis'
         method = (prior_method.capitalize() if prior_method else
                   ('Match-to-match' if tennis else 'Game-to-game')+' variation and historical scoring rate')
-        context.extend([{'label':'Forecast sample','value':f"{f['sample']} completed {'matches' if tennis else 'games'}",'group':'Used in forecast'},
+        context.extend([*([] if unused else [{'label':'Forecast sample','value':f"{f['sample']} completed {'matches' if tennis else 'games'}",'group':'Used in forecast'}]),
                         {'label':'Prediction method','value':method,'group':'Used in forecast'}])
         context.extend({'label':'Surface' if k=='surface' else 'Match format',
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
     hist = {'series': games, 'tally': r['history']['l10'], 'avg': r['history']['avg'], 'scope': research['scope']}
+    if r['history'].get('settles_line') and hist['scope'] == 'regulation':
+        hist['settles_line'] = True
     if itf and not games:
         hist["unavailable"] = "Men's ITF singles. No verified first-set results are on file for this player."
     if recovered:
@@ -1946,7 +2021,7 @@ def line_doc(srv, sport, book, rid, snap=None):
                         hist["research_note"] = ("Recent form uses completed singles matches. "
                                                  "The upcoming matchup and format are unverified.")
     if games and prior_method and r['scout'].get('projection') is not None:
-        hist['research_note'] = f'Recent games are shown for research. The estimate uses the {prior_method}.'
+        hist['research_note'] = 'Recent games are shown for research.' + ('' if unused else f' The estimate uses the {prior_method}.')
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
     if mt:
         hist['matching'] = mt

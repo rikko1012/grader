@@ -122,3 +122,21 @@ def test_field_count_needs_an_exact_regulation_log(soccer, monkeypatch, stat, la
         game["stat"] = "shots_on_target"
     _bind(r, o, q, f, now)
     assert "soccer_form" not in r and "point_estimate" not in grades.view(r, now=now)
+
+
+def test_the_card_finds_its_own_row_for_lineups_and_box_scores(soccer, monkeypatch):
+    """The served row carries the end of its own form; the snapshot keeps it inside the form. The card's research must find the row by
+    the identity it was served with (SOC-2, Dec 31, 2026), and never another end, revision or player."""
+    import player_research as pr
+    r, o, q, f, now = fixture(soccer, monkeypatch)
+    _bind(r, o, q, f, now)
+    snap = {"index": {(r["offer"]["platform"], r["offer"]["offer_id"]): dict(rec=r, offer=o, research=q, forecast=f)}}
+    shown = grades.view(r, now=now)
+    ident = pr.identity(shown)
+    assert ident["history_until"] and pr.bound(snap, ident) is snap["index"][(ident["book"], ident["id"])]
+    assert not pr.bound(snap, dict(ident, history_until=ident["history_until"] + 1))
+    assert not pr.bound(snap, dict(ident, revision="other")) and not pr.bound(snap, dict(ident, player="other"))
+    plain = pr.identity(grades.view(r, now=shown["history_until"]))
+    assert "history_until" not in plain and pr.bound(snap, plain)
+    bare = {k: v for k, v in r.items() if k != "soccer_form"}
+    assert not pr.bound({"index": {(ident["book"], ident["id"]): {"rec": json.dumps(bare)}}}, ident)

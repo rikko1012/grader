@@ -299,9 +299,17 @@ def _nfl_raw(raw, full):
     return facts, row
 
 
+def _day_of(days, g):
+    """The two clubs and the tip-off of a game beside the UTC day every series here is bound to: {UTC day: {"away@home 03:00"}}. The
+    card prints the day at the arena from it (game_day.py). The series, their hashes and their day checks keep UTC."""
+    away, home = g["away_abbr"], g["home_abbr"]
+    if away and home:
+        days[g["start"][:10]].add(f'{away}@{home} {g["start"][11:16]}')
+
+
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
             photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None, sums=None,
-            period_review=None, catch_review=None):
+            period_review=None, catch_review=None, days=None):
     # Exact raw boxes recur across games. Cache only their small, unreconciled
     # stat conversions within this read. Team checks get a fresh copy every time.
     small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
@@ -399,6 +407,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             players[pid] = r
         if not players:
             continue
+        if days is not None:
+            _day_of(days, g)
         boxes, context_facts = {}, {}
         for pid, r in (roster if lg == "nfl" else players).items():
             try:
@@ -861,6 +871,7 @@ def run(root, at=None, seconds=11):
                 with research_periods.Summaries(root, lg) as periods:
                     context, photo_ids, parts = {}, {}, {}
                     sums = {} if period_forecast.on(lg) else None
+                    days = defaultdict(set)
                     kicks = {} if lg == "nfl" else None
                     ladder_log = None
                     review = None
@@ -879,7 +890,7 @@ def run(root, at=None, seconds=11):
                                 stats["catch_invalid"] = True
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
-                                  pair_kicks=kicks, key_of=key_of,
+                                  pair_kicks=kicks, key_of=key_of, days=days,
                                   **({"ladder_log": ladder_log} if ladder_log else {}),
                                   **({"period_review": review} if review and review.rows else {}),
                                   **({"catch_review": catches} if catches and catches.rows else {}),
@@ -982,6 +993,11 @@ def run(root, at=None, seconds=11):
                     data = catches.append(data, out, at, deadline, WIRE_LIMIT, team)
                 except nfl_catch.INVALID:
                     stats["catch_invalid"] = True
+            if days:
+                pack = b',"game_days":' + json.dumps({k: sorted(v) for k, v in days.items()}, separators=(",", ":")).encode() + b"}"
+                if len(data) - 1 + len(pack) <= WIRE_LIMIT:
+                    data = data[:-1] + pack
+                    stats["game_days_bytes"] = len(pack)
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)

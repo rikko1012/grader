@@ -149,11 +149,13 @@ def test_shots_verify_identity_sample_rank_and_omit_unknowns():
                        "opp_rank": 2, "teams": 6}, {"name": "Unknown", "made": 2, "attempts": 4},
                       {"name": "Corner three", "made": 5, "attempts": 2}],
             "tracking": [{"label": "Pull-up attempts", "n": 6, "value": 2.5},
+                         {"label": "Own live misses on court", "n": 8, "value": 21},
                          {"label": "Private", "n": 8, "value": 3}]}
     r, cache, srv = _history("nba", shooting=data, opponent="BEE")
     shots = _read(r, srv)["shooting"]
     assert shots["zones"] == [dict(data["zones"][0], fg_pct=0)]
-    assert shots["tracking"] == [dict(data["tracking"][0], unit="per game")]
+    assert shots["tracking"] == [dict(data["tracking"][0], unit="per game"),
+                                 {"label": "Team misses while on court", "n": 8, "value": 21, "unit": "per game"}]
     assert not _read(r)
     r["player"]["opponent"] = "BBB"
     assert not _read(r, srv)
