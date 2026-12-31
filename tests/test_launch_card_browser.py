@@ -542,7 +542,15 @@ PALE = """() => { const S = document.createElement('canvas').getContext('2d', {w
     if (op < .05) continue;
     let bg = [[255, 255, 255, 1]];
     for (const [c, st] of ch.reverse()) { const p = P(c); bg = bg.map(b => mix(p, b)); if (st.length) { const m = []; for (const b of bg) for (const g of st) m.push(mix(P(g), b)); bg = m.slice(0, 12); } }
-    const f = P(s.color); f[3] *= op; const m = Math.min(...bg.map(b => R(mix(f, b), b))); seen++;
+    let f = P(s.color); f[3] *= op;
+    /* a tab cut off by the end of the row shows an arrow in place of its name (player3.css data-tab-edge): the arrow is what must be seen */
+    if (!f[3] && e.matches('.v3p-tabs3__in button[data-tab-edge][aria-selected="false"]:not(:focus-visible)')) {
+      const k = getComputedStyle(e, '::after'), row = getComputedStyle(e.parentElement);
+      const drawn = !['none', 'normal'].includes(k.content) && k.display !== 'none' && k.visibility === 'visible' && [k.width, k.height, k.borderTopWidth, k.borderRightWidth].every(v => parseFloat(v) > 0)
+        && (row.maskImage || row.webkitMaskImage || 'none') === 'none';
+      if (drawn) { f = P(k.borderTopColor); f[3] *= op * k.opacity; }
+    }
+    const m = Math.min(...bg.map(b => R(mix(f, b), b))); seen++;
     if (m < 4.5 || parseFloat(s.fontSize) < 11) out.push([t.slice(0, 30), +m.toFixed(2), s.fontSize, e.className]);
   }
   return [seen, out]; }"""

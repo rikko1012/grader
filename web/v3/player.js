@@ -842,7 +842,8 @@
     var right = [row('Median L10', med, 10), all.length > 10 ? row('Average L20', avg(20), 20) : '', w10.length ? statRow(winLabel(r, 'Range L10', 10, w10.length), raw(w10[0]) + '–' + raw(w10[w10.length - 1]), '', '') : ''];
     /* soccer full-match lines: the history is regulation time (history.scope_label), never labelled with the line's own period */
     var rh = doc.history && doc.history.scope && doc.history.scope !== r.market.period ? doc.history : r.history || {};
-    var scope = samePeriod3(r, doc) ? r.market.period_label : rh.scope_label || String(rh.scope || '').replace(/_/g, ' ');
+    var kept = r.history || {}, scope = samePeriod3(r, doc) ? r.market.period_label
+      : rh.scope_label || (kept.scope === rh.scope && kept.scope_label) || String(rh.scope || '').replace(/_/g, ' ');
     return '<div class="sc-statgrid v3p-grid"><dl>' + left.join('') + '</dl><dl>' + right.join('') + '</dl>'
       + '<p class="sc-statgrid__legend">' + esc('Past results' + ([r.market.stat_label, scope].filter(Boolean).length ? ', ' + [r.market.stat_label, scope].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
   }

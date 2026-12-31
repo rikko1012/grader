@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -336,8 +337,15 @@ def test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, sport, 
     try:
         p = open_card(c, env, rec, size)
         assert (p.locator("html").get_attribute("data-ui") == "next") == (design == "next")
-        assert p.evaluate("(document.querySelector('#hub-rows tr.is-open[data-line]') || document.querySelector('#hub-rows tr.is-expanded'))"
-                      "?.dataset[document.querySelector('#hub-rows tr.is-open[data-line]') ? 'line' : 'record']") == hub_id(rec)   # this line's card
+        assert p.locator("#hub-card-line").input_value() == hub_id(rec)                              # this line's card, by its own line menu
+        marked = p.evaluate("(document.querySelector('#hub-rows tr.is-open[data-line]') || document.querySelector('#hub-rows tr.is-expanded'))"
+                            "?.dataset[document.querySelector('#hub-rows tr.is-open[data-line]') ? 'line' : 'record']")
+        if design == "previous" and rec["market"]["line_type"] != "standard":
+            # main lines lead the board (Dec 28): a goblin has no row of its own until "alternate lines" is asked for, and no other
+            # player's or line's row may be marked as the open one
+            assert marked is None and not p.locator(f'#hub-rows tr[data-record="{hub_id(rec)}"]').count(), marked
+        else:
+            assert marked == hub_id(rec)                                                              # and its row on the board
         got = read_card(p)
         if case == "g_tile_clash":
             assert re.search(r"avg closing line|average closing line", got["all"], re.I), [l for l in got["all"].splitlines() if "clos" in l.lower()]
@@ -435,16 +443,39 @@ def drop_block(env, sport, docs):
     workspace_api.reset()
 
 
+def warm(env, sport):
+    """Read the board until it answers: the first reads after a reset say busy while it is built, and that wait is not what this test is
+    about. NBA / NFL keep refusing a league read this old, so there is nothing to wait for."""
+    import time as _t
+    end = _t.monotonic() + 90
+    while sport not in ("nba", "nfl"):
+        try:
+            return board_records(env, sport)
+        except urllib.error.HTTPError as e:
+            if e.code != 503 or _t.monotonic() > end:
+                raise
+            _t.sleep(0.5)
+
+
 def stale_view(c, env, rec, size):
     """What a member gets for this stale line: the deep link's outcome, the board row's text, the card (opened from the row when
     the row is there) and the /line doc's lu-1 item."""
     import workspace_alerts
+    warm(env, rec["sport"])
     rid = hub_id(rec)
     p = open_page(c, env, workspace_alerts.prop_path(rec), size)
     p.wait_for_selector("#hub-rows", state="attached", timeout=30000)
-    p.wait_for_timeout(4000)
+    if rec["sport"] in ("nba", "nfl"):
+        # the whole league's read is old: its lines stay off, the page says so and the link keeps waiting for that read
+        p.wait_for_function("said => document.querySelector('#hub-empty .h-empty-title')?.textContent.trim() === said",
+                            arg="Reconnecting to " + rec["sport"].upper(), timeout=45000)
+    else:
+        # the link is answered once that sport's board has been read (a cold board answers busy first): then `open=` leaves the address
+        p.wait_for_function("!location.hash.includes('open=')", timeout=45000)
     out = {"deep_open": p.evaluate("!document.getElementById('hub-card').hidden"),
-           "gone_msg": "no longer on the board" in p.evaluate("document.body.innerText")}
+           "gone_msg": "no longer on the board" in p.evaluate("document.body.innerText"), "waiting": p.evaluate("location.hash.includes('open=')")}
+    p.wait_for_timeout(600)
+    out["deep_open"] = out["deep_open"] or p.evaluate("!document.getElementById('hub-card').hidden")
     row_ = p.locator(f'#hub-rows tr[data-record="{rid}"]')
     out["row"] = re.sub(r"\d+", "#", row_.first.inner_text()) if row_.count() else None
     card = None
@@ -489,10 +520,11 @@ def test_stale_price_handling_is_unchanged_by_the_block(browser, env, expansion,
     finally:
         c.close()
     print(f"STALE {sport} {design} {size['width']}: with={with_block} without={without}")
-    same = ("deep_open", "gone_msg", "row", "card_open")             # member-visible handling (doc_status is reported, not compared)
+    same = ("deep_open", "gone_msg", "waiting", "row", "card_open")   # member-visible handling (doc_status is reported, not compared)
     assert {k: with_block[k] for k in same} == {k: without[k] for k in same}, (with_block, without)
     assert not without["doc_lvu"] and not without["card_lvu_rows"]
     assert with_block["deep_open"] is False                         # a stale line's card is not opened from a link (existing rule)
+    assert with_block["gone_msg"] is (sport not in ("nba", "nfl")) and with_block["waiting"] is (sport in ("nba", "nfl")), with_block   # and the member is told
     assert not with_block["card_lvu_rows"], with_block              # no "Line vs usual" on a stale price's card
 
 

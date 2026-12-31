@@ -40,7 +40,8 @@ def phone(browser, env, width, theme="dark"):  # noqa: F811
     return c, p
 
 
-def open_card(p, sport, key=False):
+def open_card(p, sport, key=False, tab=None):
+    """tab: the research tab the card opens on when the member left this card on another one than Results (whose chart ready3 waits for)"""
     search(p, "")
     pick_sport(p, sport)
     search(p, WANT[sport][0])
@@ -51,7 +52,12 @@ def open_card(p, sport, key=False):
         p.keyboard.press("Enter")
     else:
         who.tap()
-    ready3(p)
+    if tab:
+        p.wait_for_function("t => { const d = document.querySelector('#hub-card:not([hidden]) #hub-detail.v3p-l3'), c = d && d.querySelector('.v3p-c2');"
+                            " return !!c && !c.classList.contains('is-loading') && d.dataset.v3tab === t; }", arg=tab, timeout=20000)
+        assert p.locator(f'#hub-detail .v3p-tabs3 [data-v3p-tab="{tab}"]').get_attribute("aria-selected") == "true"
+    else:
+        ready3(p)
     p.wait_for_timeout(700)
 
 
@@ -160,12 +166,14 @@ def test_market_rows_rest_on_a_chip_and_a_tap_leaves_no_ring(browser, env):  # n
         assert rails
         for x in rails:
             assert x["l"] <= 0.5 and x["r"] >= 401.5 and x["mask"] and (x["end"] or any(x["starts"])), rails
-        p.locator("#hub-detail .v3p-tabs3 [role=tab]").nth(1).tap()
+        second = p.locator("#hub-detail .v3p-tabs3 [role=tab]").nth(1)
+        tab = second.get_attribute("data-v3p-tab")
+        second.tap()
         p.wait_for_timeout(600)
         assert p.evaluate(ring)[1] is False
         p.locator("#hub-detail [data-hub=card-close]").first.tap()
         p.wait_for_function("document.getElementById('hub-card').hidden")
-        open_card(p, "nba", key=True)
+        open_card(p, "nba", key=True, tab=tab)                                     # the card opens on the tab it was left on
         assert p.evaluate(ring) == ["hub-card-title", True]                        # opened from the keyboard: the ring is there
         assert not p.errors, p.errors
     finally:

@@ -4,6 +4,8 @@ The card lists 20 results at most; matching is the separate, larger count ("Matc
 dressed up as the whole database, and never counts a DNP."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import card_sample
 from tests.test_workspace_all_sports import env, get, recs  # noqa: F401
 
@@ -18,8 +20,9 @@ def test_matching_counts_numeric_results_from_the_oldest_date():
     assert card_sample.matching([{"date": "2026-11-01", "value": True}]) is None   # a flag is not a result
 
 
-def _history(n, dnp=()):
-    t = datetime.now(timezone.utc) - timedelta(days=2)
+def _history(n, dnp=(), hour=20):
+    """games every second day, all at the same hour UTC, so no test depends on the time it runs at"""
+    t = (datetime.now(timezone.utc) - timedelta(days=2)).replace(hour=hour, minute=30, second=0, microsecond=0)
     iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")
     return {"version": "ui-snap-1", "league": "nba", "player_id": "x", "family": "basketball",
             "games": [{"event_id": f"e{i}", "start_utc": iso(t - timedelta(days=2 * i)), "season": 2027, "team": {"abbr": "NY"},
@@ -28,8 +31,10 @@ def _history(n, dnp=()):
                        "source": ["espn"]} for i in range(n)]}
 
 
-def test_nba_card_lists_20_and_counts_every_played_game_in_its_file(env):
-    h = _history(45, dnp=(3, 9, 30))
+@pytest.mark.parametrize("hour,back", [(20, 0), (2, 1)], ids=["afternoon", "past-midnight-utc"])
+def test_nba_card_lists_20_and_counts_every_played_game_in_its_file(env, hour, back):
+    """the date is the day the game was played in the US (game_day.py): a tip at 02:30 UTC belongs to the evening before"""
+    h = _history(45, dnp=(3, 9, 30), hour=hour)
     env.sports.history["nba:player:espn:301"] = h
     rec = next(r for (name, _bk), r in recs(env, "nba").items() if name.startswith("Karl") and r["market"]["stat"] == "points")
     st, doc = get(env, f"line?sport=nba&book={rec['offer']['platform']}&id={rec['offer']['offer_id']}")
@@ -37,7 +42,8 @@ def test_nba_card_lists_20_and_counts_every_played_game_in_its_file(env):
     ser, m = doc["history"]["series"], doc["history"]["matching"]
     played = [g for g in h["games"] if g["participation"] == "played"]
     assert len(ser) == 20                                                       # the card's list stays the newest 20
-    assert m == {"n": len(played), "since": played[-1]["start_utc"][:10]}        # 42 played games, DNPs left out
+    first = datetime.strptime(played[-1]["start_utc"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(days=back)
+    assert m == {"n": len(played), "since": f"{first:%Y-%m-%d}"}                 # 42 played games, DNPs left out
     assert m["n"] == 42 and m["n"] > len(ser)
     assert doc["record"] == rec                                                 # the board record is untouched
 
