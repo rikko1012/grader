@@ -6248,17 +6248,22 @@ export function mount(C) {
      thousands of lines. Each box now counts what THIS request can use - the selected platform's open lines from a feed the server
      calls current (sourceDelays' own rule) - and the board's research inventory (every open pick'em line) apart, only when it differs. */
   /* a sport's box is put away only when this app is known to have no open line there: by its own board, or, while that is not read, by the
-     light line check of the last two minutes. Not read yet, still starting or failed is not empty (data-empty, read by the page's own script). */
+     light line check. Not read yet, still starting or failed is not empty (data-empty, read by the page's own script), and neither is a read
+     board whose feed for this app is starting, late or failed: its lines are not current, which is not the same as none. The line check counts
+     when it was at most two minutes old as Auto-build came on screen (genSince): a box does not come back by itself while the page is open. */
+  const feedUnknown=(b,plat)=>!!b.refreshFailed||!['ok','empty'].includes(b.feeds?.[plat]?.state||'ok');
+  let genSince=0;
   function genEmpty(s,plat){
     const b=R.boards[s],h=slateHints.get(s);
-    if(b?.at&&!b.error&&!b.early){for(const r of b.recs.values())if(r.offer?.platform===plat&&!C.started(r)&&!unavailableReason(r))return false;return true;}
-    return !!h&&!h.warming&&Date.now()-h.at<120000&&!h.books.includes(plat);
+    if(b?.at&&!b.error&&!b.early){for(const r of b.recs.values())if(r.offer?.platform===plat&&!C.started(r)&&!unavailableReason(r))return false;return !feedUnknown(b,plat);}
+    return !!h&&!h.warming&&genSince-h.at<120000&&!h.books.includes(plat);
   }
-  /* Auto-build opened: which apps have lines in the sports this page has not read, by the board's own light check. Two at a time (readHint),
+  /* Auto-build opened, or back in view: which apps have lines in the sports this page has not read, by the board's own light check. Two at a time (readHint),
      each sport at most once a minute, never repeated by a timer; an answer that does not come leaves the box as it is. */
   const genHintAt=new Map();
   function genHints(){
     if(!isOpen()||document.hidden||H.section!=='studio'||H.studioTab!=='build')return;
+    genSince=Date.now();slipsBoardCame();
     for(const s of allowed()){
       const b=R.boards[s],began=Date.now();
       if(!b||b.busy||(b.at&&!b.error)||b.retryAt>began||hintBusy.has(s)||hintFailures.get(s)?.at>began||began-Math.max(slateHints.get(s)?.at||0,genHintAt.get(s)||0)<60000)continue;
@@ -6268,6 +6273,7 @@ export function mount(C) {
         .finally(()=>{hintBusy.delete(s);slipsBoardCame();if(H.section==='board')refreshHints();});      /* back on the board before its turn came: the board's own check, with its own spacing */
     }
   }
+  document.addEventListener('visibilitychange',genHints);
   function paintGenCounts(){
     H.genOpen={};
     const app=$('hub-generation-book')?.value;
@@ -6281,6 +6287,7 @@ export function mount(C) {
       const late=new Set(Object.entries(b.feeds||{}).filter(([,f])=>f&&FEED_LATE.has(f.state)).map(([k])=>k));
       const open=[...b.recs.values()].filter(r=>C.PLATFORMS[r.offer?.platform]&&!C.started(r)&&!unavailableReason(r));
       const c=open.filter(r=>r.offer.platform===plat&&!late.has(plat)).length,inv=open.length;
+      if(!c&&feedUnknown(b,plat)){if(n)n.remove();return;}      /* not read is not 0 */
       H.genOpen[x.value]=c;
       if(!n){n=document.createElement('small');n.className='h-gen-n';(lab.querySelector('span')||lab).appendChild(n);}
       /* gen-1: the newer sports' boxes say it short, so two or three fit a phone's row and the page stays as calm as with seven sports */

@@ -33,7 +33,7 @@ def hand(engine, env, monkeypatch, request):
         response = route.fetch()
         marker = "const handPicked = new WeakMap();"
         assert response.text().count(marker) == 1
-        route.fulfill(response=response, body=response.text().replace(marker, marker + "window.__draft={T,R,openGenerated};"))
+        route.fulfill(response=response, body=response.text().replace(marker, marker + "window.__draft={T,R,openGenerated,handSeal:typeof handSeal==='function'?handSeal:null};"))
 
     ctx.route("**/upgrade/upgrade.js*", expose)
     try:

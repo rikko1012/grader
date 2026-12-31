@@ -561,6 +561,7 @@
         var cSel = document.getElementById('hub-generation-count');
         var tSel = document.getElementById('hub-generation-type');
         var sSel = document.getElementById('hub-generation-slips');
+        if (p.entry === 'power') setSelectValue(tSel, entryValFor(tSel, p.entry));      /* Flex has no 2 picks: leave it first */
         setSelectValue(cSel, p.count);
         setSelectValue(tSel, entryValFor(tSel, p.entry));
         setSelectValue(sSel, p.slips);
@@ -580,8 +581,8 @@
         var wantAll = spBtn.getAttribute('data-sb-sports') === 'all';
         var sp = document.getElementById('hub-generation-sports');
         if (!sp) return;
-        /* Clear means every sport, also one put away for now: it would come back ticked with its first line */
-        var cbs = [].slice.call(sp.querySelectorAll(':scope > label' + (wantAll ? ':not(.sb-sport-empty)' : '') + ' input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
+        /* both mean every sport, also one put away for now: Clear would leave it to come back ticked, and All after Clear would leave it out for good */
+        var cbs = [].slice.call(sp.querySelectorAll(':scope > label input[type="checkbox"]')).filter(function (cb) { return !cb.disabled; });
         var last = null;
         cbs.forEach(function (cb) {
           if (cb.checked === wantAll) return;

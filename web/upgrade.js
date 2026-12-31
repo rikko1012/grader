@@ -1877,30 +1877,34 @@
     return res;
   }
   // Recheck each member choice on Open. Generated or unrecognised legs, and a
-  // saved pick whose price has ended, always retain the automated check.
+  // saved pick whose price has ended, always retain the automated check. So does
+  // a saved pick whose row the by-hand check would stop: the server answers it.
   function draftOpenPlan(entry) {
     const legs = entry.legs, member = R.me?.member;
     const manual = (l) => {
       const proof = R.me?.member === member ? handProof(l) : null;
       return !!proof && (handPicked.has(l) || proof.end > serverNow());
     };
-    const chosen = [], other = [];
-    for (const l of legs) manual(l) ? chosen.push(l) : other.push(l.id);
-    const automated = !chosen.length ? true : other.length ? other : false;
-    const end = Math.min(...legs.map(l => bookLineEnd(l)), ...chosen.map(l => handProof(l).end));
+    const ends = new Map(legs.filter(manual).map(l => [l, handProof(l).end]));
+    let chosen = [...ends.keys()];
+    const end = Math.min(...legs.map(l => bookLineEnd(l)));
+    const fit = (l, now) => {
+      const info = draftInfo(l, now, true), r = info?.row;
+      return !manual(l) || !r || info.withheld || r.scout.letter_held || r.scout.personal_side || r.scout.no_stake === "model_hold" ||
+        r.research_only || addRefusal(r, l.side) ? null : info;
+    };
     function remaining(doc) {
       if (!member || R.me?.member !== member || SESSION.ended || SESSION.changed || legs.some(l => !T.legs.includes(l))) return 0;
       const now = serverNow();
-      let until = Math.min(end, ...legs.map(l => bookLineEnd(l)));
+      let until = Math.min(end, ...legs.map(l => bookLineEnd(l)), ...chosen.map(l => ends.get(l)));
       if (doc) {
         const checked = Date.parse(doc.checked_at);
         if (!isNum(doc.ttl_s) || doc.ttl_s <= 0 || checked > now + 60000) return 0;
         until = Math.min(until, checked + doc.ttl_s * 1000);
       }
       for (const l of chosen) {
-        const info = draftInfo(l, now, true), r = info?.row;
-        if (!manual(l) || !r || info.withheld || r.scout.letter_held || r.scout.personal_side || r.scout.no_stake === "model_hold" ||
-            r.research_only || addRefusal(r, l.side)) return 0;
+        const info = fit(l, now);
+        if (!info) return 0;
         const cur = doc?.legs?.[l.id]?.current;
         if (doc && (!cur || cur.row_id !== l.row_id || cur.rev !== l.rev || cur.line !== l.line ||
             (l.read_rev != null && cur.read_rev !== l.read_rev))) return 0;
@@ -1913,7 +1917,9 @@
       const wait = [...new Set(chosen.filter(l => draftInfo(l, serverNow(), true).state === "retry").map(l => l.sport))];
       return wait.length ? Promise.allSettled(wait.map(s => loadBoard(s))) : null;
     }
-    return { automated, remaining, ready };
+    /* the boards are here: a saved pick the by-hand check would stop goes to the strict one, which opens it or says why. A pick of this visit stays */
+    function settle() { chosen = chosen.filter(l => handPicked.has(l) || fit(l, serverNow())); }
+    return { get automated() { return !chosen.length || (chosen.length < legs.length && legs.filter(l => !chosen.includes(l)).map(l => l.id)); }, remaining, ready, settle };
   }
   let openRun = null;
   function openGenerated(slip, stillValid) { return openChecked(slip, stillValid); }
@@ -1928,6 +1934,7 @@
       const expired='The entry needs a fresh check. Review the current lines.';
       const boards=draft?.ready?.();
       if(boards){await boards;if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;}
+      draft?.settle();
       if(draft&&!(draft.remaining()>0)){say(expired);return null;}
       try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type},draft);}
       catch(err){if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;say('The line check failed. No book was opened. Try again.');throw err;}

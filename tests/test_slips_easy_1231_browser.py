@@ -110,6 +110,56 @@ def test_no_open_lines_is_said_when_every_sport_is_known_to_have_none(tab, site)
     assert p.evaluate("parseFloat(getComputedStyle(document.querySelector('.sb-sport-none')).fontSize)") >= 15
 
 
+@pytest.mark.parametrize("feed", ["loading", "stale", "failed", "empty"])
+def test_a_read_board_whose_app_feed_is_not_current_is_not_an_empty_one(tab, site, feed):  # noqa: F811
+    p = tab()
+    light(p, {})
+
+    def answer(r):
+        d = r.fetch().json()
+        d["feeds"] = {k: dict((d.get("feeds") or {}).get(k) or {}, state=feed) for k in ("prizepicks", "underdog")}
+        if feed in ("loading", "empty"):
+            d["records"] = []
+        r.fulfill(json=d)
+    p.route(re.compile(r"/api/upgrade/board(\?|$)"), answer)
+    builder(p, site)
+    p.wait_for_timeout(3000)                                     # the four boards are read
+    assert len([u for u in p.api if re.search(r"/api/upgrade/board(\?|$)", u)]) >= 4, p.api
+    shown, words = p.evaluate(SHOWN), p.locator("#hub-generation-sports").inner_text() + p.locator("#hub-generation-summary").text_content()
+    if feed == "empty":                                          # the app itself lists nothing: that is known
+        assert not shown and "No open lines on this platform right now." in words
+    else:
+        assert {"cs2", "lol", "nba", "nfl"} <= set(shown), shown
+        assert "No open lines" not in words and not re.search(r"\b0 open", words), words
+
+
+def shift(p, ms):
+    """both clocks of the page"""
+    p.evaluate("d => { const real = Date.now; Date.now = () => real.call(Date) + d; const n = performance.now.bind(performance); performance.now = () => n() + d; }", ms)
+
+
+def test_a_sport_put_away_does_not_come_back_by_itself_and_is_asked_again_on_the_next_visit(tab, site):  # noqa: F811
+    p, lol = tab(), [[]]
+    asked = light(p, lambda s: lol[0] if s == "lol" else ["prizepicks", "underdog"])
+    p.route(re.compile(r"/api/upgrade/board\?(.*&)?sport=lol"), lambda r: r.fulfill(status=503, content_type="application/json", body='{"error":"board_unavailable"}'))
+    builder(p, site)
+    p.wait_for_function(f"!({SHOWN}).includes('lol')", timeout=15000)
+    see = lambda: [p.evaluate(SHOWN), p.locator(".sb-qs-jump-n").inner_text(), p.locator(".sb-sport-n").inner_text()]      # noqa: E731
+    first, n = see(), asked.count("lol")
+    shift(p, 130000)
+    change(p, slips=4)
+    p.wait_for_timeout(700)
+    assert see() == first and asked.count("lol") == n            # a tap on a setting changes no sport and asks for nothing
+    lol[0] = ["prizepicks"]
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")      # back from another app
+    p.wait_for_function(f"({SHOWN}).includes('lol')", timeout=10000)
+    p.wait_for_timeout(700)
+    assert asked.count("lol") == n + 1 and "lol" in p.evaluate(SHOWN)
+    p.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    p.wait_for_timeout(700)
+    assert asked.count("lol") == n + 1                           # at most once a minute
+
+
 # ---------------------------------------------------------------------------------------------------------------- "Add 1 more pick"
 @pytest.mark.parametrize("how", ["search", "typed request"])
 def test_add_one_more_pick_shows_other_players_after_a(tab, site, monkeypatch, how):  # noqa: F811
@@ -243,6 +293,24 @@ def test_clear_then_one_sport_is_kept_too(tab, site):  # noqa: F811
     box(p, "nfl", True)
     again(p)
     assert p.evaluate(SETUP)["on"] == ["nfl"]
+
+
+def test_clear_then_all_keeps_a_sport_that_is_put_away_for_now(tab, site):  # noqa: F811
+    p, lol = tab(), [[]]
+    light(p, lambda s: lol[0] if s == "lol" else ["prizepicks", "underdog"])
+    p.route(re.compile(r"/api/upgrade/board\?(.*&)?sport=lol"), lambda r: None)
+    builder(p, site)
+    p.wait_for_function(f"!({SHOWN}).includes('lol')", timeout=15000)
+    first = p.evaluate(SETUP)["on"]
+    assert "lol" in first
+    for way in ("none", "all"):
+        p.locator(f'.sb-sport-bar [data-sb-sports="{way}"]').evaluate("b => b.click()")
+        p.wait_for_timeout(200)
+    assert set(first) <= set(p.evaluate(SETUP)["on"])
+    lol[0] = ["prizepicks"]
+    again(p)
+    p.wait_for_function(f"({SHOWN}).includes('lol')", timeout=15000)
+    assert set(first) <= set(p.evaluate(SETUP)["on"])
 
 
 def test_a_saved_sport_or_choice_that_is_not_offered_is_not_used(tab, site):  # noqa: F811
@@ -417,6 +485,22 @@ def test_the_presets_say_what_they_are_and_build_nothing(tab, site, width, app):
     p.wait_for_timeout(500)
     assert not kind(seen, "generate") and p.locator('.sb-preset[aria-pressed=true]').count() == 1
     no_h_scroll(p)
+
+
+@pytest.mark.parametrize("app", ["prizepicks", "underdog"])
+def test_a_preset_sets_what_it_says_after_any_other(tab, site, app):  # noqa: F811
+    p = tab()
+    light(p, {})
+    builder(p, site)
+    change(p, book=app)
+    read = lambda: p.evaluate("['count', 'type', 'slips'].map(k => document.getElementById('hub-generation-' + k).value)")      # noqa: E731
+    power = "power" if app == "prizepicks" else "standard"
+    want = {"2p": ["2", power, "4"], "3f": ["3", "flex", "4"], "4f": ["4", "flex", "4"], "6f": ["6", "flex", "2"]}
+    for name in ("3f", "2p", "6f", "2p", "4f", "3f"):
+        p.locator(f".sb-preset[data-preset='{name}']").click()
+        p.wait_for_timeout(200)
+        assert read() == want[name], name
+        assert p.evaluate("[...document.querySelectorAll('.sb-preset[aria-pressed=true]')].map(b => b.dataset.preset)") == [name]
 
 
 # ---------------------------------------------------------------------------------------------------------------- a phone whose clock is wrong
