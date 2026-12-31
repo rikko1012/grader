@@ -161,6 +161,8 @@ html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-dock>.v3p-dock-s
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3>.v3p-tabs3 button,
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-c2__seg,.v3s-tools,.v3s-browse) button,
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step label{min-height:60px!important;min-width:60px!important}
+/* The app scales 60 CSS pixels to 45 points. Include the controls inside Matchup and Role. */
+html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 :is(.v3p-rolejump3,.rf-panel button,.rf-panel select){min-height:60px;font-size:15px}
 html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar{height:62px}
 html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3.is-folded>.v3p-tabs3{top:62px}
 html[data-app-feel][data-fe-fit] #u-hub #hub-card>.v3p-foldbar>:is(.h-back,.h-share,.h-star){height:60px;width:60px}
