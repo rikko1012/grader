@@ -17,7 +17,7 @@ OPEN = "()=>{const c=document.querySelector('#hub-card');return c&&!c.hidden&&c.
 ADD = "()=>[...document.querySelectorAll('#hub-card [data-hub=\"detail-add\"],#hub-card [data-v3p=\"add\"],#hub-card .h-dec-alt,#hub-card .h-dec-add')].map(b=>!b.disabled&&!b.inert)"
 SAID = "()=>(document.getElementById('u-toast')||{}).textContent||''"
 READY = "()=>!!document.querySelector('#hub-decision')?.innerHTML"          # a card that could not be read has no decision
-LEGS = "()=>fetch('/api/upgrade/state').then(r=>r.json()).then(d=>d.slip.legs.length)"
+LEGS = "()=>fetch('/api/upgrade/state').then(r=>r.json()).then(d=>(d.slip?.legs||[]).length)"
 NOTES = re.compile("no longer on the board|is not offered now|line changed", re.I)
 
 
