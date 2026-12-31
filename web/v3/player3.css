@@ -608,6 +608,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note+.h-sec
    temporary one-line status used to pull the player header back on screen.
    Every width: under the Lines block the desktop card moved 70px as well. */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=matchup]:has(.rf-panel:empty,.rf-panel [role=status]){min-height:calc(100svh - 12rem)}
+/* the tabs that can be short keep the same room on a phone, so the tab bar stays where it was pressed */
+@media (max-width:1023px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-maps,.v3p-duo,.v3p-extra){min-height:calc(100svh - 12rem)}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3tab=ask],[data-v3tab=lines])>#hub-card-body{min-height:calc(100svh - 12rem)}
+}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in.v3p-can-prev{--tab-fade-l:transparent}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in.v3p-can-next{--tab-fade-r:transparent}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:is(.v3p-can-next,.v3p-can-prev){--tab-fade:linear-gradient(90deg,var(--tab-fade-l,#000),#000 21px,#000 calc(100% - 25px),var(--tab-fade-r,#000));-webkit-mask-image:var(--tab-fade);mask-image:var(--tab-fade)}
