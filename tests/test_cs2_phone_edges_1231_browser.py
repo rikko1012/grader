@@ -48,7 +48,8 @@ def test_add_0u_edge(app, webkit, env, monkeypatch, ua, w, h, theme, main):  # n
     add = sorted({round(r["card"] - r["add"], 1) for r in own})
     circle = sorted({round(r["card"] - r["add"], 1) for r in rows if not r["own"]})
     a = own[0] if own else {}
-    raise AssertionError(json.dumps([w, "main" if main else "sub", theme, len(own), "from card: pick", pick, "add0u", add, "circle", circle, "btn", a.get("w"), a.get("h"), a.get("font"), "in", a.get("inside"), a.get("words")]))
+    msg = json.dumps([w, "main" if main else "sub", theme, len(own), pick, add, circle, a.get("inside"), a.get("words")])
+    assert own and a["words"] == "Add 0U" and len(pick) == 1 and all(abs(x - pick[0]) <= 1 for x in add), msg
 
 
 EDGE = """async ([src, box]) => { const im=new Image(); im.src='data:image/png;base64,'+src; await im.decode(); const c=document.createElement('canvas'); c.width=im.width; c.height=im.height; const g=c.getContext('2d'); g.drawImage(im,0,0);
@@ -97,19 +98,16 @@ LOG = """() => { const d=document.querySelector('#hub-detail .v3s-log'); d.open=
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("ua,w,h", SIZES[:3], ids=["app320", "app402", "web390"])
 def test_game_log_columns(app, webkit, env, monkeypatch, ua, w, h, theme, name):  # noqa: F811
-    monkeypatch.setattr("tests.test_rvlate_styles_browser.FIXTURE", FIXTURE.replace("'Fixture '+String(i+1).padStart(2,'0')", "'%s '+String(i+1).padStart(2,'0')" % name))
+    monkeypatch.setitem(globals(), "FIXTURE", FIXTURE.replace("'Fixture '+String(i+1).padStart(2,'0')", "'%s '+String(i+1).padStart(2,'0')" % name))
     p = card(app, webkit, monkeypatch, ua, w, h, theme)
     p.locator("#hub-detail .v3p-picker3 select").select_option("results")
     p.wait_for_timeout(400)
     got = p.evaluate(LOG)
     p.wait_for_timeout(300)
     got = p.evaluate(LOG)
-    alt = p.evaluate("""() => { const st=document.createElement('style'); st.textContent='html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p-l3#hub-detail .v3s-log :is(th,td){padding-right:8px!important}'; document.head.append(st); const r=[...document.querySelectorAll('#hub-detail .v3s-log thead th')].slice(0,5).map(x=>Math.round(x.getBoundingClientRect().right)); st.remove(); return r; }""")
     wide = p.evaluate("getComputedStyle(document.querySelector('#hub-detail')).containerType+' '+document.querySelector('#hub-detail').clientWidth")
-    msg = json.dumps([w, name[:3], got["right"], got["cols"], got["text"], got["pad"], got["font"], "8px", alt, wide])
+    msg = json.dumps([w, name[:3], got["right"], got["cols"], got["text"], got["pad"], got["font"], wide])
     print(msg)
-    if theme == "dark":
-        raise AssertionError(msg)
     over = p.evaluate("document.querySelector('#hub-detail').scrollWidth-document.querySelector('#hub-detail').clientWidth")
     assert over <= 1 and (w != 402 or got["text"][4] <= got["right"]), msg
     assert w != 402 or name != "Fixture" or got["cols"][4] <= got["right"] + 1, msg
@@ -125,7 +123,8 @@ FOLD = """() => { const box=document.querySelector('#hub-detail'), body=document
 @pytest.mark.parametrize("ua,w,h", SIZES[:3], ids=["app320", "app402", "web390"])
 def test_fold_headers(app, webkit, env, monkeypatch, ua, w, h, theme):  # noqa: F811
     p = card(app, webkit, monkeypatch, ua, w, h, theme)
-    raise AssertionError(json.dumps([w, theme, p.evaluate(FOLD)]))
+    got = p.evaluate(FOLD)
+    assert len(got) == 2 and all(f[0] >= (44 if ua == APP else 30) and f[4] <= 1 for f in got), json.dumps([w, theme, got])
 
 
 @pytest.mark.parametrize("ua,w,h", SIZES[:3], ids=["app320", "app402", "web390"])
@@ -133,5 +132,5 @@ def test_duo_width(app, webkit, env, monkeypatch, ua, w, h):  # noqa: F811
     p = card(app, webkit, monkeypatch, ua, w, h, "dark")
     p.locator("#hub-detail .v3p-picker3 select").select_option("duo")
     p.wait_for_timeout(600)
-    got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth; return [d.scrollWidth,d.clientWidth,getComputedStyle(d).overflowX,[...d.querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>R+1).slice(0,4).map(n=>[n.tagName,String(n.className).slice(0,30),Math.round(n.getBoundingClientRect().right-R)])]; }""")
-    raise AssertionError(json.dumps([w, got]))
+    got = p.evaluate("""() => { const d=document.querySelector('#hub-detail'), R=d.getBoundingClientRect().left+d.clientWidth; return [d.scrollWidth,d.clientWidth,getComputedStyle(d).overflowX,[...d.querySelectorAll('*')].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().right>R+1).slice(0,4).map(n=>[n.tagName,n.innerText.slice(0,20),n.parentElement.className+'<'+n.parentElement.parentElement.className,getComputedStyle(n.parentElement).overflowX,Math.round(n.getBoundingClientRect().right-R)])]; }""")
+    assert got[0] <= got[1] + 1, json.dumps([w, got])
