@@ -498,6 +498,8 @@ def _build_legs(srv, boards, feeds, terms_on, now):
                              "p_shown": _shown_p(sc, side), "book_rows": bk, "_research_id": ident, "_posted": shown})
                 if terms:
                     legs[-1]["_pick_terms"] = terms      # display only, no price, stake or slip input
+                if r.get("personal_0u") is True:
+                    legs[-1]["_own_0u"] = True           # cs2-personal-1231: the board's own mark; the page's button says 0U before the tap
     return legs
 
 
@@ -741,6 +743,8 @@ def build(srv, p, allowed, now=None):
                     p_model=None if type(leg["p_model"]) not in (int, float) or not 0 <= leg["p_model"] <= 1 else round(leg["p_model"], 4),
                     p_shown=None if type(leg.get("p_shown")) not in (int, float) or not 0 <= leg["p_shown"] <= 1 else round(leg["p_shown"], 4),
                     ev_model=None if p_np is None or be is None else round(fair.leg_ev(p_np, be), 4))
+        if leg.get("_own_0u"):
+            base["personal_0u"] = True
         if f is None:
             if base["p_model"] is not None:
                 # owner audit 2026-11-06 (T5): an NBA / NFL chance is a research estimate that has not held up on settled

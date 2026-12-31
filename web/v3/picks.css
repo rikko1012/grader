@@ -301,6 +301,10 @@ html[data-ui-v3] #u-hub :is(#hub-ev-section,#hub-arb-section,#hub-books-section,
   html[data-ui-v3] #u-hub #hub-ev-section .ev-row>.ev-act{grid-column:2!important;justify-self:end;align-self:end}
   html[data-ui-v3] #u-hub #hub-ev-section .ev-act .ev-add{width:44px!important;min-width:44px;height:44px;padding:0!important;font-size:0!important;border-radius:var(--sc-r-md)}
   html[data-ui-v3] #u-hub #hub-ev-section .ev-act .ev-add::before{content:"+";font:500 22px/1 var(--sc-font)}
+  /* cs2-personal-1231: a pick at 0U says "Add 0U" where the others show the plus; in the installed app at 75% that is 11 pt words, 44 pt tap */
+  html[data-ui-v3] #u-hub #hub-ev-section .ev-act .ev-add[data-own-0u]{width:auto!important;padding:0 11px!important;font-size:13px!important;white-space:nowrap}
+  html[data-ui-v3] #u-hub #hub-ev-section .ev-act .ev-add[data-own-0u]::before{content:none}
+  html[data-ui-v3][data-app-feel][data-fe-fit] #u-hub #hub-ev-section .ev-act .ev-add[data-own-0u]{height:60px;font-size:15px!important}
   html[data-ui-v3] #u-hub #hub-ev-section .ev-row>.ev-src{grid-column:1/-1;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
   html[data-ui-v3] #u-hub #hub-ev-section .ev-src table{min-width:520px}
 }

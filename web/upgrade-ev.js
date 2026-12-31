@@ -204,6 +204,8 @@ function legOdds(r) {
   return `<b>${odds(r.american)}</b><small>needs ${pct(r.be)}</small>${m}`;
 }
 function addBtn(r) {
+  /* cs2-personal-1231: a pick for the member's own slip at 0U says so before the tap, with this row's own side */
+  if (r.personal_0u) return `<button class="ev-add" data-ev="add" data-id="${esc(r.key)}" data-side="${esc(r.side)}" data-own-0u aria-label="Add 0U: ${esc(r.player)} ${esc(side(r.side))} ${esc(r.line)} on ${esc(r.app_label)}, own slip only">Add 0U</button>`;
   return `<button class="ev-add" data-ev="add" data-id="${esc(r.key)}" data-side="${esc(r.side)}" aria-label="Add ${esc(r.player)} ${esc(side(r.side))} ${esc(r.line)} to slip">+ Slip</button>`;
 }
 /* a price's age today: its age when the answer was built, and the time since */

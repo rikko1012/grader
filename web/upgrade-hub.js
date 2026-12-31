@@ -7923,6 +7923,8 @@ export function mount(C) {
     if(!matchesPrice(r)||unavailableReason(r)||C.started(r)||(row.offer_until&&!(Date.parse(row.offer_until)>mtNow())))
       return C.say('This offer changed or closed. Refresh prices for a current line.');
     if(C.onSlip(r))return revealSlip(r);
+    /* cs2-personal-1231: the list was read before this pick went to 0U; its button did not say so */
+    if(C.personal0u?.(r)&&!row.personal_0u)return C.say('This pick is now at 0U, for your own slip only. Refresh prices to add it.');
     if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}
   }
   async function paintEv(){
