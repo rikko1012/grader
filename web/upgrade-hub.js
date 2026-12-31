@@ -3613,23 +3613,6 @@ export function mount(C) {
     }finally{if(all)LIVE=null;}
   }
   for(const type of ['pointerdown','touchmove','scroll','wheel','keydown'])document.addEventListener(type,()=>{lastTouch=performance.now();},{capture:true,passive:true});
-  /* When a finger went down, by the finger's own clock: after a freeze the two halves of a double tap are handled far apart, and the
-     second one was taken for a new tap. The second tap on Back, on the same spot, pressed what the board has there: another player's
-     card opened. It counts as the same tap within half a second, or while the board had not been drawn yet. Phones only. */
-  let press=null,left=null;
-  window.addEventListener('pointerdown',e=>{
-    if(!e.isTrusted)return;
-    press={at:e.timeStamp,x:e.clientX,y:e.clientY};T.press=e.timeStamp;
-    if(e.target.closest?.('#hub-card [data-hub="card-close"]'))left={...press,seen:Infinity};
-  },{capture:true,passive:true});
-  /* the card is on its way out (closed, or sliding away in the app): the board is seen from the next frame on */
-  function boardSeen(){const l=left;if(l&&!l.due){l.due=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{l.seen=performance.now();}));}}
-  window.addEventListener('keydown',()=>{press=left=null;T.press=NaN;},{capture:true,passive:true});
-  for(const type of ['mousedown','click'])window.addEventListener(type,e=>{
-    if(!e.isTrusted||!press||!left||DESKTOP.matches||e.target.closest?.('#hub-card'))return;
-    const since=press.at-left.at;
-    if(since>0&&since<3000&&(since<500||press.at<left.seen)&&Math.hypot(press.x-left.x,press.y-left.y)<48){e.preventDefault();e.stopImmediatePropagation();}
-  },true);
   function paintBoard(due) {
     if(due!==true&&boardCovered()){
       laterJobs.delete('board');publishExtra();hubTitle();
@@ -4678,6 +4661,23 @@ export function mount(C) {
      leaves the board and the slip column where they are; a full-screen sheet with Back on phone. The decision strip (line and book,
      Over/Under, chance, letter or Lean, projection, Add) is pinned above four tabs: Overview, Lines, Stats, Ask. ---- */
   const cardOpen = () => !$('hub-card').hidden;
+  /* When a finger went down, by the finger's own clock: after a freeze the two halves of a double tap are handled far apart, and the
+     second one was taken for a new tap. The second tap on Back, on the same spot, pressed what the board has there: another player's
+     card opened. It counts as the same tap within half a second, or while the board had not been drawn yet. Phones only. */
+  let press=null,left=null;
+  window.addEventListener('pointerdown',e=>{
+    if(!e.isTrusted)return;
+    press={at:e.timeStamp,x:e.clientX,y:e.clientY};T.press=e.timeStamp;
+    if(e.target.closest?.('#hub-card [data-hub="card-close"]'))left={...press,seen:Infinity};
+  },{capture:true,passive:true});
+  /* the card is on its way out (closed, or sliding away in the app): the board is seen from the next frame on */
+  function boardSeen(){const l=left;if(l&&!l.due){l.due=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{l.seen=performance.now();}));}}
+  window.addEventListener('keydown',()=>{press=left=null;T.press=NaN;},{capture:true,passive:true});
+  for(const type of ['mousedown','click'])window.addEventListener(type,e=>{
+    if(!e.isTrusted||!press||!left||DESKTOP.matches||e.target.closest?.('#hub-card'))return;
+    const since=press.at-left.at;
+    if(since>0&&since<3000&&(since<500||press.at<left.seen)&&Math.hypot(press.x-left.x,press.y-left.y)<48){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
   function openCard(id,tab='overview') {
     if(H.research?.exchange?.quoteSheet?.(id))return Promise.resolve();
     const r=rec(id);if(!r)return Promise.resolve();
