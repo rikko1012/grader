@@ -151,15 +151,26 @@
    const role=[...new Set(rows.map(x=>x.role).filter(x=>typeof x==='string'&&x))].sort();
    const spots=[...new Set(rows.map(x=>x.spot).filter(x=>Number.isInteger(x)&&x>=1&&x<=5))].sort();
    const price=rows.some(x=>prob(x.win_p)), compact=r.sport==='cs2';
-   const options=(role.length?opts('role','Filter by role',[['','All roles'],...role.map(x=>[x,x])],o.role):'')+
-     (spots.length?opts('spot','Filter by finish',[['',compact?'All ranks':'All finishes'],...spots.map(x=>[x,(compact?'Rank #':'Finished #')+x])],o.spot):'')+
-     (price?opts('odds','Prior win chance',[['','Any price'],['fav','Favorites'],['dog','Underdogs'],['even','40–60%']],o.odds):'');
-   const selected=rows.filter(x=>(!o.role||o.role===x.role)&&(!o.spot||String(x.spot)===o.spot)&&
+   const select=(type,name,values,current)=>{
+     const field=opts(type,name,values,current);
+     return compact?'<span class="rfo-control'+(current?' is-set':'')+'">'+field+'</span>':field;
+   };
+   const options=(role.length?select('role','Filter by role',[['','All roles'],...role.map(x=>[x,x])],o.role):'')+
+     (spots.length?select('spot','Filter by finish',[['',compact?'All ranks':'All finishes'],...spots.map(x=>[x,(compact?'Rank #':'Finished #')+x])],o.spot):'')+
+     (price?select('odds','Prior win chance',[['',compact?'Team odds':'Any price'],['fav','Favorites'],['dog','Underdogs'],['even','40–60%']],o.odds):'');
+   const filtered=rows.filter(x=>(!o.role||o.role===x.role)&&(!o.spot||String(x.spot)===o.spot)&&
       (!o.odds||prob(x.win_p)&&(o.odds==='fav'?x.win_p>.5:o.odds==='dog'?x.win_p<.5:x.win_p>=.4&&x.win_p<=.6)));
-   const header='<h4>Players who faced '+e(r.player.opponent)+'</h4>'+
-     note(stat(r)+' · '+(r.market.period_label||r.market.period)+(n(d.days)?' · Last '+d.days+' days':'')+(d.trimmed?' · Latest results shown':''))+
+   // A saved opposing line belongs to that appearance. Never apply the open
+   // player's line to unpriced games. Wait for a stable sample before filtering.
+   const mixed=compact&&d.archive_pending!==true&&rows.some(x=>n(x.line))&&rows.some(x=>!n(x.line));
+   const linesOnly=mixed&&o.lines===true;
+   const selected=linesOnly?filtered.filter(x=>n(x.line)):filtered;
+   const title='<h4>'+(mixed?'<span class="rfo-full">Players who faced </span><span class="rfo-short">Against </span>':'Players who faced ')+e(r.player.opponent)+'</h4>'+
+     note(stat(r)+' · '+(r.market.period_label||r.market.period)+(n(d.days)?' · Last '+d.days+' days':'')+(d.trimmed?' · Latest results shown':''));
+   const toggle=mixed?button('lines','With lines','','aria-pressed="'+linesOnly+'" aria-label="With lines only"'):'';
+   const header=(compact?'<div class="rfo-heading'+(mixed?' has-lines':'')+'"><div>'+title+'</div>'+toggle+'</div>':title)+
      (options?'<div class="rf-options'+(compact?' rfo-filters':'')+'">'+options+'</div>':'');
-   if(!selected.length)return header+note('No appearances match these filters.')+button('reset','Clear filters');
+   if(!selected.length)return header+note(linesOnly&&filtered.length?'No saved lines match these filters.':'No appearances match these filters.')+button('reset','Clear filters');
    const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
    const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
    const archive=s.cache?.get('similar');
@@ -167,10 +178,11 @@
      button('archive',archive.checking?'Checking saved lines…':'Check saved lines','',archive.checking?'disabled':''):'';
    const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
    const ties=priced.length-under-over;
-   const stats=compact?'<div class="rf-metrics rfo-summary">'+
+   const stats=compact?'<div class="rf-metrics rfo-summary'+(priced.length&&delta!=null?' has-three':'')+'">'+
      metric(f(mean(selected.map(x=>x.value)),2)+unit,'Avg. of '+selected.length)+
-     (priced.length?metric(over+' O · '+under+' U',priced.length+(priced.length===1?' saved line':' saved lines')+
-       (ties?' · '+ties+(ties===1?' push':' pushes'):'')):'')+
+     (priced.length?'<div><b>'+over+' O · '+under+' U</b><small>'+priced.length+
+       (ties?' <span class="rfo-full">saved </span>':' saved ')+(priced.length===1?'line':'lines')+
+       (ties?' · '+ties+(ties===1?' push':' pushes'):'')+'</small></div>':'')+
      (delta!=null?metric(signed(delta),'Avg. vs proj.'):'')+'</div>'+recheck:
      group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
      priced.length?metric(over+' O · '+under+' U',priced.length+' saved lines · '+(priced.length-under-over)+' pushes'):'',
@@ -186,6 +198,7 @@
    const after=compact&&scored.length>=8&&selected.every(x=>n(x.line)===n(x.projection));
    const top=stats+(after?'':explain);
    const notes=(after?explain:'')+
+     (compact&&priced.length<selected.length?note('Results cover every appearance in this view. Only a line recorded before the series counts toward Over or Under.'):'')+
      note(compact?'Rank compares teammates for this stat.'+(price?' Win % is the team’s pregame chance.':'')+
        (scored.length?' Diff is the result minus the saved projection.':''):
        'Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
@@ -302,6 +315,16 @@
    const pin=rows[0].getBoundingClientRect().top<top&&
      ([...rows].find(row=>row.getBoundingClientRect().bottom>top)||rows[rows.length-1]);
    const y=pin&&pin.getBoundingClientRect().top;
+   // Previously unavailable team prices can arrive together with the
+   // archive. Add just the new controls, retaining any open role/rank picker.
+   const head=el.querySelector('.rfo-heading'), heading=next.content.querySelector('.rfo-heading');
+   if(head&&heading&&head.innerHTML!==heading.innerHTML)head.replaceWith(heading);
+   const options=el.querySelector('.rfo-filters'), incoming=next.content.querySelector('.rfo-filters');
+   if(!options&&incoming)summary.before(incoming);
+   else if(options&&incoming&&!options.querySelector('[data-rf-opt="odds"]')){
+     const odds=incoming.querySelector('[data-rf-opt="odds"]');
+     if(odds)options.append(odds.parentElement);
+   }
    summary.replaceWith(updated);
    rows.forEach((row,i)=>{if(row.innerHTML!==fresh[i].innerHTML)row.innerHTML=fresh[i].innerHTML;});
    el.lastElementChild.replaceWith(next.content.lastElementChild);
@@ -347,7 +370,8 @@
      if(x==='retry'){s.cache.delete(s.tab);open(s);return;}
      if(x==='archive'){checkArchive(s,s.cache.get('similar'),true);return;}
      if(x==='more')s.count+=15;
-     if(x==='reset')s.filters=Object.create(null);
+     if(x==='lines'){s.filters.lines=!s.filters.lines;s.count=15;}
+     if(x==='reset'){s.filters=Object.create(null);s.count=15;}
      paint(s);
    };
    el.onchange=event=>{
@@ -392,9 +416,11 @@
        const before=list(c.data.rows), after=list(doc.data.rows);
        if(!after.length||after.length!==before.length||!before.every((x,i)=>{
          const y=after[i];
-         return y&&['date','player','team','value','result','role','spot','win_p','series_group'].every(p=>x[p]===y[p])&&
+         return y&&['date','player','team','value','result','role','spot','series_group'].every(p=>x[p]===y[p])&&
+           (x.win_p===y.win_p||x.win_p==null&&prob(y.win_p))&&
            JSON.stringify(x.maps)===JSON.stringify(y.maps)&&
-           (!n(x.line)||n(y.line))&&(!n(x.projection)||n(y.projection));
+           (!n(x.line)||x.line===y.line)&&(!n(x.projection)||x.projection===y.projection)&&
+           (!x.book||x.book===y.book)&&(!x.at||x.at===y.at);
        }))return;
        c.data=doc.data;
      }catch{/* Keep the verified rows on a failed background read. */}

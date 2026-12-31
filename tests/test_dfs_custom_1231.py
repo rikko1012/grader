@@ -169,6 +169,8 @@ def test_native_form_accessibility_and_formdata():
 def member(monkeypatch, tmp_path):
     # Keep the pure parser and solver tests runnable without browser dependencies.
     from tests.test_upgrade_browser import env
+    import workspace_desk
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     yield from env.__wrapped__(monkeypatch, tmp_path)
 
 
@@ -244,6 +246,19 @@ def test_signed_in_cbb_practice_apply_solve_and_clear(member, monkeypatch, engin
             get("details[data-slate] summary").click()
             assert "4" in get(".pgd-dfs-overview .pgd-mini").first.inner_text()
             form = get("form.pgd-custom")
+            # A general form layout can force the help into a 70 px column
+            # without triggering horizontal overflow. Check the real geometry.
+            dimensions = form.evaluate("""f=>{
+              const inner=f.getBoundingClientRect().width-
+                parseFloat(getComputedStyle(f).paddingLeft)-parseFloat(getComputedStyle(f).paddingRight);
+              const widths=[...f.querySelectorAll(':scope > .pgd-note,.pgd-custom-fields,button')]
+                .map(n=>n.getBoundingClientRect().width);
+              const heights=[...f.querySelectorAll('input,button')].map(n=>n.getBoundingClientRect().height);
+              return {inner,widths,heights};
+            }""")
+            assert len(dimensions["widths"]) == 5
+            assert min(dimensions["widths"]) >= dimensions["inner"] - 4, dimensions
+            assert min(dimensions["heights"]) >= 44, dimensions
             cap, slots = form.locator("[name=cap]"), form.locator("[name=slots]")
             assert not get("[data-desk=solve]").count()
             cap.fill("21200")

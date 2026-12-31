@@ -7,6 +7,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -85,6 +86,15 @@ def open_page(engine, env, monkeypatch):  # noqa: F811
 
         def api(route):
             u = route.request.url.split("/api/upgrade/")[-1]
+            # A chip and its detail must read the same fixture. The separate local
+            # sports server has no offers by these IDs and correctly replies 404.
+            if u.startswith("line?"):
+                q = parse_qs(urlsplit(route.request.url).query)
+                matches = [r for r in records if q.get("sport") == [r["sport"]] and q.get("book") == [r["offer"]["platform"]]
+                           and q.get("id") == [r["offer"]["offer_id"]]]
+                if len(matches) != 1:
+                    return route.fulfill(status=404, json={"error": "not found"})
+                return route.fulfill(json={"record": matches[0], "books": [], "history": {}})
             if hold and not p.freed and u.startswith("board") and (u + "&").startswith("board?sport=nba&") == (hold == "nba") and (hold == "nba" or "sport=" not in u):
                 p.held.append(route)
             else:
@@ -211,6 +221,11 @@ def test_the_chip_is_the_players_best_letter_and_its_card_is_that_same_line(open
             chip = p.locator(STRIP + " button").nth(n)
             key = chip.get_attribute("data-star")
             chip.click()
+            # Wait for the confirmed card. The first paint can still be the board preview.
+            p.wait_for_function("""id => {
+                const r = document.querySelector('#hub-detail .h-card-head')?.__v3Card?.doc?.record;
+                return r && [r.sport,r.offer.platform,r.offer.offer_id].join('|') === id;
+            }""", arg=key)
             p.wait_for_selector("#hub-detail>#hub-decision.v3p-line")
             head, pick = p.locator("#hub-card-title").inner_text(), p.locator("#hub-decision").inner_text()
             assert p.evaluate("document.querySelector('#hub-detail').dataset.id") == key
@@ -226,6 +241,26 @@ def test_the_chip_is_the_players_best_letter_and_its_card_is_that_same_line(open
                 p.screenshot(path=str(Path(os.environ["STAR_SHOTS"]) / f"5-chips-{kind[1]}.png"))
         to(p, "board")
     assert lead == {"chance": "points", "grade": "rebounds"} and p.errors == []
+
+
+@pytest.mark.parametrize("failure, warning", [("missing", "could not be verified"), ("changed", "line changed")])
+def test_starred_chip_drops_the_preview_after_failed_verification(open_page, failure, warning):
+    r = line(1, "Marlon Reyes", "reb", line=6.5, p=.556, grade="B", side="under", stat="rebounds", label="Rebounds")
+    p = open_page([r], ["nba|player1"])
+    p.wait_for_selector(STRIP)
+
+    def disagree(route):
+        if failure == "missing":
+            return route.fulfill(status=404, json={"error": "not found"})
+        changed = dict(r, offer=dict(r["offer"], revision="new", line=7.5))
+        return route.fulfill(json={"record": changed, "history": {}, "books": []})
+
+    p.route("**/api/upgrade/line?*", disagree)
+    p.locator(STRIP + " button").first.click()
+    p.wait_for_function("""msg => document.querySelector('#hub-detail .h-research-warning')?.innerText.includes(msg)""", arg=warning)
+    assert not p.locator("#hub-decision").inner_text().strip()
+    assert not p.locator('#hub-card [data-hub=detail-add]:visible, #hub-card [data-v3p=add]:visible').count()
+    assert p.errors == []
 
 
 def test_held_started_withheld_not_offered_and_hidden_lines_make_no_row(open_page):

@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 import pytest
 
 import workspace_api
+import workspace_desk
 from tests.test_board_first_1222 import board_of, line, stamp
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
@@ -33,6 +34,8 @@ def sample(now):
 
 @pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 390)])
 def test_market_detail_to_fanduel_lineup(env, monkeypatch, engine, width):  # noqa: F811
+    # Each browser fixture has its own server but uses the same synthetic member.
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "1")
     monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
@@ -106,8 +109,9 @@ def test_market_detail_to_fanduel_lineup(env, monkeypatch, engine, width):  # no
             p.locator(".pgd-dfs-head [data-desk=import]").click()
             lock = p.evaluate("""ms=>{const d=new Date(ms);
                 return new Date(ms-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}""", lock_ms)
+            # WebKit may deliver input before the date field has blurred.
+            # Selecting a file immediately must still use the visible lock.
             p.locator("[data-field=fdTime]").fill(lock)
-            p.locator("[data-field=fdTime]").dispatch_event("change")
             with p.expect_response(lambda r: "/api/upgrade/desk?" in r.url and r.request.method == "POST") as reply:
                 p.locator("[data-field=file]").set_input_files(
                     {"name": "test.csv", "mimeType": "text/csv", "buffer": salary})

@@ -10,12 +10,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import workspace_api
+import workspace_desk
 from tests.test_board_first_1222 import board_of, line, stamp
 from tests.test_dfs_dk_1231 import row, sheet
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 
-def fixture(now, partial=False):
+def fixture(now, partial=False, *, deductions=False):
     start = datetime.fromtimestamp(now + 7200, tz=ZoneInfo("America/New_York"))
     game = "DEN@MIN " + start.strftime("%m/%d/%Y %I:%M%p %Z")
     names = ["A. León, Jr.", *(f"Player {i}" for i in range(2, 7))]
@@ -30,10 +31,12 @@ def fixture(now, partial=False):
                            ("steals", .5), ("blocks", .5), ("turnovers", 4)):
             if partial and i==5 and stat in ("steals","blocks","turnovers"):
                 continue
+            if deductions and stat == 'turnovers':
+                mean = [0, .006, .01, 1, 2, 4][i]
             records.append(line(i+1, now, game="nba:espn:345", event__id_kind="canonical",
                                 event__label="DEN @ MIN", player__name=name, player__role="PG",
                                 player__team=team, player__opponent=opp, player__id=f"nba:player:espn:{700+i}",
-                                stat=stat, period="full_game", ln=mean-.5, scout__projection=mean,
+                                stat=stat, period="full_game", ln=max(.5, mean-.5) if deductions else mean-.5, scout__projection=mean,
                                 offer__platform_label=sources[i], offer__revision="private-revision",
                                 offer__offer_id=f"underdog-{i}-{stat}"))
     return board_of(records, board_at=stamp(now)), sheet(*rows).encode()
@@ -41,9 +44,12 @@ def fixture(now, partial=False):
 
 @pytest.fixture
 def local_member(env, monkeypatch, request):  # noqa: F811
+    # Each browser fixture has its own server but uses the same synthetic member.
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     for k, v in {"SCOUT_UI_V3": "1", "SCOUT_TOOLS_NEW": "1", "SCOUT_BOARD_FIRST": "0"}.items():
         monkeypatch.setenv(k, v)
-    board, salary = fixture(int(time.time())//60*60, partial=getattr(request, "param", False))
+    mode = getattr(request, 'param', False)
+    board, salary = fixture(int(time.time())//60*60, partial=mode is True, deductions=mode == 'deductions')
     original = workspace_api.GET["board"]
 
     def answer(h, srv, q, *rest):
@@ -225,3 +231,74 @@ def test_partial_needs_individual_average_approval_and_preserves_subtotal(local_
     focus.locator('[data-desk=approve]').click()
     assert row.locator('[data-desk=lock]').is_disabled()
     assert not get('[data-desk=save-csv]').count() and not p.errors
+
+
+@pytest.mark.parametrize("local_member", ["deductions"], indirect=True)
+@pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
+def test_scoring_zero_has_no_false_deduction_and_negative_points_stay_negative(local_member, engine, width):
+    p, _ = local_member(engine, width)
+    for key, shown in [(300, "0.00"), (301, "0.00"), (302, "-0.01"), (303, "-0.50")]:
+        row = p.locator(f'.pgd-pool-player:has([data-desk=lock][data-key="{key}"])')
+        row.locator('[data-desk=athlete]').click()
+        focus = p.locator('.pgd-focus:visible')
+        amount = focus.locator('.pgd-component').filter(has_text="Turnovers").locator('strong')
+        assert amount.inner_text() == shown
+        close = p.locator('.pgd-sheet-top [data-desk=hide]:visible')
+        if close.count():
+            close.first.click()
+    assert not p.errors
+
+
+@pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
+def test_captain_swap_explains_multiplier_without_inventing_a_new_player(local_member, engine, width):
+    p, _ = local_member(engine, width)
+    get = p.locator
+    if not get("[data-desk=solve]:visible").count():
+        get("[data-desk=right-pane][data-key=lineup]:visible").first.click()
+    get("[data-desk=solve]:visible").first.click()
+    slots = get("[data-desk=slot]")
+    slots.first.wait_for(state="attached")
+    assert slots.first.get_attribute("data-key") == "300"
+    assert not get(".pgd-build-diff").count()
+    get('[data-desk=slot][data-key="301"]').click()
+    get('[data-desk=captain][data-key="301"]').click()
+    get('.pgd-focus [data-desk=lineup]').last.click()
+    get("[data-desk=solve]:visible").first.click()
+    changes = get(".pgd-build-diff")
+    changes.locator("summary").click()
+    assert slots.first.get_attribute("data-key") == "301"
+    assert "1.5× change" in changes.locator("summary").inner_text()
+    assert "-0.50 pts" in changes.locator("summary").inner_text()
+    assert "Same salary" in changes.inner_text()
+    assert changes.locator("section h4").all_text_contents() == ["Current slots", "Previous slots"]
+    new, old = changes.locator("section").all()
+    for group, name, value in [(new, "Player 2", "57.00"), (old, "A. León, Jr.", "58.50")]:
+        first = group.locator("li").first.inner_text()
+        assert name in first and value in first and "CPT" in first and "$10,500" in first
+        assert group.locator("li").count() == 2
+    assert changes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.querySelector('li > span').clientWidth >= el.clientWidth * .42")
+    assert not p.errors
+
+
+@pytest.mark.parametrize("limit,wait,reason", [(1, "60", "in a minute"), (12, "2", "are busy")])
+def test_throttled_import_distinguishes_capacity_from_bad_csv(local_member, monkeypatch, limit, wait, reason):
+    import threading
+    p, file = local_member("chromium", 1440)
+    # The first upload already succeeded. Make a second upload compete
+    # with that user or with the server's simultaneous parser cap.
+    monkeypatch.setattr(workspace_desk, "UPLOADS_PER_MINUTE", limit)
+    if wait == "2":
+        monkeypatch.setattr(workspace_desk, "_IMPORTS", threading.BoundedSemaphore(0))
+    assert p.locator("[data-desk=forget]").is_visible()
+    count = len(p.posts)
+    p.locator(".pgd-dfs-head [data-desk=import]").click()
+    with p.expect_response(lambda r: "/api/upgrade/desk?" in r.url and r.request.method == "POST") as res:
+        p.locator("[data-field=file]").set_input_files(file)
+    assert res.value.status == 429 and res.value.headers["retry-after"] == wait
+    warning = p.locator(".pgd-warn").first
+    warning.wait_for()
+    assert reason in warning.inner_text()
+    assert "sport, contest file" not in warning.inner_text()
+    assert p.locator("[data-desk=forget]").is_visible()
+    assert p.locator("[data-field=file]").is_enabled()
+    assert len(p.posts) == count + 1 and not p.errors

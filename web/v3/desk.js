@@ -360,6 +360,7 @@
   function input(ev){
     if(!active()||!ev.target.dataset.field||!S.data)return;
     if(ev.target.dataset.field==='gross'&&S.panel==='pickem')return change(ev);
+    if(ev.target.dataset.field==='fdTime'&&S.panel==='dfs')return F.field('fdTime',ev.target.value,ev.target);
     if(ev.target.type!=='search')return;
     (S.panel==='dfs'?F:M).field(ev.target.dataset.field,ev.target.value,ev.target);
   }

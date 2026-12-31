@@ -6,12 +6,15 @@ from urllib.parse import urlsplit
 import pytest
 
 import workspace_api
+import workspace_desk
 from tests.test_desk_hub_1231_browser import sample
 from tests.test_upgrade_browser import context, env, sync_api  # noqa: F401
 
 
 @pytest.mark.parametrize("engine,width", [("chromium", 1440), ("webkit", 320)])
 def test_new_best_center_invalidates_before_copy_or_auto_rebuild(env, monkeypatch, engine, width):
+    # Each browser fixture has its own server but uses the same synthetic member.
+    monkeypatch.setattr(workspace_desk, "_UPLOADS", {})
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_TOOLS_NEW", "1")
     monkeypatch.setenv("SCOUT_BOARD_FIRST", "0")
@@ -125,6 +128,42 @@ def test_new_best_center_invalidates_before_copy_or_auto_rebuild(env, monkeypatc
             contender(10)
             refresh()
             winner(105)
+
+            # Excluding our former winner dirties the lineup. A withdrawal
+            # before the next solve must also invalidate the old comparison.
+            def toggle_center():
+                dismiss()
+                btn = p.locator('.pgd-pin-actions [data-desk=omit][data-key="123456-105"]')
+                btn.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+                btn.click()
+
+            toggle_center()
+            saved = board["records"]
+            board["records"] = [r for r in saved if r["player"]["name"] != "Player 5"]
+            refresh()
+            solve()
+            winner(110)
+            assert "Previous " not in p.locator(".pgd-focus").inner_text()
+            assert not p.locator(".pgd-build-diff").count()
+
+            board["records"] = saved
+            refresh()
+            toggle_center()
+            solve()
+            winner(105)
+
+            change = p.locator(".pgd-build-diff")
+            change.locator("summary").click()
+            assert "+12.00 pts" in change.locator("summary").inner_text()
+            assert change.locator("section h4").all_text_contents() == ["In", "Out"]
+            assert change.locator("li strong").all_text_contents() == ["Player 5", "Player 10"]
+            assert "Same salary" in change.inner_text()
+            assert change.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.querySelector('li > span').clientWidth >= el.clientWidth * .42")
+            assert p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+            solve()
+            p.locator(".pgd-focus [data-desk=solve]:enabled").wait_for(state="attached")
+            winner(105)
+            assert not change.count()  # A repeated roster is not a change.
 
             # A newly unavailable lock is not consent to use the substitute.
             dismiss()
