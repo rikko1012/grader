@@ -194,9 +194,8 @@ def test_own_picks_open_in_the_app_in_the_same_visit_and_after_a_reload(slate, p
         assert all(x["ok"] for x in answer["legs"].values()), (turn, answer["legs"])
         links = opened(p, answer, app)
         if app == "prizepicks":
-            assert links[0].startswith("https://app.prizepicks.com/board?projections=") and len(links) == 1
-            for x in legs:
-                assert re.search(rf"[=,]{re.escape(x['row'].removeprefix('pp:'))}-{x['side'][0]}-{x['line']:g}(,|$)", links[0]), (x, links)
+            first = 71001 if sport in LEAGUE else 9100 if sport in PLAYERS else 91001            # the app's own numbers of the two lines
+            assert links == ["https://app.prizepicks.com/board?projections=" + ",".join(f"{first + i}-{x['side'][0]}-{x['line']:g}" for i, x in enumerate(legs))]
         else:
             assert links[0].rstrip("/") == pplink.UD_HOME.rstrip("/")
         if turn == "same visit":
@@ -231,6 +230,7 @@ def stopped(p, why):
     p.evaluate("""async () => { document.querySelectorAll('.u-toast').forEach(t => t.textContent = '');
       const {T, openChecked, draftOpenPlan} = __draft, legs = T.legs; await openChecked({platform: legs[0].book, entry_type: 'power', legs}, undefined, draftOpenPlan({legs})).catch(() => {}); }""")
     assert why in p.evaluate(SAID), p.evaluate(SAID)
+    p.wait_for_timeout(80)
     assert len(p.checks) == n and not p.locator(DIALOG).count()
 
 
@@ -312,13 +312,14 @@ def test_the_other_stops_of_a_research_row_stay(slate, page):
     add(p, "nhl", "prizepicks", NAMES[:2])
     for turn in range(2):
         for change in ("s.letter_held = true", "s.chance_withheld = true", "s.no_stake = 'model_hold'", "s.personal_side = 'over'", "s.hold = {reason: 'Held for a check.'}",
-                       "r.view_only = true", "r.price_ladder_only = true, r.view_only = true", "r.inventory_only = true", "r.extra = true", "r.offer.locked = true",
+                       "s.units = 0, s.no_stake = 'price_old'", "r.view_only = true", "r.price_ladder_only = true, r.view_only = true", "r.inventory_only = true", "r.extra = true", "r.offer.locked = true",
                        "r.event.started = true", "r.event.lock_utc = '2000-01-01T00:00:00Z'", "r.offer.revision = 'another'", "r.offer.line = 9.5", "__draft.R.me.member = 'another'"):
             p.evaluate("""change => { const {T, R} = __draft, l = T.legs[0], k = l.book + '|' + l.row_id, m = R.boards.nhl.recs; window.__was = [k, m.get(k), R.me.member];
               const r = JSON.parse(JSON.stringify(m.get(k))), s = r.scout; m.set(k, r); Function('r', 's', change)(r, s); }""", change)
             n = len(p.checks)
             p.evaluate("""async () => { const {T, openChecked, draftOpenPlan} = __draft, legs = T.legs, plan = draftOpenPlan({legs});
               plan.ready = () => null; await openChecked({platform: 'prizepicks', entry_type: 'power', legs}, undefined, plan).catch(() => {}); }""")
+            p.wait_for_timeout(80)                               # the answer of a question it did ask
             by_hand = [q["automated"] for q, _ in p.checks[n:] if q["automated"] is False]
             assert not by_hand and not p.locator(DIALOG).count(), (turn, change)
             p.evaluate("() => { const [k, r, m] = window.__was; __draft.R.boards.nhl.recs.set(k, r); __draft.R.me.member = m; }")
@@ -327,6 +328,7 @@ def test_the_other_stops_of_a_research_row_stay(slate, page):
             p.evaluate("GraderBoard.load('nhl')")
     p.evaluate("""async () => { const {T, openChecked, draftOpenPlan} = __draft, legs = T.legs;
       await openChecked({platform: 'prizepicks', entry_type: 'power', legs}, undefined, draftOpenPlan({legs})); }""")
+    p.wait_for_timeout(300)
     assert p.checks[-1][0]["automated"] is False and p.locator(DIALOG).count()        # the same picks as they were
 
 

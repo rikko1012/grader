@@ -1899,7 +1899,8 @@
   }
   // Recheck each member choice on Open. Generated or unrecognised legs, and a
   // saved pick whose price has ended, always retain the automated check. So does
-  // a saved pick whose row the by-hand check would stop: the server answers it.
+  // a saved pick whose row the by-hand check would stop, when the row does not
+  // say why itself (refusal): the server answers it.
   function draftOpenPlan(entry) {
     const legs = entry.legs, member = R.me?.member;
     const manual = (l) => {
@@ -1912,8 +1913,20 @@
     const fit = (l, now) => {
       const info = draftInfo(l, now, true), r = info?.row;
       return !manual(l) || !r || info.withheld || r.scout.letter_held || r.scout.personal_side || r.scout.no_stake === "model_hold" ||
-        r.research_only || addRefusal(r, l.side) ? null : info;
+        addRefusal(r, l.side) ? null : info;
     };
+    /* research_only alone is no reason here: it keeps a row from Grader's own picks. addRefusal says whether the member may hold it, and the
+       server's check says whether it opens. What the row itself is stopped for, in its own words; "" for a clock, a price or a moved line */
+    function refusal() {
+      for (const l of legs) {
+        const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id));
+        if (!r || b.error || b.refreshFailed || b.early || r.offer.revision !== l.rev || r.offer.line !== l.line || !manual(l) || fit(l, serverNow())) continue;
+        const s = r.scout, own = addRefusal(r, l.side);
+        const why = r.price_ladder_only && s.stake_reason || r.view_only && s.hold?.reason || !(own && s.units > 0 && stakeExpired(r)) && own || s.hold?.reason || s.personal_side && s.stake_reason;
+        if (why) return `Not opened: ${l.player}. ${/[.!?]$/.test(why) ? why : why + "."} No picks were sent.`;
+      }
+      return "";
+    }
     function remaining(doc) {
       if (!member || R.me?.member !== member || SESSION.ended || SESSION.changed || legs.some(l => !T.legs.includes(l))) return 0;
       const now = serverNow();
@@ -1933,14 +1946,16 @@
       }
       return Number.isFinite(until) ? until - now : 0;
     }
-    /* just after a reload the board of a saved pick may still be on its way. null = every chosen pick can be judged now */
+    /* just after a reload the board of a saved pick may still be on its way, and a stake the board gave ends within minutes: the next board
+       renews it. null = every chosen pick can be judged now */
     function ready() {
-      const wait = [...new Set(chosen.filter(l => draftInfo(l, serverNow(), true).state === "retry").map(l => l.sport))];
+      const due = l => { const i = draftInfo(l, serverNow(), true); return i.state === "retry" || i.row?.scout.units > 0 && stakeExpired(i.row); };
+      const wait = [...new Set(chosen.filter(due).map(l => l.sport))];
       return wait.length ? Promise.allSettled(wait.map(s => loadBoard(s))) : null;
     }
-    /* the boards are here: a saved pick the by-hand check would stop goes to the strict one, which opens it or says why. A pick of this visit stays */
+    /* the boards are here: a saved pick the by-hand check would stop without a reason of its row goes to the strict one, which opens it or says why. A pick of this visit stays */
     function settle() { chosen = chosen.filter(l => handPicked.has(l) || fit(l, serverNow())); }
-    return { get automated() { return !chosen.length || (chosen.length < legs.length && legs.filter(l => !chosen.includes(l)).map(l => l.id)); }, remaining, ready, settle };
+    return { get automated() { return !chosen.length || (chosen.length < legs.length && legs.filter(l => !chosen.includes(l)).map(l => l.id)); }, remaining, refusal, ready, settle };
   }
   let openRun = null;
   function openGenerated(slip, stillValid) { return openChecked(slip, stillValid); }
@@ -1955,6 +1970,8 @@
       const expired='The entry needs a fresh check. Review the current lines.';
       const boards=draft?.ready?.();
       if(boards){await boards;if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;}
+      const stopped=draft?.refusal();
+      if(stopped){say(stopped);return null;}
       draft?.settle();
       if(draft&&!(draft.remaining()>0)){say(expired);return null;}
       try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type},draft);}
@@ -1962,7 +1979,7 @@
       if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;
       const e=res.entry;
       if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const msg=res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.';say(msg);throw refusal(res,msg);}
-      if(draft&&!(draft.remaining(res.doc)>0)){say(expired);return null;}
+      if(draft&&!(draft.remaining(res.doc)>0)){say(draft.refusal()||expired);return null;}
       let dialog=$('u-book-open');
       if(!dialog){dialog=document.createElement('dialog');dialog.id='u-book-open';dialog.className='u-book-dialog';dialog.setAttribute('aria-label','Open checked slip');document.body.appendChild(dialog);}
       dialog.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book links">×</button></form><h2>${esc(e.open.label)}</h2><p>${slip.platform==='prizepicks'?'Your checked selections open in PrizePicks. Confirm its current lines before submitting.':'Underdog opens each market separately. Select Higher or Lower in the app; this does not prefill or place an entry.'}</p><a class="u-btn u-gold" href="${esc(e.open.url)}" target="_blank" rel="noopener noreferrer">${esc(e.open.label)}</a>${(e.open.legs||[]).map((url,i)=>safeBookLink(url,slip.platform)?`<p><a class="u-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(slip.legs[i]?.player||'Pick '+(i+1))} · ${esc(cap(slip.legs[i]?.side||''))} ${esc(slip.legs[i]?.line)}</a></p>`:'').join('')}`;
