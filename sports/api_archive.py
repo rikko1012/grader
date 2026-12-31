@@ -8,6 +8,11 @@ line, chances and model version. Read-only and bounded: hot rows only (the game 
 at most OFFER_ROWS offer revisions and FC_ROWS forecasts, at most MAX_POINTS points per series. Single-flight cached per prop
 (web.cached), so a crowd opening one card costs one read. Never a grade input.
 
+speed-02 (2026-12-31): the rows of this game are chosen from the entries of records_player + records_event alone (_PICK), so a
+player's other games are never opened; then only those rows are read, newest first, BATCH at a time in page order. A read that
+is still going after OFFERS_S / READ_S stops there and answers with the newest rows it has and "complete": false (as at a row
+cap) - before, it ran into the request budget and every member got an error.
+
 -> {"league", "event_id", "player_id", "stat", "scope", "as_of",
     "series": [{"platform", "kind": "app"|"book"|"exchange", "variant", "points": [{"at", "line", "kind", "over", "under"}],
                 "opened": {"at", "line"} | null, "moves"}],
@@ -18,8 +23,9 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
-from . import store, web
+from . import board_read, store, web
 
 LEAGUES = ("nba", "nfl")
 OFFER_ROWS = 6000
@@ -27,6 +33,8 @@ FC_ROWS = 4000
 MAX_POINTS = 200
 MAX_LINES = 12               # forecast lines kept (the main lines any series listed first, then the newest)
 TTL = 60
+BATCH = 400
+OFFERS_S, READ_S = 2.0, 3.0  # start no further batch of offers / forecasts after this many seconds (web.REQUEST_BUDGET_S is 4)
 APPS = ("prizepicks", "underdog", "sleeper", "dabble", "splash", "epick", "hotstreak", "parlayplay", "betr")
 EXCHANGES = ("kalshi", "polymarket")
 MAIN = ("standard", "main", "balanced")
@@ -106,46 +114,111 @@ def series_of(revs):
     return pts
 
 
+# this game's row ids of one player + stat, newest first, from index entries only. The game's first and last stored times bound the
+# walk over the player's entries; each entry left is one exact seek in the game's index (kind, event_id, known_at, row id).
+_PICK = """SELECT p.rid FROM records p INDEXED BY records_player WHERE p.kind = :kind AND p.player_id = :pid AND p.stat = :stat
+  AND p.known_at >= (SELECT MIN(known_at) FROM records INDEXED BY records_event WHERE kind = :kind AND event_id = :ev)
+  AND p.known_at <= (SELECT MAX(known_at) FROM records INDEXED BY records_event WHERE kind = :kind AND event_id = :ev)
+  AND EXISTS (SELECT 1 FROM records e INDEXED BY records_event WHERE e.kind = :kind AND e.event_id = :ev
+              AND e.known_at = p.known_at AND e.rid = p.rid)
+  ORDER BY p.known_at DESC, p.rid DESC"""
+
+
+def _indexed(con):
+    """Both indexes are there, and `records` is the table itself (store._COMPAT reads an old store through a view)."""
+    have = {r[1] for r in con.execute("PRAGMA main.index_list(records)")}
+    return ({"records_player", "records_event"} <= have
+            and con.execute("SELECT 1 FROM temp.sqlite_master WHERE name = 'records'").fetchone() is None)
+
+
+def _newest(con, kind, pid, stat, ev, cap, late, until):
+    """Yields (known_at, source_key, late, payload) newest first, at most cap rows; late False = without late rows (they do not
+    count towards the cap). Its return value (yield from) = every row was read: neither the cap nor the time ran out."""
+    only = "" if late else " AND late = 0"
+    n = 0
+    if not _indexed(con):
+        for r in con.execute(f"SELECT known_at, source_key, late, payload FROM records WHERE kind = ? AND player_id = ? AND stat = ? "
+                             f"AND event_id = ?{only} ORDER BY known_at DESC, rid DESC LIMIT ?", (kind, pid, stat, ev, cap)):
+            n += 1
+            yield tuple(r)
+        return n < cap
+    ids = con.execute(_PICK, {"kind": kind, "pid": pid, "stat": stat, "ev": ev})
+    while n < cap:
+        if n and time.monotonic() > until:              # never before the first rows: no time = an error, not "nothing there"
+            return False
+        part = [r[0] for r in ids.fetchmany(BATCH)]
+        if not part:
+            return True
+        got = {r[0]: tuple(r)[1:] for r in con.execute(
+            f"SELECT rid, known_at, source_key, late, payload FROM records WHERE rid IN ({','.join('?' * len(part))}){only}", sorted(part))}
+        for rid in part:
+            if rid in got and n < cap:
+                n += 1
+                yield got[rid]
+    return False
+
+
 def read(con, league, event_id, player_id, stat, scope):
+    """One read transaction: the row ids and the rows behind them are of the same moment, whatever a job stores meanwhile."""
+    own = not con.in_transaction
+    if own:
+        con.execute("BEGIN")
+    try:
+        return _read(con, league, event_id, player_id, stat, scope, time.monotonic())
+    finally:
+        if own and con.in_transaction:
+            con.rollback()
+
+
+def _drain(rows, take):
+    """take(row) for every row of a _newest() -> its return value."""
+    while True:
+        try:
+            take(next(rows))
+        except StopIteration as end:
+            return end.value
+
+
+def _read(con, league, event_id, player_id, stat, scope, t0):
     # newest first, then put back in time order: a busy prop over the cap loses its OLDEST revisions, never its newest moves
-    rows = con.execute("SELECT source_key, platform, known_at, late, payload FROM records WHERE kind = 'offer' AND player_id = ? "
-                       "AND stat = ? AND event_id = ? ORDER BY known_at DESC, rid DESC LIMIT ?",
-                       (player_id, stat, event_id, OFFER_ROWS)).fetchall()[::-1]
-    complete = len(rows) < OFFER_ROWS
     groups = {}
-    for r in rows:
-        if r["late"]:
-            continue
-        o = store._rec(r)
-        if o is None or getattr(o, "scope", None) != scope or getattr(o, "league", league) != league:
-            continue
-        v = o.variant if o.variant in ("goblin", "demon") else "standard" if o.variant in MAIN else None
+
+    def offer(row):
+        known, key, late, blob = row
+        if late:
+            return
+        d = store._unpack(blob)                         # the fields that decide first: most rows are alternate lines, left out
+        if d.get("scope") != scope or d.get("league") != league:
+            return
+        v = d.get("variant")
+        v = v if v in ("goblin", "demon") else "standard" if v in MAIN else None
         if v is None:                                   # alternate lines / ladder rungs are not the platform's own line
-            continue
-        groups.setdefault((o.platform, v), []).append((r["known_at"], r["source_key"], o))
+            return
+        o = board_read.record(d)
+        groups.setdefault((o.platform, v), []).append((known, key, o))
+    complete = _drain(_newest(con, "offer", player_id, stat, event_id, OFFER_ROWS, True, t0 + OFFERS_S), offer)
     series = []
     for (platform, variant), revs in sorted(groups.items()):
-        pts = series_of(revs)
+        pts = series_of(revs[::-1])
         if not pts:
             continue
         # the first stored sighting is the open time only when every revision was read
         opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None) if complete else None
         series.append({"platform": platform, "kind": _kind(platform), "variant": variant, "opened": opened,
                        "moves": sum(1 for p in pts if p["kind"] == "move"), "points": downsample(pts)})
-    fc = con.execute("SELECT known_at, payload FROM records WHERE kind = 'forecast' AND player_id = ? AND stat = ? AND event_id = ? "
-                     "AND late = 0 ORDER BY known_at DESC, rid DESC LIMIT ?", (player_id, stat, event_id, FC_ROWS)).fetchall()[::-1]
-    complete = complete and len(fc) < FC_ROWS
+    fc = []
+    complete = _drain(_newest(con, "forecast", player_id, stat, event_id, FC_ROWS, False, t0 + READ_S),
+                      lambda row: fc.append(store._unpack(row[3]))) and complete
     by_line = {}
-    for r in fc:
-        f = store._rec(r)
-        if f is None or getattr(f, "scope", None) != scope:
+    for f in reversed(fc):
+        if f.get("scope") != scope:
             continue
-        po, pu, pp = _num(f.p_over), _num(f.p_under), _num(f.p_push)
+        po, pu, pp = _num(f["p_over"]), _num(f["p_under"]), _num(f["p_push"])
         if po is None or pu is None or not 0 <= po <= 1 or not 0 <= pu <= 1:
             continue
-        pt = {"at": f.forecast_at, "line": f.line, "side": f.chosen_side, "p_over": round(po, 4), "p_under": round(pu, 4),
-              "p_push": round(pp, 4) if pp is not None else None, "model": f.model_version}
-        lst = by_line.setdefault(f.line, [])
+        pt = {"at": f["forecast_at"], "line": f["line"], "side": f["chosen_side"], "p_over": round(po, 4), "p_under": round(pu, 4),
+              "p_push": round(pp, 4) if pp is not None else None, "model": f["model_version"]}
+        lst = by_line.setdefault(f["line"], [])
         if lst and all(lst[-1][k] == pt[k] for k in ("side", "p_over", "p_under", "model")):
             continue
         lst.append(pt)

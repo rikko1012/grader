@@ -1,5 +1,8 @@
 """arch-1 sports/api_archive.py: one NBA / NFL prop's stored line history (apps + sportsbooks, prices) and saved forecasts, from
 the canonical store's offer / forecast revisions. Read-only, bounded, alternate lines left out, late revisions never shown."""
+import json
+import random
+import sqlite3
 import types
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -112,3 +115,107 @@ def test_over_the_cap_keeps_the_newest_and_says_so(con, monkeypatch):
     assert doc["complete"] is False
     pp = next(s for s in doc["series"] if s["platform"] == "prizepicks")
     assert pp["points"][-1]["line"] == 22.5 and pp["opened"] is None      # the newest move is kept; no open time claimed
+
+
+# ---------------------------------------------------------------------- speed-02: the rows are chosen from index entries alone
+@pytest.fixture
+def mem():
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    store.migrate(c)
+    yield c
+    c.close()
+
+
+KEY = ("nba", "nba:espn:1", "nba:player:made:1", "points", "full_game")
+
+
+def _raw(c, n, seed):
+    """n made-up rows written straight into the table: other games, players, stats, scopes, late rows and many equal times."""
+    r, rows = random.Random(seed), []
+    for i in range(n):
+        ev = r.choices(["nba:espn:1", "nba:espn:2", "nba:espn:3", None], [5, 3, 2, 1])[0]
+        pid, st = r.choices(["nba:player:made:1", "nba:player:made:2"], [4, 1])[0], r.choices(["points", "rebounds"], [4, 1])[0]
+        sc, m, late = r.choices(["full_game", "first_half"], [5, 1])[0], r.randrange(40), int(r.random() < .15)
+        if r.random() < .6:
+            src, key, price = r.choice(["prizepicks", "fanduel", "kalshi"]), f"k{r.randrange(5)}", round(r.uniform(1.5, 2.5), 2)
+            rec = h.offer(platform=src, oid=key, line=20.5 + r.randrange(3), stat=st, scope=sc, event_id=ev, player_id=pid,
+                          variant=r.choice(["standard", "goblin", "main", "alternate", "ladder_rung"]), observed_at=_t(m),
+                          availability=r.choice(["open", "open", "removed"]), sides=(SideQuote("over", True, "decimal", price=price),))
+        else:
+            src, key, p = "m-1", str(i), r.choice([.4, .55, .61])
+            rec = h.forecast(forecast_at=_t(m), event_id=ev, player_id=pid, stat=st, scope=sc, line=20.5 + r.randrange(3), p_over=p,
+                             p_under=round(1 - p, 4), p_push=0.0, p_over_given_no_push=p, p_under_given_no_push=round(1 - p, 4))
+        rows.append((rec.KIND, f"made:{i}", src, key, i, str(i), "1", "nba", ev, pid, st, _t(m), _t(m), store._pack(rec.to_dict()), late))
+    c.executemany("INSERT INTO records (kind, record_id, source, source_key, revision, content_hash, schema_version, league, event_id, "
+                  f"player_id, stat, known_at, stored_at, payload, late) VALUES ({','.join('?' * 15)})", rows)
+    c.commit()
+
+
+def test_the_rows_are_chosen_without_opening_another_game(mem):
+    _raw(mem, 400, 1)
+    for kind in ("offer", "forecast"):
+        plan = [r[3] for r in mem.execute("EXPLAIN QUERY PLAN " + AR._PICK, dict(kind=kind, pid=KEY[2], stat=KEY[3], ev=KEY[1]))]
+        reads = [x for x in plan if x.startswith(("SEARCH", "SCAN"))]
+        assert len(reads) == 4 and all("COVERING INDEX" in x and x.startswith("SEARCH") for x in reads), plan
+        assert not any("TEMP B-TREE" in x for x in plan)
+    # every payload that is read belongs to this game, player and stat
+    seen, get = [], store._unpack
+    store_unpack = lambda blob: seen.append(get(blob)) or seen[-1]          # noqa: E731
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(store, "_unpack", store_unpack)
+        AR.read(mem, *KEY)
+    assert seen and {(d["event_id"], d["player_id"], d["stat"]) for d in seen} == {KEY[1:4]}
+
+
+@pytest.mark.parametrize("cap", [6000, 7, 1])
+def test_same_answer_as_the_plain_query(mem, monkeypatch, cap):
+    monkeypatch.setattr(AR, "OFFER_ROWS", cap)
+    monkeypatch.setattr(AR, "FC_ROWS", cap)
+    monkeypatch.setattr(AR, "BATCH", 3)
+    full = 0
+    for seed in range(12):
+        mem.execute("DELETE FROM records")
+        _raw(mem, 120, seed)
+        for ev in ("nba:espn:1", "nba:espn:2", "nba:espn:none"):
+            for sc in ("full_game", "first_half"):
+                a = ("nba", ev, KEY[2], "points", sc)
+                new = AR.read(mem, *a)
+                with monkeypatch.context() as mp:
+                    mp.setattr(AR, "_indexed", lambda c: False)             # one plain SELECT ... ORDER BY known_at DESC, rid DESC
+                    assert json.dumps(new) == json.dumps(AR.read(mem, *a)), (seed, a)
+                full += bool(new["series"] and new["forecasts"])
+    assert full and not mem.in_transaction
+
+
+def test_an_old_store_without_the_index_still_answers(con):
+    _seed(con)
+    a = ("nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    want = AR.read(con, *a)
+    con.execute("DROP INDEX records_event")
+    assert not AR._indexed(con) and AR.read(con, *a) == want
+
+
+def test_out_of_time_answers_with_the_newest_rows_and_says_part(con, monkeypatch):
+    """The disk is slow: the newest rows are shown as a part, never an error and never an empty history."""
+    _seed(con)
+    a = ("nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    monkeypatch.setattr(AR, "BATCH", 3)
+    clock = iter(range(0, 10_000, 10))
+    monkeypatch.setattr(AR, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    doc = AR.read(con, *a)
+    assert doc["complete"] is False and doc["series"] and doc["forecasts"][-1]["line"] == 22.5
+    assert all(s["opened"] is None for s in doc["series"])                  # part of the history: no open time is claimed
+    pp = next(s for s in doc["series"] if s["platform"] == "prizepicks")
+    assert pp["points"][-1]["line"] == 22.5
+
+
+def test_a_failed_read_is_an_error_never_an_empty_history(con, monkeypatch):
+    _seed(con)
+
+    def broken(blob):
+        raise sqlite3.OperationalError("interrupted")
+    monkeypatch.setattr(store, "_unpack", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        AR.read(con, "nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    assert not con.in_transaction                                           # the connection goes back clean
