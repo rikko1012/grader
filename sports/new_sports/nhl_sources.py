@@ -25,6 +25,54 @@ NHL_SLATE = 320       # compressed player slots only. File and per-query limits 
 CFB_PLAYERS = 256
 CFB_SLOTS = 512       # Storage only. The grouped query still stops at CFB_PLAYERS.
 MAX_SECONDS = 900
+WAL_PROOF_BYTES = 4 * 1024 * 1024  # one bounded read, in small chunks
+
+
+def _wal_enabled(path):
+    if path.name != "history.db":
+        return False
+    sport = path.parent.name
+    if sport == "splits":
+        sport = path.parent.parent.name
+        if sport not in ("nhl", "cfb"):
+            return False
+    return sport in ("nhl", "cfb", "cbb", "valorant") and os.getenv(
+        "SPORTS_" + sport.upper() + "_WAL_PROOF_1231", "1") == "1"
+
+
+def _wal_proof(path, reader, before, header):
+    """Bind the entire small history WAL to this particular open file.
+
+    On Linux the SQLite driver can change a WAL's ctime on a read-only
+    open. That alone used to evict every skater, even between two pins
+    with identical data. Keep the DB's original stamp and the WAL's file
+    identity, length, mtime and header. Replace just the WAL ctime with a
+    complete content check. Never accept a partial or replaced file.
+    """
+    def same(st):
+        return (os.path.samestat(st, before) and st.st_size == before.st_size
+                and st.st_mtime_ns == before.st_mtime_ns)
+
+    # On Windows path and descriptor ctime may mean creation and change
+    # respectively. Compare each with itself, never mix the two clocks.
+    opened = os.fstat(reader.fileno())
+    if not same(opened):
+        raise ValueError("WAL changed at open")
+    digest = hashlib.sha256(header)
+    remaining = before.st_size - len(header)
+    while remaining > 0:
+        chunk = reader.read(min(128 * 1024, remaining))
+        if not chunk:
+            raise ValueError("short WAL")
+        digest.update(chunk)
+        remaining -= len(chunk)
+    extra = reader.read(1)
+    finished = os.fstat(reader.fileno())
+    after = path.stat()
+    if (extra or not same(finished) or not same(after)
+            or opened.st_ctime_ns != finished.st_ctime_ns or before.st_ctime_ns != after.st_ctime_ns):
+        raise ValueError("WAL changed during verification")
+    return "wal1:" + digest.hexdigest()
 
 
 def _stamp(path):
@@ -39,11 +87,14 @@ def _stamp(path):
             continue
         if f != path and not stat.st_size:
             continue
+        version = stat.st_ctime_ns
         with f.open("rb") as reader:
             header = reader.read(100 if f == path else 32)
             if len(header) < 32:
                 raise ValueError("partial file")
-        out.extend([stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, header.hex()])
+            if f != path and stat.st_ino and 32 <= stat.st_size <= WAL_PROOF_BYTES and _wal_enabled(path):
+                version = _wal_proof(f, reader, stat, header)
+        out.extend([stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, version, header.hex()])
     return out
 
 

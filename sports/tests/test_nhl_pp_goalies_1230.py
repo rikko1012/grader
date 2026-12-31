@@ -88,6 +88,20 @@ def test_only_five_unread_goalie_terms_join_after_every_ordinary_receipt(board, 
     old, new = replay(False), replay(True)
     assert new[:-5] == old[:-5] and all(not entry[2] for entry in old[-5:])
     assert replay(True, SimpleNamespace(peers=[1])) == old
+    # A measured worker can protect all five verified UD identity packets and
+    # still seal the same PP goalie histories. Publication still runs last.
+    from sports.tests.test_nhl_peer_room_1231 import issued
+    pending, doc = issued(5, AT)
+    doc["rows"].extend(deepcopy(rows))
+    doc["feeds"][wire.PP] = dict(at=seen, state="ok")
+    clock[0] = 0.
+    price_options.attach(doc, {wire.PP: block}, AT, 12000000, directory=db, seconds=9,
+                         nhl_handoff=dict(handoff), nhl_pending=pending,
+                         nhl_publish=lambda size: pending.publish(doc, 7000, 12000000, priced_size=size))
+    assert doc["research_prices"][wire.PP]["other"] == new
+    assert doc["counts"]["nhl_peers"] == 5 and clock[0] <= 3.55
+    assert doc["rows"][5:] == rows
+    assert all("nhl_peer" in r and "research_log" not in r for r in doc["rows"][:5])
     for prior, result, ordinary in zip(old[-5:], new[-5:], expected, strict=True):
         assert prior[:2] == result[:2]
         row = wire.extra("nhl", seen, result, AT.timestamp())[0]

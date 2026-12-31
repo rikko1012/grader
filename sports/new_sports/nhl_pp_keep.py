@@ -22,7 +22,9 @@ SPORTS_NHL_PP_PERIOD_FRAMES_1230 ("1" by default). "0" charges each period offer
 SPORTS_NHL_PP_ROOMY_1230 ("1" by default). "0" keeps the original early exit when all estimates fit with their prices.
 SPORTS_NHL_PP_EARLY_1230 ("1" by default). "0" requires a period hit before the optional period finish.
 SPORTS_NHL_PP_DUE_1231 ("1" by default). "0" leaves unchecked lines to full payload reads.
+SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one skater at a time.
 """
+from collections import deque
 from functools import lru_cache
 import hashlib
 import json
@@ -44,6 +46,9 @@ TAIL = .25               # seconds after the last line of a pass to note which r
 MAX_PLAYER = 8192        # bytes of one skater's saved games
 SHOWN = 20               # the reader's own limit: an older game cannot enter a full list
 IMPORTS = 8192           # newest import stamps to compare with this pass's clock
+MARK_GROUP = 16          # skater frames, not offers. Never cross a file-stamp boundary.
+_MARK = ("COUNT(*),MAX(rowid),MAX(observed) FROM observations INDEXED BY revision_latest "
+         "WHERE sport='nhl' AND player=")
 
 
 def enabled():
@@ -67,10 +72,35 @@ class Source:
 
     def mark(self, pid):
         if pid not in self.marks:
-            found = self._one("SELECT COUNT(*),MAX(rowid),MAX(observed) FROM observations INDEXED BY revision_latest "
-                              "WHERE sport='nhl' AND player=?", pid)
+            found = self._one("SELECT " + _MARK + "?", pid)
             self.marks[pid] = list(found) if found[0] else None
         return self.marks[pid]
+
+    def prime_marks(self, players, stop):
+        """Preload only the same covering-index facts as mark(), on this live pin."""
+        keys = sorted(set(players) - self.marks.keys())
+        if len(keys) < 2:
+            return True
+        if time.monotonic() >= stop or not self.alive():
+            return False
+        try:
+            self.con.set_progress_handler(lambda: int(time.monotonic() >= stop), 1024)
+            try:
+                # SQLite's numbered parameter binds the returned ID and the
+                # lookup to the same player. Keep one index seek per skater.
+                sql = " UNION ALL ".join(f"SELECT ?{i},{_MARK}?{i}" for i in range(1, len(keys) + 1))
+                rows = self.con.execute(sql, keys).fetchall()
+            finally:
+                self.con.set_progress_handler(None, 0)
+            # Missing players, interruptions or an ended transaction cannot
+            # certify even a prefix. Let the normal per-player checks decide.
+            marks = {pid: [count, latest, observed] for pid, count, latest, observed in rows if count}
+            if len(rows) != len(keys) or marks.keys() != set(keys) or time.monotonic() >= stop or not self.alive():
+                return False
+            self.marks.update(marks)
+            return True
+        except BAD:
+            return False
 
     def added(self, pid, old):
         """[(event, start)] of the rows stored since `old`, or None when one of the earlier rows is gone or another one."""
@@ -224,12 +254,25 @@ class Kept(Facts):
         # Thousands of skater games share a few hundred starts. The
         # timezone-aware parser and ordering checks stay exactly the same.
         timestamp = lru_cache(maxsize=256)(wire.ts) if self.fast else wire.ts
+        batch = (self.fast and self.snapshot and len(self.lines) >= 128 and self.box.stamp is None
+                 and self.rink and self.rink.stamp and os.getenv("SPORTS_NHL_PP_MARKS_1231", "1") == "1")
+        frames = deque()
+        reserve = .025
         for i, line in enumerate(self.lines):
             if i == 0 or i == pending:
                 files = stamps if i < pending or not pending else stamps[3:]
                 same_box = bool(files and files[0]) and files[0] == self.box.stamp
                 same_rink = bool(files and files[1]) and self.rink is not None and files[1] == self.rink.stamp
-            binding, pid, box, split, games, offers = _block(line, timestamp)
+            if batch and same_rink and not frames and (start := time.monotonic()) + reserve < self.stop:
+                # Preserve the saved priority of skaters not reached last time.
+                # No new window, mark shortcut or extra turn after the deadline.
+                until = min(i + MARK_GROUP, pending if i < pending else len(self.lines))
+                frames.extend(_block(raw, timestamp) for raw in self.lines[i:until])
+                batch = self.box.prime_marks((frame[1] for frame in frames), self.stop)
+                # When latency is per skater rather than per statement, leave
+                # the last fraction of a group to the ordinary single checks.
+                reserve = max(reserve, time.monotonic() - start)
+            binding, pid, box, split, games, offers = frames.popleft() if frames else _block(line, timestamp)
             if not (same_box and same_rink) and time.monotonic() >= self.stop:
                 # An unchanged box is sufficient only on lines which need no split data.
                 self.marks[binding] = box, split

@@ -255,14 +255,59 @@ def _locks(doc):
     return locks
 
 
-def _nhl_size_room(available, pending, measured, current):
+def _nhl_peer_bytes(pending, doc, now):
+    """Reserve the exact Pending.publish charge only for this worker's live UD receipts."""
+    from offer_contracts import nhl_peer
+    from .nhl_pending import Pending
+    if (type(pending) is not Pending or pending.now != now or pending.position_links is None
+            or os.getenv("SPORTS_NHL_PP_PENDING_ROOM_1229", "1") != "1"
+            or not 1 <= len(pending.peers) == len(pending._peer_seals) <= 16):
+        return
+    feed = doc["feeds"][wire.UD]
+    if feed["state"] != "ok":
+        return
+    official, ids, native, events = set(), set(), set(), set()
+    need = 0
+    for row, packet in pending.peers:
+        if (pending._peer_seals.get(id(row)) != packet[0] or "nhl_peer" in row
+                or row["quote"]["observed_at"] != feed["at"] or packet[1][1] != feed["at"]
+                or row["quote"]["expires_at"] != packet[1][2]):
+            return
+        proof = nhl_peer.read(dict(row, nhl_peer=packet), now.timestamp())
+        if not proof or wire.ts(proof[2]) != now.timestamp() or proof[0] in official:
+            return
+        o = row["offer"]
+        official.add(proof[0])
+        ids.add(row["row_id"])
+        native.add((o["event_id"], o["player_id"]))
+        events.add(o["event_id"])
+        need += _size({"nhl_peer": packet})
+    missing = set(pending._peer_seals)
+    if any(id(row) in missing for row, _ in pending.position_forms):
+        return
+    for row in pending.done:
+        o = row["offer"]
+        if row["row_id"] in ids or (o["event_id"], o["player_id"]) in native:
+            return
+    for row in doc["rows"]:
+        o = row["offer"]
+        if o["platform"] == wire.UD:
+            if row.get("source_lock") and o["event_id"] in events:
+                return
+            if row["row_id"] in ids or (o["event_id"], o["player_id"]) in native:
+                missing.remove(id(row))  # absent, replaced or repeated rows veto the reservation
+    if not missing and len(ids) == len(native) == len(official):
+        return need
+
+
+def _nhl_size_room(available, pending, measured, current, doc=None, now=None):
     """Protect pending Underdog rows before using spare compact bytes."""
     if pending is None:
         if measured:
             return False
     else:
         try:
-            if not measured or pending.peers or len(pending.position_forms) > 8:
+            if not measured or len(pending.position_forms) > 8:
                 return False
             # Pending.publish charges one list delimiter per complete row.
             # Reserve every row, even if a lock or row cap will exclude it.
@@ -274,6 +319,11 @@ def _nhl_size_room(available, pending, measured, current):
                     if not isinstance(row, dict) or not row.get("research_log"):
                         return False
                     need += _size(row) + 1
+            if pending.peers:
+                peer_bytes = _nhl_peer_bytes(pending, doc, now)
+                if peer_bytes is None:
+                    return False
+                need += peer_bytes
             if available < wire.MAX_WIRE + 16_384 + need:
                 return False
         except ERRORS:
@@ -846,12 +896,12 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
                 else:
                     current["other"] = _extras(doc, block, spare, now, previous, directory, deadline,
                                                max_rows, locks_from or previous, nhl_handoff, cfb_pages, nhl_finish, nhl_pages,
-                                               **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current)}
+                                               **({"nhl_size_room": lambda: _nhl_size_room(available, nhl_pending, measure, current, doc, now)}
                                                   if doc["sport"] == "nhl" else {}),
                                                **({"life": life, "held": held, "watched": watched,
                                                    "nhl_period_room": available >= wire.MAX_WIRE + 1024 * 1024}
                                                   if life > wire.ANALYSIS_LIFE else {}),
-                                               **({"nhl_goalie_room": lambda: _nhl_size_room(available, nhl_pending, measure, {})}
+                                               **({"nhl_goalie_room": lambda: _nhl_size_room(available, nhl_pending, measure, {}, doc, now)}
                                                   if doc["sport"] == "nhl" and directory is not None and previous is None else {}),
                                                **({"cbb_pending": (available, cbb_pending)}
                                                   if doc["sport"] == "cbb" and cbb_pending is not None

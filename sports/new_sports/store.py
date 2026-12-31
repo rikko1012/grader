@@ -50,10 +50,12 @@ def open_store(path):
 
 
 def coverage(path, source_event, observed_at, player_rows, *, missing="completed_event_without_stats",
-             same_cbb_box=False):
-    """Record gaps and positive transitions. A repeated CBB success has its own check receipt."""
+             same_cbb_box=False, same_nhl_box=False):
+    """Record gaps and positive transitions. A verified repeat has its own check receipt."""
+    path = Path(path)
     with closing(open_store(path)) as con,con:
-        if (same_cbb_box and player_rows > 0 and Path(path).parent.name == 'cbb'):
+        if player_rows > 0 and ((same_cbb_box and path.parent.name == 'cbb')
+                                or (same_nhl_box and path.parts[-2:] == ('nhl', 'history.db'))):
             # Use one locked check and leave an identical success alone. Even a
             # timestamp-only REPLACE changes the WAL read by every player's
             # history window. Never suppress a missing result or its recovery.

@@ -19,7 +19,7 @@ def stalled(board, monkeypatch):
     return _stalled(board, monkeypatch)
 
 
-def _stalled(board, monkeypatch, *, middle=False):
+def _stalled(board, monkeypatch, *, middle=False, short=False):
     root, raw, players = board
     added = []
     for row in raw[:285]:
@@ -29,7 +29,11 @@ def _stalled(board, monkeypatch, *, middle=False):
         goal = dict(o, offer_id="goal-"+o["offer_id"], stat="goals", label="Goals", line=.5)
         seal(goal)
         added.append(dict(member._bare_row("nhl", wire.rid(goal), goal, NOW), link=row["link"]))
-    if middle:
+    if short:
+        # Dec 31 at 02:03 UTC. 779 standard rows, 408 history turns, 115 first periods.
+        rows = raw[:285]+added[:56]+raw[285:352]+raw[375:746]
+        assert len(rows) == 779 and sum(r["offer"].get("scope") == "first_period" for r in rows[:408]) == 115
+    elif middle:
         # Dec 31: 832 standard offers, 420 research rows, 126 first periods.
         rows = raw[:285]+added[:57]+raw[285:363]+raw[375:787]
         assert len(rows) == 832 and all("link" not in r for r in rows[342:420])
@@ -39,12 +43,12 @@ def _stalled(board, monkeypatch, *, middle=False):
         assert len(rows) == 1024 and all("link" not in r for r in rows[378:452])
     active = root, rows, players
     n, reference, _ = build(active, 60)
-    assert n == (420 if middle else 452)
+    assert n == (408 if short else 420 if middle else 452)
     saved = {p: p.read_bytes() for p in (root/pages.NAME, root/"splits"/pages.NAME)}
     source, prime, plan = store.history_batch, pages.Slate.prime, pages.Pages.plan
 
     def replay(enabled=True, *, split_miss=(), stall_at=None, late=True, first_seek=1.05):
-        block = players[:18] if stall_at is None else players[stall_at:stall_at+24]
+        block = players[:18] if stall_at is None else players[stall_at:stall_at+(4 if short else 24)]
         cold = {p["id"] for p in block}
         for name, data in saved.items():
             name.write_bytes(data)
@@ -164,3 +168,40 @@ def test_late_check_cannot_qualify_a_slow_pass_for_additional_time(stalled):
     after = run(stall_at=44)
     assert before[0] < 226 and before[:2] == after[:2] and before[3:] == after[3:]
     assert "nhl_primed_reordered" not in after[2]
+
+
+def test_short_1p_queue_can_read_primed_skaters_before_a_last_slow_seek(board, monkeypatch):
+    run, reference, players = _stalled(board, monkeypatch, short=True)
+    switch = "SPORTS_NHL_UD_SHORT_1231"
+    # Only the board dimensions and total wait are observed. The seek location
+    # and distribution of page hits split the four delays in this simulation.
+    monkeypatch.setenv(switch, "0")
+    n, old, prior, reads, wall = run(stall_at=181, first_seek=10.856)
+    assert n == 404 and prior["nhl_wall_deferred"] == 4
+    assert wall == pytest.approx(17.106) and "nhl_primed_reordered" not in prior
+    monkeypatch.setenv(switch, "1")
+    m, current, stats, now, elapsed = run(stall_at=181, first_seek=10.856)
+    assert m == 407 and stats["nhl_wall_deferred"] == 1
+    assert stats["nhl_wait_limit_ms"] == 17000 and "nhl_finish_limit_ms" not in stats
+    assert now == reads and elapsed == wall
+    assert current[:405] == old[:405] and current[408:] == old[408:]
+    assert current[405:408] == reference[405:408]
+    assert all("research_log" in r and r["research_log"]["verified_splits"] for r in current[405:408])
+    # Losing the split pin cannot be excused by a valid box.
+    k, fewer, _, still, delay = run(stall_at=181, first_seek=10.856, split_miss=[players[187]["id"]])
+    assert k == 406 and "research_log" not in fewer[407] and reads == still and delay == wall
+    # An unrelated role invalidates a hint. Preserve the unoptimized order.
+    players[187]["role"] = "C"
+    assert run(stall_at=181, first_seek=10.856)[0] == n
+
+
+def test_short_1p_queue_never_reopens_a_closed_window(board, monkeypatch):
+    run, _, _ = _stalled(board, monkeypatch, short=True)
+    for wait, delay in (("0", 10.856), ("1", 16.1)):
+        monkeypatch.setenv("SPORTS_NHL_UD_WAIT_1231", wait)
+        monkeypatch.setenv("SPORTS_NHL_UD_SHORT_1231", "0")
+        prior = run(stall_at=181, first_seek=delay)
+        monkeypatch.setenv("SPORTS_NHL_UD_SHORT_1231", "1")
+        after = run(stall_at=181, first_seek=delay)
+        assert prior[:2] == after[:2] and prior[3:] == after[3:]
+        assert "nhl_primed_reordered" not in after[2]

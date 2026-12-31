@@ -328,6 +328,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
                 newest=max(newest or start,start)
             source_event=event.get('id',event.get('gamePk'))
+            verified_nhl = sport == 'nhl' and rows and all(
+                r.get('event_id') == 'nhl:nhl:'+str(source_event) for r in rows)
             score = None
             if score_archive and not rows:
                 from .cod_recovery import score_only
@@ -339,21 +341,25 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             else:
                 if rows:
                     scores.pop(str(source_event),None)
-                if (sport == 'cbb' and not added and rows and path.is_file()
-                        and os.getenv("SPORTS_CBB_STABLE_COVERAGE_1229", "1") == "1"
-                        and os.getenv("SPORTS_CBB_WINDOW_REUSE", "1") == "1"):
+                same = {}
+                if not added and rows and sport in ('cbb', 'nhl') and path.is_file():
+                    if (sport == 'cbb' and os.getenv("SPORTS_CBB_STABLE_COVERAGE_1229", "1") == "1"
+                            and os.getenv("SPORTS_CBB_WINDOW_REUSE", "1") == "1"):
+                        same["same_cbb_box"] = True
+                    elif (verified_nhl and os.getenv("SPORTS_NHL_STABLE_COVERAGE_1231", "1") == "1"
+                          and os.getenv("SPORTS_NHL_WINDOW_REUSE", "1") == "1"
+                          and len({r['player_id'] for r in rows}) == len(rows)):
+                        same["same_nhl_box"] = True
+                if store.coverage(path,source_event,at,len(rows),**same):
                     # The scheduled job persists the time of this exact box
                     # check even when the complete coverage record is unchanged.
-                    if store.coverage(path,source_event,at,len(rows),same_cbb_box=True):
-                        report.setdefault("unchanged_boxes", []).append(
-                            dict(event=str(source_event), checked_at=at, player_rows=len(rows)))
-                else:
-                    store.coverage(path,source_event,at,len(rows))
+                    report.setdefault("unchanged_boxes", []).append(
+                        dict(event=str(source_event), checked_at=at, player_rows=len(rows)))
             if recheck and rows:
                 receipts[mid]=cod_recovery.remember(event,at)
             if sport == "cbb" and any(r["stats"] for r in rows):
                 report.setdefault("verified_events", []).append(str(source_event))
-            if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
+            if verified_nhl:
                 report.setdefault('verified_events',[]).append(str(source_event))
             if not rows and not score:
                 # Forfeits and low-tier matches sometimes have no player box score.

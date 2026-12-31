@@ -50,6 +50,8 @@ class Pending:
         self.game_proofs = None
         self.position_forms = []
         self.peers = []
+        self._peer_seals = {}
+        self._peer_counts = None
         self.n = 0
         self.remaining = .08
         # Never put later rows in wait. Membership in wait can schedule a read.
@@ -199,34 +201,46 @@ class Pending:
             if len(self.done) > before:
                 metrics["nhl_pending_warm"] = len(self.done) - before
 
-    def forward_peers(self, rows, candidates, events, players, at, end):
+    def peer_turn(self, siblings, positions):
+        if self.wait or self._later or self.remaining <= 0:
+            return False
+        if not siblings:
+            return not self.position_links and not positions
+        return (not siblings.wanted and not siblings.anchor_due and not siblings.separate
+                and len(siblings.ready) == len(siblings.attempted) == len(positions))
+
+    def forward_peer(self, rows, row, proof, events, players, at, end):
         """UD sometimes posts only 1P. Save a bounded identity receipt, never another game log."""
-        if self.remaining <= 0 or self.position_links is None:
+        if self.remaining <= 0 or self.position_links is None or len(self.peers) >= 16:
             return
         from offer_contracts import nhl_peer
         from .nhl_position import _revision, unique_roster
         start = time.monotonic()
         deadline = min(end, start + self.remaining)
+        if start >= deadline:
+            return
         try:
-            counts = defaultdict(int)
-            for source in rows:
-                other = source["offer"]
-                if other["platform"] == "underdog":
-                    counts[other["event_id"], other["player_id"]] += 1
-            for row, proof in candidates[:16]:
+            if self._peer_counts is None:
+                # One complete snapshot per build. A failed or interrupted scan
+                # leaves an empty map, never a partial claim of uniqueness.
+                self._peer_counts = {}
+                counts = defaultdict(int)
+                for source in rows:
+                    other = source["offer"]
+                    if other["platform"] == "underdog":
+                        counts[other["event_id"], other["player_id"]] += 1
                 if time.monotonic() >= deadline:
-                    break
-                try:
-                    o = row["offer"]
-                    if counts[o["event_id"], o["player_id"]] != 1 or not _revision(o):
-                        continue
-                    if not unique_roster(o, proof, players, events):
-                        continue
-                    packet = nhl_peer.packet(row, proof, at)
-                    if packet and time.monotonic() < deadline:
-                        self.peers.append((row, packet))
-                except _ERRORS:
-                    continue
+                    return
+                self._peer_counts = counts
+            o = row["offer"]
+            if self._peer_counts.pop((o["event_id"], o["player_id"]), None) != 1 or not _revision(o):
+                return
+            if not unique_roster(o, proof, players, events):
+                return
+            packet = nhl_peer.packet(row, proof, at)
+            if packet and time.monotonic() < deadline:
+                self.peers.append((row, packet))
+                self._peer_seals[id(row)] = packet[0]
         except _ERRORS:
             pass
         finally:

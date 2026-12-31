@@ -415,6 +415,9 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/research_catalog.py",          # local tie-break only; declines relevant segments (test_research_catalog)
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/nhl_sources.py",     # unsegmented snapshot only, tie-break only, invalidated on rotation (test_nhl_sources_1213)
+        # Primary and price pages use rowid only to rank revisions on an unsegmented
+        # pin. Rotation forces the archive union (test_cbb_source_window_1229).
+        "sports/new_sports/cbb_sources.py",
         # Compares one player's count and newest rowid between two unsegmented snapshots. Any sealed row ends that:
         # history_snapshot gives no view, nothing kept is used (real rotation in test_nhl_pp_keep_1227).
         "sports/new_sports/nhl_pp_keep.py",

@@ -102,6 +102,38 @@ def test_import_visibility_and_rowid_tie_are_ranked_at_each_cutoff(db):
         assert _compare(db, sec)[0]["stats"]["pts"] == pts
 
 
+def test_rotated_history_bypasses_both_page_readers_and_keeps_revision_order(db):
+    # Warm a real page before sealing. The fixture has a correction at +1s.
+    before = {s: _compare(db, s) for s in (0, 1)}
+    assert [before[s][0]["stats"]["pts"] for s in (0, 1)] == [10, 60]
+    assert len(before[1]) == 12
+    page = _artifact(db).read_bytes()
+    report = store.source_archive.rotate(db.parent, "history", now=fx.NOW + timedelta(days=600),
+                                         max_rows=40, reserve_bytes=0)
+    assert report["status"] == "archived", report
+    with closing(store.open_store(db)) as con:
+        assert not con.execute("SELECT 1 FROM observations WHERE player=?", (PID,)).fetchone()
+
+    # A live correction with the same timestamp as the archived one wins the
+    # revision tie. Rewinding the as-of cutoff must still find the old game.
+    _next(db, 1, pts=83)
+    for reader in (cbb_sources.Pages, cbb_sources._PricePages):
+        for sec in (1, 0):
+            with store.history_batch() as history:
+                pages = reader(db.parent, history, _at(sec))
+                games = pages.read(PID)
+                assert pages.pin is None and pages.hits == pages.loaded == 0
+                pages.finish({}, True)
+            pages.flush()
+            assert _artifact(db).read_bytes() == page
+            assert games == store.history(db, "cbb", PID, 40, as_of=_at(sec))
+            assert games[1:] == before[sec][1:]
+            if sec == 1:
+                assert games[0]["stats"]["pts"] == 83
+            else:
+                assert games == before[0]
+
+
 def test_dnp_correction_never_resurrects_an_earlier_value(db):
     box = _compare(db, 10)[0]
     box.pop("_revision")

@@ -619,6 +619,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     split_pairs = []
     position_candidates = []
     unlinked_forwards = []
+    peer_cursor = 0
+    early_peers = (pending_hockey is not None and not nhl_prices
+                   and os.getenv("SPORTS_NHL_PEER_EARLY_1231", "1") == "1")
     position_stop = end
     attached = 0
     # Keep only references to already-loaded boxes. Never read another store
@@ -1014,6 +1017,21 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # has its original wait window, but never a longer finish allowance.
     wait_primed = (late_primed and middle_pages and hockey_rows >= 400
                    and os.getenv("SPORTS_NHL_UD_WAIT_1231", "1") == "1")
+    # A late seek can leave fewer than 24 period-only skaters. The normal
+    # scheduling check skips that short tail, even with both pages already
+    # primed for the very last skaters. Only reorder confirmed read hints,
+    # during the same productive wait and inside the original deadline.
+    short_period_wait = wait_primed and os.getenv("SPORTS_NHL_UD_SHORT_1231", "1") == "1"
+
+    def forward_peers():
+        # A candidate which missed the early reserve can still use the
+        # ordinary final sweep. Never charge an attempted receipt twice.
+        nonlocal peer_cursor
+        if (time.monotonic() < position_stop - .1 and process_time() - cpu_start < 10.9 and room > 512):
+            for target, resolved in unlinked_forwards[peer_cursor:]:
+                pending_hockey.forward_peer(ordered, target, resolved, events, players, as_of, position_stop)
+                peer_cursor += 1
+
     for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
@@ -1024,6 +1042,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 siblings.finish_anchors(ordered, position_candidates, players, events, history, pending_end)
             if siblings.separate:
                 siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
+        # Do not spend the shared allowance ahead of a pending warm lookup,
+        # repricing, or a position form still waiting for its paired reader.
+        if (early_peers and peer_cursor < len(unlinked_forwards)
+                and pending_hockey.peer_turn(siblings, position_candidates)):
+            forward_peers()
         cutoff = usual_end if "forecast" in row else end
         tick = time.monotonic()
         if (check_primed and warm != "board"
@@ -1031,8 +1054,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                      and offset * 3 >= hockey_rows and room >= (len(ordered) - offset) * 2048
                      and process_time() - cpu_start < 10.9)
                 and (offset * 3 < hockey_rows and started + (end - started) / 3 <= tick
-                     or late_primed and offset <= hockey_rows - 24 and late_primed <= tick
-                     and attached * progress_scale >= hockey_rows)
+                     or late_primed and late_primed <= tick and attached * progress_scale >= hockey_rows
+                     and (offset <= hockey_rows - 24
+                          or short_period_wait and end <= tick and offset < hockey_rows - 1
+                          and all(id(r) in period_hints for r in ordered[offset:hockey_rows])))
                 and (not offset or _nhl_read_group(ordered[offset-1]) != _nhl_read_group(row))):
             # A slow bulk read or disk stall. Only the unvisited
             # history prefix can move. Keep all forecast and wire positions.
@@ -1314,10 +1339,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                     and o.get("platform") == "underdog" and o["scope"] == "first_period"
                                     and o["stat"] == "shots_on_goal"):
                                 candidates = position_candidates if row.get("link") else unlinked_forwards
-                                if len(candidates) < 16:
-                                    candidates.append((row, proof))
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
+                                if len(candidates) < 16:
+                                    candidates.append((row, proof))
                             continue
             current = (archived_games.lookup(row, proof, detail, warm if warm == "reserve" else warm is True)
                        if archived_games else None)
@@ -1604,9 +1629,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         from . import nhl_position
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, warm_history,
                            path, split_db, as_of, position_stop, siblings)
-    if (unlinked_forwards and time.monotonic() < position_stop - .1
-            and process_time() - cpu_start < 10.9 and room > 512):
-        pending_hockey.forward_peers(ordered, unlinked_forwards, events, players, as_of, position_stop)
+    if peer_cursor < len(unlinked_forwards):
+        forward_peers()
     if (siblings and siblings.separate and time.monotonic() < pending_end - .1
             and process_time() - cpu_start < 10.9 and room > 512):
         siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)

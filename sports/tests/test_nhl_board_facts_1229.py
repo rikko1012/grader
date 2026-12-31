@@ -100,9 +100,14 @@ def test_identical_output_with_fresh_clocks_one_use_and_no_game_clock_extension(
 
 
 def test_a_slow_first_cold_read_cannot_displace_proved_splits_or_double_count_deferrals(source, monkeypatch):
-    run(source, 0, publish=True)
+    # Model only the injected cold read. Host scheduling must not consume
+    # the separate page and board budgets while capturing or replaying facts.
     clock = SimpleNamespace(wall=time.monotonic())
-    monkeypatch.setattr(research, "time", SimpleNamespace(monotonic=lambda: clock.wall))
+    timer = SimpleNamespace(monotonic=lambda: clock.wall)
+    for module in (facts.pages, facts, research):
+        monkeypatch.setattr(module, "time", timer)
+    _, initial, _ = run(source, 0, publish=True)
+    assert initial["nhl_board_fact_candidates"] == 400
     real = facts.pages.Slate.read
 
     def slow(reader, path, pid):
@@ -111,6 +116,7 @@ def test_a_slow_first_cold_read_cannot_displace_proved_splits_or_double_count_de
 
     monkeypatch.setattr(facts.pages.Slate, "read", slow)
     monkeypatch.setenv("SPORTS_NHL_BOARD_FACTS_1229", "0")
+    clock.wall = time.monotonic()
     baseline, before, _ = run(source, 220)
     clock.wall = time.monotonic()
     monkeypatch.setenv("SPORTS_NHL_BOARD_FACTS_1229", "1")
