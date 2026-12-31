@@ -28,7 +28,7 @@ def _stamp(path):
     return None
 
 
-def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources=None, through=None):
+def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources=None):
     """Only atomic, complete collector responses may supersede a member feed.
     An explicit empty array retracts a slate. Missing or invalid never does.
     """
@@ -37,12 +37,7 @@ def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources
             raw = f.read(m.OFFER_FILE_MAX_BYTES + 1)
         if len(raw) > m.OFFER_FILE_MAX_BYTES:
             return None
-        evidence = False
-        if through is not None and sport == "nhl" and platform == "prizepicks":
-            from . import nhl_full_witness
-            doc, evidence = nhl_full_witness.decode_current(raw)
-        else:
-            doc = json.loads(raw)
+        doc = json.loads(raw)
         offers = doc["offers"]
         at = m._instant(doc["built_at"])
         if (doc["sport"] != sport or doc.get("inventory_v") != 1 or doc["platform"] != platform
@@ -77,11 +72,6 @@ def _capture(path, sport, platform, now, base_at, *, repair=False, price_sources
         price_sources[platform] = doc.get("research_prices")
         if sport == "nhl" and platform == "prizepicks" and isinstance(price_sources[platform], dict):
             import hashlib
-            if evidence:
-                # Keep the unmodified inventory for a possible two-update
-                # check. No second read or decode, no private data on the wire.
-                through.update(doc=doc, size=len(raw))
-                price_sources[platform] = dict(price_sources[platform])
             price_sources[platform]["_nhl_capture"] = hashlib.sha256(raw).hexdigest()
     return at, current
 
@@ -451,18 +441,13 @@ def current(root, sport, env, now=None):
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
         research_on = env.get("SCOUT_RESEARCH_1220") != "0"
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
-        through = None
-        detached = False
         if sport == "nhl" and prior and not base:
             # The finished games of first periods end with their own clock, not with this answer's (nhl-blink-1230).
             from offer_contracts import new_sports_prices as wire
             from offer_contracts import nhl_full as full_games
-            from . import nhl_full, nhl_full_witness
-            age = (now - m._instant(prior["built_at"])).total_seconds()
-            detached = full_games.enabled() and wire.ANALYSIS_LIFE < age < full_games.LIFE
-            if detached and histories and research_on and nhl_full.PASS in prior and nhl_full_witness.enabled():
-                through = {}
-            key += (wire.proof_on() and 0 <= age < wire.PROOF_LIFE, detached, full_games.both_enabled(), through is not None)
+            key += (wire.proof_on() and 0 <= (now - m._instant(prior["built_at"])).total_seconds() < wire.PROOF_LIFE,)
+            key += (full_games.enabled() and wire.ANALYSIS_LIFE < (now - m._instant(prior["built_at"])).total_seconds() < full_games.LIFE,
+                    full_games.both_enabled())
         game_file = None
         cbb_file = None
         college_file = None
@@ -481,13 +466,9 @@ def current(root, sport, env, now=None):
                 game_file = _stamp(directory / nhl_refresh.NAME)
                 key += (game_file,)
         cached = _CACHE.get(sport)
-        same_input = cached and cached[0] == key and cached[1] is prior
-        # On NHL only, the fourth slot is a one-time retry deadline for a
-        # CPU/wall cut. The ordinary cache key still gates every single use.
-        retrying = through is not None and same_input and cached[3] is not None
-        if same_input and m._fresh(cached[2], now):
-            if not (cbb_file or retrying) or now.timestamp() < cached[3]:
-                return cached[2]
+        if (cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now)
+                and (not cbb_file or now.timestamp() < cached[3])):
+            return cached[2]
         cbb_due, cutoff = cbb_refresh.transitions(base, now) if cbb_file else (False, None)
         feeds = base.get("feeds", {}) if base else {}
         # A worker can finish a partial slate from the same quote file.
@@ -499,8 +480,7 @@ def current(root, sport, env, now=None):
             if stamp:
                 source = feeds.get(p) or {}
                 capture = _capture(directory/name, sport, p, now, source.get("at") if source.get("state") == "ok" else None,
-                                   repair=repair or (cbb_due and p == "prizepicks"), price_sources=price_sources,
-                                   **({"through": through} if through is not None and p == "prizepicks" else {}))
+                                   repair=repair or (cbb_due and p == "prizepicks"), price_sources=price_sources)
                 if capture is not None:
                     captures[p] = capture
         if sport == "cbb":
@@ -524,23 +504,8 @@ def current(root, sport, env, now=None):
             # generation fence, never a source of rows or clock extensions.
             nhl_refresh.restore(directory, result, prior.get("built_at"), now, base=base, captures=captures)
         if sport == "nhl" and not base and prior and histories and research_on and result and price_sources.get("prizepicks"):
-            reason = nhl_full.renew(result, prior, price_sources["prizepicks"], now.timestamp(), m.MAX_BYTES, through=through)
-            if detached and nhl_full_witness.enabled():
-                try:
-                    from . import capture_health
-                    prices = result.get("research_prices", {}).get(wire.PP, {})
-                    issued = prior[nhl_full.PASS][1] if nhl_full.PASS in prior else {}
-                    both = full_games.BOTH_FIELD
-                    capture_health.note_nhl_renewal(
-                        reason, len(prices[full_games.FIELD][2]) if full_games.FIELD in prices else 0,
-                        len(prices[both][2]) if both in prices else 0,
-                        len(issued) - int(both in issued), len(issued.get(both, {})))
-                except Exception:
-                    pass  # Observability cannot delay a retry or block a quote.
-            if through and through.get("renew_cut") and not retrying:
-                # Never loop on a busy service. A second cut leaves a
-                # complete price-only board until the next generation.
-                cutoff = now.timestamp() + 1
+            from . import nhl_full
+            nhl_full.renew(result, prior, price_sources["prizepicks"], now.timestamp(), m.MAX_BYTES)
         if cbb_file and result and result["counts"].get("awaiting_analysis"):
             result = cbb_refresh.restore(directory, result, prior, now)
         if college_file and captures and result and result["counts"].get("awaiting_analysis"):

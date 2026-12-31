@@ -35,43 +35,6 @@ def test_capture_counts_are_distinct_from_worker_health(tmp_path):
     assert nhl(tmp_path, now=NOW+300)['within_quote_window']
 
 
-def test_renewal_totals_are_private_to_hockey_and_never_loaded_from_files(tmp_path, monkeypatch):
-    monkeypatch.setattr(health, "_NHL_RENEWALS", {})
-    fake = write(tmp_path, nhl_renewals={"unsafe": 500})
-    fake.with_name("quote-status.json").write_bytes(fake.read_bytes())
-    sources = dict(ENV, SCOUT_NEW_SPORTS_PRIZEPICKS="1")
-    health.note_nhl_renewal("unsafe", 4, 1, 5, 1)
-    health.note_nhl_renewal("ambiguous", True, 1, 5, 1)
-    assert not health._NHL_RENEWALS
-    health.note_nhl_renewal("ambiguous", 0, 0, 2, 1)
-    health.note_nhl_renewal("one_update", 8, 1, 9, 1)
-    rows = [r for r in health.status(tmp_path, env=sources, now=NOW) if "nhl_renewals" in r]
-    assert len(rows) == 1 and (rows[0]["sport"], rows[0]["platform"]) == ("nhl", "prizepicks")
-    assert rows[0]["nhl_renewals"] == {"ambiguous":1, "one_update":1, "over_rows":8, "both_rows":1,
-                                      "issued_over":11, "issued_both":2}
-    rows[0]["nhl_renewals"].clear()
-    assert health._NHL_RENEWALS["ambiguous"] == 1
-
-
-def test_only_nhl_pp_reports_bounded_continuity_codes(tmp_path):
-    typed = write(tmp_path, nhl_continuity="memory", nhl_continuity_ms=135)
-    assert "nhl_continuity" not in nhl(tmp_path)
-    raw = json.loads(typed.read_text("utf-8"))
-    def check(sport, code, ms):
-        path = tmp_path / sport / "quote-status.json"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(json.dumps(dict(raw, sport=sport, nhl_continuity=code, nhl_continuity_ms=ms)))
-        row = next(r for r in health.status(tmp_path, env={"SCOUT_NEW_SPORTS_PRIZEPICKS":"1"}, now=NOW)
-                   if r["sport"] == sport)
-        assert row["state"] == "fresh" and row["age_s"] == 0
-        return {k:v for k,v in row.items() if k.startswith("nhl_continuity")}
-    assert check("nhl","memory",135) == {"nhl_continuity":"memory","nhl_continuity_ms":135}
-    assert check("nhl","recorded",0) == {"nhl_continuity":"recorded","nhl_continuity_ms":0}
-    assert not check("cbb","memory",135)
-    for code, ms in [("other",5), (["time"],2), ("missing",-1), ("time",True), ("error",60001)]:
-        assert not check("nhl",code,ms)
-
-
 def test_status_age_is_not_refreshed_by_reading(tmp_path):
     p=write(tmp_path); original=p.read_bytes()
     assert nhl(tmp_path)['state']=='fresh'

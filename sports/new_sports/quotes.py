@@ -157,7 +157,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
                 from . import cfb_price_panel
                 cfb_price_panel.capture(parsed, audit, body, observed)
             ensure_quote_history(directory,sport)
-            board=_inventory(sport,platform,observed,parsed,directory=directory,audit=audit)
+            board=_inventory(sport,platform,observed,parsed,directory=directory)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
             player_images.remember(directory,sport,platform,body)
             # Quotes cannot disappear because history archival is temporarily busy.
@@ -217,15 +217,14 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         return result
 
 
-def _inventory(sport, platform, observed, parsed, *, directory=None, audit=None):
+def _inventory(sport, platform, observed, parsed, *, directory=None):
     # Stamp only successful complete parses. An error/retry leaves the last
     # captured file and all its original timestamps untouched.
-    board = {**parsed, 'sport': sport, 'platform': platform, 'built_at': observed,
-             'inventory_v': 1, 'inventory_rows': len(parsed['offers']), 'member_ready': False}
     if directory is not None and sport == "nhl" and platform == "prizepicks":
         from . import nhl_full
-        nhl_full.preceding(directory, board, audit=audit)
-    return board
+        nhl_full.preceding(directory, parsed)
+    return {**parsed, 'sport': sport, 'platform': platform, 'built_at': observed,
+            'inventory_v': 1, 'inventory_rows': len(parsed['offers']), 'member_ready': False}
 
 
 # pp-left-out-1223: the one PrizePicks list can leave a league out (NHL, 2026-12-23: 0 rows under its number while
@@ -320,7 +319,7 @@ def _publish_series(root, sport, snap, platform, league, parser, prefix):
             from . import cfb_price_panel
             cfb_price_panel.capture(parsed, audit, body, observed)
     directory.mkdir(parents=True,exist_ok=True)
-    save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed,directory=directory,audit=audit))
+    save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed,directory=directory))
     player_images.remember(directory,sport,platform,body,period=art)
     del body
     problem = None
