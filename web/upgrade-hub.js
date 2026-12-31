@@ -6263,7 +6263,7 @@ export function mount(C) {
   const genHintAt=new Map();
   function genHints(){
     if(!isOpen()||document.hidden||H.section!=='studio'||H.studioTab!=='build')return;
-    genSince=Date.now();slipsBoardCame();
+    genSince=Date.now();generationSummary();
     for(const s of allowed()){
       const b=R.boards[s],began=Date.now();
       if(!b||b.busy||(b.at&&!b.error)||b.retryAt>began||hintBusy.has(s)||hintFailures.get(s)?.at>began||began-Math.max(slateHints.get(s)?.at||0,genHintAt.get(s)||0)<60000)continue;

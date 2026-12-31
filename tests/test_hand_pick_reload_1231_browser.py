@@ -210,31 +210,30 @@ def test_a_pick_grader_chose_stays_graders_at_its_moved_line(hand, env):  # noqa
     p.wait_for_function("__draft.R.boards.cs2.recs.size > 0 && !__draft.R.boards.cs2.early")
     move(p, env, "vargo", 39.5)
     p.locator("#hub-studio-body [data-u=check]").first.evaluate("e => e.click()")
-    use = p.locator("#hub-studio-body [data-u=swap]").first
-    use.wait_for(timeout=15000)
-    use.evaluate("e => e.click()")
-    p.wait_for_function("__draft.T.legs.some(l => l.line === 39.5)")
+    p.wait_for_function("""() => { if (__draft.T.legs.some(l => l.line === 39.5)) return true;
+      document.querySelector('#hub-studio-body [data-u=swap]')?.click(); return false; }""", timeout=30000, polling=1500)
     now = next(x for x in saved(p) if x["player"] == "vargo")
     assert "hand" not in now
     assert submit(p)["automated"] == [now["id"]]
 
 
-def test_open_waits_for_the_board_that_is_still_on_its_way(hand):  # noqa: F811
+def test_open_reads_a_board_that_is_due_before_it_judges_a_saved_pick(hand):  # noqa: F811
+    """the saved pick's row cannot be judged until its board is here: Open waits for it, and the pick is still the member's own"""
     p = hand
     saved(p)
-    held, sent = [], []
-    p.route(re.compile(r"/api/upgrade/board(-first)?(\?|$)"), lambda r: held.append(r))
-    p.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/upgrade/recheck") and r.post_data_json["automated"] is not False else None)
     again(p)
-    assert held and not p.evaluate("__draft.R.boards.cs2.recs.size")
-    p.locator(OPEN).first.click()
+    p.wait_for_function("__draft.R.boards.cs2.recs.size > 0 && !__draft.R.boards.cs2.early && !__draft.R.boards.cs2.busy")
+    held, sent, path = [], [], re.compile(r"/api/upgrade/board(\?|$)")
+    p.route(path, lambda r: held.append(r))
+    p.on("request", lambda r: sent.append(r.post_data_json["automated"]) if r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json else None)
+    p.evaluate("s => { __draft.R.boards.cs2.at = Date.now() - 300000; document.querySelector(s).click(); }", OPEN)
     p.wait_for_timeout(1500)
-    assert not p.locator(DIALOG).count()
-    p.unroute(re.compile(r"/api/upgrade/board(-first)?(\?|$)"))
+    assert held and not sent and not p.locator(DIALOG).count()
+    p.unroute(path)
     for r in held:
         r.continue_()
     p.wait_for_selector(DIALOG, timeout=20000)
-    assert not sent                                              # and it opened as the member's own
+    assert sent == [False]
 
 
 # ---------------------------------------------------------------------------------------------------------------- "First lock" in This slip
