@@ -84,6 +84,41 @@ def test_beside_a_whole_number_the_contracts_next_to_it_count(first):
     assert lines.halves() == {5.5}                                            # Underdog names the half number: 4.5 is not it
 
 
+EVEN = [(.50, .50), (.49, .54), (.42, .63), (.63, .42), (.60, .45), (.50, .55), (.60, .60), (.70, .50), (.50, .70), (.71, .49), (.4801, .7199)]
+FAR = [(.39, .61), (.32, .71), (.4199, .6301), (.6301, .4199), (.30, .75), (.73, .47), (.35, .85),       # up to 1.20 together, far from even
+       (.60, .6001), (.50, .7001), (.60, .61), (.32, .89), (.33, .91), (.70, .60), (.85, .36), (.65, .65),     # more than 1.20: no price at all
+       (.50, None), (None, .53), (.50, 0), (0, .53), (0, 0), (.50, 1), (1, .53), (None, None), (.50, "x"), (.50, float("nan"))]
+
+
+def test_beside_a_whole_number_only_a_usable_even_price_pair_keeps_the_letter(first, monkeypatch):
+    """Dec 30: .32 / .89 beside PrizePicks' 5 fell back to our own 56% and kept a B on tab and card."""
+    chances = [own(.56, "B"), own(.60, "B", "under"), own(.52, "Lean", units=.5)]
+    for asks in EVEN + FAR:
+        for scout in chances:
+            for line in (4.5, 5.5):
+                r = rung(8, line, asks, scout)
+                for k, v in zip(("over", "under"), asks):
+                    r["offer"][k]["offered"] = v is not None
+                with monkeypatch.context() as old:
+                    old.setenv("SCOUT_KALSHI_STD_1230", "0")
+                    before = show(APP, [r], first)
+                tab, card = show(APP, [r], first)
+                assert letters(tab) == letters(card), (asks, line)
+                if asks in FAR:
+                    assert letters(tab)[line] is None, (asks, line)
+                else:
+                    assert letters(tab)[line], (asks, line)
+                for was, now in zip(before, (tab, card)):
+                    assert (now[line]["p_over"], now[line]["side"]) == (was[line]["p_over"], was[line]["side"])
+                    assert was[line]["grade"] or not now[line]["grade"]
+
+
+def test_the_shared_rule_for_every_other_app_keeps_its_fallback():
+    wide = at(1, 4.5, "polymarket", ask=(.32, .89), scout=own(.56, "B"))
+    assert round(sl.gap(wide), 4) == .06 and sl.entry(wide)[4] == sl.gap(wide)
+    assert not sl.Lines([sl.entry(at(2, 5.0))]).side(sl.entry(wide))
+
+
 def test_a_prop_nobody_else_has_keeps_one_letter_on_tab_and_card(first, monkeypatch):
     other = [at(1, 20.5, player="p9", scout=own(.6, "B"))]
     ladder = [rung(7, 9.5, (.72, .31), own(.62, "B")), rung(8, 14.5, (.50, .53), own(.55, "Lean")), rung(9, 19.5, (.30, .73), own(.6, "B", "under"))]

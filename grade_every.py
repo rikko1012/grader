@@ -2856,10 +2856,13 @@ def _kalshi_view(rec, read, now, out, lines=None, tab=None):
     if not isinstance(sc, dict) or not sc.get("grade") or not standard_line.kalshi_on():
         return out
     lines = lines or getattr(read, "lines", None)
+    if not _side(rec, "over") and not _side(rec, "under"):    # nothing for sale
+        return _kalshi_aside(rec, out, lines)
     if lines is not None:
         others, line = lines.without_kalshi(), rec["offer"].get("line")
-        # beside a whole number ("5") the contract's own price decides as well: 4.5 for 33 cents is no even line
-        if others is not None and (line not in others.halves() or others.side(standard_line.entry(_kalshi_as(rec, "card")))):
+        # beside a whole number ("5") the contract's own price decides as well: 4.5 for 33 cents is no even line, nor is one without a price
+        if others is not None and (line not in others.halves()
+                                   or line not in others.numbers() and not standard_line.even_asks(_kalshi_as(rec, "card"))):
             return _kalshi_aside(rec, out, others)
         if lines.side(standard_line.entry(_kalshi_as(rec, "tab"))):
             return _kalshi_aside(rec, out, others or lines)

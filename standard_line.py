@@ -96,6 +96,16 @@ def gap(rec):
     return None
 
 
+def even_asks(rec):
+    """Do this contract's own two asks put it near even? Without a usable pair (a side missing, no price between 0 and 1, more than
+    1.20 together) the answer is no: nothing else speaks for a price here, unlike in gap()."""
+    o = rec.get("offer") or {}
+    pair = [v.get("ask") if isinstance(v := o.get(k), dict) and v.get("offered") is True else None for k in SIDES]
+    if not all(_num(x) and 0 < x < 1 for x in pair) or round(sum(pair), 6) > 1.2:
+        return False
+    return round(abs(pair[0] / sum(pair) - .5), 4) <= NEAR
+
+
 def entry(rec, *, known=None):
     """What the rule needs of one row: (app, number, called a side line by its app, both sides offered, distance from even), or None.
     For an existing app, Lines.side only consults the first three fields.
