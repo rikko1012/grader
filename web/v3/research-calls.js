@@ -309,7 +309,8 @@
     }
     const key = [['✓','Hit'],['×','Miss'],['=','Push'],['E','Estimate'],['Y','Your pick']]
       .filter(([mark]) => legends.has(mark)).map(pair => pair.join(' ')).join(' · ');
-    const copy = (receiptsOnly ? 'Tracked lines' : 'Original calls') + ' · ' + key + (selected ? '\n' + selected : '');
+    legend.__key = (receiptsOnly ? 'Tracked lines' : 'Original calls') + ' · ' + key;
+    const copy = legend.__key + (selected ? '\n' + selected : '');
     if (legend.textContent !== copy) legend.textContent = copy;
   }
   async function request(s) {
@@ -369,5 +370,14 @@
       render(panel,s);
     });
     return '<section class="rx-panel rc-panel" aria-label="Saved history" data-rc-panel="' + s.token + '"></section>';
+  };
+  // Quick chart selection updates the existing buttons without republishing the card.
+  V.researchCalls.picked = function(box, bars) {
+    const legend = box.querySelector('.rc-legend');
+    if (!legend?.__key || box.dataset.v3tab !== 'results') return;
+    const selected = bars.find(bar => bar.hasAttribute('data-rc-mark') && bar.getAttribute('aria-pressed') === 'true');
+    const label = selected?.getAttribute('aria-description');
+    const copy = legend.__key + (label ? '\n' + label : '');
+    if (legend.textContent !== copy) legend.textContent = copy;
   };
 })();

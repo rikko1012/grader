@@ -57,14 +57,31 @@ def _tag(rec, q):
     return tag
 
 
-def _picks(ids):
-    """Bounded exact index lookups only. A missing local picks archive leaves just the results."""
+def _picks(ids, *, market=None, player_ids=()):
+    """Read one complete indexed board sample. Keep timeouts distinct from a valid empty sample."""
     if not ids:
         return []
     keys = ["hltv-" + x for x in sorted({str(i) for i in ids if re.fullmatch(r"[1-9][0-9]{0,14}", str(i))},
                                        key=int, reverse=True)[:150]]
     if not keys:
         return []
+    params = list(keys)
+    filters = ""
+    if market is not None:
+        stat, scope = market
+        if stat not in ("kills", "hs") or str(scope) not in ("1", "12", "123"):
+            return []
+        # Reject unrelated rows before reading the larger settlement fields on a cold disk.
+        filters = "AND prop=? "
+        params.append(stat)
+        players = sorted({int(pid) for pid in player_ids if re.fullmatch(r"[1-9][0-9]{0,14}", str(pid))})
+        # Stay below SQLite's legacy 999-variable limit (150 + 2 + 750).
+        # A larger roster still gets verified in full after the indexed lookup.
+        if 0 < len(players) <= 750:
+            filters += "AND player_id IN (" + ",".join("?" for _ in players) + ") "
+            params.extend(players)
+        filters += "AND scope=? "
+        params.append(str(scope))
     import picklog
     path = Path(picklog.DB).resolve()
     if not path.is_file():
@@ -73,31 +90,39 @@ def _picks(ids):
     try:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
-        deadline = time.monotonic() + .35
+        deadline = time.monotonic() + (.8 if market is not None else .35)
         db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1500)
         # A member opening a published grade sets test=0 but preserves recorded board provenance.
         # Inferred (on_board=2), private and owner test entries are not public evidence.
         names = ",CASE WHEN length(CAST(actual_maps AS BLOB)) BETWEEN 2 AND 1024 THEN actual_maps END AS actual_maps"
         sql = ("SELECT id,player_id,player,team,opponent,match_slug,match_start,logged_at,book,prop,scope,"
                "line,line_type,lambda,actual,status,test,on_board,result" + names + " FROM picks INDEXED BY picks_match "
-               "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") "
+               "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") " + filters +
                "AND (test=2 OR (test=0 AND on_board=1)) AND book IN ('prizepicks','underdog') "
                "AND prop IN ('kills','hs') AND scope IN ('1','12','123') AND line_type='standard' "
                "AND status IN ('settled','push') AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
         rows, size = [], 0
         try:
-            records = db.execute(sql, keys)
+            records = db.execute(sql, params)
         except sqlite3.OperationalError as exc:
             # Older read-only archives contain only full per-map settlements.
             if str(exc) != "no such column: actual_maps":
                 raise
-            records = db.execute(sql.replace(names, ""), keys)
+            records = db.execute(sql.replace(names, ""), params)
         for r in records:
             size += len(r["result"]) + (len(str(r["actual_maps"])) if "actual_maps" in r.keys() else 0)
-            if len(rows) == 5000 or size > 4 * 1024 * 1024 or time.monotonic() >= deadline:
+            if len(rows) == 5000 or size > 4 * 1024 * 1024:
                 return []   # Never report a clipped sample.
+            if time.monotonic() >= deadline:
+                raise sqlite3.OperationalError("CS2 picks archive timed out")
             rows.append(dict(r))
+        if time.monotonic() >= deadline:
+            raise sqlite3.OperationalError("CS2 picks archive timed out")
         return rows
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT or str(exc) == "interrupted":
+            raise sqlite3.OperationalError("CS2 picks archive timed out") from exc
+        raise
     finally:
         db.close()
 
@@ -225,13 +250,26 @@ def _peer_doc(api, srv, x):
     data = R.opponent_rows(opponent) if opponent else {}
     if not data or not data.get("series"):
         return None
+    pending = False
     try:
-        rows = _picks({str(v["id"]) for v in data["series"]})
+        # Keep the whole performance history. Only search the archive for
+        # matches which can actually pass the pregame and identity checks.
+        since = _HLTV_START.date().isoformat()
+        eligible = [v for v in data["series"] if v.get("player_id") and str(v.get("date") or "")[:10] >= since]
+        rows = _picks({str(v["id"]) for v in eligible},
+                      market=(x.get("prop"), str(x.get("scope"))),
+                      player_ids={v["player_id"] for v in eligible}) if eligible else []
         verified = _verified(R, x, data, rows, datetime.now(timezone.utc))
-    except (ValueError, OverflowError, TypeError, KeyError, sqlite3.Error, OSError):
+    except (sqlite3.OperationalError, OSError):
+        # A transient disk/lock timeout is not proof that no book listed a prop.
+        # Render the official results immediately and let a visible tab retry.
+        pending, verified = True, {}
+    except (ValueError, OverflowError, TypeError, KeyError, sqlite3.Error):
         verified = {}
     price = api._cs2_tonight(srv, x)
     doc = R.similar(x, data, R.prices(), list(verified.values()), (price or {}).get("p_team"))
+    if pending:
+        doc["archive_pending"] = True
     import hltv_maps
     names = {}
     want = sorted(R.SCOPES[str(x["scope"])])
@@ -240,10 +278,15 @@ def _peer_doc(api, srv, x):
         by_number = {m[0]: m[1] for m in v["maps"] if m[0] in want and m[1]}
         names[key] = ([hltv_maps.display(by_number[i]) for i in want]
                       if key not in names and len(by_number) == len(want) else None)
+    # Number the verified series locally so that a phone can group the five
+    # appearances without exposing HLTV IDs or merging same-day rematches.
+    groups = {}
     for r in doc.get("rows") or []:
         key = (str(r.get("id")), R._norm(r.get("player") or ""))
         if names.get(key):
             r["maps"] = names[key]
+            if key[0].isdecimal() and r.get("team"):
+                r["series_group"] = groups.setdefault((key[0], r["team"]), len(groups) + 1)
         p = verified.get(key)
         if p:
             r.update(book=p["book"], at=p["logged_at"])
@@ -268,13 +311,16 @@ def _public(doc, sport, tab, tag):
     if tab == "similar":
         fields = ("date", "player", "team", "value", "role", "awper", "spot", "win_p", "line", "projection", "book", "at")
         if sport == "cs2":
-            fields += ("maps",)
+            fields += ("maps", "series_group")
         samples = [{k: r[k] for k in fields if k in r} | ({"result": r["result"]} if r.get("result") in ("W", "L") else {})
                    for r in doc.get("rows", [])
                    if r.get("player") and _num(r.get("value")) and r.get("date")]
         if not samples:
             return None
+        pending = sport == "cs2" and doc.get("archive_pending") is True
         doc = {"rows": samples[:300], "trimmed": len(samples) >= 300, "days": doc.get("window_days")}
+        if pending:
+            doc["archive_pending"] = True
     elif tab == "matchup":
         money, matches = doc.get("moneyline"), doc.get("record_at_odds") or {}
         if not money or not _num(money.get("p_team")) or not 0 < money["p_team"] < 1:
@@ -350,6 +396,8 @@ def get_focus(h, srv, q, member, scratch, name):
                     body = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
                 if len(body) > _BUDGET:
                     return 503, b'{"error":"over_budget"}'
+                if sport == "cs2" and tab == "similar" and doc["data"].get("archive_pending") is True:
+                    return 200, body, 1
                 return 200, body
             finally:
                 _LOAD.release()

@@ -299,7 +299,15 @@ def _market_rows(db, ids):
         SELECT match_slug, team, opponent, match_start, logged_at,
                CASE WHEN json_valid(factors) AND market IN ('HARD','SOFT')
                     THEN json_extract(factors,'$.p_team_market') END,
-               player_id, player, prop, scope, book, line_type, line, actual
+               player_id, player, prop, scope, book, line_type, line, actual,
+               CASE WHEN json_valid(factors) AND market='SOFT' AND status='settled' THEN
+                    json_extract(factors,'$.detail.market_effect.selected')='thunderpick'
+                    AND json_extract(factors,'$.odds_policy')='odds-source-3|tp-first-2'
+                    AND json_extract(factors,'$.market_quality')=market
+                    AND json_extract(factors,'$.detail.market_effect.market_quality')=market
+                    AND json_type(factors,'$.p_team_market')='real'
+                    AND json_extract(factors,'$.shadow.veto.match_id')='hltv:' || substr(match_slug,6)
+               END
         FROM picks INDEXED BY picks_match
         WHERE match_slug IN ({}) AND test IN (0,2) AND on_board=1 AND status IN ('settled','push')
         LIMIT 3501
@@ -405,7 +413,7 @@ def _markets(srv, games, peer_ids=()):
     if not db:
         return primary, {}
     # Distinct prices with the same timestamp are ambiguous. Never choose one by query order.
-    prices, lines = {}, {}
+    prices, lines, two_way = {}, {}, defaultdict(set)
     rows = _cached(("board", str(db)) + ids, 300, lambda: _market_rows(db, ids)) or ()
     # A player's full year plus two teams can exceed the all-or-nothing archive
     # limit. Rescue the visible opponent games as a separate, complete batch.
@@ -413,7 +421,7 @@ def _markets(srv, games, peer_ids=()):
         recent = tuple(dict.fromkeys(i for i in peer_ids if i in games))[:8]
         if recent and len(recent) < len(ids):
             rows = _cached(("peers", str(db)) + recent, 300, lambda: _market_rows(db, recent)) or ()
-    for slug, team, opp, start, logged, chance, pid, name, stat, scope, book, kind, line, actual in rows:
+    for slug, team, opp, start, logged, chance, pid, name, stat, scope, book, kind, line, actual, *proof in rows:
         when, kickoff = ts(logged), ts(start)
         if not when or not kickoff or not timedelta(0) < kickoff - when <= timedelta(days=7):
             continue
@@ -430,6 +438,13 @@ def _markets(srv, games, peer_ids=()):
                 prices[pair] = (when, set())
             if when == prices[pair][0]:
                 prices[pair][1].add(round(chance * 100, 3))
+            # Only the verified Thunderpick policy stores complementary, margin-adjusted
+            # series probabilities. The veto reference verifies the fixture, never a price.
+            verified = (proof == [1] and slug == f"hltv-{game['mid']}" and game.get("best_of") in (1, 3, 5)
+                        and kickoff.date() == day(game["date"]) and game["teams"][0] != game["teams"][1]
+                        and text(team).casefold() == text(game["names"][pos[0]]).casefold()
+                        and text(opp).casefold() == text(game["names"][1-pos[0]]).casefold())
+            two_way[pair].add((kickoff, chance) if verified else None)
         n = {"1": 1, "12": 2, "123": 3}.get(str(scope))
         if (pid and name and n and len(game["maps"]) >= n and stat in ("hs", "kills")
                 and num(line) and line > 0 and num(actual) and kind in (None, "", "standard")
@@ -441,6 +456,16 @@ def _markets(srv, games, peer_ids=()):
             if when == lines[key][0]:
                 lines[key][1].add(line)
     fallback = {k: next(iter(v)) for k, (_, v) in prices.items() if len(v) == 1}
+    for (mid, tid), receipts in two_way.items():
+        # No mixing providers, shifted starts or conflicting saved prices. A direct
+        # observation (including an ambiguous one) always blocks this fallback.
+        if len(receipts) != 1 or None in receipts or (mid, tid) in primary:
+            continue
+        teams = games[mid]["teams"]
+        other = (mid, teams[1 - teams.index(tid)])
+        if other not in prices and other not in primary:
+            _, chance = next(iter(receipts))
+            fallback[other] = round(100 * (1 - chance), 3)
     fallback.update(primary)
     return fallback, {k: next(iter(v)) for k, (_, v) in lines.items() if len(v) == 1}
 

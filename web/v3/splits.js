@@ -832,6 +832,7 @@
   // A game selected in the fantasy detail, on the chart or via the arrows must
   // also be the one we rematch if the full history arrives after the tap.
   function picked(box, index, bars) {
+    V.researchCalls?.picked?.(box, bars);
     if (!active || active.box !== box || active.id !== box.dataset.id) return;
     active.selectedIndex = index;
     const nav = box.querySelector('.v3p-top2 .v3s-browse');

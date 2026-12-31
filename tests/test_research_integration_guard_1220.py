@@ -151,7 +151,7 @@ def test_cs2_similar_joins_only_verified_calls(monkeypatch):
     picks = [dict(good, player_id=7, line=40), dict(good, actual=20, line=41), dict(good, logged_at="2026-12-10T15:00:00Z", line=42),
              dict(good, test=0, on_board=0, line=43), dict(good, result=None, line=44)]
     monkeypatch.setattr(cs, "PICKS_LOADER", lambda keys: picks)
-    monkeypatch.setattr(focus, "_picks", lambda keys: picks)
+    monkeypatch.setattr(focus, "_picks", lambda keys, **kwargs: picks)
     x = {"prop": "kills", "scope": "12", "team": "Blue", "opponent": "Red", "player": "B", "line": 19.5}
     assert api._cs2_tab(None, x, "similar")["rows"][0]["line"] is None
     picks.append(good)

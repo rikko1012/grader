@@ -480,3 +480,30 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools{container:quick-line / inl
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row:has(>button+button) .v3s-step{flex-basis:100%;justify-content:space-between}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step button{min-width:52px}
 }
+
+/* Leave room for All tabs and the iPhone's Line Lab without shrinking hit areas. */
+@container v3card (max-width:460px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3{padding-inline:4px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in>button[data-v3p-tab]{min-width:44px;padding-inline:5px}
+}
+@container v3card (max-width:360px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in>button[data-v3p-tab]{font-size:14px}
+}
+/* At the app's 0.75 viewport scale, each stepper control takes 60 CSS pixels.
+   Keep the labelled actions together. If they wrap, fill the second row. */
+@container quick-line (max-width:390px){
+  html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button{padding-inline:6px;flex:1 0 auto}
+  html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button svg{display:none}
+  html[data-app-feel][data-fe-fit] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step{flex-grow:1;justify-content:space-between}
+}
+
+@container v3card (max-width:600px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra:is([data-panel="role"],[data-panel="odds"]) .v3s-panel{
+    & :is(h4,h5), & .v3s-facts b{font-family:var(--c-body);font-weight:700}
+    & .v3s-facts{grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0 16px;gap:1px;border:1px solid var(--c-line);border-radius:12px;overflow:hidden;background:var(--c-line)}
+    & .v3s-facts>div{background:var(--c-raise);padding:9px 12px}
+    & .v3s-facts b{font-size:19px;line-height:1.3}
+    & .v3s-facts>div:last-child:nth-child(odd){grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px}
+    & .v3s-meter{grid-template-columns:minmax(98px,30%) minmax(40px,1fr) minmax(52px,auto);gap:8px}
+  }
+}

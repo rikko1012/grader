@@ -18,10 +18,9 @@
  const note=x=>'<p>'+e(x)+'</p>';
  const opts=(type,name,values,v)=>'<select data-rf-opt="'+type+'" aria-label="'+e(name)+'">'+values.map(([id,l])=>'<option value="'+e(id)+'"'+(v===String(id)?' selected':'')+'>'+e(l)+'</option>').join('')+'</select>';
  function table(labels,rows,compact=false){
-   const pad=compact?' style="padding-inline:clamp(4px,10vw - 28px,10px)"':'';
-   return '<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+
-     labels.map(t=>'<th scope="col"'+pad+'>'+e(t)+'</th>').join('')+'</tr></thead><tbody>'+
-     rows.map(row=>'<tr>'+row.map(v=>'<td'+pad+'>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+   return '<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table'+(compact?' class="rf-opponent-log" role="table"':'')+'><thead><tr>'+
+     labels.map(t=>'<th scope="col">'+e(t)+'</th>').join('')+'</tr></thead><tbody>'+
+     rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
  }
  const button=(k,txt,v='',extra='')=>'<button type="button" data-rf="'+k+'" value="'+e(v)+'" '+extra+'>'+e(txt)+'</button>';
  function day(value){
@@ -114,26 +113,37 @@
  function cs2Log(r,shown,maps=x=>x.maps){
    const count={map1:1,maps12:2,maps13:3}[r.market.period];
    const sub=v=>v?'<small>'+e(v)+'</small>':'';
-   const main=(v,size)=>'<b style="font:700 '+size+'px/1.25 system-ui,sans-serif">'+e(v)+'</b>';
-   const book=v=>/^(underdog|ud)$/i.test(v)?'Underdog':/^(prizepicks|pp)$/i.test(v)?'PrizePicks':v;
-   const pair=(label,value)=>'<small style="white-space:normal">'+(label?e(label)+' ':'')+
-     '<span style="white-space:nowrap">'+e(value)+'</span></small>';
+   const book=v=>/^(underdog|ud)$/i.test(v)?'Underdog':/^(prizepicks|pp)$/i.test(v)?'PrizePicks':'';
    const names=x=>{
      const a=list(maps(x));
      if(!count||a.length!==count||!a.every(v=>typeof v==='string'&&v.trim()))return '';
      const labels=a.map(v=>v.trim().replace(/^de_/i,'').replace(/^dust2$/i,'Dust 2').replace(/^./,c=>c.toUpperCase()));
-     return '<small style="white-space:normal">'+labels.map(e).join(' + ')+'</small>';
+     return '<span class="rfo-maps">'+labels.map(e).join(' + ')+'</span>';
    };
-   // Keep the result beside the player even at phone widths. Each recorded
-   // price or projection is labelled on its own row, including zeroes.
-   return table(['Player','Series','Result'],shown.map(x=>[
-     main(x.player,14)+sub(x.team)+sub(x.role),
-     text(day(x.date)+(['W','L'].includes(x.result)?' · '+x.result:''))+names(x)+(prob(x.win_p)?pair('Team win',pct(x.win_p)):'')+
-       (n(x.projection)?sub('Proj '+f(x.projection,2)):''),
-     main(f(x.value),16)+sub(Number.isInteger(x.spot)&&x.spot>=1&&x.spot<=5?'Rank '+x.spot:'')+
-       (n(x.line)?pair(book(x.book),(x.value>x.line?'Over ':x.value<x.line?'Under ':'Push ')+f(x.line,2)):'')+
-       (n(x.projection)?sub('Diff '+signed(x.value-x.projection)):'')
-   ]),true);
+   let last=null;
+   return table(['Player','Series','Result'],shown.map(x=>{
+     const mapNames=names(x)||'';
+     const id=Number.isSafeInteger(x.series_group)&&x.series_group>0&&x.team&&mapNames?
+       JSON.stringify([x.series_group,x.team,x.date,mapNames,x.result,x.win_p]):null;
+     const repeat=!!id&&id===last;
+     last=id;
+     const rank=Number.isInteger(x.spot)&&x.spot>=1&&x.spot<=5?'Rank '+x.spot:'';
+     const finish=rank&&x.role?'<span class="rfo-sr">'+rank+'</span><span aria-hidden="true">#'+x.spot+'</span>':rank;
+     const who='<b>'+e(x.player)+'</b>'+((x.role||rank)?'<small class="rfo-info">'+
+       (x.role?'<span>'+e(x.role)+'</span>':'')+(rank?'<span>'+finish+'</span>':'')+'</small>':'');
+     const result=['W','L'].includes(x.result)?'<span class="rfo-status rfo-'+x.result+'">'+x.result+'</span>':'';
+     const head='<span class="'+(repeat?'rfo-copy':'rfo-match')+'">'+
+       '<span class="rfo-meta"><b>'+e(x.team)+'</b>'+result+'<span>'+e(day(x.date))+'</span></span>'+
+       (prob(x.win_p)?'<span class="rfo-price">Team win <b>'+pct(x.win_p)+'</b></span>':'')+mapNames+'</span>';
+     const platform=book(x.book), logo=platform&&V.bookLogo?.(platform.toLowerCase());
+     const line=n(x.line)?'<span class="rfo-line">'+(platform?'<span class="rfo-book" title="'+platform+'">'+(logo||'')+
+       '<span class="'+(logo?'rfo-sr':'rfo-label')+'">'+platform+'</span></span>':'')+
+       '<span>'+(x.value>x.line?'Over ':x.value<x.line?'Under ':'Push ')+f(x.line,2)+'</span></span>':'';
+     const measure='<span class="rfo-compare">'+line+(n(x.projection)?sub('Proj '+f(x.projection,2)):'')+'</span>';
+     const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
+     const score='<span class="rfo-result"><b>'+f(x.value)+unit+'</b>'+(n(x.projection)?sub('Diff '+signed(x.value-x.projection)):'')+'</span>';
+     return [who,head,measure+score];
+   }),true);
  }
  function peers(s,d){
    const r=s.ctx.r, rows=list(d.rows).filter(x=>n(x.value)&&x.player&&x.date), o=s.filters;
@@ -260,7 +270,27 @@
       states.get(doc)!==s||JSON.stringify(identity(r))!==s.id||head.parentElement?.dataset.v3tab!=='matchup')return null;
    return head.parentElement.querySelector('[data-rf-panel="'+s.token+'"]');
  }
- function paint(s){
+ // Only archive cells and their summary change. Leave the active controls,
+ // the scroll region and each row in place, including on expanded lists.
+ function refreshRows(s,el,markup){
+   const next=document.createElement('template');
+   next.innerHTML=markup;
+   const rows=el.querySelectorAll('tbody tr'), fresh=next.content.querySelectorAll('tbody tr');
+   if(!rows.length||rows.length!==fresh.length||!el.querySelector('.rf-metrics'))return false;
+   const box=s.ctx.head.parentElement, top=box.getBoundingClientRect().top;
+   const pin=rows[0].getBoundingClientRect().top<top&&
+     ([...rows].find(row=>row.getBoundingClientRect().bottom>top)||rows[rows.length-1]);
+   const y=pin&&pin.getBoundingClientRect().top;
+   const summary=next.content.querySelector('.rf-metrics'), detail=next.content.querySelector('.rf-metrics + p');
+   el.querySelector('.rf-metrics + p')?.remove();
+   el.querySelector('.rf-metrics').replaceWith(summary,...(detail?[detail]:[]));
+   rows.forEach((row,i)=>{if(row.innerHTML!==fresh[i].innerHTML)row.innerHTML=fresh[i].innerHTML;});
+   el.lastElementChild.replaceWith(next.content.lastElementChild);
+   if(pin)box.scrollTop+=pin.getBoundingClientRect().top-y;
+   el._rf=markup;
+   return true;
+ }
+ function paint(s,archive=false){
    const el=visible(s);
    if(!el)return;
    const key=s.tab, data=s.cache.get(key), tabsToShow=s.names;
@@ -283,6 +313,7 @@
    if(!body)body=note('Select a question to see the evidence for this line.');
    const markup=(tabsToShow.length>1?'<div class="rf-tabs" role="group" aria-label="Matchup tools">'+tabsToShow.map(t=>button('tab',tabs[t],t,'aria-pressed="'+(key===t)+'"')).join('')+'</div>':'')+body;
    if(el._rf===markup)return;
+   if(archive&&refreshRows(s,el,markup))return;
    const focused=el.contains(document.activeElement)?document.activeElement:null;
    el._rf=markup;el.innerHTML=markup;
    if(focused){
@@ -313,16 +344,46 @@
      el.querySelector('.rf-test b').textContent=f((win*w.win.avg+(100-win)*w.loss.avg)/100,2);
    };
  }
+ function focusURL(r,k){
+   return 'research-focus?'+new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
+ }
+ // A partial archive is still a verified result list. Never clear it while
+ // checking, mix two sources, or poll just because a line is absent.
+ function checkArchive(s,c){
+   const k='similar';
+   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||c.checks>=2)return;
+   c.checking=true;
+   setTimeout(async()=>{
+     c.checking=false;
+     const live=()=>!document.hidden&&s.tab===k&&s.cache.get(k)===c&&visible(s);
+     if(!live())return;
+     c.checks=(c.checks||0)+1;
+     c.checking=true;
+     try{
+       const doc=await s.ctx.header.api(focusURL(s.ctx.r,k));
+       if(!live()||!same(s,doc,k))return;
+       const before=list(c.data.rows), after=list(doc.data.rows);
+       if(!after.length||after.length!==before.length||!before.every((x,i)=>{
+         const y=after[i];
+         return y&&['date','player','team','value','result','role','spot','win_p','series_group'].every(p=>x[p]===y[p])&&
+           JSON.stringify(x.maps)===JSON.stringify(y.maps)&&
+           (!n(x.line)||n(y.line))&&(!n(x.projection)||n(y.projection));
+       }))return;
+       c.data=doc.data;
+       paint(s,true);
+     }catch{/* Keep the verified rows on a failed background read. */}
+     finally{c.checking=false;if(live())checkArchive(s,c);}
+   },c.checks?3000:1500);
+ }
  async function open(s){
    if(!visible(s))return;
    const {r,header}=s.ctx, k=s.tab, c=s.cache.get(k);
    const now=header.now?.()??Date.now();
-   if(c&&c.expiry>now||s.waiting.has(k)){paint(s);return;}
+   if(c&&c.expiry>now||s.waiting.has(k)){paint(s);checkArchive(s,c);return;}
    s.cache.delete(k);s.waiting.add(k);paint(s);
    let again=0;                                             /* a busy server is asked again twice before the member sees a button */
-   const args=new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
    try{
-     const doc=await header.api('research-focus?'+args);
+     const doc=await header.api(focusURL(r,k));
      const expiry=k==='matchup'?Math.min(Date.parse(doc?.data?.price?.expires_at)||Infinity,Date.parse(r.event.lock_utc||r.event.start_utc)):Infinity;
      if(same(s,doc,k))s.cache.set(k,{data:doc.data,expiry:Math.min(now+120000,expiry)});
      else s.cache.set(k,{expiry:now+30000});
@@ -337,7 +398,7 @@
    }
    finally{
      if(again)setTimeout(()=>{s.waiting.delete(k);if(k===s.tab)open(s);},again);
-     else{s.waiting.delete(k);if(visible(s)&&k===s.tab)paint(s);}
+     else{s.waiting.delete(k);if(visible(s)&&k===s.tab){paint(s);checkArchive(s,s.cache.get(k));}}
    }
  }
  function build(ctx){

@@ -35,7 +35,7 @@ def test_native_pair_joins_line_projection_and_historical_team_price(monkeypatch
     assert prove(dict(PICK, line=8, status="push"))
     x = dict(PICK, prop="kills", actual=24)
     assert F._verified(R, x, dict(series=[GAME]), [x], NOW)
-    monkeypatch.setattr(F, "_picks", lambda ids: [PICK, dict(PICK,**{"line":9,"lambda":9.1,"logged_at":"2026-12-20T10:00:00Z"})])
+    monkeypatch.setattr(F, "_picks", lambda ids, **kwargs: [PICK, dict(PICK,**{"line":9,"lambda":9.1,"logged_at":"2026-12-20T10:00:00Z"})])
     monkeypatch.setattr(R, "opponent_rows", lambda _: dict(series=[GAME]))
     monkeypatch.setattr(R, "prices", lambda: {123:("B Team","A Team",.385)})
     a = F._peer_doc(SimpleNamespace(_cs2_tonight=lambda *args:None), None, PICK)
