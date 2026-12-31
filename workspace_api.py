@@ -16,6 +16,7 @@ the revision in memory, so a hit reads no database and no member can push anothe
 newest /mine page is kept, and a read that reaches the database counts against a per-member limit.
 
 A leg is rebuilt from the snapshot on every check: client fields are compared, never trusted."""
+import functools
 import gzip
 import hashlib
 import json
@@ -3168,23 +3169,40 @@ def _held_card(sport, book, rid, got):
     return got if b is body else (st, b)
 
 
-def _line_shared(h, srv, q):
-    """(status, body bytes) of one /line read from the shared single-flight copy, or None when this member cannot see it."""
+def _line_shared(h, srv, q, last=False):
+    """(status, body bytes) of one /line read from the shared single-flight copy, or None when this member cannot see it.
+    last (last-1231): a card on screen may be the last finished one while its board is renewed (card_ready.line)."""
     book, rid, sport = q.get("book"), q.get("id"), _sport_q(h, srv, q)
     if sport is None or not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not rid or not _ID_RE.match(rid):
         return None
-    if sport in ("nba", "nfl") and book in BOOKS:
-        got = _line_answer(srv, sport, book, rid, foreground=True)
-        if (got is None and sport == "nba" and book == "prizepicks" and rid.startswith("i-")
-                and not rid.startswith("i-v-") and getattr(_LINE_TL, "member_step", None) is not None):
-            import workspace_ready
-            workspace_ready.promoted(sport, book, rid, lambda gen: _join_card_refresh(srv, sport, generation=gen))
-        return got
-    return _line_answer(srv, sport, book, rid)
+    step = getattr(_LINE_TL, "member_step", None)
+
+    def read():
+        if step is not None and getattr(_LINE_TL, "member_step", None) is None:      # the same read on card_ready's thread
+            _LINE_TL.member_step = time.perf_counter()
+        if sport in ("nba", "nfl") and book in BOOKS:
+            got = _line_answer(srv, sport, book, rid, foreground=True)
+            if (got is None and sport == "nba" and book == "prizepicks" and rid.startswith("i-")
+                    and not rid.startswith("i-v-") and getattr(_LINE_TL, "member_step", None) is not None):
+                import workspace_ready
+                workspace_ready.promoted(sport, book, rid, lambda gen: _join_card_refresh(srv, sport, generation=gen))
+            return got
+        return _line_answer(srv, sport, book, rid)
+    return __import__("card_ready").line(srv, (sport, book, rid), read) if last else read()
+
+
+def _timed_read(fn):
+    """slow-1231: the stages of this read are kept when it took 3 s or more (card_ready.timed)."""
+    @functools.wraps(fn)
+    def run(h, srv, q, *a, **k):
+        with __import__("card_ready").timed(q.get("sport") or "cs2"):
+            return fn(h, srv, q, *a, **k)
+    return run
 
 
 def _line_stage(sport, stage, fallback=None):
     """Keep just the slow parts of a member's own card request in the existing timing ring."""
+    __import__("card_ready").stage("standard_" + fallback if fallback else stage)     # slow-1231
     last = getattr(_LINE_TL, "member_step", None)
     if last is not None:
         now = _LINE_TL.member_step = time.perf_counter()
@@ -3294,9 +3312,12 @@ def _line_answer(srv, sport, book, rid, *, foreground=False):
             # A stale listing cannot authorize a shortcut. Run the same snapshot
             # and listing reads std_ready would need, then pin only a verified pair.
             import workspace_listings
+            stage = __import__("card_ready").stage
             snap = mod.snapshot(srv, sport)
+            stage("board_read")
             if snap and (book, rid) in snap["index"]:
                 workspace_listings.view(srv, sport, snap)
+                stage("listing_read")
                 published = current(sport, book, rid)
                 # A stale listing at entry could not authorize any shortcut. Its replacement may already
                 # be renewing an unrelated pair. Verify the new single before joining a full league build.
@@ -3636,8 +3657,9 @@ def _line_for(srv, sport, book, rid, published=None):
             _LINE_TL.rec = None
             rec["steps"].append(("encode", round((time.perf_counter() - t) * 1000, 1)))
             rec["bytes"] = len(body)
-            if rec.get("history") == "busy":           # built while every history slot was busy: kept 2 s, not 15 (the next
-                return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
+            if rec.get("history") == "busy":           # built while every history slot was busy: never the last finished card, and
+                __import__("card_ready").line_cut((sport, book, rid))
+                return st, body, LINE_BUSY_TTL         # kept 2 s, not 15 (the next open reads the year, not a chartless copy)
         return st, body
     import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
     key = ("ws_line", sport, book, rid) + dfs_platforms.key(book) + state
@@ -3649,13 +3671,15 @@ def _line_for(srv, sport, book, rid, published=None):
     return _visible_primary(sport, book, rid, result, snap)
 
 
+@_timed_read
 def get_line(h, srv, q, member, scratch, name):
     t = time.perf_counter()
     _LINE_TL.member_step = t if q.get("sport") in ("nba", "nfl") else None
     try:
-        got = _line_shared(h, srv, q)
+        got = _line_shared(h, srv, q, True)
     finally:
         _LINE_TL.member_step = None
+    __import__("card_ready").stage("line_rest")
     if got is None:
         return h.send(404, {"error": "not found"})
     __import__("card_ready").note(q.get("sport") or "cs2", "whole_line", (time.perf_counter() - t) * 1000)   # diagnostics only
@@ -3777,6 +3801,7 @@ def get_player_split(h, srv, q, member, scratch, name):
     return get_player_research(h, srv, q, member, scratch, name, split=True)
 
 
+@_timed_read
 def get_player_research(h, srv, q, member, scratch, name, *, split=False):
     """Optional player research. Derive identity and cutoff from the same visible line as the card."""
     if split:
@@ -3786,7 +3811,8 @@ def get_player_research(h, srv, q, member, scratch, name, *, split=False):
             return h.send(400, {"error": "invalid split"})
         if not srv.studio_rate_ok(member, None, bucket=_RESEARCH_SPLIT_HITS, limit=120):
             return h.send(429, {"error": "split_limit"}, headers={"Retry-After": "5"})
-    got = _line_shared(h, srv, q)
+    got = _line_shared(h, srv, q, not split)
+    __import__("card_ready").stage("line_rest")
     if got is None:
         return h.send(404, {"error": "not found"})
     st, raw = got
@@ -3795,6 +3821,7 @@ def get_player_research(h, srv, q, member, scratch, name, *, split=False):
     key = _research_key(raw)
     try:
         st, body = _research_answer(srv, raw)
+        __import__("card_ready").stage("research")
         if st == 200 and (split or q.get("rev")):
             data = json.loads(body)
             ident = data.get("identity") or {}
