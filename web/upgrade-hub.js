@@ -4801,7 +4801,7 @@ export function mount(C) {
     $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
     /* smooth-1231: after the card is drawn. Focus asked for in the middle of the tap laid the page out once for a card the next line replaced. */
-    const focus=()=>{const card=$('hub-card');if(cardOpen()&&H.expanded===id&&!card.contains(document.activeElement))$('hub-card-title')?.focus({preventScroll:true});};
+    const from=document.activeElement, focus=()=>{const card=$('hub-card'),on=document.activeElement;if(cardOpen()&&H.expanded===id&&!card.contains(on)&&(!on||on===from||on===document.body))$('hub-card-title')?.focus({preventScroll:true});};   /* a field the member chose since keeps the cursor */
     if(FAST)afterFrame('cardfocus',focus);else focus();
     return done;
   }
