@@ -8,11 +8,26 @@ import pytest
 
 import workspace_api
 from tests.test_board_first_phone_1222_browser import engine, play  # noqa: F401
-from tests.test_member_entry_1229_browser import DIALOG, OPEN, hand, submit  # noqa: F401
+from tests.test_member_entry_1229_browser import DIALOG, OPEN, hand  # noqa: F401
 from tests.test_upgrade_browser import context, env  # noqa: F401
 from tests.test_workspace_api import fresh
 
 LOCK = """() => [...document.querySelectorAll('.sb-sum--slip dl > div')].find(d => d.querySelector('dt').textContent === 'First lock')?.querySelector('dd').textContent || ''"""
+
+
+def submit(p):
+    """what Open itself asked: the slip's own check of the same picks says nothing of who chose them. Open may first wait for a board"""
+    seen = []
+    keep = lambda r: seen.append(r.post_data_json) if r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json else None      # noqa: E731
+    p.on("request", keep)
+    p.locator(OPEN).first.click()
+    for _ in range(200):
+        if seen:
+            p.remove_listener("request", keep)
+            return seen[0]
+        p.wait_for_timeout(100)
+    pytest.fail("Open asked nothing: " + str(p.evaluate("""() => { const b = __draft.R.boards.cs2; return {said: [...document.querySelectorAll('.u-toast')].map(t => t.textContent),
+      busy: !!b.busy, at: Date.now() - b.at, error: b.error, failed: b.refreshFailed, early: b.early, rows: b.recs.size, open: __draft.T.openBusy, legs: __draft.T.legs.length}; }""")))
 
 
 def state(p):
@@ -194,9 +209,7 @@ def test_a_true_seal_ends_with_its_price(hand):  # noqa: F811
     p.evaluate("document.querySelector('#u-book-open').close()")
     p.evaluate("(d => { const real = Date.now; Date.now = () => real.call(Date) + d; const n = performance.now.bind(performance); performance.now = () => n() + d; })(90000)")
     p.wait_for_selector(OPEN, timeout=20000)
-    with p.expect_request(lambda r: r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json, timeout=10000) as check:      # Open's own check
-        p.locator(OPEN).first.click()
-    assert check.value.post_data_json["automated"] == [legs[1]["id"]]
+    assert submit(p)["automated"] == [legs[1]["id"]]
 
 
 def test_a_pick_grader_chose_stays_graders_at_its_moved_line(hand, env):  # noqa: F811
@@ -223,13 +236,13 @@ def test_open_reads_a_board_that_is_due_before_it_judges_a_saved_pick(hand):  # 
     saved(p)
     again(p)
     p.wait_for_function("__draft.R.boards.cs2.recs.size > 0 && !__draft.R.boards.cs2.early && !__draft.R.boards.cs2.busy")
-    held, sent, path = [], [], re.compile(r"/api/upgrade/board(\?|$)")
-    p.route(path, lambda r: held.append(r))
+    held, sent, go = [], [], []
+    p.route(re.compile(r"/api/upgrade/board(\?|$)"), lambda r: r.continue_() if go else held.append(r))
     p.on("request", lambda r: sent.append(r.post_data_json["automated"]) if r.url.endswith("/api/upgrade/recheck") and "automated" in r.post_data_json else None)
     p.evaluate("s => { __draft.R.boards.cs2.at = Date.now() - 300000; document.querySelector(s).click(); }", OPEN)
     p.wait_for_timeout(1500)
     assert held and not sent and not p.locator(DIALOG).count()
-    p.unroute(path)
+    go.append(1)
     for r in held:
         r.continue_()
     p.wait_for_selector(DIALOG, timeout=20000)
