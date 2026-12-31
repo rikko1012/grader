@@ -271,3 +271,46 @@ html[data-pg-iphone][data-fe-fit] #u-hub #hub-detail.v3p-l3[data-v3tab=lines] .h
   }
 }
 }
+
+/* iPhone member cards use a 0.75 viewport. Preserve the same short
+   identity strip while keeping the match, number and comparison legible. */
+html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card {
+  & > #hub-detail[data-v3sport=cs2] + .v3p-foldbar > p {
+    font-size:15px;
+    & b {font-size:17px;line-height:1.25}
+  }
+  & > #hub-detail.v3p-l3[data-v3sport=cs2] {
+    & .h-card-id :is(.v3p-who,.h-role,.h-countdown),& .v3p-match .sc-matchup__clock,
+    & .v3p-match .sc-matchup__clock small,& .v3p-meta :is(.sc-chip,.sc-muted,b),
+    & .h-player-markets :is(button,small),& .v3p-tabs3 button span,
+    & #hub-decision :is(.v3p-sel3__eb,.v3p-sel3__mk span,.v3p-lmeta span,.v3p-fold3 summary span,
+                       .v3p-cmp3__t,.v3p-cmp3__t .sc-num,.v3p-scale3__m,.v3p-mkt3 span,.v3p-mkt3 small),
+    & .rx-markets button :is(span,small,b) {font-size:15px}
+    & .h-player-markets button,& #hub-decision .h-dec-act button,
+    & #hub-decision .v3p-fold3 summary {min-height:60px}
+    & #hub-decision .h-dec-chance .h-grade[role=button]::after {min-width:60px;min-height:60px}
+    & .rf-panel :is(.rfo-heading p,.rfo-notes p,.rf-metrics small),
+    & .v3s-panel :is(p,.v3s-facts small,.v3s-ranks b,.v3s-ranks small,.v3s-meter span,.v3s-meter strong),
+    & .rt-panel :is(button,select,.rt-caption span,.rt-caption b,.rt-time span,.rt-read small,
+                   .rt-read strong,.rt-selected-value,.rt-note,.rt-openings strong,.rt-openings small,
+                   .rt-openings b,.rt-log time,.rt-log span) {font-size:15px}
+    & .rt-panel :is(button,select) {min-height:60px;min-width:60px}
+    & .rt-panel .rt-controls {grid-template-columns:60px minmax(0,1fr) 60px}
+    & .rt-panel .rt-chart {--rt-axis-width:60px}
+    & .rt-panel .rt-axis {font-size:15px}
+    & .rt-panel .rt-read,& .rf-metrics.rfo-summary small {text-wrap:balance}
+    & .rfo-heading p {text-wrap:pretty}
+    & .rf-metrics.rfo-summary .rfo-full {display:none}
+    & .rf-metrics.rfo-summary.has-three {grid-template-columns:minmax(0,1fr) minmax(0,1.43fr) minmax(0,1fr)}
+    @media (max-height:780px) {
+      /* Reclaim the space around the chart before shrinking any controls. */
+      & .rt-panel .rt-apps {margin-block:3px}
+      & .rt-panel .rt-controls {margin-top:6px;padding-block:2px}
+      & .rt-panel .rt-toggle {padding-block:1px}
+    }
+    & .v3p-extra[data-panel=matchup] {
+      & .rx-fold summary {font-size:15px;min-height:60px}
+      & .rx-panel :is(p,small,th,td,td b,.rx-run,.rx-formteams strong,.rx-maphead span,.rx-maprow>b) {font-size:15px}
+    }
+  }
+}

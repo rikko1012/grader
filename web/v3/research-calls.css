@@ -114,3 +114,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark="Y"]{--rc-ma
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark]:not([aria-pressed=true])::after{background:color-mix(in srgb,var(--rc-mark,var(--c-muted)) 10%,var(--c-bg));color:color-mix(in srgb,var(--rc-mark,var(--c-muted)) 60%,var(--c-text))}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark][aria-pressed=true]::after{outline:1.5px solid var(--c-blue);outline-offset:-1px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .is-many [data-rc-mark]::after{font-size:12px}
+
+/* At the installed iPhone scale, 15px text reads at 11.25pt and 60px controls occupy 45pt. */
+html[data-pg-iphone][data-fe-fit] #u-hub #hub-detail[data-v3sport="cs2"] .rc-panel {
+  font-size:15px;
+  & :is(p,small,button,a,table,th,td,.rc-result,.rc-yours span) {font-size:15px}
+  & :is(button,select,a) {min-height:60px;min-width:60px}
+  & .rc-retry button {flex:none}
+}
