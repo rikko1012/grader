@@ -988,9 +988,10 @@
   }
   function verdictText(rec, side) {
     const offered = offeredRead(rec);
-    if (offered && (!side || side === offered.side)) return "Over only (" + offered.model_grade + ", 0U)";
+    const alt = /^(?:goblin|demon|alternate|alt)$/.test(rec.market?.line_type || "");     /* letters stand on standard lines only */
+    if (offered && (!side || side === offered.side)) return alt ? "Over only (0U)" : "Over only (" + offered.model_grade + ", 0U)";
     const band = formBand(rec), s = rec.scout, sd = side || s.side;
-    if (band && s.side === sd) return (s.ap === "history" ? "Form " : "Model ") + band + " " + cap(sd) + " (0U)";
+    if (band && s.side === sd) return alt ? "No grade · " + cap(sd) + " (0U)" : (s.ap === "history" ? "Form " : "Model ") + band + " " + cap(sd) + " (0U)";
     if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
     if (s.personal_side && sd === s.personal_side && personalSide(rec)) return "Model estimate " + cap(sd);
