@@ -227,6 +227,9 @@ def open_fixture(browser, env, monkeypatch, size=PHONE, theme="dark", sport="cs2
         # answer that never passes it: the card then shows the server's games, not these (seen on GitHub's WebKit; five seconds before the tap do it anywhere).
         monkeypatch.setenv("SCOUT_CARDS_READY", "0")
     c = context(browser, env, size)
+    # Test the returning member's card. The first-visit coach puts a modal
+    # over the board, including the sport buttons selected by open3.
+    c.add_init_script("try { localStorage.setItem('scout-tour-v1', 'seen'); } catch (_) {}")
     c.route("**/*", lambda route: route.continue_() if route.request.url.startswith(env.url + "/") else route.abort())
     script = "" if mode == 'source' else FIXTURE
     if mode.startswith('verify'):
