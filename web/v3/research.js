@@ -780,7 +780,7 @@
     if(!settleTimer)settleTimer=setTimeout(()=>{settleTimer=0;paintSports();paintApps();},250);
     return true;
   }
-  let lastSport='', alignFrame=0;
+  let lastSport='', alignFrame=0, stayed=false;
    // A count update is not a request to move the strip. Avoid measuring layout
    // during mutation delivery, especially while a board is still being built.
    function anchorSport(shown,resized=false){
@@ -789,6 +789,10 @@
      if(!current){lastSport='';cancelAnimationFrame(alignFrame);return;}
      const key=current.id+'|'+shown.map(o=>o.id).join('+');
      if(key===lastSport)return;
+     // A tapped sport that is already in full view stays under the finger,
+     // also when the counts of the other sports arrive a moment later.
+     const before=lastSport.split('|')[0];
+     if(before&&before!==current.id)stayed=true;
      lastSport=key;
      cancelAnimationFrame(alignFrame);
      // ResizeObserver already runs after layout, before the new width is
@@ -804,6 +808,10 @@
        .filter(b=>b.getClientRects().length);
      const index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
      if(index<0)return;
+     if(stayed){
+       const bar=sportsBar.getBoundingClientRect(),tab=entries[index].getBoundingClientRect();
+       if(tab.left>=bar.left+9&&tab.right<=bar.right-26)return;
+     }
      // Show the selected sport next to its peers. Reserve room for the
      // whole label at either extreme and leave member-initiated scroll alone.
      const bounds=sportsBar.getBoundingClientRect(),selected=entries[index],type=digital.has(selected.dataset.id);
@@ -1033,13 +1041,16 @@
        marketNav.hidden=true;
        return;
      }
-     if(H.shown){
+     // The same row holds its place over the empty cards of a first load, so
+     // the cards do not land lower than their outlines.
+     const waiting=!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     if(H.shown||waiting){
        // A first-page packet has no reliable total. Keep the buttons in
        // place. The same delegated first-page handler replays a tap after
        // the complete board arrives, without showing partial markets.
        marketNav.hidden=false;
        setMarkup(marketNav,button('markets',icon('explore',15)+'<span>Markets</span>','',
-         'class="rx-markets-open" aria-label="Browse markets" aria-haspopup="dialog"')+
+         'class="rx-markets-open" aria-label="Browse markets" aria-haspopup="dialog"'+(waiting?' disabled':''))+
          '<div class="rx-market-rail"><span class="rx-market-wait" role="status">Loading markets…</span></div>');
        lastMarket='';
        return;
