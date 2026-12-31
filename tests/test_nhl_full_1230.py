@@ -58,6 +58,31 @@ def card():
     return snap, key, snap["index"][key]
 
 
+@pytest.mark.parametrize("first", [False, True])
+def test_goalie_never_takes_away_another_skaters_restart_history(site, first):
+    from sports.tests.test_nhl_pp_goalies_1230 import cards
+    from sports.new_sports import store
+    setup(site.dir, site.mp)
+    cal, people = member_research.discover.load()
+    person, _, lines, boxes = cards()
+    people.append(person)
+    store.append(site.dir / "history.db", boxes)
+    site.offers.insert(0 if first else len(site.offers), lines[0])
+    site.mp.setattr(member, "source_success", lambda *_: C - 10)
+    feed(site, -100)
+    doc = member.build(site.path, "nhl", now=NOW)
+    evidence = {x[0][wire.OFFER.index("offer_id")]: x[2] for x in block(doc)["other"]}
+    assert evidence[lines[0]["offer_id"]][3]["stat"] == "goals_allowed"
+    assert evidence["8000"][3]["stat"] == "goals"
+    assert set(doc[nhl_full.PASS][1]) == {"8000"}
+    site.worker(doc)
+    feed(site, 76)
+    site.underdog(163)
+    assert site.board(181)["8000"]
+    assert site.board(299)["8000"]
+    assert not site.board(300)["8000"]
+
+
 def test_restart_on_dec_30_keeps_just_the_official_games(site):
     original = worker(site)
     assert nhl_full.PASS in original

@@ -78,14 +78,18 @@ def issue(doc, source, limit):
             if oid not in proof or wire.is_period("nhl", compact):
                 continue
             p, o, log = proof[oid], wire.unpack("nhl", seen, compact), _games(analysis[3])
+            # Goalies have ordinary histories but no skater role mapping.
+            # Reject them before accessing skater-only evidence. Otherwise
+            # one valid goalie aborts issuance for every player in the file.
+            if not o or not contract.eligible(o, log, min(at, wire.ts(seen))):
+                continue
             facts = p["proof"]
             evidence = [p["role"], p["team_id"], p["opponent_id"], p["source_start"],
                         facts["event_observed_at"], facts["player_observed_at"]]
-            if (not o or p["checked_at"] != checked or p["resolved"] is not True or p["sport"] != p["source"]
+            if (p["checked_at"] != checked or p["resolved"] is not True or p["sport"] != p["source"]
                     or p["source"] != "nhl" or facts.get("roster_basis") or facts.get("delayed_slot")
                     or any(facts["provider_" + k] != o[k] or p[k] != log[k] for k in ("event_id", "player_id"))
-                    or not nhl_period._valid(o, p["event_id"], p["player_id"], evidence, at)
-                    or not contract.eligible(o, log, min(at, wire.ts(seen)))):
+                    or not nhl_period._valid(o, p["event_id"], p["player_id"], evidence, at)):
                 continue
             stop = min(contract.end(receipt, evidence), wire.ts(o["start"]))
             if stop <= at + wire.ANALYSIS_LIFE:
