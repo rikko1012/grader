@@ -6119,7 +6119,7 @@ export function mount(C) {
         }
         model.member=R.me?.member;
         model.features=R.me?.features||{};
-        model.api=path=>api(path);
+        model.api=(path,mode)=>api(path,undefined,undefined,mode);
         model.trackBook=body=>api('card-track',body).then(d=>{C.loadMine(true);return d;});   /* bl-1222: one sportsbook pick */
         model.mineMember=()=>R.me?.member;
         model.mine=()=>model.member===R.me?.member?(currentMine()?.receipts||[]):[];

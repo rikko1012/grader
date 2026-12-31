@@ -11,6 +11,22 @@ from tests.test_research_views_browser import capture
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
 
 
+def test_cs2_archive_pending():
+    """Exercise filtered archive refreshes on a controlled clock in the research CI job."""
+    import os
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    import playwright
+
+    # Use the same Node and browser installation as the Python fixtures.
+    node = Path(playwright.__file__).parent / "driver" / ("node.exe" if os.name == "nt" else "node")
+    script = Path(__file__).with_name("cs2_archive_pending.test.js")
+    subprocess.run([str(node), "--test", str(script)], env=dict(os.environ, PYTHON=sys.executable),
+                   check=True, timeout=120)
+
+
 def fake_source(tag, tab):
     if tab == "matchup":
         now = datetime.now(timezone.utc)
@@ -251,5 +267,59 @@ def test_a_busy_server_is_asked_again_before_a_button_shows(browser, env, monkey
             el.locator("[data-rf=retry]").click()
             el.locator("[data-rf-opt=role]").wait_for()
         assert not p.errors
+    finally:
+        ctx.close()
+
+
+def test_only_automatic_cs2_archive_checks_use_one_attempt(browser, env, monkeypatch):
+    """Exercise the real member API retry loop after a partial first answer."""
+    from collections import Counter
+
+    monkeypatch.setattr(focus, "enabled", lambda: True)
+    ctx, p = open_fixture(browser, env, monkeypatch)
+    try:
+        r = p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")
+        q = dict(sport="cs2", book=r["offer"]["platform"], id=str(r["offer"]["offer_id"]),
+                 revision=r["offer"]["revision"])
+        anchor = focus._tag(r, q)
+        assert anchor
+        rows = [dict(row, line=None, projection=None) for row in fake_source(anchor, "similar")["rows"][:5]]
+        requests = []
+
+        def serve(route):
+            requests.append((route.request.method, route.request.url))
+            if len(requests) == 1:
+                return route.fulfill(json=dict(anchor=anchor, tab="similar",
+                                               data=dict(rows=rows, days=120, archive_pending=True)))
+            route.fulfill(status=503, json={"error": "busy"})
+
+        p.route("**/research-focus?*", serve)
+        tab3(p, "matchup")
+        check = p.locator(".rf-panel [data-rf=archive]:enabled")
+        check.wait_for(timeout=30000)
+        # The manual control opens after two scheduled checks, one GET each.
+        url = requests[0][1]
+        assert requests == [("GET", url)] * 3
+        assert parse_qs(urlsplit(url).query) == {k: [v] for k, v in dict(q, tab="similar").items()}
+        table = p.locator(".rf-panel .rf-opponent-log tbody tr")
+        assert table.count() == len(rows)
+
+        check.click()
+        # Even with the mode argument, other sports and tabs still retry.
+        statuses = p.evaluate("""async path => {
+            const api = document.querySelector('#hub-detail .h-card-head').__v3Card.api;
+            return Promise.all([path.replace("sport=cs2", "sport=lol"),
+                                path.replace("tab=similar", "tab=matchup")].map(async other => {
+                try { await api(other, "cs2-archive-recheck"); }
+                catch (e) { return e.status; }
+            }));
+        }""", "research-focus?" + urlsplit(url).query)
+        assert statuses == [503, 503]
+        check.wait_for(timeout=15000)
+        assert Counter(requests) == {("GET", url): 6,  # 1 initial + 2 scheduled + 3 manual
+                                     ("GET", url.replace("sport=cs2", "sport=lol")): 3,
+                                     ("GET", url.replace("tab=similar", "tab=matchup")): 3}
+        assert table.count() == len(rows)
+        assert not p.errors, p.errors
     finally:
         ctx.close()

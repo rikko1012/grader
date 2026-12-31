@@ -252,11 +252,13 @@
     START.member = member;
     return START.p = api("state").then((doc) => { START.at = Date.now(); return doc; });
   }
-  async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
+  async function api(path, body, keepalive, mode) {               /* a read told to wait by a busy server tries again; a press never repeats here */
     if (path === "state" && body !== undefined) START.p = null;
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
+        // The CS2 archive schedules its own background checks. A busy slot consumes this check.
+        if (mode === "cs2-archive-recheck" && path.startsWith("research-focus?sport=cs2&tab=similar&")) throw e;
         if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }

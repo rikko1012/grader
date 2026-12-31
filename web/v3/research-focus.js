@@ -175,11 +175,11 @@
      checking?'<span role="status" class="rfo-check">Checking lines…</span>':'';
    const header=(compact?'<div class="rfo-heading'+(mixed||checking?' has-lines':'')+'"><div>'+title+'</div>'+toggle+'</div>':title)+
      (options?'<div class="rf-options'+(compact?' rfo-filters':'')+'">'+options+'</div>':'');
-   if(!selected.length)return header+note(linesOnly&&filtered.length?'No saved lines match these filters.':'No appearances match these filters.')+button('reset','Clear filters');
-   const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
-   const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
    const recheck=pending&&archive?.exhausted?
      button('archive',archive.checking?'Checking saved lines…':'Check saved lines','',archive.checking?'disabled':''):'';
+   if(!selected.length)return header+note(linesOnly&&filtered.length?'No saved lines match these filters.':'No appearances match these filters.')+button('reset','Clear filters')+recheck;
+   const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
+   const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
    const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
    const ties=priced.length-under-over;
    const stats=compact?'<div class="rf-metrics rfo-summary'+(priced.length&&delta!=null?' has-three':'')+'">'+
@@ -389,7 +389,13 @@
      const x=b.dataset.rf;
      if(x==='tab'&&s.names.includes(b.value)){s.tab=b.value;open(s);return;}
      if(x==='retry'){s.cache.delete(s.tab);open(s);return;}
-     if(x==='archive'){checkArchive(s,s.cache.get('similar'),true);return;}
+     if(x==='archive'){
+       const c=s.cache.get('similar');
+       if(!c?.job?.running&&applyArchive(s))paint(s,true);
+       else checkArchive(s,c,true);
+       return;
+     }
+     if(x==='more'||x==='lines'||x==='reset')applyArchive(s);
      if(x==='more')s.count+=15;
      if(x==='lines'){s.filters.lines=!s.filters.lines;s.count=15;}
      if(x==='reset'){s.filters=Object.create(null);s.count=15;}
@@ -398,6 +404,7 @@
    el.onchange=event=>{
      const k=event.target.dataset.rfOpt;
      if(!['odds','role','spot'].includes(k))return;
+     applyArchive(s);
      s.filters[k]=event.target.value;s.count=15;paint(s);
    };
    el.oninput=event=>{
@@ -426,20 +433,29 @@
    document.addEventListener('visibilitychange',resume);
    root.addEventListener('pageshow',resume);
  }
+ // A new line or team price can insert entire groups above a filtered row.
+ // Keep one verified snapshot per offer until the reader changes the list.
+ function applyArchive(s){
+   const c=s.tab==='similar'&&s.cache.get('similar');
+   if(!c?.staged)return false;
+   c.data=c.staged;c.staged=null;
+   return true;
+ }
  function checkArchive(s,c,manual=false){
    const k='similar';
-   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||c.job?.running||
-      (manual?!c.exhausted||document.hidden:c.job||c.checks>=archiveDelays.length))return;
+   if(s.tab!==k||s.ctx.r.sport!=='cs2'||c?.data?.archive_pending!==true||c.checking||
+      (manual?!c.exhausted||document.hidden:c.job||c.checks>=archiveDelays.length||c.staged&&!c.staged.archive_pending))return;
    const active=()=>s.tab===k&&s.cache.get(k)===c&&s.ctx.head.__v3Card?.features?.focus_tools&&visible(s);
    if(!active())return;
    // A manual press takes the place of a scheduled check. Only the current
    // job may run, even if a foreground event arrives after a card repaint.
    if(manual){
-     clearTimeout(c.job?.timer);
      c.checking=true;
      paint(s,true);
+     if(c.job?.running){c.job.requested=true;return;}
+     clearTimeout(c.job?.timer);
    }
-   const job=c.job={};
+   const job=c.job={requested:manual};
    job.timer=setTimeout(()=>foreground(run),manual?0:archiveDelays[c.checks||0]);
    async function run(){
      if(c.job!==job)return;
@@ -447,9 +463,9 @@
      job.running=true;
      c.checks=(c.checks||0)+1;
      try{
-       const doc=await s.ctx.header.api(focusURL(s.ctx.r,k));
+       const doc=await s.ctx.header.api(focusURL(s.ctx.r,k),manual?undefined:'cs2-archive-recheck');
        if(s.cache.get(k)!==c||!currentCard(s)||!same(s,doc,k))return;
-       const before=list(c.data.rows), after=list(doc.data.rows);
+       const before=list((c.staged||c.data).rows), after=list(doc.data.rows);
        if(!after.length||after.length!==before.length||!before.every((x,i)=>{
          const y=after[i];
          return y&&['date','player','team','value','result','role','spot','series_group'].every(p=>x[p]===y[p])&&
@@ -458,13 +474,21 @@
            (!n(x.line)||x.line===y.line)&&(!n(x.projection)||x.projection===y.projection)&&
            (!x.book||x.book===y.book)&&(!x.at||x.at===y.at);
        }))return;
-       c.data=doc.data;
+       const o=s.filters;
+       const membershipChange=(o.lines||o.odds)&&before.some((x,i)=>
+         o.lines&&!n(x.line)&&n(after[i].line)||o.odds&&!prob(x.win_p)&&prob(after[i].win_p));
+       if(!job.requested&&(c.staged||membershipChange))c.staged=doc.data;
+       else {c.data=doc.data;c.staged=null;}
      }catch{/* Keep the verified rows on a failed background read. */}
      finally{
-       c.exhausted=c.checks>=2;
+       c.exhausted=!!c.staged||c.checks>=2;
        foreground(()=>{
          c.job=null;c.checking=false;
-         if(active()){paint(s,true);checkArchive(s,c);}
+         if(active()){
+           // A requested read can fail after the last good partial arrived.
+           if(job.requested)applyArchive(s);
+           paint(s,true);checkArchive(s,c);
+         }
        });
      }
    }
