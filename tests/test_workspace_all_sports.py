@@ -294,7 +294,7 @@ def test_every_leg_gets_its_turn_when_more_are_open_than_a_pass_reads(tmp_path):
 
     def op(con):
         for i in range(25):
-            con.execute("INSERT INTO leg_watch(settle_key, sport, ref, last_tracked) VALUES(?, 'nba', '{}', '2026-11-01')", (f"k{i:02d}",))
+            con.execute("INSERT INTO leg_watch(settle_key, sport, ref, last_tracked) VALUES(?, 'nba', '{}', ?)", (f"k{i:02d}", workspace_store.iso(datetime.now(timezone.utc))))
     s.submit(op)
     for _ in range(3):
         s.settle_once()
