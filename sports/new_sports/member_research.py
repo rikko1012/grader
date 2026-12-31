@@ -529,6 +529,18 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
                 metrics[sport + "_facts_kept"] = kept
                 if sport == "nhl" and prepared[0].first_reads:
                     metrics["nhl_facts_carried"] = prepared[0].carried
+                    reader = prepared[0]
+                    # Key counters refer to skater checks. Line counters refer to
+                    # offers before the price envelope is size checked.
+                    if reader.grouped_keys:
+                        metrics["nhl_grouped_keys"] = reader.grouped_keys
+                    if reader.limited_keys:
+                        metrics["nhl_limited_keys"] = reader.limited_keys
+                    if reader.unverified_lines:
+                        metrics["nhl_unverified_lines"] = reader.unverified_lines
+                    excluded = reader.verified_lines + reader.carried - kept
+                    if excluded > 0:
+                        metrics["nhl_unstored_lines"] = excluded
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics[sport + "_fact_errors"] = 1
@@ -1737,6 +1749,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             # A cold worker can publish more logs than the quarter-second
             # index check certifies for reuse. Finish only these same checks
             # inside the existing PP allowance, never ahead of pending seals.
+            if (nhl_prices and archived_games.first_reads and metrics and metrics.get("history_time_deferred")
+                    and not any(metrics.get(k) for k in (
+                        "history_size_deferred", "history_read_errors", "split_read_errors"))):
+                archived_games.group_fresh = os.getenv("SPORTS_NHL_PP_FRESH_MARKS_1231", "1") == "1"
             if (pp_spare is not None and archived_games.first_reads and not mixed and not compact
                     and attached >= 40 and not any(metrics.get(k) for k in (
                         "_nhl_pp_pins", "_nhl_pp_seal_periods", "history_size_deferred",

@@ -4,22 +4,26 @@ import time
 from functools import lru_cache
 
 from offer_contracts import new_sports_prices as wire, nhl_full as contract, nhl_period
+from . import nhl_full_witness as witness
 
 
-BEFORE = "nhl_preceding_file"
+BEFORE = witness.BEFORE
 PASS = "_nhl_full_pass"
 SOURCE = "_nhl_capture"
 PROOFS = "_nhl_full_proofs"
 MAX_CAPTURE = 4 * 1024 * 1024
 
 
-def preceding(directory, parsed):
+def preceding(directory, parsed, *, audit=None):
     """Record the immediately preceding complete file even if the quote reader was down.
 
-    A third capture can never go back to the first. In particular A -> B -> A
-    and a withdrawal followed by a relisting both need a new worker pass.
+    The optional second update requires positive evidence at the middle
+    capture. A changed ladder or a withdrawal still needs a new worker pass.
     """
+    parsed.pop(witness.FIELD, None)
     if not isinstance(parsed.get("research_prices"), dict):
+        if audit is not None and witness.enabled():
+            audit.update(nhl_continuity="inventory", nhl_continuity_ms=0)
         return
     parsed["research_prices"].pop(BEFORE, None)
     if not contract.enabled():
@@ -27,10 +31,21 @@ def preceding(directory, parsed):
     try:
         with (directory / "offers.json").open("rb") as f:
             raw = f.read(MAX_CAPTURE + 1)
-        if 0 < len(raw) <= MAX_CAPTURE:
-            parsed["research_prices"][BEFORE] = hashlib.sha256(raw).hexdigest()
     except OSError:
-        pass
+        raw = b""
+    has_parent = 0 < len(raw) <= MAX_CAPTURE
+    if has_parent:
+        parsed["research_prices"][BEFORE] = hashlib.sha256(raw).hexdigest()
+    if witness.enabled():
+        started = time.perf_counter()
+        try:
+            reason = witness.record(parsed, raw) if has_parent else ("size" if raw else "missing")
+        except Exception:
+            parsed.pop(witness.FIELD, None)
+            reason = "error"
+        if audit is not None:
+            audit["nhl_continuity"] = reason
+            audit["nhl_continuity_ms"] = round(1000 * (time.perf_counter() - started))
 
 
 def _games(log):
@@ -137,33 +152,60 @@ def issue(doc, source, limit):
         return
 
 
-def renew(doc, prior, source, now, limit):
+def renew(doc, prior, source, now, limit, *, through=None):
     """An expired worker generation is evidence only. Never recover a quote, a missing worker log or a changed ladder."""
     from .price_options import _size
     try:
+        if PASS not in prior:
+            return "no_receipt"
         old, current = (d["research_prices"][wire.PP] for d in (prior, doc))
         receipt, notes = prior[PASS]
         origin, seen, checked, history = receipt
         first, latest, at = wire.ts(seen), wire.ts(current["seen"]), wire.ts(checked)
         if (not contract.enabled() or prior["feeds"][wire.PP]["at"] != seen or doc["feeds"][wire.PP]["at"] != current["seen"]
-                or prior["built_at"] != checked or history != prior["source"]["last_success"]
-                or not at + wire.ANALYSIS_LIFE < now < at + contract.LIFE
-                or not first <= latest < first + wire.LIFE or not latest <= now < latest + wire.LIFE
-                or origin != (source[SOURCE] if latest == first else source.get(BEFORE))
-                or not _single(source, current["seen"], raw=True) or not _single(old, seen)):
-            return
+                or prior["built_at"] != checked or history != prior["source"]["last_success"]):
+            return "revision"
+        if (not at + wire.ANALYSIS_LIFE < now < at + contract.LIFE
+                or not first <= latest < first + wire.LIFE or not latest <= now < latest + wire.LIFE):
+            return "clock"
+        approved = deadline = None
+
+        def check_time():
+            if deadline is not None and witness.expired(deadline):
+                raise witness.BudgetExpired
+
+        if origin != (source[SOURCE] if latest == first else source.get(BEFORE)):
+            if not through or latest == first or not witness.enabled():
+                return "predecessor"
+            deadline = witness.budget(witness.RENEW_SECONDS, witness.RENEW_WALL_SECONDS)
+            approved = witness.read(through["doc"], through["size"], origin, checked, source)
+            if not approved:
+                return "unverified"
+            check_time()
+        if not _single(source, current["seen"], raw=True) or not _single(old, seen):
+            return "ambiguous"
+        # The two-step check has one clock for both sides. Publish only after
+        # both traversals finish, so contention cannot select a prefix of rows.
+        target = {} if deadline is not None else current
+        check_time()
         left = min(wire.MAX_WIRE - _size(doc["research_prices"]), limit - 512 - _size(doc))
         def attach(notes, room, field, *, both=False):
             mask = 3 if both else 1
             left = room - _size({field: [receipt, current["seen"], {}]})
+            check_time()
             if left <= 0:
                 return 0
             pos = wire.OFFER.index("offer_id")
             previous = {c[pos]: (c, p[1], a) for c, p, a in wire.groups("nhl", old["other"]) if c[pos] in notes}
             kept = {}
             for compact, prices, analysis in wire.groups("nhl", current["other"]):
+                if deadline is not None:
+                    check_time()
+                    if left < 100:
+                        break
                 oid = compact[pos]
-                if compact[-1] != mask or analysis is not None or oid not in previous:
+                if (compact[-1] != mask or analysis is not None or oid not in previous
+                        or approved is not None and oid not in approved):
                     continue  # includes every earlier lock
                 old_terms, choices, proof = previous[oid]
                 evidence, stamp = notes[oid]
@@ -180,12 +222,24 @@ def renew(doc, prior, source, now, limit):
                     kept[oid] = item
                     left -= size
             if kept:
-                current[field] = [receipt, current["seen"], kept]
+                target[field] = [receipt, current["seen"], kept]
             return left
 
         left = attach(notes, left, contract.FIELD)
         extra = notes.get(contract.BOTH_FIELD)
         if left > 100 and isinstance(extra, dict) and extra and contract.both_enabled():
             attach(extra, left, contract.BOTH_FIELD, both=True)
+        if deadline is not None:
+            check_time()
+            current.update(target)
+        if contract.FIELD not in target and contract.BOTH_FIELD not in target:
+            return "capacity" if left <= 0 else "no_match"
+        if deadline is not None:
+            return "two_updates"
+        return "same" if first == latest else "one_update"
+    except witness.BudgetExpired:
+        if through is not None:
+            through["renew_cut"] = True
+        return "budget"
     except contract.BAD:
-        return
+        return "invalid"

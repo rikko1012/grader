@@ -35,6 +35,13 @@ def test_pp_reorder_count_is_numeric_only(tmp_path):
     assert counts == [{"nhl_pp_reused_box": 3}] * 3 + [{"nhl_pp_reused_box": 3, "nhl_pp_reordered": 711}]
 
 
+def test_fresh_checks_report_only_bounded_counts(tmp_path):
+    keys = ("nhl_pp_grouped_keys", "nhl_pp_limited_keys", "nhl_pp_unverified_lines", "nhl_pp_unstored_lines")
+    rows = [_line(i, counts=dict.fromkeys(keys, v)) for i, v in enumerate((83, True, -1, "private"))]
+    (tmp_path / "member-runs.jsonl").write_bytes(b"".join(rows))
+    assert [item["counts"] for item in status.recent(tmp_path)] == [{}, {}, {}, dict.fromkeys(keys, 83)]
+
+
 def test_board_mark_deadlines_are_numeric_and_do_not_hide_other_errors(tmp_path):
     lines = [_line(i, counts={"nhl_board_mark_timeouts": value, "nhl_board_check_errors": 2})
              for i, value in enumerate((1, -1, True, "private"))]
