@@ -1,10 +1,9 @@
 """How many member-API requests one board opening makes while the server is busy, in a real browser against the real routes and
-made-up lines. The counts are printed as a warning of the run, so the same test gives the number before and after a change.
+made-up lines. The counts are printed and part of the failure text, so the same test gives the number before and after a change.
 
 The busy server is the one of the live captures of 2026-12-31: every tab check is answered from an ageing copy (deferred), both apps
 have lines in every league, and one more league (MLB) is empty and slow to read again."""
 import time
-import warnings
 from collections import Counter
 
 import pytest
@@ -58,9 +57,8 @@ def opened(browser, site, path, ready, stay):  # noqa: F811
 
 def test_requests_of_one_board_opening_on_a_busy_server(browser, busy):  # noqa: F811
     n, calls = opened(browser, busy, "/#/board?sport=nba", "#hub-rows tr[data-record]", STAY_S)
-    warnings.warn(f"REQUESTS board: {sum(n.values())} in {STAY_S} s: {dict(n.most_common())}")
     start = [u for m, u in calls if m == "GET" and u == "state"]
     checks = Counter(u for m, u in calls if u.startswith("sport-lines?"))
-    assert len(start) == 1, f"{len(start)} reads of the account's state"
-    assert n["GET me"] == 1, f"{n['GET me']} reads of /me"
-    assert checks and max(checks.values()) <= 1, checks
+    said = f"REQUESTS board: {sum(n.values())} in {STAY_S} s: {dict(n.most_common())} checks {dict(checks)}"
+    print(said, flush=True)
+    assert len(start) == 1 and n["GET me"] == 1 and checks and max(checks.values()) <= 1, said
