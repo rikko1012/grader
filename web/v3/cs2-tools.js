@@ -291,13 +291,14 @@
     if (a.stat === 'kills' && a.line <= 12 && g.scope !== '1') lines.push(a.line + ' kills is the size of a headshots line.');
     if (d && !a.rec && a.refuse === 'not listed' && !a.nomatch) lines.push('No app lists this exact line right now.');
     const can = a.rec && !a.refuse, onSlip = a.rec && B().on(a.rec);
+    const own = a.rec && !onSlip && window.scoutOwnAdd ? window.scoutOwnAdd(a.rec) : '';        /* a pick for the member's own slip at 0U */
     return '<div class="c2-who">' + face(a.pid, a.name, 'is-big') + '<div><h2>' + esc(a.name) + '</h2><p>' + [a.role, a.team && a.opp ? esc(a.team) + ' vs ' + esc(a.opp) : esc(a.team || '')].filter(Boolean).join(' · ') + '</p><p>' + [when(a.start), a.rec ? esc(a.rec.offer.platform_label) : 'Typed line'].filter(Boolean).join(' · ') + '</p></div>' +
       '<div class="c2-bet"><b>' + esc(bet(a)) + '</b><span>' + STAT[a.stat] + '</span><span class="c2-dim">' + esc(a.scope) + (a.type !== 'standard' ? ' · ' + a.type[0].toUpperCase() + a.type.slice(1) : '') + '</span></div></div>' +
       '<div class="c2-nums">' + seal(a) + '<span class="c2-pct"><b>' + pc(a.p) + '</b>' + stakeOf(a) + '</span>' +
       fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</div>' +
       (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
       (lines.some(Boolean) ? '<ul class="c2-say">' + lines.filter(Boolean).map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
-      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On your slip' : 'Add to slip', can && !onSlip ? '' : ' disabled', 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
+      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On your slip' : own ? 'Add 0U' : 'Add to slip', (own ? ' data-own-0u aria-label="' + esc(own) + '"' : '') + (can && !onSlip ? '' : ' disabled'), 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
   }
   function paintAnswer() {
     const el = $('#c2-out'), a = G.a, d = G.d;

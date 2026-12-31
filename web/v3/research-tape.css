@@ -108,10 +108,12 @@
 #u-hub #hub-detail .rt-panel .rt-axis{text-indent:calc(-1 * var(--rt-axis-width));font-size:12px;color:var(--c-muted);font-weight:500}
 #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:84px}
 /* A constant price needs one axis tick. Leave the selected read above Add
-   on short phones, while preserving the volume of a moving chart. */
+   on short phones, while preserving the volume of a moving chart. The
+   installed app has the room already: there the chart is also the time
+   slider, and at 75% it would fall under 44 points. */
 @media (max-height:780px) {
   @container rt (max-width:410px) {
-    #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:38px}
+    html:not([data-fe-fit]) #u-hub #hub-detail .rt-panel .rt-prices.is-flat{height:38px}
   }
 }
 #u-hub #hub-detail .rt-panel .rt-prices:not(.is-flat){background:linear-gradient(180deg,color-mix(in srgb,var(--c-blue) 3%,transparent),transparent)}

@@ -68,14 +68,19 @@ def prop(p, env, match, i=0, stat="kills"):  # noqa: F811
     return row
 
 
+@pytest.mark.parametrize("genie", ["0", "1"], ids=["plain", "genie"])
 @pytest.mark.parametrize("width", [1101, 1280, 1440])
-def test_desktop_row_says_add_0u(cs2, env, width):  # noqa: F811
+def test_desktop_row_says_add_0u(cs2, env, monkeypatch, width, genie):  # noqa: F811
+    monkeypatch.setenv("SCOUT_GENIE", genie)                  # Genie's own button shares the cell
     p = cs2("/#/board?sport=cs2", width, 900)
     own = prop(p, env, MIXED).locator(".h-add")
+    assert p.locator("#hub-rows td.h-c-add .h-ask-btn").count() > 0 if genie == "1" else not p.locator("#hub-rows .h-ask-btn").count()
     own.evaluate("b=>b.scrollIntoView({block:'center'})")
-    picture(p, f"desktop-{width}-board")
+    picture(p, f"desktop-{width}-board" + "-genie" * int(genie))
     box = own.evaluate(SEEN, "td")
     assert box["text"] == "Add 0U" and box["font"] >= 11 and box["inside"] and box["fits"] and box["icon"] == "none" and box["h"] >= 32, box
+    room = own.evaluate("b=>{ const r=b.getBoundingClientRect(), row=b.closest('tr'); return [r.left-(row.querySelector('.h-ask-btn')||row.querySelector('.h-compare')).getBoundingClientRect().right, row.getBoundingClientRect().right-r.right]; }")
+    assert min(room) >= 4, room                                                    # clear of its neighbour and of the table's edge
     sync_api.expect(own).to_have_accessible_name(OWN)
     plain = prop(p, env, SECOND, 1, "hs").locator(".h-add")
     assert not plain.get_attribute("data-own-0u") and plain.get_attribute("aria-label").startswith(f"Add Made{SECOND + 1} ")
