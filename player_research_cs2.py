@@ -35,6 +35,7 @@ _MEM = membudget.BudgetLRU("supplemental_hltv", 12, max_items=64 if os.environ.g
 # copy of a scoreboard. Eviction or a failed refresh leaves no proof.
 _CALL_BATCH = membudget.BudgetLRU("call_proof_refs", 1, max_items=4096)
 _GENERATIONS = sequence(1)
+_MARKERS = threading.Lock()
 _EARLY = threading.local()                    # .on: card_ready's thread, which reads an entry again EARLY_S before a member would have to
 EARLY_S = 270
 SCOPES = {"map1": 1, "maps12": 2, "maps13": 3}
@@ -180,9 +181,12 @@ def _cached(key, ttl, read):
 
     def load():
         if key[0] == "games":
-            marker = [next(_GENERATIONS), key, None]
-            for mid in key[1:]:
-                _CALL_BATCH.put(mid, marker, cost=240)
+            # Keep the order of overlapping batches identical on every
+            # shared match. Never hold this lock during a scoreboard read.
+            with _MARKERS:
+                marker = [next(_GENERATIONS), key, None]
+                for mid in key[1:]:
+                    _CALL_BATCH.put(mid, marker, cost=240)
         result = read()
         stamp = time.monotonic()
         _MEM.put(key, (stamp, result))

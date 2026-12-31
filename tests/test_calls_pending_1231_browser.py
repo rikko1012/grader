@@ -17,6 +17,77 @@ def archive(row):
     return dict(sport="cs2", tab="calls", version="arch-1", player={"id": row["player_id"]}, calls=[call])
 
 
+@pytest.mark.parametrize("mode", ["arrive", "reverse", "leave", "complete", "partial", "error", "mismatch", "hidden"])
+def test_only_partial_calls_can_recheck_once_when_the_same_scores_arrive(phone, env, monkeypatch, mode):
+    monkeypatch.setenv("SCOUT_ARCHIVE_1220", "1")
+    monkeypatch.setenv("SCOUT_WB_CALLS", "1")
+    rows = {r["id"]: r for r in env.rows}
+    requested, scores, delayed = [], [], []
+
+    def handle(route):
+        q = parse_qs(urlsplit(route.request.url).query)
+        if q.get("tab") != ["calls"]:
+            return route.fulfill(json={"available": False})
+        reply = archive(rows[q["id"][0]])
+        requested.append(q)
+        if len(requested) == 1 or mode == "partial":
+            reply.update(calls=[], complete=mode == "complete")
+            if mode == "reverse":
+                delayed.append((route, reply))
+                return
+        route.fulfill(json=reply)
+
+    def setup(page):
+        page.route("**/api/upgrade/archive?*", handle)
+        page.route("**/api/upgrade/player-research?*", lambda route: scores.append(route))
+
+    p = phone("/#/board?sport=cs2", w=375, h=812, setup=setup)
+    panel = p.locator("#hub-detail .rc-panel")
+    picker = p.locator("#hub-detail .v3p-picker3 select")
+    p.locator('#hub-rows tr[data-record^="cs2|"]').filter(has_text="vargo").first.locator(".h-player").first.click()
+    picker.select_option("history")
+    panel.wait_for()
+    if mode == "reverse":
+        panel.get_by_text("Checking saved records", exact=False).wait_for()
+    elif mode == "complete":
+        panel.get_by_text("No verified calls", exact=False).wait_for()
+    else:
+        panel.get_by_text("Checking match results", exact=False).wait_for()
+    for _ in range(20):
+        if scores and requested:
+            break
+        p.wait_for_timeout(50)
+    assert len(requested) == len(scores) == 1
+    if mode == "leave":
+        picker.select_option("results")
+    if mode == "hidden":
+        p.evaluate("() => { Object.defineProperty(document, 'hidden', {value:true, configurable:true}) }")
+    row = p.locator("#hub-detail .h-card-head").first.evaluate("el => el.__v3Card.row")
+    data = dict(identity=dict(sport="cs2", book=row["offer"]["platform"], id=row["offer"]["offer_id"],
+                              revision=row["offer"]["revision"], stat=row["market"]["stat"],
+                              period=row["market"]["period"], player=row["player"]["key"],
+                              event_id=row["event"]["id"], history_until=row.get("history_until")),
+                source="HLTV", details={"source": "HLTV"})
+    if mode == "mismatch":
+        data["identity"]["id"] = "another"
+    scores[0].fulfill(json=data, status=503 if mode == "error" else 200)
+    if mode == "hidden":
+        p.wait_for_timeout(350)
+        assert len(requested) == 1
+        p.evaluate("() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')) }")
+    if delayed:
+        p.wait_for_timeout(250)
+        delayed[0][0].fulfill(json=delayed[0][1])
+    if mode in ("arrive", "reverse", "hidden"):
+        panel.get_by_text("vs Against vargo").wait_for(timeout=5000)
+    elif mode in ("partial", "mismatch", "error"):
+        panel.get_by_role("button", name="Check again").wait_for(timeout=5000)
+    p.wait_for_timeout(250)
+    assert picker.input_value() == ("results" if mode == "leave" else "history")
+    assert len(requested) == (2 if mode in ("arrive", "reverse", "partial", "hidden") else 1)
+    assert requested[-1] == requested[0] and len(scores) == 1
+
+
 @pytest.mark.parametrize("mode", ["complete", "leave", "close", "switch", "late", "long", "manual", "abandon"])
 def test_calls_pending_on_history(phone, env, monkeypatch, mode):
     monkeypatch.setenv("SCOUT_ARCHIVE_1220", "1")

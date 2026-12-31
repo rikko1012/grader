@@ -209,7 +209,11 @@
         if (record || hints.length) html += '<footer><p>' + hints.join(' ') + '</p>' + record + '</footer>';
       }
     } else if (!s.pending && !s.reading && !s.error && !s.queued) {
-      html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
+      if (!personal && s.waitForScores && s.ctx.researchState === 'loading')
+        html += '<p role="status" class="rc-note">Checking match results…</p>';
+      else if (!personal && s.incomplete)
+        html += '<div class="rc-retry"><p>No calls verified yet for this line.</p>' + button('retry','Check again') + '</div>';
+      else html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
     }
     if (panel.__rcHtml === html) return;
     panel.__rcHtml = html;
@@ -337,8 +341,29 @@
     s.resume = resume;
     s.nextCheck = setTimeout(resume,delay);
   }
+  // A live lookup may have raced the same player's completed scoreboard.
+  // Make one new read only after the matching research packet was accepted.
+  function scoresArrived(s) {
+    if (!s.waitForScores || s.pending || s.ctx.researchState !== 'ready' || !current(s)) return false;
+    if (document.hidden) {
+      if (!s.onScoresVisible) {
+        s.onScoresVisible = () => {
+          s.onScoresVisible = null;
+          scoresArrived(s);
+        };
+        document.addEventListener('visibilitychange',s.onScoresVisible,{once:true});
+      }
+      return false;
+    }
+    s.waitForScores = false;
+    s.recheckedScores = true;
+    request(s);
+    return true;
+  }
   async function request(s) {
     if (!s.enabled || s.pending || !current(s)) return;
+    if (s.onScoresVisible) document.removeEventListener('visibilitychange',s.onScoresVisible);
+    s.onScoresVisible = null;
     const follow = !!s.queued;
     if (s.resume) document.removeEventListener('visibilitychange',s.resume);
     clearTimeout(s.nextCheck);
@@ -347,7 +372,7 @@
     s.queued = false; s.pending = true; s.error = false; s.loadingCalls = follow;
     const {r,header} = s.ctx;
     render(current(s),s);
-    let reply, progressing = false;
+    let reply, progressing = false, waiting = false;
     const query = new URLSearchParams({tab:'calls',sport:r.sport,book:r.offer.platform,id:r.offer.offer_id});
     if (r.sport === 'cs2') query.set('defer','1');
     // Only an explicit pending response may schedule another read. A changed
@@ -358,6 +383,7 @@
         if (!current(s)) return;
         if (delay && document.hidden) break;
         progressing = false;
+        waiting = s.ctx.researchState === 'loading';
         reply = await header.api('archive?' + query);
         if (r.sport !== 'cs2' || reply?.sport !== 'cs2' || reply.tab !== 'calls' || reply.pending !== true) break;
         progressing = true;
@@ -375,6 +401,9 @@
     if (progressing && s.round < spacedChecks.length) scheduleCheck(s);
     const archive = reply?.available === false ? {rows:[]} : verify(s.ctx,reply);
     s.archive = archive; s.error = !archive && !s.queued; s.read = true;
+    s.incomplete = r.sport === 'cs2' && !!archive?.partial && reply?.complete === false;
+    s.waitForScores = s.incomplete && waiting && !s.recheckedScores;
+    if (scoresArrived(s)) return;
     render(panel,s);
   }
   async function ensureMine(s) {
@@ -415,6 +444,7 @@
         ensureMine(s);
       }
       if (s.enabled && !s.pending && !s.read) request(s);
+      else if (scoresArrived(s)) return;
       render(panel,s);
     });
     return '<section class="rx-panel rc-panel" aria-label="Saved history" data-rc-panel="' + s.token + '"></section>';

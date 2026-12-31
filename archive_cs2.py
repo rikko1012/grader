@@ -845,6 +845,10 @@ def calls_generation(x):
 
 def _player_calls(index, pid, stat, scope, book):
     direct = index.get(str(pid), [])
+    if scope == "12" and getattr(index, "room", 0) < 0:
+        # We discarded the supplemental index as a unit. The verified
+        # direct records remain useful but no longer prove a complete sample.
+        return direct, True, ()
     waiting = getattr(index, "pairs", {}).get((str(pid), stat))
     if not waiting or scope != "12":
         return direct, False, ()
@@ -860,7 +864,10 @@ def _player_calls(index, pid, stat, scope, book):
             r, push, m = json.loads(row)
             call = _call(r, push, m, game=game, at=index.at) if game else None
             if not call:
-                partial |= m["book"] == book
+                # A second book for a direct unit could still invalidate
+                # that unit. Don't report an exhaustive record until checked.
+                direct_unit = units.get(m["slug"])
+                partial |= m["book"] == book or bool(direct_unit and direct_unit.book == book)
                 continue
             key = call["match"]
             units[key] = None if key in units else _compact(call)
@@ -905,7 +912,7 @@ def calls_doc(srv, x, reader=None, now=None, *, bounded=False):
             raise CallsPending("research changed while reading")
     settled = [c for c in counted if c["result"] != "push"]
     summary = None
-    if len(settled) >= SUMMARY_MIN:
+    if not partial and len(settled) >= SUMMARY_MIN:
         n = len(settled)
         won = sum(1 for c in settled if c["grader_side_won"])
         summary = {"calls": n, "grader_side": won, "other_side": n - won, "pushes": len(counted) - n,

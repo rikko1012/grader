@@ -254,7 +254,7 @@
    const span=first===end?'One reading time. No earlier movement assumed.':day(first)+' '+clock(first)+' – '+day(end)+' '+clock(end)+' · Local time';
    return panel('Line movement',span,apps.map(chart).join('')+details('Price log · '+entries.length,log));
  }
- V.playerExtras=function({r,doc,head,side,research,sample}){
+ V.playerExtras=function({r,doc,head,side,research,researchState,sample}){
    const header=head.__v3Card, offers=arr(header.offers);
    let news='', matches='', links='', manual='';
    if(!r.player?.key||!r.event?.id||header.doc!==doc)return {};
@@ -270,7 +270,7 @@
    try{manual=V.testLine?.({r,doc,head,header,side,sample}) || '';}catch{}
    const replays=news;news='';
    try{news+=V.researchTape?.({r,doc,head,header,side,offers,research}) ?? timeline(r,doc,offers);}catch{try{news+=timeline(r,doc,offers);}catch{}}
-   try{news+=V.researchCalls?.({r,doc,head,header,side,offers,research,sample})||'';}catch{}
+   try{news+=V.researchCalls?.({r,doc,head,header,side,offers,research,researchState,sample})||'';}catch{}
    /* audit-cards-1231: no Line history tab for the empty form alone. A member who is on the tab keeps it. */
    news=replays||news||head.parentElement?.dataset.v3tab==='history'?replays+manual+news:'';
    return {matchup:matches,markets:links,history:news?'<div class="rx-detail">'+news+'</div>':''};

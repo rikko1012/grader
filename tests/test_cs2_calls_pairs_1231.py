@@ -93,6 +93,7 @@ def test_late_proof_never_reloads_p1_and_expires_from_shared_answers(pair, reque
     monkeypatch.setattr(A, "_meta_for", track)
     cold = ready(request_calls)
     assert cold["total"] == 6 and cold["complete"] is False
+    assert cold["summary"] is None
     assert ready(request_calls) == cold
     put(_game())
     doc = ready(request_calls)
@@ -110,6 +111,7 @@ def test_budget_exhaustion_preserves_direct_calls_only(pair, request_calls, monk
     monkeypatch.setattr(pairs, "PAIR_BYTES", 8)
     doc = ready(request_calls)
     assert [c["forecast_id"] for c in doc["calls"]] == ids[1:]
+    assert doc["complete"] is False and doc["summary"] is None
     index = A._IDX["markets"]["hs", "12"]
     assert not index.pairs and index.room < 0
 
@@ -161,6 +163,27 @@ def test_unproven_schedule_never_repairs_a_rejected_forecast(pair, request_calls
     assert [r["forecast_id"] for r in ready(request_calls)["calls"]] == ids[1:]
 
 
+def test_overlapping_batch_markers_are_ordered_before_read(pair, monkeypatch):
+    put = P._CALL_BATCH.put
+    marked = []
+
+    def publish(mid, marker, **kwargs):
+        assert P._MARKERS.locked()
+        marked.append(mid)
+        return put(mid, marker, **kwargs)
+
+    def read():
+        assert not P._MARKERS.locked()
+        return _game()
+
+    monkeypatch.setattr(P._CALL_BATCH, "put", publish)
+    P._cached(("games", MID, 41), P.TTL, read)
+    first = P.call_game(MID)[0]
+    P._cached(("games", 42, MID), P.TTL, read)
+    assert marked == [MID, 41, 42, MID]
+    assert first and P.call_game(MID)[0] > first
+
+
 def test_new_failed_or_evicted_batch_cannot_fall_back_to_old_duplicate(pair, request_calls):
     _, ids, _, put = pair
     put(_game())
@@ -190,6 +213,10 @@ def test_unit_collision_precedes_book_selection(pair, request_calls, other_recei
     with sqlite3.connect(learning.DB_PATH) as db:
         db.execute("UPDATE meta SET v=? WHERE k='p1_units'", (json.dumps(record),))
     db.close()
+    if other_receipt == "direct":
+        before = ready(request_calls, book="prizepicks")
+        assert before["total"] == 1 and before["complete"] is False
+        assert before["summary"] is None
     put(_game())
     assert [r["forecast_id"] for r in ready(request_calls)["calls"]] == ids[1:]
     assert ready(request_calls, book="prizepicks")["calls"] == []
