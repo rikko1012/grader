@@ -52,6 +52,8 @@ _CONTRACTS = {
     # The worker and capture file must agree before the web can display a late full-game log.
     "tests/test_nhl_full_1230.py": {"sports.new_sports.current_quotes", "sports.new_sports.member",
         "sports.new_sports.member_research", "sports.new_sports.nhl_full", "sports.new_sports.quotes",
+        # The mixed goalie / skater worker fixture appends a goalie box before the web replay.
+        "sports.new_sports.store", "sports.tests.test_nhl_pp_goalies_1230.cards",
         "sports.tests.test_pp_nhl_period_research_1226.NOW", "sports.tests.test_pp_nhl_period_research_1226.item",
         "sports.tests.test_pp_nhl_period_research_1226.offer", "sports.tests.test_pp_nhl_period_research_1226.setup"},
     # The first-period proof from the worker's pass through the price reader to the web board, over the next pass.

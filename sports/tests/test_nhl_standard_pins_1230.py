@@ -102,7 +102,10 @@ def test_short_interrupted_batch_cannot_hide_exact_current_standard_pages(regula
                 read.prime_nhl = interrupted
                 yield read
 
+        planned = set()
+
         def incomplete(self, players, end):
+            planned.add(self.path)
             for pid in cold:
                 self.slots.pop(pid, None)
             plan(self, players, end)
@@ -111,8 +114,10 @@ def test_short_interrupted_batch_cannot_hide_exact_current_standard_pages(regula
             mp.setenv(SWITCH, str(int(enabled)))
             mp.setattr(store, "history_batch", delayed)
             mp.setattr(mr, "time", SimpleNamespace(monotonic=lambda: start+elapsed[0]))
+            mp.setattr(pages, "time", mr.time)
             mp.setattr(pages.Pages, "plan", incomplete)
             n, rows, metrics = build(regular, 60)
+            assert planned == {root / "history.db", root / "splits" / "history.db"}
         return n, rows, metrics, reads, elapsed[0]
 
     old, before, prior, calls, wall = replay(False)
@@ -152,6 +157,9 @@ def test_schedule_hint_never_reads_renews_or_survives_the_source_pin(regular, mo
     with store.history_batch(reuse_nhl=True) as read:
         read.prime_nhl = lambda *a: None
         start = monotonic()
+        # This test needs a pinned, partially planned page. Disk contention
+        # must not skip the setup and accidentally test the cold path.
+        monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: start))
         slate = pages.Slate(read, at(60), start+11)
         slate.prime(path, ids, start+2.8)
         page = slate.files[path]
