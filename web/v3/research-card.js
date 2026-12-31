@@ -7,7 +7,7 @@
  const e=x=>V.esc(String(x??'')), frac=x=>n(x)?num(100*x)+'%':'—', pct=x=>n(x)?num(x,0)+'%':'—';
  const id=r=>[r.sport,r.offer.platform,r.offer.offer_id].join('|');
  const label=r=>r.offer.platform_label||r.offer.platform;
- const stat=r=>window.scoutCardUI?.statName?.(r)||r.market.stat_label||r.market.stat||'';
+ const stat=r=>window.scoutNames?.statName?.(r)||r.market.stat_label||r.market.stat||'';
  const word=s=>s==='over'?'Over':'Under', marker=(s,d='')=>'<b>'+e(s)+'</b>'+(d?'<small>'+e(d)+'</small>':'');
  const table=(labels,rows)=>'<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+labels.map(l=>'<th scope="col">'+e(l)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
  const row=(...items)=>'<tr><td>'+items.join('</td><td>')+'</td></tr>';
@@ -128,7 +128,7 @@
      const marks=matching.filter(x=>n(x.value)), mean=marks.length?marks.reduce((s,x)=>s+x.value,0)/marks.length:null;
      content+='<div class="rx-oprice" data-expire="'+time+'">'+panel('Match price',h.odds_source||'Market', '<div class="rx-dual">'+metric(num(h.win_pct)+'%',r.player.team+' win')+(n(h.draw_pct)?metric(num(h.draw_pct)+'%','Draw'):'')+
        (marks.length>=3?metric(num(mean),'Avg. '+stat(r)+' in '+marks.length+' at similar odds'):'')+'</div>'+
-       (marks.length>=3?'<button type="button" data-split-action="odds" data-split-bin="'+b+'">See games at '+(20*b)+'–'+(20*b+20)+'% odds</button>':''))+'</div>';
+       (marks.length>=3?'<button type="button" data-split-action="odds" data-split-bin="'+b+'">See '+(r.sport==='soccer'||r.sport==='tennis'?'matches':'games')+' at '+(20*b)+'–'+(20*b+20)+'% odds</button>':''))+'</div>';
    }
    content+=gamePrices(r,h,now)+f;
    if(defense.length){

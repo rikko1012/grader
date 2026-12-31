@@ -28,7 +28,7 @@
   const variant = r => txt(r.market.line_type) || 'standard';
   const now = ctx => ctx.header.now?.() ?? Date.now();
   const title = ctx => [ctx.r.offer.platform_label || ctx.r.offer.platform, variant(ctx.r) !== 'standard' ? variant(ctx.r) : '',
-    word(ctx.side), ctx.r.market.stat_label, ctx.r.market.period_label].filter(Boolean).join(' · ');
+    word(ctx.side), globalThis.scoutNames?.statName?.(ctx.r) || ctx.r.market.stat_label, ctx.r.market.period_label].filter(Boolean).join(' · ');
   const identity = (r, side) => JSON.stringify([r.sport, r.player.id, r.event.id, r.event.start_utc, r.market.stat,
     r.market.period, variant(r), r.offer.platform, r.offer.offer_id, r.offer.revision, r.offer.line, side]);
   let serial = 0;

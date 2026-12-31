@@ -8,7 +8,7 @@
  const signed=x=>n(x)?(x>0?'+':'')+f(x,2):'—';
  const list=a=>Array.isArray(a)?a:[];
  const mean=a=>a.length?a.reduce((a,b)=>a+b,0)/a.length:null;
- const stat=r=>r.market.stat_label||r.market.stat;
+ const stat=r=>globalThis.scoutNames?.statName?.(r)||r.market.stat_label||r.market.stat;
  const states=new WeakMap();
  const tabs={matchup:'Series length',similar:'Against this team',role:'Role & results'};
  let sequence=0;

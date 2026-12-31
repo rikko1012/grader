@@ -22,7 +22,7 @@
   const pulse = icon('M3 19h18M3 14l6-6 4 4 8-9m-6 0h6v6',20);
   const sliders = icon('M3 6h3m4 0h11M3 18h11m4 0h3M8 4a2 2 0 1 0 0 4 2 2 0 1 0 0-4m8 12a2 2 0 1 0 0 4 2 2 0 1 0 0-4');
   const section = (action, name) => '<button type="button" data-study-go="' + action + '">' + name + right + '</button>';
-  const title = c => c.stat || text(c.r.market.stat_label) || text(c.r.market.stat).replace(/_/g, ' ');
+  const title = c => c.stat || text(globalThis.scoutNames?.statName?.(c.r)) || text(c.r.market.stat_label) || text(c.r.market.stat).replace(/_/g, ' ');
   const active = c => num(c.line) && c.comparable && (!c.research?.history_scope || c.research.history_scope === c.r.market.period);
   const basis = c => c.line === c.offeredLine ? 'Line ' : 'Test line ';
   const side = c => c.side === 'over' || c.side === 'under' ? c.side : null;
@@ -436,7 +436,7 @@
     const rows = src.filter(g=>g?.group === allowed && num(g.value) && text(g.label) && g.label.length < 96).slice(0,6);
     if (!rows.length) return '';
     return '<section class="pgs-section">' + heading(allowed,'') + '<dl class="pgs-facts">' +
-      rows.map(g=>'<div><dt>'+esc(window.scoutCardUI?.measureName?.(g.label) || g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
+      rows.map(g=>'<div><dt>'+esc(window.scoutNames?.measureName?.(g.label) || g.label)+'</dt><dd>'+pretty(g.value)+'</dd></div>').join('') + '</dl></section>';
   }
   function guide(c, prefs) {
     const l = c.line, integer = countLine(c.r.market, l), whole = Number.isInteger(l);

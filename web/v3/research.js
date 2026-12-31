@@ -990,7 +990,7 @@
      return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
    };
    /* the name the row and the card print (upgrade-cards.js statName); the feed's own names stay searchable in labels */
-   const printed=r=>String(globalThis.scoutCardUI?.statName?.(r)||r.market.stat_label||r.market.stat);
+   const printed=r=>String(globalThis.scoutNames?.statName?.(r)||r.market.stat_label||r.market.stat);
    function collectMarket(x,r){
      x.n++;
      if(finite(r.scout?.projection))x.projected++;
@@ -1174,7 +1174,7 @@
          if(!over&&!under||ctx.rows.has(id))continue;
          ctx.rows.set(id,r);
          const sides=over&&under?'Over / Under':over?'Over':'Under', kind=r.market.line_type==='goblin'?'Goblin':r.market.line_type==='demon'?'Demon':'Alternate';
-         const meta=[r.market.stat_label,r.market.period_label].filter(Boolean).map(e).join(' · ');
+         const meta=[printed(r),r.market.period_label].filter(Boolean).map(e).join(' · ');
          const options=r.ladder_size>1?r.ladder_size+' lines':kind;
          rows.push(button('more-open','<span class="rx-market-copy"><b>'+e(r.player.name)+'</b><small>'+meta+'</small><small>'+e(r.event.label||'')+'</small></span>'+
            '<span class="rx-more-offer"><small>'+sides+'</small><b>'+e(String(r.offer.line))+'</b><small>'+e(options)+'</small></span>',id));

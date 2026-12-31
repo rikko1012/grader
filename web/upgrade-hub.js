@@ -1027,7 +1027,7 @@ export function mount(C) {
   /* QOL 2026-11-07: case, accents and extra spaces never hide a row ("jokic" finds Jokić, " vargo  " finds vargo). The same exact
      strings, only folded (fold is defined once near the top of mount); one folded copy per record (records are replaced on every board read) */
   const SEARCH_TEXT=new WeakMap();
-  const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,globalThis.scoutCardUI?.statName?.(r),r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[]),r.sport==='cs2'&&r.market.stat==='hs'?'HS head shots':''].join(' '));SEARCH_TEXT.set(r,t);}return t;};
+  const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,globalThis.scoutNames?.statName?.(r),r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[]),r.sport==='cs2'&&r.market.stat==='hs'?'HS head shots':''].join(' '));SEARCH_TEXT.set(r,t);}return t;};
   const supplemental=(id,sports)=>H.research?.exchange?.rows?.(id,sports)||[];
   /* Board and market finder. Combine fields on one actual offer. Never borrow a
      player's name from one line and its market, opponent or period from another. */
@@ -2902,7 +2902,7 @@ export function mount(C) {
     }
     const app=appOdds(r), books=bookOddsAt(r);
     const bt=books.length?books.slice(0,2).map(({q,parts})=>`${BOOK_SHORT[q.offer.platform]||q.offer.platform_label} ${parts.filter(Boolean).map(([sd,d])=>(r.scout.side?'':(sd==='over'?'O ':'U '))+fmtDec(d)).join(' / ')}`).join(' · ')+(books.length>2?` +${books.length-2}`:''):'No book odds at this line';
-    const btitle=books.length?`Sportsbook prices at exactly ${r.offer.line}${r.scout.side?` for the ${sideWord(r.scout.side)}`:''}: `+books.map(({q,parts})=>`${q.offer.platform_label} ${parts.filter(Boolean).map(([sd,d])=>sideWord(sd)+' '+fmtDec(d)).join(', ')}`).join('; '):`No sportsbook prices ${r.player.name} ${r.market.stat_label} at exactly ${r.offer.line} right now`;
+    const btitle=books.length?`Sportsbook prices at exactly ${r.offer.line}${r.scout.side?` for the ${sideWord(r.scout.side)}`:''}: `+books.map(({q,parts})=>`${q.offer.platform_label} ${parts.filter(Boolean).map(([sd,d])=>sideWord(sd)+' '+fmtDec(d)).join(', ')}`).join('; '):`No sportsbook prices ${r.player.name} ${statOf(r)} at exactly ${r.offer.line} right now`;
     return cell((app?app.text+' · ':'')+bt,(app?app.title+'. ':'')+btitle);
   }
   /* the real alternatives for this prop (other books, other lines) as one small button; the detail is in its tooltip and the card's Lines tab */
@@ -3010,7 +3010,7 @@ export function mount(C) {
   }
   const propLines=group=>group.slice(1).map(x=>statOf(x)+' '+x.offer.line+' · '+x.market.period_label).join('\n');
   /* audit-cards-1231: the printed name of a prop (upgrade-cards.js statName): one name per sport, stat and period */
-  const statOf=r=>window.scoutCardUI?.statName?.(r)??(r.market.stat_label||''), named=r=>({...r.market,stat_label:statOf(r)});
+  const statOf=r=>window.scoutNames?.statName?.(r)??(r.market.stat_label||''), named=r=>({...r.market,stat_label:statOf(r)});
   // Avoid a repeated split like "1st Period Shots on Goal 1st period".
   function scopedStat(m){
     const stat=m.stat_label||'', period=m.period_label||'';
@@ -5347,7 +5347,7 @@ export function mount(C) {
     /* #31: the empty message only when there really is no log; the board's saved counts ("Went Under in 3 of the last 10") are one */
     if(Number.isFinite(line)&&!games.length&&H.detailState!=='loading'&&!hltvOnly(r)&&Object.values(C.tallies(r)||{}).some(t=>t&&t.n>0))return '';
     if(!games.length&&r.related_games&&H.detailDoc?.related_boxes)return '<p class="h-history-note">See Stats for the player’s final box scores.</p>';
-    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||(r.view_only||dotaNoData(r,H.detailDoc)?'This card lists no past games for this player.':'No comparable game log for this exact stat and period. Check the Stats tab for available context.'))+'</p>';
+    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||(r.view_only||dotaNoData(r,H.detailDoc)?'This card lists no past '+unitWord(r,2)+' for this player.':'No comparable game log for this exact stat and period. Check the Stats tab for available context.'))+'</p>';
     const ten=games.slice(0,10), values=ten.map(g=>g.value), over=values.filter(x=>x>line).length, under=values.filter(x=>x<line).length, pushes=values.length-over-under;
     const avg=values.reduce((a,b)=>a+b,0)/values.length, sorted=[...values].sort((a,b)=>a-b), middle=Math.floor(values.length/2), median=values.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
     const last5=values.slice(0,5), previous5=values.slice(5,10), mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
@@ -5696,7 +5696,7 @@ export function mount(C) {
       ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${suggestions.map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.asked===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
       ${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${lostLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${!genie||G.guide?' open':''}><summary>Grader evidence guide${genie&&permLine()?' &amp; AI settings':''}</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>${permLine()}
-      <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
+      <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(statOf(r))}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;

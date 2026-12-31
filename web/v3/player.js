@@ -831,7 +831,7 @@
   /* a window label with its real count: "Average L20" over 16 results reads "Average L20 · 16 games" (never a bare L20) */
   function winLabel(r, label, size, n) { return n < size ? label + ' · ' + n + ' ' + unitOf(r, n) : label; }
   /* the printed name of the prop (web/upgrade-cards.js statName): one name per sport, stat and period */
-  function statOf3(r) { var ui = window.scoutCardUI; return String((ui && ui.statName ? ui.statName(r) : r.market.stat_label) || ''); }
+  function statOf3(r) { var ui = window.scoutNames; return String((ui && ui.statName ? ui.statName(r) : r.market.stat_label) || ''); }
   function genericGrid(r, doc) {
     var all = series(doc), line = samePeriod3(r, doc) ? lineNum(r.offer.line) : null, inv = r.scout && r.scout.side === 'under';
     if (!all.length) return '';
@@ -2341,7 +2341,7 @@
     rows.sort(function (a,b) { return group(a).localeCompare(group(b)) || a.offer.line - b.offer.line || keyOf(a).localeCompare(keyOf(b)); });
     var buttons = rows.map(function (q) {
       var m = q.market, o = q.offer, side = o.over && o.over.offered ? 'over' : 'under', current = keyOf(q) === id;
-      var level = levels[m.line_type] || 'Standard', title = m.stat_label || m.stat, period = m.period_label || m.period;
+      var level = levels[m.line_type] || 'Standard', title = statOf3(q) || m.stat, period = m.period_label || m.period;
       var cut = (o.over && o.over.offered && o.under && o.under.offered ? 'Over / Under ' : cap1(side) + ' ') + raw(o.line);
       end = Math.min(end, lineEnd(q, now));
       return '<button type="button" data-id="' + esc(keyOf(q)) + '" data-cut="' + esc(String(o.line)) +
@@ -3065,7 +3065,7 @@
     return null;
   }
   /* a source's own field name ("Xg", "Full Match Keeper Conceded") in the words the rest of the card uses */
-  function named3(k) { var ui = window.scoutCardUI; return ui && ui.measureName ? ui.measureName(k) : k; }
+  function named3(k) { var ui = window.scoutNames; return ui && ui.measureName ? ui.measureName(k) : k; }
   function factsOf(r, doc) {
     var s = r.sport, out = [], add = function (k, v, n) { if (v != null && v !== '' && !HEDGE3.test(String(v))) out.push({k: named3(k), v: String(v), n: n || ''}); };
     var role = String((r.player && r.player.role) || '').trim();
@@ -3288,7 +3288,7 @@
       if (p && p.dv != null) cand.push({d: Math.abs(p.dv) < 1e-9 ? 0 : p.dv * up, html: 'On ' + esc(p.names) + ' the player averages <b class="sc-num">' + esc(fx(p.v, 1)) + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map, ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : 'below') + ' the line’s pace of ' + esc(p.pace.text) + '.', smp: p.n + ' HLTV maps, last 12 months', tag: RES});
     }
     if (!samePeriod3(r, doc) && series(doc).length) {
-      ctx.push({html:'The game log covers a different period from this line. View the recorded results in Trends.', smp:'', tag:''});
+      ctx.push({html:'The ' + unitOf(r, 1) + ' log covers a different period from this line. View the recorded results in Trends.', smp:'', tag:''});
     }
     if (sc.chance_withheld) ctx.push({html: 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), smp: '', tag: ''});
     if (r.offer.moved_from != null && line != null) ctx.push({html: 'This line opened at <b class="sc-num">' + esc(r.offer.moved_from) + '</b> and is now <b class="sc-num">' + esc(line) + '</b>.', smp: bookAge(r.offer), tag: ''});
@@ -3409,7 +3409,7 @@
         (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
           'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
         form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. The new role may differ.' :
-        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
+        'Based on ' + esc(form.n) + ' results for this stat and period. Recent ' + unitOf(r, 2) + ' carry more weight.') + ((r.scout || {}).ga ? '' : ' No grade or stake.') + '</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);
         if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {

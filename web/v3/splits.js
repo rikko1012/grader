@@ -1554,7 +1554,7 @@
         + (ranks ? '<p>Defense rank compares field goal percentage allowed in each zone. #1 allows the lowest percentage.</p>' : '');
     }
     if (tracking.length) body += (zones.length ? '<h5>Tracked plays</h5>' : '') + '<div class="v3s-facts">'
-      + tracking.map(t => fact(window.scoutCardUI?.measureName?.(t.label) || t.label, one(t.value), [plain(t.unit), t.n + (t.n === 1 ? ' game' : ' games')].filter(Boolean).join(' · '))).join('') + '</div>';
+      + tracking.map(t => fact(window.scoutNames?.measureName?.(t.label) || t.label, one(t.value), [plain(t.unit), t.n + (t.n === 1 ? ' game' : ' games')].filter(Boolean).join(' · '))).join('') + '</div>';
     body += explore(c, ['stats.shot_attempts', 'stats.three_attempts', 'stats.usage_pct', 'stats.minutes']);
     return {shooting: sportPanel(zones.length ? 'Shooting by zone' : 'Tracked plays', note, body, data),
       shootingLabel: zones.length ? 'Shooting' : 'Tracking'};
