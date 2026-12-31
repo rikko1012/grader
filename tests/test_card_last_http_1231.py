@@ -41,12 +41,14 @@ def test_a_card_answers_while_its_board_is_graded_again(env, monkeypatch, sport)
         monkeypatch.setattr(listings, "LIVE", {})
         _app_list(env, monkeypatch, sport)
         monkeypatch.setattr(grades, "current_player_card", lambda *a: None)      # a card the one-player pass cannot answer
+    if sport == "nfl":
+        monkeypatch.setattr(cr, "_whole_line", lambda *a: True)                  # no NFL player of this fixture has a saved file
     for key in cards(env, sport):
         path = "line?sport={}&book={}&id={}".format(*key)
         status, first, _ = raw(env, path)
         assert status == 200
         if cr._LAST.get(key) is not None:
-            break                                    # (a fixture player without a saved file is never kept)
+            break                                    # (a player without a saved file is never kept)
     assert cr._LAST.get(key) is not None, cr._NOT_KEPT
     make, hold, started = grades._make, threading.Event(), threading.Event()
 

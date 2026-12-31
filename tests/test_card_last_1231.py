@@ -265,6 +265,7 @@ def test_the_first_clock_of_the_card_is_its_end_and_reading_never_moves_it(slate
 def test_nothing_is_kept_from_an_unproven_board_or_a_price_that_is_over(slate):
     s = slate
     cr._LAST.clear()
+    cr._NOT_KEPT.clear()
     sig = cr.signature(*s.key)
     doc = json.loads(s.first)
     doc["record"]["offer"]["seen_at"] = listings._iso(s.p.now - 1800)
