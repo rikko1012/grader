@@ -1027,7 +1027,7 @@ export function mount(C) {
   /* QOL 2026-11-07: case, accents and extra spaces never hide a row ("jokic" finds Jokić, " vargo  " finds vargo). The same exact
      strings, only folded (fold is defined once near the top of mount); one folded copy per record (records are replaced on every board read) */
   const SEARCH_TEXT=new WeakMap();
-  const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[]),r.sport==='cs2'&&r.market.stat==='hs'?'HS head shots':''].join(' '));SEARCH_TEXT.set(r,t);}return t;};
+  const searchText=r=>{let t=SEARCH_TEXT.get(r);if(t==null){t=fold([r.player.name,r.player.team,r.event.label,r.market.stat_label,globalThis.scoutCardUI?.statName?.(r),r.event.competition_label,...(Array.isArray(r.player.aka)?r.player.aka:[]),r.sport==='cs2'&&r.market.stat==='hs'?'HS head shots':''].join(' '));SEARCH_TEXT.set(r,t);}return t;};
   const supplemental=(id,sports)=>H.research?.exchange?.rows?.(id,sports)||[];
   /* Board and market finder. Combine fields on one actual offer. Never borrow a
      player's name from one line and its market, opponent or period from another. */
@@ -2003,7 +2003,7 @@ export function mount(C) {
     const families=new Map();
     for(const r of sportRows){
       const id=statKey(r), family=families.get(id);
-      if(!family)families.set(id,{name:r.market.stat_label||r.market.stat,period:r.market.period,
+      if(!family)families.set(id,{name:statOf(r)||r.market.stat,period:r.market.period,
         period_label:r.market.period_label,sport:r.sport,pair:String(r.player?.name||'').includes(' + ')});
       else if(!family.mixed&&family.period!==r.market.period&&
         (!window.ScoutMetrics?.periodKey||window.ScoutMetrics.periodKey(family.period)!==window.ScoutMetrics.periodKey(r.market.period)))family.mixed=true;

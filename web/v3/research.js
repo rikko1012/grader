@@ -989,12 +989,14 @@
      const marks=Array.from(ids).slice(0,2).map(bookLogo).join('');
      return marks?'<span class="rx-market-marks" aria-hidden="true">'+marks+'</span>':'';
    };
+   /* the name the row and the card print (upgrade-cards.js statName); the feed's own names stay searchable in labels */
+   const printed=r=>String(globalThis.scoutCardUI?.statName?.(r)||r.market.stat_label||r.market.stat);
    function collectMarket(x,r){
      x.n++;
      if(finite(r.scout?.projection))x.projected++;
      x.apps.add(r.offer.platform_label||display(r.offer.platform));
      x.ids.add(r.offer.platform);
-     x.labels.add(r.market.stat_label||x.name);
+     x.labels.add(r.market.stat_label||x.name);x.labels.add(x.name);
      if(x.name!==r.market.stat_label&&r.market.stat_label)x.alias=r.market.stat_label;
    }
    function loadMarkets(){
@@ -1007,7 +1009,7 @@
        const id=r.sport+'|'+r.market.stat;
        let x=groups.get(id);
        if(!x){
-         const name=String(r.market.stat_label||r.market.stat),pair=String(r.player.name||'').includes(' + ');
+         const name=printed(r),pair=String(r.player.name||'').includes(' + ');
          const short=pair?name.replace(/\s*\(combo\)$/i,'')+' duo':shortMarkets[r.market.stat]||name;
          x={id,name,short,pair,stat:r.market.stat,sport:r.sport,n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
          x.periods=new Map();
@@ -1018,7 +1020,7 @@
        if(!period)continue;
        let bucket=x.periods.get(period);
        if(!bucket){
-         const name=M.familyName(r.market.stat_label||x.name);
+         const name=M.familyName(printed(r)||x.name);
          bucket={id,name,short:name,pair:x.pair,stat:x.stat,sport:x.sport,period,period_label:r.market.period_label||r.market.period,
            n:0,projected:0,apps:new Set(),ids:new Set(),labels:new Set(),alias:''};
          x.periods.set(period,bucket);
