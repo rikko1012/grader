@@ -1115,10 +1115,13 @@ def cpu_state():
 
 
 def _child_env(spec):
-    e = dict(os.environ)
+    from .kalshi_feed import SECRETS
+    e = {k: v for k, v in os.environ.items() if k not in SECRETS}       # no job needs Kalshi's key: only its own child has it
     e.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2",
               "PYTHONUNBUFFERED": "1"})
     e.update(spec.get("env") or {})
+    for k in SECRETS:                                                    # nor does a job's own list bring it back
+        e.pop(k, None)
     # Reuse one existing worker only when the normal publication slot does not exist.
     # The monotonic deadline includes process startup and all prebuilt work.
     e.pop("_SCOUT_RESEARCH_WINDOW", None)

@@ -47,6 +47,7 @@ def test_kalshi_props_offers_parses_live_schema():
                 "event_ticker": "KXNBAPTS-26DEC23UTANYK",
                 "title": "OG Anunoby: 25+ points",
                 "floor_strike": 24.5,
+                "strike_type": "greater",
                 "yes_ask_dollars": "0.2100",
                 "no_ask_dollars": "0.8500",
                 "expected_expiration_time": "2027-12-24T03:30:00Z",
@@ -57,6 +58,7 @@ def test_kalshi_props_offers_parses_live_schema():
                 "event_ticker": "KXNBAPTS-26DEC23UTANYK",
                 "title": "Closed Player: 10+ points",
                 "floor_strike": 9.5,
+                "strike_type": "greater",
                 "yes_ask_dollars": "0.50",
                 "no_ask_dollars": "0.50",
                 "expected_expiration_time": "2027-12-24T03:30:00Z",
@@ -87,6 +89,7 @@ def test_poll_kalshi_props_updates_state_and_offers(tmp_path):
                 "event_ticker": "KXNBAPTS-26DEC23UTANYK",
                 "title": "OG Anunoby: 25+ points",
                 "floor_strike": 24.5,
+                "strike_type": "greater",
                 "yes_ask_dollars": "0.2100",
                 "no_ask_dollars": "0.8500",
                 "expected_expiration_time": "2027-12-24T03:30:00Z",
@@ -116,7 +119,9 @@ class _Resp:
 
 
 def _market(ticker, player, line=24.5):
-    return {"ticker": f"{ticker}-26DEC23UTANYK-NYKX-1", "event_ticker": f"{ticker}-26DEC23UTANYK", "title": f"{player}: over", "floor_strike": line,
+    n = int(line + .5)
+    return {"ticker": f"{ticker}-26DEC23UTANYK-NYKX-{n}", "event_ticker": f"{ticker}-26DEC23UTANYK", "title": f"{player}: {n}+", "floor_strike": line,
+            "strike_type": "greater",
             "yes_ask_dollars": "0.21", "no_ask_dollars": "0.85", "expected_expiration_time": "2027-12-24T03:30:00Z", "status": "active"}
 
 

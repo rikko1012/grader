@@ -72,6 +72,7 @@ SWITCHES = (
     Switch("SCOUT_BOOK_HOTSTREAK", _W, "Reads HotStreak lines."),
     Switch("SCOUT_BOOK_KALSHI_PROPS", _W, "Reads Kalshi public player prop markets."),
     Switch("SCOUT_DFS_KALSHI_PROPS", _W, "Graded Kalshi player prop board tab."),
+    Switch("SPORTS_KALSHI_FEED", _BOTH, "Kalshi's live price stream for player props; does nothing until the sports service has Kalshi's read only key."),
     Switch("SCOUT_DFS_HOTSTREAK", _W, "Graded HotStreak board tab."),
     Switch("SCOUT_BOOK_THUNDERPICK", _W, "Thunderpick's Map 1 kill lines on the CS2 board."),
     # ---- display (never a grade input)
@@ -189,6 +190,9 @@ SWITCHES = (
 OWNER_ONLY = (
     Switch("SCOUT_APPLE_TESTERS", _W, "Purchases of Apple's test store (App Review, TestFlight) open the live product; needs SCOUT_APPLE_IAP=1 "
            "(apple_purchase.py).", value=""),
+    Switch("SCOUT_KALSHI_STD_1230", _W, "A Kalshi contract at a number no other app or sportsbook uses shows its chance without a letter: letters change.", value=""),
+    Switch("SCOUT_KALSHI_NEWEST_1230", _W, "Kalshi contracts are checked strictly and boards and cards show their newest reading: letters on cards can change.", value=""),
+    Switch("SPORTS_KALSHI_FEED_GRADES", _S, "Kalshi's live prices also enter the prices behind NBA and NFL letters: letters can change.", value=""),
 )
 
 

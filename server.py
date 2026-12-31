@@ -9475,6 +9475,8 @@ if __name__ == "__main__":
         import book_providers, novig_quotes, market_column
         if market_column.enabled() and ui_v3.ui_v3_default():
             novig_quotes.arm()
+        import workspace_sports
+        book_providers.KALSHI_LIVE = lambda: workspace_sports.kalshi_live(sys.modules[__name__])
         book_providers.start(workspace_api.data_dir())
     except Exception:
         traceback.print_exc()

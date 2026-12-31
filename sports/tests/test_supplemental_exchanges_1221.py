@@ -101,6 +101,28 @@ def test_ingest_real_schedule_shape_and_read_only_delivery(clk, monkeypatch):
     assert path.stat().st_mtime_ns == previous and len(calls) == 1
 
 
+def test_the_props_job_never_saves_a_streamed_price(clk, monkeypatch):
+    """The next read writes the saved rows back. A price of Kalshi's live stream, shown without a letter, must not get in among them: at the
+    file's limit it would take the place of a row a letter stands on."""
+    monkeypatch.setattr(se, "SERIES", {"nhl": se.SERIES["nhl"]})
+    doc = data(clk)
+    monkeypatch.setattr(net, "get_json", lambda url, **kw: doc)
+    assert se.collect("nba", GOOD, PLAYER, clk.t + 60)["stored"] == 1
+    path = member._default_root() / "nhl" / se.STATE
+    saved = se._file(path)["rows"]
+    extra = dict(saved[0], source_id="KXNHLAST-26DEC16SJVGK-SJMCELEBRINI71-1", stat="assists", line=.5, price_only=True)
+    monkeypatch.setattr(se, "_streamed", lambda sport, now, rows: rows + [dict(extra, seen=now, expires=now + 60)])
+    assert [r.get("price_only") for r in se.offers("nhl", clk.t)] == [None, True]
+    clk.t += 120                                                              # the saved row is still current, and another series is read
+    monkeypatch.setattr(net, "get_json", lambda url, **kw: {"events": [], "cursor": ""})
+    assert se.collect("nfl", GOOD, PLAYER, clk.t + 60)["stored"] == 1 and se._file(path)["rows"] == saved
+
+
+def test_an_unreadable_saved_row_is_no_answer_as_before(clk, monkeypatch):
+    monkeypatch.setattr(se, "_file", lambda path: {"rows": ["not a row"]})
+    assert se.offers("nhl", clk.t) == []
+
+
 @pytest.mark.parametrize("sport,series", [(k, v) for k, values in se.SERIES.items() for v in values])
 def test_whitelist_individual_game_threshold_only(clk, sport, series):
     doc = data(clk, sport, series)
