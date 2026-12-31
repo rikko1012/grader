@@ -3,8 +3,10 @@
 SPORTS_RESEARCH_TURNS_1231 ("1" by default). "0" = the former order: role averages always first, research from what is
 left of their 27 seconds, a plain round of the sports, and every failed build only "pending".
 On: role averages and research take turns at going first (own_turn), and inside research the sport that waited longest
-goes first, counted from its file or its last attempt, whichever is later. Both turns are on disk (first, turns.json)
-BEFORE the work starts, so a build cut by a restart or a kill has had its turn and the next sport follows.
+goes first, counted from its file or its last attempt, whichever is later. A file that readers still use but lose soon
+(_soon) goes before all of them, also between its own steps; after RUSH such turns another sport has one. Both turns are on
+disk (first, turns.json) BEFORE the work starts, so a build cut by a restart or a kill has had its turn and the next sport
+follows.
 Reasons in turns.json and in the job summary: time, size, archive, bad_row, storage, skipped_memory, no_file, no_players,
 interrupted (a stop during the build), step (one of several turns of a large league, research_steps), error.
 """
@@ -23,6 +25,8 @@ from . import config, flags, role_publish
 SPORTS = role_publish.SPORTS
 _WRITER = threading.Lock()
 FULL = 24                       # seconds; with less, or behind another sport, a build that ran out keeps its place
+LAST = 18 * 3600                # from this age on a file still in use goes first (_soon)
+RUSH = 3                        # turns in a row that such files may take from the others
 RETRY = 900                     # a build that failed for its own reason is not repeated on every pass
 
 
@@ -94,9 +98,26 @@ def _last():
             for sp, row in _ledger().items() if row.get("at")}
 
 
+def _soon(path, now):
+    """A file that readers still use but lose soon: snapshot() here and research_index on the web both stop at 24 h.
+    Why 18: files are renewed from 3 h on, so in a healthy job none gets this old and the order stays the plain one. Six
+    hours hold some 36 research turns when one comes every 10 minutes, 27 of them for these files, and a large league
+    needs several. A file older than 24 h has no privilege: nobody sees it, so its wait costs no reader anything more."""
+    try:
+        return LAST <= now - path.stat().st_mtime < role_publish.EXPIRY
+    except OSError:
+        return False
+
+
+def _rushed(ledger):
+    """Turns that files near their end took since another sport had one."""
+    return sum(row["rush"] for row in ledger.values() if type(row.get("rush")) is int)
+
+
 def _queue(ledger, now):
-    """The sports that waited longest first. A sport without a file joins behind the files that are due already."""
-    waits = {}
+    """Files near their end first, the oldest leading; then the sports that waited longest. A sport without a file joins
+    behind the files that are due already. After RUSH turns the files near their end are last once."""
+    waits, rank = {}, 0 if _rushed(ledger) < RUSH else 2
     for i, sp in enumerate(SPORTS):
         try:
             made = (folder() / (sp + ".json")).stat().st_mtime
@@ -107,14 +128,20 @@ def _queue(ledger, now):
         tried = min(row.get("turn", 0), now)
         if row.get("wait") and now - tried < RETRY:
             continue
-        waits[sp] = max(min(made, now), tried), i
+        waits[sp] = (rank, made, i) if _soon(folder() / (sp + ".json"), now) else (1, max(min(made, now), tried), i)
     return sorted(waits, key=waits.get)
 
 
 def _begin(ledger, sp, now):
     """Take the turn on disk first: a build that kills the process cannot come straight back."""
     old = ledger.get(sp) or {}
-    ledger[sp] = {"turn": now, "wait": True, "at": int(now), "result": "started"}
+    if _soon(folder() / (sp + ".json"), now):
+        rush = {"rush": (old["rush"] if type(old.get("rush")) is int else 0) + 1}
+    else:
+        rush = {}
+        for row in ledger.values():
+            row.pop("rush", None)
+    ledger[sp] = {"turn": now, "wait": True, "at": int(now), "result": "started", **rush}
     _keep(ledger)
     return old
 
@@ -127,6 +154,8 @@ def _end(ledger, sp, old, result, took, mb, cramped):
         # Too little room was left in this pass. Keep the place for a whole turn. Twice at most: behind another sport,
         # then behind role averages; the pass after that starts with this sport. Without such passes others follow.
         row.update(turn=old.get("turn", 0), wait=False, held=held + 1)
+        if row.get("rush"):
+            row["rush"] -= 1
     ledger[sp] = row
     _keep(ledger)
 

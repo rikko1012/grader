@@ -26,7 +26,7 @@ class World:
 
     def __init__(self, monkeypatch, tmp_path):
         self.now, self.base = T0, time.monotonic() + 1e6
-        self.role, self.cost, self.broken, self.kill = 27, {}, {}, set()
+        self.role, self.cost, self.broken, self.kill, self.fails = 27, {}, {}, set(), 2
         self.passes, self.current = [], None
         clock = SimpleNamespace(time=lambda: self.now, time_ns=lambda: int(self.now * 1e9),
                                 monotonic=lambda: self.base + self.now - T0)
@@ -65,7 +65,7 @@ class World:
             self.dead = True
             raise Killed
         if sport in self.broken:
-            self.now += 2
+            self.now += self.fails
             reader.failed = self.broken[sport]
             return None
         self.now += self.cost.get(sport, 8)
@@ -146,6 +146,50 @@ def test_the_file_nearest_to_its_end_goes_first(world):
     done = list(dict.fromkeys(done))
     assert done == ["nhl", "nba", "soccer", "tennis", "nfl", "valorant", "cod", "wnba", "cbb", "cfb"]
     assert "mlb" not in done                                             # two hours old: not due
+
+
+def _researched(world, passes):
+    return [sp for _ in range(passes) for sp in world.pass_()["order"] if sp != "roles"]
+
+
+def test_a_file_still_in_use_but_near_its_end_goes_before_lost_ones_between_its_steps_too(world):
+    for sp in pub.SPORTS:
+        world.file(sp, 40 * HOUR)                                        # lost for the readers already
+    os.unlink(pub.folder() / "cfb.json")
+    world.file("nhl", 19 * HOUR)
+    world.file("mlb", 18 * HOUR - 1800)                                  # not near its end yet
+    world.cost, world.fails = dict.fromkeys(pub.SPORTS, 25), 25
+    world.broken = {"nhl": "step"}
+    # Three steps, then a turn of another sport, whatever restarts between the passes.
+    assert _researched(world, 16) == ["nhl", "nhl", "nhl", "nba", "nhl", "nhl", "nhl", "cbb"]
+    world.broken = {}
+    assert _researched(world, 4) == ["nhl", "nfl"] and "nhl" in world.new()
+    assert "rush" not in str(world.last())                               # the turn of another sport ends the count
+
+
+def test_the_oldest_file_in_use_leads_and_a_lost_one_has_no_privilege(world):
+    for sp in pub.SPORTS:
+        world.file(sp, 1)
+    for sp, hours in dict(nba=18.5, nhl=23, wnba=20, tennis=24.5, cod=9).items():
+        world.file(sp, hours * HOUR)
+    world.cost = dict.fromkeys(pub.SPORTS, 25)
+    assert _researched(world, 10) == ["nhl", "wnba", "nba", "tennis", "cod"]
+
+
+def test_a_file_near_its_end_waits_after_a_failure_and_goes_on_alone_when_nobody_else_is_due(world):
+    for sp in pub.SPORTS:
+        world.file(sp, 1)
+    world.file("nhl", 19 * HOUR)
+    world.broken = {"nhl": "bad_row"}
+    assert _researched(world, 8) == ["nhl"]                              # 900 seconds, near its end or not
+    world.now += 900
+    world.broken = {"nhl": "step"}
+    assert _researched(world, 14) == ["nhl"] * 7
+    ledger = world.last()
+    ledger["nhl"]["rush"] = ledger["mlb"] = {"rush": "x", "turn": 1}
+    (pub.folder() / "turns.json").write_text(json.dumps(ledger))
+    world.broken = {}
+    assert _researched(world, 2) == ["nhl"] and "nhl" in world.new()
 
 
 def test_restarts_never_reset_the_order(world):

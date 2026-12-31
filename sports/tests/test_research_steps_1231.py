@@ -16,6 +16,26 @@ from sports.tests.test_research_turns_1231 import HOUR, T0, World
 
 NOW = datetime.fromtimestamp(T0, timezone.utc)
 PLAYERS = 40
+LEAGUES = ("cfb", "cbb", "nhl", "mlb", "valorant")
+
+
+def _box(sport, pid, day, bump):
+    """(source, rows of one player and day: stats and context). Every tenth player is a goalie or a starting pitcher."""
+    x, tenth = pid + day + bump, not pid % 10
+    if sport == "cbb":
+        return "espn", [({"min": 20, "pts": x, "reb": day % 7, "ast": 2}, dict(position="G"))]
+    if sport == "cfb":
+        return "espn", [({"rush_yds": x, "rush_att": 5, "rec": day % 3}, dict(position="RB"))]
+    if sport == "nhl":
+        return "nhl", [({"minutes": 60.0, "saves": x, "goals_allowed": day % 5} if tenth else
+                        {"minutes": round(9 + x / 7, 4), "shots_on_goal": x, "goals": day % 2},
+                        dict(position="G", role="goalie", goalie_started=True) if tenth else dict(position="CLRD"[pid % 4], role="skater"))]
+    if sport == "mlb":
+        return "mlb", [({"batters_faced": 20, "pitcher_strikeouts": x, "pitcher_outs": 15} if tenth else
+                        {"plate_appearances": 4, "hits": x, "runs": day % 3, "rbi": 1},
+                        dict(position="P", pitcher_started=True) if tenth else dict(position=("SS", "CF", "DH")[pid % 3]))]
+    return "vlr", [({"kills": x + n, "deaths": 10, "headshots": day % 9}, dict(scope=f"map{n}", map_position=n, map_id=f"{day}-{pid % 5}-{n}"))
+                   for n in (1, 2)]
 
 
 def _rows(sport, players=range(1, PLAYERS + 1), days=range(1, 26), seen=3, bump=0):
@@ -23,18 +43,31 @@ def _rows(sport, players=range(1, PLAYERS + 1), days=range(1, 26), seen=3, bump=
     for pid in players:
         for day in days:
             start = NOW - timedelta(days=day)
-            box = ({"min": 20, "pts": pid + day + bump, "reb": day % 7, "ast": 2} if sport == "cbb" else
-                   {"rush_yds": pid + day + bump, "rush_att": 5, "rec": day % 3})
-            out.append(history._row(sport, "espn", day * 10 + pid % 5, pid, f"Made Up {pid:03}", f"T{pid % 5}", f"O{(day + pid) % 5}",
-                                    start.isoformat(), (start + timedelta(hours=seen)).isoformat(), box, completed=True,
-                                    position="G" if sport == "cbb" else "RB", team_id=pid % 5 + 1, opponent_id=100 + (day + pid) % 5))
+            team, other = pid % 5 + 1, 100 + (day + pid) % 5
+            # Hockey and baseball rows name a team by its number alone; its label is in the roster files.
+            ids = sport in ("nhl", "mlb")
+            source, boxes = _box(sport, pid, day, bump)
+            for box, context in boxes:
+                out.append(history._row(sport, source, day * 10 + pid % 5, pid, f"Made Up {pid:03}", team if ids else f"T{team}",
+                                        other if ids else f"O{other}", start.isoformat(), (start + timedelta(hours=seen)).isoformat(), box,
+                                        completed=True, **context, **({} if ids else dict(team_id=team, opponent_id=other))))
     return out
+
+
+def rosters(sport, at, word="TEAM"):
+    """discover.py writes them again all day, each with the time of its read."""
+    if sport in ("nhl", "mlb"):
+        folder = db(sport).parent / "rosters"
+        folder.mkdir(exist_ok=True)
+        for tid in (*range(1, 6), *range(100, 105)):
+            (folder / f"{tid}.json").write_text(json.dumps({"observed_at": datetime.fromtimestamp(at, timezone.utc).isoformat(),
+                                                           "team": {"id": str(tid), "aliases": [str(tid), f"{word}{tid}"]}}))
 
 
 @pytest.fixture(scope="module")
 def stores(tmp_path_factory):
     folder = tmp_path_factory.mktemp("leagues")
-    for sport in steps.SPORTS:
+    for sport in LEAGUES:
         store.append(folder / (sport + ".db"), _rows(sport))
         with closing(sqlite3.connect(folder / (sport + ".db"))) as con:
             con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -47,9 +80,10 @@ def world(monkeypatch, tmp_path, stores):
     w = World(monkeypatch, tmp_path)
     monkeypatch.setenv("SPORTS_RESEARCH_STEPS_1231", "1")
     monkeypatch.setattr(steps, "time", reader.time)
-    for sport in steps.SPORTS:
+    for sport in LEAGUES:
         (tmp_path / "new_sports" / sport).mkdir(parents=True)
         shutil.copy(stores / (sport + ".db"), db(sport))
+        rosters(sport, w.now - 60)
     w.pace, w.read = 1, []
     real = reader._adder
 
@@ -89,7 +123,7 @@ def whole(monkeypatch, w, sport, at):
 _BUILD = reader.build
 
 
-@pytest.mark.parametrize("sport", steps.SPORTS)
+@pytest.mark.parametrize("sport", LEAGUES)
 def test_steps_give_the_bytes_of_one_read_even_with_imports_between_them(world, monkeypatch, sport):
     at = int(world.now)
     expected = whole(monkeypatch, world, sport, at)
@@ -103,8 +137,12 @@ def test_steps_give_the_bytes_of_one_read_even_with_imports_between_them(world, 
         # New results of a player already read and of one still to come; the second also claims an earlier time.
         store.append(db(sport), _rows(sport, (n, 90 + n), range(1, 3), seen=20, bump=500))
         store.append(db(sport), _rows(sport, (95 + n,), range(3, 5), seen=4, bump=900))
+        rosters(sport, at + 60 * n, "NEW")                              # read after the frozen time: not for this build
     assert n == 3 and pack(doc) == expected
     assert len(seen) == len(set(seen)) == PLAYERS                       # every player read once
+    assert {row[8] for row in doc["defense"]} >= {"nhl": {"", "G", "C"}, "mlb": {"", "SP", "SS"}}.get(sport, {""})
+    assert len(doc["players"]) == PLAYERS and all(row[3] for row in doc["players"]) and len({row[0] for row in doc["defense"]}) == 5
+    assert doc["unit"] == ("map" if sport == "valorant" else "game") and "NEW" not in str(doc["players"] + doc["defense"])
     # The next build has what was imported meanwhile.
     (world.folder / f"{sport}.json").write_bytes(b"{}")
     steps.published(world.folder, sport, at)
@@ -123,14 +161,14 @@ def test_the_job_publishes_only_a_complete_league_and_the_former_file_stays(worl
         world.pass_()
         for sp in world.new() - set(done):
             done[sp] = n
-        for sp in set(steps.SPORTS) - set(done):
+        for sp in set(LEAGUES) - set(done):
             path = world.folder / (sp + ".json")
             assert not path.exists() if sp == "cfb" else path.read_bytes() == b"{}"
     assert set(done) == set(pub.SPORTS)
     assert max(p["took"] for p in world.passes) <= 27
-    assert max(n for sp, n in done.items() if sp not in steps.SPORTS) <= 14     # a league in steps holds nobody up
-    assert max(done.values()) <= 20
-    for sp in steps.SPORTS:
+    assert max(n for sp, n in done.items() if sp not in LEAGUES) <= 14          # a league in steps holds nobody up
+    assert max(done.values()) <= 36
+    for sp in LEAGUES:
         doc = json.loads((world.folder / (sp + ".json")).read_bytes())
         assert len(doc["players"]) == PLAYERS and doc["defense"]
         assert (world.folder / (sp + ".json")).stat().st_mtime == doc["at"]     # its age is the age of the data
@@ -248,7 +286,7 @@ def test_a_bad_row_is_named_and_its_repair_is_read_by_the_next_build(world):
 
 
 def test_switch_off_is_one_read_and_other_sports_never_step(world, monkeypatch):
-    assert steps.on("cbb") and steps.on("cfb") and not steps.on("nhl") and not steps.on("nba")
+    assert {sp for sp in pub.SPORTS if steps.on(sp)} == set(LEAGUES)
     monkeypatch.setenv("SPORTS_RESEARCH_STEPS_1231", "0")
     assert not steps.on("cbb")
     monkeypatch.setattr(pub, "SPORTS", ("cbb",))
@@ -257,6 +295,36 @@ def test_switch_off_is_one_read_and_other_sports_never_step(world, monkeypatch):
     world.now += 1000
     world.pace = 0
     assert pub.run(18) == {"cbb": "published"} and not list(world.folder.glob("*.steps*"))
+
+
+def test_sums_saved_by_the_former_release_go_on(world, monkeypatch):
+    at = int(world.now)
+    expected = whole(monkeypatch, world, "cbb", at)
+    for sport in ("cbb", "nhl"):
+        assert turn(world, sport, at) == (None, "step")
+        path = steps._file(world.folder, sport)
+        head, rest = path.read_bytes().split(b"\n", 1)
+        head = json.loads(head)
+        assert head["version"] == 1 and len(head.pop("teams")) == (10 if sport == "nhl" else 0)
+        path.write_bytes(json.dumps(head).encode() + b"\n" + rest)
+        first = world.read[0]
+        doc, word = turn(world, sport, at)
+        assert word == "step" and (world.read[0] == first) is (sport == "nhl")  # without its labels hockey starts over
+    doc, _ = turn(world, "cbb", at)
+    assert pack(doc) == expected
+
+
+def test_a_hockey_file_near_its_end_is_renewed_in_steps_before_it_is_lost(world):
+    for sp in pub.SPORTS:
+        world.file(sp, 30 * HOUR)
+    world.file("nhl", 20 * HOUR)
+    world.cost = dict.fromkeys(pub.SPORTS, 25)
+    for n in range(1, 7):
+        world.pass_()
+        if "nhl" in world.new():
+            break
+    assert n == 6                                                       # roles, step, roles, step, roles, published
+    assert len(json.loads((world.folder / "nhl.json").read_bytes())["players"]) == PLAYERS
 
 
 def test_the_player_index_serves_every_step(stores):

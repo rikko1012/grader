@@ -1,9 +1,9 @@
 """Finished sums that wait for the next turn are thrown away when the history file changed in between."""
 import pytest
-from sports.tests.test_research_steps_1231 import (world, stores, steps, db, turn, whole, pack,
+from sports.tests.test_research_steps_1231 import (world, stores, LEAGUES, db, turn, whole, pack,
                                                   _replaced, _cut, _vacuumed)
 
-@pytest.mark.parametrize('sport', steps.SPORTS)
+@pytest.mark.parametrize('sport', LEAGUES)
 @pytest.mark.parametrize('change', [_replaced, _cut, _vacuumed])
 def test_changed_after_done(world, monkeypatch, sport, change):
     world.pace = 0

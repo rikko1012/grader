@@ -340,13 +340,14 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
 - Research files (research-turns-1231, `SPORTS_RESEARCH_TURNS_1231=0` = as before): the idle `new-sports-import` pass gives
   its 27 s to role averages and to the research files (`research-120d/<sport>.json`: Matchup, what a team allows, past
   results) in turns. Before, role averages went first in every pass and could use all of it; no research file was made for
-  7 hours on Dec 31. Inside research the sport that waited longest goes first. `research-120d/first` and `turns.json` hold
+  7 hours on Dec 31. Inside research the sport that waited longest goes first; a file 18 to 24 h old, still shown but
+  not for long, goes before all others, at most 3 turns in a row (`rush` in `turns.json`). `research-120d/first` and `turns.json` hold
   both orders over a restart; deleting them is safe (a new round). `new_sports_import.research.last` in admin/ops shows every
   sport's last attempt: time, result, seconds, highest memory in MB. A result other than `published` names the reason:
   `time`, `size` (a row or cell limit), `archive`, `bad_row`, `storage`, `skipped_memory`, `no_file`, `no_players`,
   `interrupted`. Such a sport is tried again after 15 min; its earlier file stays until it is 24 h old.
 - Research in steps (`SPORTS_RESEARCH_STEPS_1231=0` = one read of the whole league, as for the other sports): college
-  football and college basketball are read player by player over several passes. `research-120d/<sport>.steps` keeps the
+  football, college basketball, hockey, baseball and Valorant are read player by player over several passes. `research-120d/<sport>.steps` keeps the
   sums (made-up leagues of 98,000 and 154,000 rows: 2.8 MB; at most 12 MB) and the last attempt says `step`. The file is
   replaced only after the last player; its age counts from the first pass, whose view of the store all passes share. New
   imports join the next build. A replaced, restored, vacuumed or rotated store, a damaged file, or 12 h without an end

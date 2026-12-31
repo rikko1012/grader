@@ -204,8 +204,10 @@ def _label(team):
     return next((short(v) for v in team.get("aliases") or [] if short(v) and not short(v).isdigit()), "")
 
 
-def _team_lookup(folder, c, deadline):
-    labels, events = {}, {}
+def _team_labels(folder, c, deadline):
+    """{team id: label} from the roster files of nhl and mlb. A file counts only if it was read before the catalog's time,
+    and the files are renewed all day: a build of several turns asks once, in its first turn."""
+    labels = {}
     if c.sport in ("nhl", "mlb"):
         for i, path in enumerate((folder / "rosters").glob("*.json")):
             _check(deadline)
@@ -218,6 +220,13 @@ def _team_lookup(folder, c, deadline):
                 label = _label(team)
                 # the board's short NHL codes (TB, LA, NJ, SJ), so "opponent" on the card and in the index is one word
                 labels[path.stem] = _NHL_SHORT.get(label, label) if c.sport == "nhl" else label
+    return labels
+
+
+def _team_lookup(folder, c, deadline, labels=None):
+    events = {}
+    if labels is None:
+        labels = _team_labels(folder, c, deadline)
 
     def lookup(row):
         ctx, eid = row["context"], row["event_id"]
@@ -297,10 +306,11 @@ def _maps(c, rows, lookup, markets):
                   league=title, key=pid, opponent_id=oid, team_id=tid)
 
 
-def _adder(folder, c, deadline):
-    """The one way a player's games enter the catalog, for a whole build and for a build in steps."""
+def _adder(folder, c, deadline, labels=None):
+    """The one way a player's games enter the catalog, for a whole build and for a build in steps (labels: _team_labels
+    of its first turn)."""
     sport = c.sport
-    lookup = _team_lookup(folder, c, deadline)
+    lookup = _team_lookup(folder, c, deadline, labels)
     markets = {**research.MARKETS[sport], **research.LOG_ONLY.get(sport, {})}
     if sport == "valorant":
         markets["headshots"] = ("headshots",)

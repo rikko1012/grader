@@ -1,13 +1,13 @@
-"""Research catalogs of the two college leagues, read over several turns of the import job.
+"""Research catalogs of the large leagues, read over several turns of the import job.
 
-One whole-league read must fit into one turn or it is thrown away. These two stores are the largest, so the league is read
+One whole-league read must fit into one turn or it is thrown away. These stores are the largest, so the league is read
 player by player and the sums are kept in research-120d/<sport>.steps between turns. A turn that ends early goes on
 behind the last complete player. Only a league read to its last player becomes a catalog; until then the caller keeps the
 former file.
 
-One build is one frozen view: the cutoff time and the newest stored row of its first turn. What is imported meanwhile
-joins the NEXT build (these stores receive rows all day, so starting over at every import would never end). A file that
-was replaced, restored, vacuumed or rotated starts over, and so does a build older than MAX_AGE.
+One build is one frozen view: the cutoff time, the newest stored row and the team labels of its first turn. What is
+imported meanwhile joins the NEXT build (these stores receive rows all day, so starting over at every import would never
+end). A file that was replaced, restored, vacuumed or rotated starts over, and so does a build older than MAX_AGE.
 
 SPORTS_RESEARCH_STEPS_1231 ("1" by default). "0" = one read of the whole league, as for every other sport. A left-over
 .steps file is then never read; deleting it is safe at any time.
@@ -21,8 +21,8 @@ from offer_contracts.research import Catalog
 
 from . import research_catalog as reader
 
-SPORTS = ("cfb", "cbb")
-VERSION = 1
+SPORTS = ("cfb", "cbb", "nhl", "mlb", "valorant")
+VERSION = 1                     # "teams" joined later without a new number: sums of cfb and cbb on disk stay good
 MAX_AGE = 12 * 3600
 MAX_BYTES = 12 * 1024 * 1024    # of the saved sums; the published file keeps its own 6 MiB limit
 SAVE = 2.5                      # seconds kept back for writing the sums
@@ -117,6 +117,9 @@ def _load(folder, sport, at, deadline):
                 raise ValueError("another build")
             c = Catalog(sport, head["at"], reader._SOURCES[sport], deadline=deadline)
             c.labels = head["labels"]
+            teams = head.get("teams", None if sport in ("nhl", "mlb") else {})
+            if type(teams) is not dict:
+                raise ValueError("no team labels")
             # Only the number of known players matters: a player's games never cross two turns.
             c.player_ids = dict.fromkeys(range(head["ids"]))
             cells, end = [], None
@@ -135,7 +138,7 @@ def _load(folder, sport, at, deadline):
         for (a, b, d, e), cell in cells:
             c.cells[leagues[a], stats[b], roles[d], others[e]] = cell
             c.team_samples += len(cell[2])
-        return c, {k: head[k] for k in ("after", "done", "source")}
+        return c, dict({k: head[k] for k in ("after", "done", "source")}, teams=teams)
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError) as exc:
@@ -149,7 +152,7 @@ def _load(folder, sport, at, deadline):
 
 def _read(db, path, c, state, deadline, guard):
     """Add whole players until the league, the time or the memory ends. -> the memory error that ended it, or None."""
-    add = reader._adder(path.parent, c, deadline)
+    add = reader._adder(path.parent, c, deadline, state["teams"])
     moved = False
     for pid, games in reader._players(db, c, deadline, state["after"], state["source"][4]):
         add(games)
@@ -187,8 +190,12 @@ def _turn(sport, at, deadline, guard, folder):
         with reader._reader(path, deadline) as db:
             if saved and not reader._same_source(db, path, saved[1]["source"]):
                 saved = None
-            c, state = saved or (Catalog(sport, at, reader._SOURCES[sport], deadline=deadline),
-                                 {"after": "", "done": False, "source": reader._source(db, path)})
+            if saved:
+                c, state = saved
+            else:
+                c = Catalog(sport, at, reader._SOURCES[sport], deadline=deadline)
+                state = {"after": "", "done": False, "source": reader._source(db, path),
+                         "teams": reader._team_labels(path.parent, c, deadline)}
             pressure = _read(db, path, c, state, deadline, guard)
         _save(folder, c, state)
         if pressure or not state["done"] or time.monotonic() > deadline - FINISH:
