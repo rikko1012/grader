@@ -1,5 +1,5 @@
 """cut-1231, the page: a board with lines taken out ("partial") is asked for again soon, also after "nothing new", until the complete one is
-there. All requests use the local fixture."""
+there. The rule is the same for every sport. All requests use the local fixture."""
 import json
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -19,35 +19,35 @@ def test_a_short_board_asks_again_until_the_complete_one_is_there(phone, monkeyp
         sport = parse_qs(url.query).get("sport", ["cs2"])[0]
         if key == "me":
             doc = route.fetch().json()
-            doc["sports"] = {"cs2": True, "nhl": True}
-            doc["features"]["new_sports"] = {"nhl": True}
+            doc["sports"] = {"cs2": True, "nba": True}
+            doc["features"]["new_sports"] = {}
             return route.fulfill(json=doc)
         if key == "board-first":
             return route.fulfill(json={"sport": sport, "first": None})
         if key == "board":
             rows, tag = [], '"x"'
-            if sport == "nhl":
+            if sport == "nba":
                 calls.append(time.monotonic())
                 tags.append(route.request.headers.get("if-none-match"))
                 if len(calls) == 2:
                     return route.fulfill(status=304, headers={"ETag": '"short"'})
-                rows = [line(n, time.time(), "nhl", ln=n + .5) for n in ((4,) if len(calls) == 1 else (4, 7))]
+                rows = [line(n, time.time(), "nba", ln=n + .5) for n in ((4,) if len(calls) == 1 else (4, 7))]
                 tag = '"short"' if len(calls) == 1 else '"whole"'
             body = json.loads(board_of(rows, sport, board_at=stamp(time.time())))
-            if sport == "nhl" and len(calls) == 1:
+            if sport == "nba" and len(calls) == 1:
                 body = {"partial": 1, **body}
             return route.fulfill(content_type="application/json", headers={"ETag": tag}, body=json.dumps(body))
         if key == "market-edge":
             return route.fulfill(json={"sport": sport, "as_of": stamp(time.time() - 1), "props": {}, "rows": {}})
         if key == "sport-lines":
-            return route.fulfill(json={"sport": sport, "books": ["underdog"] if sport == "nhl" else []})
+            return route.fulfill(json={"sport": sport, "books": ["underdog"] if sport == "nba" else []})
         if key == "hits":
             return route.fulfill(json={"rows": {}, "complete": True})
         if key in ("state", "bell", "mine", "alert-delivery"):
             return route.fallback()
         return route.fulfill(status=404, json={})
 
-    p = phone(path="/#/board?sport=nhl", setup=lambda p: p.route("**/api/upgrade/**", serve), wait=None, until="domcontentloaded")
+    p = phone(path="/#/board?sport=nba", setup=lambda p: p.route("**/api/upgrade/**", serve), wait=None, until="domcontentloaded")
     p.wait_for_function("document.querySelector('#hub-rows tr[data-record]')?.innerText.includes('4.5')", timeout=20000)
     p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].some(r => r.innerText.includes('7.5'))", timeout=25000)
     print("asked again after", [round(b - a, 1) for a, b in zip(calls, calls[1:])], tags)
