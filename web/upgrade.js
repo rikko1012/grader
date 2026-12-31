@@ -1292,6 +1292,13 @@
      open where the server tracks the row (manual_track, or a row with no flags at all): 0U, no EV (#499). manual_track is read
      whatever features.ga_guards says (it exists only under SCOUT_GA_ROW_FLAGS), so each rollback restores #499 on its own. */
   const gaGuards = () => R.me?.features?.ga_guards === true;
+  /* cs2-personal-1231 (rollback SCOUT_CS2_PERSONAL_0U_1231=0 = no mark on the row): a CS2 pick shown at 0U that a member may put on an own
+     slip. The mark only opens the member's own Add; the server proves the row again on every check and save. It never opens an
+     automated path, an expected value or an app link. */
+  const personal0u = (r) => { const s = r?.scout, o = r?.offer; return !!(r?.sport === "cs2" && r.personal_0u === true && s && s.ga === "ga-1" && s.units === 0
+    && (s.side === "over" || s.side === "under") && r.research_only === true && r.slip_ok === false && !s.hold && !s.std && !s.letter_held && !s.chance_withheld
+    && s.offer_fact?.actionable !== false && !r.extra && !r.view_only && !r.inventory_only && r.state?.kind === "ok" && (r.market?.line_type || "standard") === "standard"
+    && o?.over?.offered === true && o.under?.offered === true && slipOffer(r)); };
   // Board and priced allocations can expire while the quote, grade and
   // personal tracking remain current. Use the service clock on every action.
   function stakeExpired(r) {
@@ -1320,7 +1327,7 @@
   const autoBlocked = (r) => adviceBlocked(r) || (R.me?.features?.selection_price === true && r?.scout?.stake_basis === "board" && r.scout.units_model === 0);
   function addRefusal(rec, side) {
     if (rec.cs2_research_only) return rec.scout.hold.reason;
-    const open = layerLeg(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
+    const open = layerLeg(rec) || personal0u(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
     if (!open && rec.scout?.ga && rec.slip_ok === false && rec.manual_track !== true) return 'Model grade only. This line is excluded from slips.';
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error || R.boards[rec.sport]?.early || R.sharedEarly === rec.sport)
       return "Rechecking this line. Try again when the board reconnects.";
@@ -1992,7 +1999,7 @@
     T.copyBusy = false;
     paintTray();
     if (launched("slip") && sig() !== before) { say("Your slip changed. Press Copy again."); return; }
-    if (!c || !c.ok) { say(`The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
+    if (!c || !c.ok || c.personal) { say(c?.personal ? "A 0U pick stays on your own slip." : `The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
     const text = entryText(e), copied = () => say(`Copied ${e.label} entry as text`);
     try { await navigator.clipboard.writeText(text); copied(); } catch (err) {
       /* a phone lets a page copy only right after a tap: when the check took longer, one more tap copies the checked picks */
@@ -2467,7 +2474,9 @@
       current.shown.p === info.row.scout.p_side && personalSide(info.row);
     const label = refused && !info.withheld ? "Recheck this pick" : legLabel(l), against = refused || /^(?:Grader|Scout) side/.test(label);
     const read = personal ? `${esc(label)} ${pct(current.shown.p)}` : against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
-    const seen = info ? null : layerShown(l), stake = personal ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
+    const zeroRow = info ? info.row : R.boards[l.sport]?.recs.get(offerKey(l.book, l.row_id));
+    const zero = !refused && (!c || c.ok) && zeroRow?.event.id === l.event_id && zeroRow.offer.revision === l.rev && zeroRow.scout?.side === l.side && zeroRow.personal_0u === true && personal0u(zeroRow);
+    const seen = info ? null : layerShown(l), stake = personal || zero ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
     const boardStake = stake > 0 && info?.row?.scout?.stake_basis === "board";
     const stakeUntil = stake > 0 && isNum(info?.row?.scout?.stake_until) ? Math.min(info.until, info.row.scout.stake_until * 1000) : null;
     if (stakeUntil != null) HUB?.noteDeadline?.(stakeUntil);
@@ -2625,7 +2634,7 @@
     return `<section class="u-entry${ready ? " ready" : ""}${c && !c.ok && !prog ? " refused" : ""}${prog ? " building" : ""}" aria-label="${esc(e.label)} entry"><div class="u-entry-h"><span>${esc(e.label)}<small>${esc([...new Set(e.legs.map((l) => SPORTS[l.sport]))].join(" + "))} · ${plural(e.legs.length, "pick")}</small></span>${seg}</div>
       ${e.legs.map((l, i) => legHtml(l, phase, c && c.open && c.open.legs ? c.open.legs[i] : null, i + 1, head && head.legs ? head.legs[i] : null, t2 && t2.legs ? t2.legs[i] : null)).join("")}
       <div class="u-entry-foot">${unverified ? '<p class="u-dim">Refresh the board and recheck these picks.</p>' : terms.some(d => d.term) ? '<p class="u-dim">Pick multipliers apply to the selected sides. Confirm the final payout in Underdog.</p>' : ""}${math}${quote}${entryP}${rules}${open}
-        <div class="u-acts"><button class="u-btn${!open && can ? " u-gold" : ""}" type="button" ${can && !busy ? "" : "disabled"} data-u="track" data-id="${esc(e.key)}">${busy ? "Tracking" : "Track"}</button><button class="u-btn" type="button" ${ready ? "" : "disabled"} data-u="copy" data-id="${esc(e.key)}">${T.copyBusy ? "Checking" : "Copy"}</button></div></div></section>`;
+        <div class="u-acts"><button class="u-btn${!open && can ? " u-gold" : ""}" type="button" ${can && !busy ? "" : "disabled"} data-u="track" data-id="${esc(e.key)}">${busy ? "Tracking" : "Track"}</button>${c?.personal ? "" : `<button class="u-btn" type="button" ${ready ? "" : "disabled"} data-u="copy" data-id="${esc(e.key)}">${T.copyBusy ? "Checking" : "Copy"}</button>`}</div></div></section>`;
   }
   function slipTab() {
     const n = T.legs.length, phase = slipPhase();
@@ -3029,7 +3038,7 @@
      before it is tapped. A copy is used for as long as the board itself is kept (BOARD_KEEP), and only while its row is the row it was
      read for: line, prices, side, chances, letter, stake, projection, hold. A row that changed drops the copy and the card reads again. */
   const cardsReady = () => window.scoutFast === true && !TOKEN && !SESSION.ended && !SESSION.changed && R.me?.features?.cards_ready !== false && !!window.scoutCards;
-  const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, !!r.history?.l5?.n,
+  const rowSig = (r) => JSON.stringify([r.offer.line, r.offer.revision, r.offer.moved_from, r.offer.over, r.offer.under, r.state, r.event.start_utc, r.event.status, r.slip_ok, r.personal_0u === true, !!r.history?.l5?.n,
     Object.entries(r.scout).filter(([f]) => f !== "forecast_at").sort(([a], [b]) => (a < b ? -1 : 1))]);
   const SHOWN = ["side", "p_side", "p_over", "p_under", "grade", "units", "projection", "hold", "exchange_until", "donor_until"];
   const sameShown = (a, b) => a.offer.line === b.offer.line && a.history_until === b.history_until && a.scout.alternate_until === b.scout.alternate_until && SHOWN.every((f) => JSON.stringify(a.scout[f] ?? null) === JSON.stringify(b.scout[f] ?? null));
@@ -3857,7 +3866,7 @@
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, startState, marketReceipt: doc => marketReceipts.get(doc), lockTime: event => locks.get(event)?.at,
         forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personal0u, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

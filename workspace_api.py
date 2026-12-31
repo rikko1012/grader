@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 import background_turn
 import board_parity
+import cs2_personal
 import every_track
 import gen_sports
 import grade_every
@@ -344,7 +345,7 @@ def reset():
         sys.modules["board_first"].reset()
     _PRIVATE.clear()
     _SNAP.pop("publication_watch", None)
-    _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, last={}, doc=None, gen=0, feeds={})
+    _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, personal=frozenset(), last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
     _SLIP_POOL.clear()
@@ -766,7 +767,7 @@ def _build(srv):
             failed.add(bk)
     if not any(docs.values()):
         raise RuntimeError("no board")
-    records, index, props = [], {}, {}
+    records, index, props, sources = [], {}, {}, []
     held_stats = 0
     cells = _parity_cells(srv, {x.get("graded_model") for p in docs.values() for x in (p or {}).get("rows") or []}) if board_parity.rows_on() else {}
     for bk, p in docs.items():
@@ -780,8 +781,10 @@ def _build(srv):
             if "payout" not in rec:
                 payout_modifiers.attach(rec)
             records.append(rec)
+            sources.append((rec, x))
             index[(_book(x), str(x.get("id")))] = x
             props.setdefault((rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12"), []).append((_book(x), str(x.get("id"))))
+    personal = cs2_personal.mark(srv, sources)              # a clean 0U pick a member may put on an own slip; the check proves it again
     feeds = {bk: _feed_state(srv, bk, docs.get(bk), bk in failed) for bk in BOOKS}
     import cs2_research_listings
     research = (cs2_research_listings.cards(srv, docs.get("underdog"), index, record_of)
@@ -809,7 +812,7 @@ def _build(srv):
             and feeds == _SNAP.get("feeds") and props == _SNAP.get("props") and research == _SNAP.get("research_cards")
             and index == previous and all(a == b for a, b in zip(index, previous)))
     _SNAP.update(at=now, body=body, index=previous if same else index, props=props, research_cards=research,
-                 held_stats=held_stats, hold_rev=rev, publication_watch=audit, feeds=feeds,
+                 held_stats=held_stats, hold_rev=rev, publication_watch=audit, feeds=feeds, personal=personal,
                  gen=_SNAP["gen"] if same else _SNAP["gen"] + 1, ua=ua)
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
@@ -1340,8 +1343,11 @@ def _check_sport(srv, l, snap, feeds, now, allowed, *, automated=False, generate
             return {"ok": False, "problems": [_pr(2, "not_gradable", "This line is on hold.")], "current": None}
     if l["sport"] == "cs2" and snap is None:
         return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
+    if automated and l["sport"] == "cs2" and cs2_personal.held(l, snap):
+        return {"ok": False, "problems": [_pr(2, "not_gradable", every_track.NOT_NOW)], "current": None}
     if not automated and l["sport"] in every_track.ESPORTS:
-        return every_track.esport(srv, l, _own_check(srv, l, snap, feeds, now))
+        got = every_track.esport(srv, l, _own_check(srv, l, snap, feeds, now))
+        return cs2_personal.gate(srv, l, got, snap, now) if l["sport"] == "cs2" else got
     if automated and generated and l["sport"] in sq.SPORTS and gen_sports.board_on():
         got = every_track.board_pick(srv, l, snap, feeds, now)            # gen-2: a letter only the board shows; None = the sport's own
         if got is not None:
@@ -1462,7 +1468,11 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
                     e["ev"]["header"] = head
         else:
             e["ev"] = {"available": False, "reason": "This entry has not passed its checks."}
-        if slip_header_v2_on(os.environ) and e["rule_ok"] and legs_ok:
+        personal = any(results[l["id"]].get("_personal") for l in ls)      # a 0U pick of the member's own: no value, no header, no app link
+        if personal and legs_ok and e["rule_ok"]:
+            e["ev"] = {"available": False, "reason": cs2_personal.NO_EV}
+            e["personal"] = True                     # the page offers no copy of it
+        if slip_header_v2_on(os.environ) and e["rule_ok"] and legs_ok and not personal:
             memo = {e["entry_type"]: e["ev"]}         # ev_legs here already carry the lc-1 hold (_held_leg above)
 
             def ev_for(name, _p=e["platform"], _l=ev_legs, _m=memo):
@@ -1472,7 +1482,7 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
             head2 = _slip_header_v2(platform, ls, results, ev_for, srv)
             if head2:
                 e["slip_header"] = head2
-        if e["trackable"]:
+        if e["trackable"] and not personal:
             link = _open_link(srv, e["platform"], ls, results)
             if link:
                 e["open"] = link
@@ -1771,7 +1781,7 @@ def _line_body_timed(srv, x, tm, snap=None):
     snap = _SNAP if snap is None else snap
     fc = forecast_for(srv, x)
     tm.mark("forecast")
-    rec = record_of(x)
+    rec = cs2_personal.card(srv, record_of(x), x, snap)
     prop_key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
     books = []
     for bk, i in snap["props"].get(prop_key, []):
@@ -6287,6 +6297,7 @@ def post_book_line(h, srv, q, member, scratch, name, n):
     else:
         result = _check_one(srv, l, snapshot(srv) if l['sport']=='cs2' else None, {}, now, allowed)
     if not result.get('ok'):return h.send(409,{'error':'This line changed, started or could not be verified. Refresh it first.'})
+    if result.get('_personal'):return h.send(409,{'error':cs2_personal.NO_LINK})
     url=result['_open']['ud'] if '_open' in result else srv.ud_row_link(l['row_id']) if l['sport']=='cs2' else _adapter(l['sport']).entry_link(result['_x'],l['side'])
     if not srv.pplink.ud_link_ok(url):return h.send(409,{'error':'The provider did not supply a verified link for this market.'})
     return h.send(200,{'url':url,'label':'Open in Underdog'})
@@ -6303,7 +6314,7 @@ def _payload(x, leg, res, e):
             "platform_label": rec["offer"]["platform_label"], "scout_side": rec["scout"]["side"], "on_side": leg["side"] == rec["scout"]["side"],
             "displayed_p": leg.get("shown_p") if leg["side"] == rec["scout"]["side"] else None, "grade": rec["scout"]["grade"], "units": rec["scout"]["units"],
             **({"units_model": rec["scout"]["units_model"]} if "units_model" in rec["scout"] else {}),     # ua-1: shown + model stake
-            "stake_reason": rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"], "forecast_p": fc.get("p_pick"), "forecast_at": fc.get("logged_at"),
+            "stake_reason": GA_STAKE_TEXT if res.get("_personal") else rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"], "forecast_p": fc.get("p_pick"), "forecast_at": fc.get("logged_at"),
             # lc-1: while the letter is held the member's receipt keeps no letter or stake (the pick log keeps both)
             "forecast_grade": "LEAN" if rec["scout"].get("letter_held") else fc.get("grade"),
             "forecast_units": 0.0 if rec["scout"].get("letter_held") or rec["scout"].get("ga") else fc.get("units"), "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
@@ -6373,7 +6384,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         else:
             f = _own_fields(x, l, r, e)
         # ap-1: the stake the member saw. An et-1 receipt has the shown numbers already: read again they would be reckoned twice
-        f["payload"] = _frozen(srv, l["sport"], f["payload"], None if "_every" in r else _leg_record(l["sport"], x))
+        f["payload"] = _frozen(srv, l["sport"], f["payload"], None if "_every" in r else cs2_personal.own(record_of(x)) if r.get("_personal") else _leg_record(l["sport"], x))
         rid = "rc-" + hashlib.sha256(f"{member}|{key}|{l['row_id']}|{f['line']}|{l['side']}|{f['offer_rev']}".encode()).hexdigest()[:20]
         receipts.append(dict(f, receipt_id=rid, member=member, slip_id=slip_id, leg_no=i, tracked_at=now, platform=key, scratch=scratch))
     slip = {"slip_id": slip_id, "member": member, "tracked_at": now, "platform": key, "entry_type": e.get("entry_type"), "sports": e.get("sports"),

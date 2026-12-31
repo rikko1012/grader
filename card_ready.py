@@ -232,7 +232,8 @@ def _read_row(sport, book, rid, board):
         return None if x is None else (seen(_rec(x)), [], "pending")
     props, more = board.get("props") or {}, None
     if sport == "cs2":
-        rec = api.record_of(x)
+        import cs2_personal
+        rec = cs2_personal.kept(api.record_of(x), board, (book, rid))
         key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
     else:
         rec = _rec(x)
