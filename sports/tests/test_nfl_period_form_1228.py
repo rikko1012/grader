@@ -357,3 +357,13 @@ for(const row of rows){
 }
 """
     subprocess.run([node, "-"], input=script, text=True, check=True, timeout=10)
+
+
+def test_the_card_finds_its_own_row(tmp_path):
+    """SOC-2's pattern for a period row: the served end is the one inside the snapshot's own form."""
+    import player_research
+    rec = record(board(run(seed(tmp_path))), line())
+    ident = player_research.identity(grade_every.view(rec, now=NOW))
+    snap = {"index": {(ident["book"], ident["id"]): {"rec": json.dumps(rec)}}}
+    assert ident["history_until"] and player_research.bound(snap, ident)
+    assert not player_research.bound(snap, dict(ident, history_until=ident["history_until"] - 1))

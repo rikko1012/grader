@@ -99,7 +99,17 @@ def bound(snap, ident):
     r = x.get("rec", x)
     if isinstance(r, (bytes, str)):
         r = json.loads(r)
-    return x if identity(r) == ident else None
+    mine = identity(r)
+    if "history_until" in ident and "history_until" not in mine:
+        # The served row gets this end from its own saved form (soccer_form / nfl_period_form); the snapshot keeps it inside the form.
+        end = _form_end(r)
+        mine = dict(mine, history_until=end) if end else mine
+    return x if mine == ident else None
+
+
+def _form_end(r):
+    form = r.get("soccer_form") if r.get("sport") == "soccer" else r.get("nfl_period_form") if r.get("sport") == "nfl" else None
+    return form[2] if isinstance(form, (list, tuple)) and len(form) == 4 and type(form[2]) in (int, float) else None
 
 
 def peek(srv, key):
