@@ -22,6 +22,15 @@ def _size(obj):
     return len(json.dumps(obj, separators=(",", ":"), ensure_ascii=True, allow_nan=False))
 
 
+def _full_receipt(sport, at, compact, checked, log):
+    """Charge the exact replacement of null without serializing the game log twice."""
+    head = [sport, at, compact]
+    stamp, total = wire.sized_digest([*head, checked, None, log])
+    # [a,b,c,x] becomes ["stamp",x]. The omitted head brackets, stamp
+    # quotes and the four bytes of the replaced null cancel exactly.
+    return [stamp, checked, None, log], total - _size(head) + len(stamp)
+
+
 def _group(o):
     return o["platform"], o["event_id"], o["player_id"], o["stat"], o["scope"]
 
@@ -602,6 +611,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                     # No byte or quote receives a reservation here.
                     checked = member._iso(now)
                     period_sealed = False
+                    compact_full = os.getenv("SPORTS_NHL_PP_FULL_SEAL_1231", "1") == "1"
                     for entry, row in zip(refs, bare):
                         if (not (row.get("_nhl_period_finish") or row.get("_nhl_full_finish"))
                                 or row.get("source_lock") or entry[2] is not None):
@@ -610,11 +620,18 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                         if not log or not row.get("_games_matched") or any(log.get(k) for k in excluded):
                             continue
                         if time.monotonic() >= seal_until:
+                            if counts is not None and row.get("_nhl_full_finish"):
+                                counts["nhl_pp_full_seal_before"] = 1
                             break
-                        stamp = wire.digest([sport, at, entry[0], checked, None, log])
-                        extra = [stamp, checked, None, log]
-                        size = _size(extra) - _size(None)
+                        if compact_full and row.get("_nhl_full_finish"):
+                            extra, size = _full_receipt(sport, at, entry[0], checked, log)
+                        else:
+                            stamp = wire.digest([sport, at, entry[0], checked, None, log])
+                            extra = [stamp, checked, None, log]
+                            size = _size(extra) - _size(None)
                         if time.monotonic() >= seal_until:
+                            if counts is not None and row.get("_nhl_full_finish"):
+                                counts["nhl_pp_full_seal_during"] = 1
                             break
                         sealed_pinned[id(row)] = extra, size
                         period_sealed |= bool(row.get("_nhl_period_finish"))

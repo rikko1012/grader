@@ -141,6 +141,12 @@ def digest(value):
                                     separators=(",", ":")).encode()).hexdigest()[:32]
 
 
+def sized_digest(value):
+    """The same canonical stamp and the exact number of bytes passed to it."""
+    data = json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()[:32], len(data)
+
+
 def ident(o):
     return (o["sport"], o["platform"], *(tuple(o[k]) if k == "teams" else o.get(k) for k in IDENTITY))
 
