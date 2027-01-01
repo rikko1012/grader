@@ -14,6 +14,10 @@ from . import identity, member, research
 
 _FIELDS = ("event_id", "player_id", "source", "team_id", "opponent_id", "source_start", "role")
 _POSITION = {"D": "D", "LW": "L", "RW": "R", "C": "C"}
+PP_SWITCH = "SPORTS_NHL_PP_STANDARD_HISTORY_0101"
+_PP_ROLES = {"F": ("C", "L", "R"), "D": ("D",), "LW": ("L",), "RW": ("R",), "C": ("C",)}
+_PP_LABELS = {"points": "Points", "goals": "Goals", "assists": "Assists",
+              "blocked_shots": "Blocked Shots", "shots_on_goal": "Shots On Goal"}
 _ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
 _SLOTS = 64
 
@@ -57,6 +61,8 @@ class Pending:
         # Never put later rows in wait. Membership in wait can schedule a read.
         # Keep only validated bindings, never a page, forecast or old price.
         self.observed_enabled = True
+        self.pp_enabled = False
+        self._pp_pids = set()
         self._later = defaultdict(list)
         self._later_n = self._checked = self._seen = self._primary = 0
         self._later_left = .018  # part of, not in addition to, the existing 80 ms
@@ -113,6 +119,72 @@ class Pending:
         finally:
             self.remaining = max(0., self.remaining - self._stale_cost - (perf_counter() - start))
             self._stale_cost = 0
+
+    def stage_pp(self, rid, offer, receipt, *, stale=False):
+        """G3 (SPORTS_NHL_PP_STANDARD_HISTORY_0101): stage a withheld PrizePicks
+        standard full-game skater quote for a fresh independent official roster
+        and exact fixture check using already-read games in this same build."""
+        if not self.pp_enabled or not receipt:
+            return
+        if self.n < _SLOTS:
+            self._stage_pp(rid, offer, receipt, False, stale)
+            return
+        if not self.observed_enabled or self._checked >= 128 or self._later_left <= .008:
+            return
+        start = perf_counter()
+        self._checked += 1
+        self._stage_pp(rid, offer, receipt, True, stale)
+        elapsed = perf_counter() - start
+        self.remaining -= elapsed
+        self._later_left -= elapsed
+
+    def _stage_pp(self, rid, offer, receipt, later, stale):
+        try:
+            from offer_contracts import nhl_period
+            old, proof = receipt["shadow"]["offer"], receipt["identity"]
+            if (offer["sport"] != "nhl" or offer["platform"] != "prizepicks"
+                    or offer["scope"] != "full_game" or offer["variant"] != "standard"
+                    or offer["stat"] not in _PP_LABELS or offer.get("label") != _PP_LABELS[offer["stat"]]
+                    or offer.get("role") not in _PP_ROLES or offer.get("pair")
+                    or not nhl_period.PROVIDER.fullmatch(str(offer.get("event_id") or ""))
+                    or not nhl_period.PROVIDER.fullmatch(str(offer.get("player_id") or ""))
+                    or not nhl_period.NUMBER.fullmatch(str(offer.get("offer_id") or ""))
+                    or rid != member.row_id("nhl", "prizepicks", offer["offer_id"])
+                    or not member._offer_ok("nhl", "prizepicks", offer, self.now, {})
+                    or not member._num(offer["line"]) or not old.get("revision")
+                    or any(old.get(k) != offer.get(k) for k in ("sport", "platform", "offer_id", "player_id", "event_id",
+                                                                "player", "team", "opponent", "start", "stat", "scope",
+                                                                "variant", "role"))
+                    or receipt.get("status") != "ok" or receipt["quote"].get("fresh") is not True
+                    or not identity.instant(receipt["forecast_at"]) <= identity.instant(receipt["captured_at"])
+                       < identity.instant(offer["observed_at"]) <= self.now
+                    or proof["source"] != "nhl"
+                    or proof["role"] not in _PP_ROLES[offer["role"]]
+                    or proof["team_id"] == proof["opponent_id"]
+                    or (proof.get("proof") or {}).get("roster_basis")
+                    or (proof.get("proof") or {}).get("delayed_slot")
+                    or identity.instant(proof["source_start"]) != identity.instant(offer["start"])):
+                return
+            if stale:
+                if (old["revision"] != offer["revision"] or old["line"] != offer["line"]
+                        or old["sides"] != offer["sides"]
+                        or (self.now - identity.instant(receipt["forecast_at"])).total_seconds() <= member.FORECAST_MAX_AGE_S
+                        or member.join_problem(offer, receipt, self.now)):
+                    return
+            else:
+                if old["revision"] == offer["revision"] or member.join_problem(old, receipt, self.now):
+                    return
+            # Receipt vetoes skater/event drift only; never carry forecast, tally, odds, stake or clock.
+            binding = rid, offer, tuple(proof[k] for k in _FIELDS)
+            if later:
+                self._later[proof["player_id"]].append(binding)
+                self._later_n += 1
+            else:
+                self.wait[proof["player_id"]].append(binding)
+                self.n += 1
+            self._pp_pids.add(proof["player_id"])
+        except _ERRORS:
+            pass
 
     def stage(self, rid, offer, receipt):
         if self.n < _SLOTS:
@@ -201,6 +273,16 @@ class Pending:
                                < member.SOURCE_MAX_AGE_S - member.SNAPSHOT_MAX_AGE_S
                                for k in ("player_observed_at", "event_observed_at"))):
                     continue
+                is_pp = offer["platform"] == "prizepicks"
+                if is_pp:
+                    from . import nhl_position
+                    facts = proof.get("proof") or {}
+                    if (facts.get("roster_basis") or facts.get("delayed_slot")
+                            or facts.get("provider_event_id") != offer["event_id"]
+                            or facts.get("provider_player_id") != offer["player_id"]
+                            or proof["role"] not in _PP_ROLES[offer["role"]]
+                            or not nhl_position.unique_roster(offer, proof, players, events)):
+                        continue
                 # Only the corrected games cross this wire. Keep the shared 80 ms for remaining skaters.
                 card = research.card(rows, "nhl", pid, offer["stat"], offer["line"], before=at, known_by=at,
                                      context_filter={"completed": True, "role": "skater"}, game_limit=20, games_only=True)
@@ -210,6 +292,8 @@ class Pending:
                                or not member._num(v) or v < 0 or int(v) != v for key, _, _, v in games)):
                     continue
                 pending = member._bare_row("nhl", rid, offer, self.now, pending=True)
+                if is_pp:
+                    pending["link"] = {"event_id": proof["event_id"], "player_id": pid}
                 pending["research_log"] = {"player_id": pid, "event_id": proof["event_id"], "stat": offer["stat"],
                                            "scope": offer["scope"], "games": games, "history_at": at}
                 if later and (time.monotonic() >= stop or perf_counter() >= cutoff):
@@ -338,7 +422,7 @@ class Pending:
         for row in self.done:
             if len(doc["rows"]) + len(kept) >= max_rows or free < 256 or time.monotonic() >= stop:
                 break
-            if row["row_id"] in seen or ("underdog", row["offer"]["event_id"]) in locked:
+            if row["row_id"] in seen or (row["offer"]["platform"], row["offer"]["event_id"]) in locked:
                 continue
             size = len(encode(row)) + 1
             if size <= free:
@@ -358,8 +442,13 @@ class Pending:
                               nhl_pending_later_logs=sum(r["row_id"] in extra for r in kept))
             counts["rows"] = len(doc["rows"])
             counts["nhl_pending_logs"] = len(kept)
-            for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
+            for key in ("research_logs", "awaiting_analysis"):
                 counts[key] = counts.get(key, 0) + len(kept)
+            for platform in ("underdog", "prizepicks"):
+                n_plat = sum(1 for r in kept if r["offer"]["platform"] == platform)
+                if n_plat:
+                    key = f"prices_{platform}_expected"
+                    counts[key] = counts.get(key, 0) + n_plat
         # References come last. A price or a pending log always wins a tight byte budget.
         import os
         from offer_contracts import nhl_position
