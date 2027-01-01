@@ -4837,14 +4837,17 @@ def _lag_pool(srv, sport, snap, table, books):
         old["new_at"] = now
     if not _lag_ok(sport, old, snap, now):
         return None
-    was, live = old["snap"], snap.get("index") or {}
+    was, live, mark = old["snap"], snap.get("index") or {}, old["mark"]
+    newest = _gen_slot(sport)
+    if newest and newest.get("body") is not None and _pool_matches(hit, newest, sport):
+        live, mark = was.get("index") or {}, grade_every.mark(sport)      # this pool is the newest board's own (only the table is newer, or this member's copy older)
     legs = _held_legs(sport, hit[2])
     same = _lag_same(legs, was.get("index") or {}, live)
     if legs and not same:
         return None                                       # every pick moved: nothing to read from the last pool
     keep = {k: snap[k] for k in ("_selection",) if k in snap}
     snap.clear()
-    snap.update(was, _ab_lag=hit, _ab_mark=old["mark"], _ab_live=live, **keep)
+    snap.update(was, _ab_lag=hit, _ab_mark=mark, _ab_live=live, **keep)
     books.update(hit[4])
     why = _pool_result(sport, snap, hit)[1]
     LAG_STATS["served"] += 1
