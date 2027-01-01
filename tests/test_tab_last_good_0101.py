@@ -243,3 +243,23 @@ def test_market_tools_last_good_serves_previous_valid_sheet_across_key_change_on
         server._RESULTS.pop(("!fail", ("ws_market_sheet", "live-2", "src-2")), None)
     st_exp, _ = wm.shared(server, view=True)
     assert st_exp == 503
+
+
+def test_a_new_answer_never_inherits_the_limit_of_a_removed_one(monkeypatch):
+    """Other code removes answers from _RESULTS itself; a later answer can get the same address."""
+    import server
+    monkeypatch.setenv("SCOUT_TAB_LAST_GOOD_0101", "1")
+
+    class Ends(dict):                       # every address looks used before
+        def pop(self, k, *d):
+            self.cleared = getattr(self, "cleared", 0) + 1
+            return dict.pop(self, k, *d)
+    ends = Ends()
+    monkeypatch.setattr(server, "_HARD_END", ends)
+    key = ("inherit_test_0101",)
+    try:
+        with server._RG:
+            server._store_result(key, 200, b"{}", 1, 1)
+        assert ends.cleared >= 1 and id(server._RESULTS[key]) not in ends
+    finally:
+        server._RESULTS.pop(key, None)

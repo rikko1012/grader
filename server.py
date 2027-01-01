@@ -372,6 +372,7 @@ def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
     # cannot coexist with other answers and is now visible in the byte accounting.
     _RESULTS[key] = value
     _RES_BYTES[0] += incoming
+    _HARD_END.pop(id(value), None)                     # the address may have been an answer that other code removed
     if hard is not None and status == 200 and tab_last_good_on():
         end_ts, valid_fn = hard if isinstance(hard, tuple) else (hard, None)
         if isinstance(end_ts, (int, float)) and end_ts > now + keep:
