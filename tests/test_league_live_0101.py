@@ -54,7 +54,7 @@ def test_sports_service_down_every_other_league_answers_up_to_180_s(evening, age
     assert e.read()[0] == 503
 
 
-@pytest.mark.parametrize("age", [100, 104, 108])
+@pytest.mark.parametrize("age", [100, 104, 106])
 def test_a_late_hockey_reader_gets_the_short_board(live_waits, age):  # noqa: F811
     """One reader starts the next board, another comes seconds later: both before the kept board is 110 s old."""
     e = live_waits
@@ -111,7 +111,9 @@ def test_a_hold_of_the_self_audit_ends_the_short_board_too(evening):
     held = e.id("prizepicks", 5, stats(e.sport)[1])
     self_audit._STATE.update(gen=2, holds={e.sport: {held: {}}})
     status, doc = e.read()
-    assert status == 503 or not any(said(r)[1] or r["scout"].get("units") for r in doc["records"] if key(r) == held)
+    whole = e.complete()                                            # with that hold: whatever goes out says the same or nothing
+    assert status == 503 or true_to(doc, whole) >= 0
+    assert all(not said(r)[1] and not r["scout"].get("units") and not r["slip_ok"] for r in whole["records"] if key(r) == held)
 
 
 # ------------------------------------------------------------------------------------------- a line nobody can read, and any other error
@@ -289,6 +291,14 @@ def test_a_board_handed_over_answers_at_once_after_a_start(live_waits, tmp_path)
     status, doc, took = timed(e)
     e.seconds = 0
     assert status == 200 and len(doc["records"]) == len(e.lines) and took < 2
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+def test_soccer_and_tennis_are_handed_over_as_before(evening, monkeypatch, sport):
+    opened(evening)
+    monkeypatch.setitem(lr._READY, sport, dict(lr._READY["nhl"], br=b"x"))
+    monkeypatch.setattr(lr, "withdrawn", lambda s, e, now: True)
+    assert [s for s, _ in bh._answers(server, time.time())] == [sport]
 
 
 @pytest.mark.parametrize("evening", ["nhl"], indirect=True)

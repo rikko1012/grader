@@ -150,7 +150,7 @@ def _answers(srv, now):
                                 "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
     for sport, e in list(league_ready._READY.items()):   # every other league's (its text is not kept: save() unpacks it)
         retired, cut = False, None
-        if sport in league_ready.LEAGUES and league_ready.league_cut.on():
+        if league_ready.league_cut.on(sport):        # the leagues of league_cut, unless given up: soccer and tennis as before
             try:
                 if retired := league_ready.withdrawn(sport, e, now):
                     cut = league_ready.league_cut.current(sport, e, now)
