@@ -143,16 +143,66 @@ def answer(srv, sport, make):
     """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot).
     cut-1231: where that would be "board_starting" or no board at all, the finished answer without what changed since (league_cut)."""
     import board_handoff
-    before = _READY.get(sport)
+    before, t0 = _READY.get(sport), time.monotonic()
     try:
         got, pending = _answer(srv, sport, make), None
     except board_handoff.NotYet as e:
         got, pending = None, e
     if got is None and league_cut.on(sport):
-        got = league_cut.serve(srv, sport, (_READY.get(sport), before))     # the repair that was overtaken, then the one from before it
+        got = _overtaken(srv, sport, before) or league_cut.serve(srv, sport, (before,))
+        if got is None and pending is not None and before is not None and before.get("pub"):
+            # Nothing of the kept answer can be sent. The page waits 15 s: so does its reader, nearly, for the board that is being made.
+            run, stop = _RUNS.get(sport), t0 + board_handoff.FIRST_WAIT_S + league_cut.MORE_S
+            if run is not None:
+                run.wait(max(0.0, stop - time.monotonic()))
+            current = _READY.get(sport)
+            if current is not None and current is not before:
+                got = (current if _repair_deliverable(sport, current, before, run)
+                       else _overtaken(srv, sport, before, max(stop, time.monotonic()) + 1))
     if got is None and pending is not None:
         raise pending
     return got
+
+
+def _overtaken(srv, sport, before, stop=None):
+    """The board made while this reader waited, when it may not go out as it is: without what changed since, else (not hockey, which has
+    its own rule) under the grace the next reader gets."""
+    e = _READY.get(sport)
+    if e is None or e is before:
+        return None
+    got = league_cut.serve(srv, sport, (e,), stop)
+    if got is None and sport != "nhl":
+        now = time.time()
+        why = _why_not(sport, e, now)
+        if not why or _late_ok(sport, e, why, now):
+            return e
+    return got
+
+
+def _just_made(sport, e, prior, why):
+    """A board made for this reader of a document that is old itself: the sports service does not answer (it starts again), or the build
+    was long. The last good document is read until it is workspace_newsports.SNAPSHOT_MAX_AGE_S old (bugfix-1216). Only the age of 80 s may
+    be against it; the board of this moment, holds, switches, price sources and every clock are asked again. Hockey has its own rule."""
+    if e is None or e is prior or why != "board too old" or sport == "nhl" or not league_cut.on(sport):
+        return False
+    import workspace_newsports as wn
+    same, have, _ = _sources(sport, time.time())                    # _why_not stops at the age, before it looks at these
+    snap, now = _slot(sport), time.time()
+    return bool(snap and snap.get("body") is not None and snap["at"] >= e["snap_at"] and hash(snap["body"]) == e["src"]
+                and snap.get("hold_rev", 0) == e.get("hold_rev", 0) and same == e["same"] and e["have"] <= have
+                and sport in wn.enabled() and snap.get("price_flags") == wn._price_flags(sport)
+                and e["at"] <= now < min(e["hard"], e["until"], _hard(sport, snap))
+                and _READY.get(sport) is e and _slot(sport) is snap)
+
+
+def withdrawn(sport, e, now):
+    """May this answer not be handed to the next process? What _why_not asks besides the age: a changed line or hold, a switch, a source."""
+    snap = _slot(sport)
+    if (not snap or snap.get("body") is None or snap["at"] < e["snap_at"] or snap.get("hold_rev", 0) != e.get("hold_rev", 0)
+            or e.get("nhl_retired")):
+        return True
+    same, have, _ = _sources(sport, now)
+    return same != e["same"] or not e["have"] <= have
 
 
 def _answer(srv, sport, make):
@@ -200,7 +250,7 @@ def _answer(srv, sport, make):
                 if _FAILED.get(sport, 0) >= now:                    # the build this reader waited for found no board
                     return None
                 if e is not None and league_cut.on(sport):          # cut-1231: made while this reader waited, and overtaken
-                    if _late_ok(sport, e, reason, time.time()):
+                    if _late_ok(sport, e, reason, time.time()) or _just_made(sport, e, None, reason):
                         return e
                     import board_handoff
                     raise board_handoff.NotYet(reason)
@@ -224,7 +274,7 @@ def _answer(srv, sport, make):
                         _FAILED[sport] = time.time()
                 # cut-1231: nor may a first board go out that lost a line or met a hold while it was graded.
                 again = _why_not(sport, e, time.time()) if e is not None and league_cut.on(sport) else None
-                if again and not _late_ok(sport, e, again, time.time()):
+                if again and not _late_ok(sport, e, again, time.time()) and not _just_made(sport, e, None, again):
                     import board_handoff
                     raise board_handoff.NotYet(again)
         return e
@@ -264,7 +314,9 @@ def _repair_deliverable(sport, current, prior, run=None):
     if not why:
         return (_READY.get(sport) is current
                 and (sport != "nhl" or time.time() < current.get("comparisons_end", float("inf"))))
-    if (sport != "nhl" or current is prior or why != "board too old" or not warm_on()
+    if sport != "nhl":
+        return _just_made(sport, current, prior, why)
+    if (current is prior or why != "board too old" or not warm_on()
             or current.get("unknown_prices") or not wr._late_ok(current, why, now)):
         return False
     return _nhl_current(current, why)
@@ -458,7 +510,10 @@ def _first(srv, sport, make, now, *, repair=False):
     got = None if repair else board_handoff.first(sport, now)
     if got is None:
         try:
-            board_handoff.wait_first(run)
+            if repair and league_cut.on(sport):
+                league_cut.wait(srv, sport, prior, run)
+            else:
+                board_handoff.wait_first(run)
         except board_handoff.NotYet:
             # A new verified answer can publish before the worker has
             # finished preparing the small first page and signaled the event.

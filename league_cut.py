@@ -2,11 +2,14 @@
 changed since it was made.
 
 Every real change in the document of the sports service retires the finished board of that league at once (league_ready._why_not, hold_rev):
-one withdrawn line or one new game log is enough. The reader waits up to 9 s for the next one, and on a busy evening the next one is
-overtaken too. Then, and only then, serve() takes the finished answer and takes out of it, line by line, whatever is not certain any more:
+one withdrawn line or one new game log is enough. The reader waits up to 9 s for the next one (wait(): less when the finished one would be
+too old by then), and on a busy evening the next one is overtaken too. Then, and only then, serve() takes the finished answer and takes out
+of it, line by line, whatever is not certain any more. Where nothing can be sent the reader waits MORE_S longer for the next board.
 
   leaves   the line itself: withdrawn, another number, price, side, market, start or lock, another player or game, a new hold, or a clock of
-           its own that ended. Every price-only row (Novig, sportsbooks) of a player something happened to leaves too.
+           its own that ended. Every price-only row (Novig, sportsbooks) of a player something happened to leaves too, except beside a line
+           of his with the same stat and period that stays open (NARROW), and every one of a game that got another start or another club on
+           any line: the comparison step takes no price for a game its lines disagree on.
   closed   the lines whose grade may have been read from it, and every "A + B" line with him. The app still offers them: they stay
            listed, without side, letter, chance or stake (grade_every._without_donor).
 
@@ -42,6 +45,8 @@ STEPS = 12               # publications an answer may be behind (one comes every
 MOST = .75               # more than this share of the lines would leave: the next complete board is the better answer
 AHEAD_S = 5.0            # clocks that end within this time are over now: one copy, not one a second
 WAIT_S = 4.0             # after the 9 s for the next board; the page gives up at 15 s
+MORE_S = 4.0             # ... so a reader for whom nothing can be cut waits for the next board until 13 s
+AHEAD_COPY_S = 3.0       # the copy is made this long before the wait ends: on a starved machine it takes seconds
 AGAIN_S = 2.0            # a refused copy is not tried again for this long (or until the next publication)
 _PUBS = itertools.count(1)
 _GUARD = threading.Lock()
@@ -153,10 +158,17 @@ def _twins(sport, touched, *boards):
     return [_who(rec) for rec in touched if len(ids[group(rec)]) > 1]
 
 
+def _game(x):
+    """The game of a line, and what quote_identity.Fixtures reads of it: two different answers in one game = no price rows for that game."""
+    e, p, o = x["rec"]["event"], x["rec"]["player"], (x.get("row") or {}).get("offer") or {}
+    return e.get("id"), (e.get("start_utc"), e.get("lock_utc"), e.get("id_kind"), frozenset(map(str, e.get("teams") or ())),
+                         frozenset(((p.get("team"), o.get("team_name")), (p.get("opponent"), o.get("opponent_name")))))
+
+
 def _changes(before, after, sport=None):
-    """(the offers that left, what something happened to), or None = most of the board is another one. The second: (name, key, id, stat) of
-    a player, or (name, key, id) = all he has."""
-    out, people, touched = set(), set(), []
+    """(the offers that left, what something happened to, the games with a new start or club), or None = most of the board is another one.
+    The second: (name, key, id, stat) of a player, or (name, key, id) = all he has."""
+    out, people, touched, moved = set(), set(), [], []
     for k, p in before.items():
         x = after.get(k)
         if x is p:
@@ -170,13 +182,18 @@ def _changes(before, after, sport=None):
         for one in (p, x) if x is not None else (p,):
             people.add(_who(one["rec"]) if whole else (*_who(one["rec"]), _stat(one["rec"])))
             touched.append(one["rec"])
+        if x is not None:
+            moved.append(x)
     if len(out) > MOST * len(before):
         return None
-    new = [x["rec"] for k, x in after.items() if k not in before]        # a new line can move the chance of his others
-    people.update((*_who(rec), _stat(rec)) for rec in new)
+    new = [x for k, x in after.items() if k not in before]
+    people.update((*_who(x["rec"]), _stat(x["rec"])) for x in new)       # a new line can move the chance of his others
     if narrow(sport):
-        people.update(_twins(sport, touched + new, before, after))
-    return frozenset(out), frozenset(people)
+        people.update(_twins(sport, touched + [x["rec"] for x in new], before, after))
+    now = set(map(_game, itertools.chain(moved, new)))
+    ids = {g[0] for g in now}
+    now.difference_update(_game(x) for x in before.values() if x["rec"]["event"].get("id") in ids)
+    return frozenset(out), frozenset(people), frozenset(g[0] for g in now)
 
 
 def note(sport, previous, publication):
@@ -199,15 +216,16 @@ def note(sport, previous, publication):
 
 def _since(snap, pub):
     """All that changed between the publication `pub` and this one. None = not known."""
-    out, people, at = set(), set(), pub
+    out, people, games, at = set(), set(), set(), pub
     for before, after, changes in snap["log"]:
         if before == at:
             if changes is None:
                 return None
             out |= changes[0]
             people |= changes[1]
+            games |= changes[2]
             at = after
-    return (out, people) if at == snap["pub"] else None
+    return (out, people, games) if at == snap["pub"] else None
 
 
 # ----------------------------------------------------------------------------------------------------------- what an answer was made from
@@ -246,7 +264,7 @@ class _Lines:
         text = body.decode("ascii")                          # one byte per character: a place in the text is a place in the body
         read, self.sport, self.up, self.names, people = json.JSONDecoder().raw_decode, sport, {}, [], {}
         self.fields, self.key, self.span, self.end, self.proof, self.who, self.stat, self.period = [], [], [], [], [], [], [], []
-        self.pair, self.narrow = [], narrow(sport)
+        self.pair, self.game, self.narrow = [], [], narrow(sport)
         if text[:1] != "{":
             raise ValueError("not a board")
         i = 1
@@ -300,6 +318,7 @@ class _Lines:
         self.who.append(n)
         self.stat.append(_stat(rec) if self.narrow else None)
         self.period.append(rec["market"].get("period"))
+        self.game.append(ev.get("id"))
 
     def _tokens(self, ge, person):
         name, key, pid = person
@@ -353,9 +372,9 @@ class Refused(Exception):
 
 
 def _cut(sport, body, e, changed, feeds, now):
-    """-> (the copy's bytes, its end, lines removed, lines closed)"""
+    """-> (the copy's bytes, its end, lines removed, lines closed, price rows removed)"""
     import grade_every as ge
-    out, people = changed
+    out, people, games = changed
     t, soon = _Lines(sport, body, e), now + AHEAD_S
     if any(x <= soon and not any(abs(x - y) <= 1 for some in (t.end, t.proof) for y in some) for x in e["ends"]):
         raise Refused("a clock ended that no line explains")
@@ -373,7 +392,7 @@ def _cut(sport, body, e, changed, feeds, now):
     listed = {(x, t.stat[n], t.period[n]) for n in range(first, last) if touched[t.who[n]] and not shut[n] for x in t.names[t.who[n]]}
     for n in (*range(first), *range(last, len(shut))):
         shut[n] = shut[n] or touched[t.who[n]] and not any((x, t.stat[n], t.period[n]) in listed for x in t.names[t.who[n]])
-    until, total, removed, closed, letters, kept = math.inf, 0, 0, 0, 0, 0
+    until, total, removed, closed, rows, letters, kept = math.inf, 0, 0, 0, 0, 0, 0
     fields, parts, lost = {}, [b'{"partial":1'], []                     # where a field lies in `parts`; the lines that left
     for name, a, z, span in t.fields:
         if span is None:
@@ -385,9 +404,11 @@ def _cut(sport, body, e, changed, feeds, now):
             (i, j), new = t.span[n], None
             graded = not tail and b'"grade":"' in body[i:j]
             letters += graded
-            if t.key[n] in out or t.end[n] <= soon or tail and (shut[n] or t.proof[n] <= soon or e["tail_until"] <= soon):
+            if t.key[n] in out or t.end[n] <= soon or tail and (
+                    shut[n] or t.game[n] in games or t.proof[n] <= soon or e["tail_until"] <= soon):
                 new = b""
                 removed += not tail
+                rows += tail
                 if not tail:
                     lost.append((i, j))
             elif shut[n]:
@@ -418,7 +439,7 @@ def _cut(sport, body, e, changed, feeds, now):
     parts.append(b"}")
     with _GUARD:                                             # of the last copy
         STATS.update(lines=total, removed=removed, closed=closed, letters=letters, letters_kept=kept)
-    return b"".join(parts), min([until, *(x for x in e["ends"] if x > soon)]), removed, closed
+    return b"".join(parts), min([until, *(x for x in e["ends"] if x > soon)]), removed, closed, rows
 
 
 def _facts(body, t, fields, parts, lost, feeds):
@@ -462,6 +483,14 @@ def _against(sport, e, snap, now):
     return "switch or hold" if same != e["same"] else None if e["have"] <= have else "price source gone"
 
 
+def current(sport, e, now):
+    """The short copy of this answer that is right at this moment, if there is one. Nothing is made."""
+    import league_ready as lr
+    cut, snap = e.get("cut"), lr._slot(sport)
+    ok = on(sport) and cut and not _against(sport, e, snap, now) and cut["pub"] == snap["pub"] and cut["from"] <= now < cut["until"]
+    return cut if ok else None
+
+
 def _copy(srv, sport, e, snap, now):
     import league_ready as lr
     import membudget
@@ -472,8 +501,8 @@ def _copy(srv, sport, e, snap, now):
     with membudget.optional_turn(max(64, 8 * (1 + e["size"] // (1024 * 1024)))) as allowed:
         if not allowed:
             raise Refused("no memory")
-        body, until, removed, closed = _cut(sport, lr._text(srv, e), e, changed, snap.get("feeds") or {}, now)
-        if snap["pub"] == e["pub"] and not removed and not closed:
+        body, until, removed, closed, rows = _cut(sport, lr._text(srv, e), e, changed, snap.get("feeds") or {}, now)
+        if snap["pub"] == e["pub"] and not removed and not closed and not rows:
             raise Refused("nothing changed")                 # what ended this answer is not something a line can leave for
         etag, br = srv.compress_br(body, "application/json")
     ms = round((time.perf_counter() - t0) * 1000)
@@ -483,7 +512,8 @@ def _copy(srv, sport, e, snap, now):
             "pub": snap["pub"], "from": now, "until": until}
 
 
-def _serve(srv, sport, e, stop):
+def _serve(srv, sport, e, stop, ahead=False):
+    """ahead: only see to it that the copy is there when the wait ends. Nothing is sent and nobody is waited for."""
     import league_ready as lr
     while True:
         snap, now = lr._slot(sport), time.time()
@@ -494,7 +524,7 @@ def _serve(srv, sport, e, stop):
             job, got, no = e.get("cutting"), e.get("cut"), e.get("uncut")
             if got and got["pub"] == snap["pub"] and got["from"] <= now < got["until"]:
                 if lr._slot(sport) is snap:                  # still the board of this moment
-                    STATS["sent"] += 1
+                    STATS["sent"] += not ahead
                     return got
                 continue
             if no and no[0] == snap["pub"] and 0 <= now - no[1] < AGAIN_S:
@@ -502,6 +532,8 @@ def _serve(srv, sport, e, stop):
             if time.monotonic() >= stop:
                 raise Refused("still changing")
             mine = job is None
+            if ahead and not mine:
+                return None
             if mine:
                 job = e["cutting"] = threading.Event()
         if not mine:
@@ -521,9 +553,31 @@ def _serve(srv, sport, e, stop):
             job.set()
 
 
-def serve(srv, sport, answers):
+def wait(srv, sport, e, run):
+    """board_handoff.wait_first() for a reader whose kept answer `e` was retired: FIRST_WAIT_S at most, and no longer than `e` can still be
+    cut. Its copy is made shortly before the wait ends. NotYet = the next board is not there."""
+    import board_handoff as bh
+    import league_ready as lr
+    import workspace_ready as wr
+    t0, now = time.monotonic(), time.time()
+    if _against(sport, e, lr._slot(sport), now):
+        return bh.wait_first(run)
+    spare = min(AHEAD_COPY_S, max(1.0, (STATS["last_ms"] or 0) / 500))                # twice the last copy
+    end = t0 + max(0.0, min(bh.FIRST_WAIT_S, min(e["snap_at"] + wr.BOARD_S, e["doc_end"]) - now - spare))
+    if run.wait(max(0.0, end - AHEAD_COPY_S - t0)):
+        return None
+    try:
+        _serve(srv, sport, e, end, ahead=True)
+    except Refused:                                          # said and counted when the wait is over
+        pass
+    if not run.wait(max(0.0, end - time.monotonic())):
+        bh.STATS["asked_again"] += 1
+        raise bh.NotYet()
+
+
+def serve(srv, sport, answers, stop=None):
     """The best of these finished answers without what changed since, for league_ready.send(); None = "board_starting", as before."""
-    stop, seen = time.monotonic() + WAIT_S, []
+    stop, seen = time.monotonic() + WAIT_S if stop is None else stop, []
     for e in answers:
         if e is None or any(e is x for x in seen):
             continue

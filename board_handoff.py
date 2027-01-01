@@ -130,7 +130,7 @@ def _answers(srv, now):
     import board_nowait
     import league_ready
     import workspace_ready as wr
-    out = []
+    out, gone = [], set()
     for sport, e in list(wr._READY.items()):
         if e.get("nowait"):                              # as members read it at this moment, or not at all
             try:
@@ -149,13 +149,20 @@ def _answers(srv, now):
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
                                 "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
     for sport, e in list(league_ready._READY.items()):   # every other league's (its text is not kept: save() unpacks it)
-        if e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
+        if sport in league_ready.LEAGUES and league_ready.withdrawn(sport, e, now):
+            # A line left or moved, or a hold came, since this answer was made. Only its short copy (league_cut) may go on, to its own end.
+            gone.add(sport)
+            cut = league_ready.league_cut.current(sport, e, now)
+            if cut and cut["br"]:
+                out.append((sport, {"body": None, "br": cut["br"], "etag": cut["etag"], "at": cut["from"], "snap_at": e["snap_at"],
+                                    **dict.fromkeys(("until", "proof_until"), cut["until"] if cut["until"] < 1e12 else None)}))
+        elif e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
             until = min(e["until"], e["hard"])
             out.append((sport, {"body": None, "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
                                 "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
     for sport, (oid, size, snap_at, until, _, known, proof) in list(_NOTED.items()):
         hit = getattr(srv, "_RESULTS", {}).get(("!br", ("ws_board", sport)))
-        if any(s == sport for s, _ in out):
+        if sport in gone or any(s == sport for s, _ in out):
             continue
         if not hit or not known or not hit[2] or not isinstance(hit[1], tuple):
             continue

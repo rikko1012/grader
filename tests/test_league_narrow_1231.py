@@ -119,7 +119,7 @@ def test_a_pair_closes_with_either_player_and_closes_neither(evening):
 
 def cut(e, body, gone, now, **more):
     recs = {key(r): r for n in ("records", "novig_rows") for r in json.loads(body).get(n) or ()}
-    changed = frozenset(gone), frozenset((*league_cut._who(recs[k]), recs[k]["market"]["stat"]) for k in gone)
+    changed = frozenset(gone), frozenset((*league_cut._who(recs[k]), recs[k]["market"]["stat"]) for k in gone), frozenset()
     return json.loads(league_cut._cut(e.sport, body, dict(lr._READY[e.sport], tail_until=now + 60, **more), changed, {}, now)[0])
 
 
