@@ -9,7 +9,6 @@ os.environ.setdefault("SCOUT_CLASSIC_BOARD", "1")   # the older tests read the o
 os.environ.setdefault("SCOUT_RECORD_PAGE", "1")   # the older tests read the Public Record (live: gone since Dec 24 2026, tests/test_no_record_1224.py)
 os.environ.setdefault("SCOUT_BOARD_NOWAIT_1231", "0")   # the older tests pin "a withdrawal, a hold or a new panel retires the whole board" (live default is ON: tests/test_board_nowait_1231.py)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
-os.environ.setdefault("AUTOBUILD_LAG_GRACE_S", "30")   # tests read a new board's own pool (live: a member waits 1 s for it, then reads the last finished one; tests/test_autobuild_lag_0101.py)
 import os
 import sys
 
