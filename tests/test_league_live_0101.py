@@ -104,16 +104,44 @@ def test_what_happened_to_a_line_leaves_it_without_a_word(evening, what):
     assert true_to(doc, e.complete()) > 5
 
 
+def leaves(x, name=""):
+    """Every single value in a record with the name it stands under."""
+    if isinstance(x, (dict, list)):
+        for k, v in x.items() if isinstance(x, dict) else ((name, v) for v in x):
+            yield from leaves(v, str(k))
+    else:
+        yield name, x
+
+
 @pytest.mark.parametrize("evening", ["nhl", *OTHERS], indirect=True)
 def test_a_hold_of_the_self_audit_ends_the_short_board_too(evening):
+    """Grading runs after the self-audit's hold by design: a held line may carry its own form reading (a Lean without stake), and nothing
+    of what the model said about it: no letter, no chance of either side, no stake, in no field of the record."""
     e = evening
-    partial(e, lambda: e.lines.pop(("prizepicks", 1, stats(e.sport)[0])))
-    held = e.id("prizepicks", 5, stats(e.sport)[1])
+    s0 = stats(e.sport)[0]
+    e.lines["underdog", 1, s0] = dict(over=.72, stake=True)
+    held = e.id("underdog", 1, s0)
+    before, = [r["scout"] for r in opened(e)["records"] if key(r) == held]
+    assert before["units"] > 0                                      # it was a pick
+    model = {.72, .28} | {before[k] for k in ("p_side", "p_over", "p_under") if before.get(k)}
+    partial(e, lambda: e.lines.pop(("prizepicks", 3, s0)), fresh=False)
     self_audit._STATE.update(gen=2, holds={e.sport: {held: {}}})
     status, doc = e.read()
     whole = e.complete()                                            # with that hold: whatever goes out says the same or nothing
     assert status == 503 or true_to(doc, whole) >= 0
-    assert all(not said(r)[1] and not r["scout"].get("units") and not r["slip_ok"] for r in whole["records"] if key(r) == held)
+    row, = [r for r in whole["records"] if key(r) == held]
+    s = row["scout"]
+    assert not s.get("units") and row["slip_ok"] is False
+    if speaks(row):
+        assert (s["grade"], s["source_hold"], s["ap"]) == ("Lean", "chance_withheld", "form")
+        assert min(abs(s["p_side"] - x) for x in model) > .01       # the two can be told apart
+    for name, x in leaves(row):
+        number = isinstance(x, (int, float)) and not isinstance(x, bool)
+        assert not number or min(abs(x - v) for v in model) > 1e-4, (name, x)
+        if "grade" in name or "letter" in name:
+            assert x in (None, False, True, "Lean"), (name, x)
+        if "unit" in name or "stake" in name:
+            assert not number or x == 0, (name, x)
 
 
 # ------------------------------------------------------------------------------------------- a line nobody can read, and any other error
