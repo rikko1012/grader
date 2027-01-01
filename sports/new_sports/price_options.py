@@ -712,6 +712,29 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             metrics["_nhl_pp_columns"] = seal_columns
             if nhl_finish is None:
                 metrics["_nhl_pp_short"] = True
+            elif (isinstance(nhl_handoff, dict) and previous is None and locks_from is None
+                  and os.getenv("SPORTS_NHL_PP_RELAY_0101", "1") == "1"):
+
+                from time import process_time
+                cpu_end = process_time() + 2.75
+                primary_boxes = nhl_handoff.get(directory / "history.db")
+
+                def finish_boxes(inputs, history):
+                    # All ordinary offers and pinned periods have priority.
+                    # No new read, no second lookup window, no record on expiry.
+                    from . import nhl_pp_facts, nhl_pp_relay
+                    try:
+                        if (not spare_periods and 0 < metrics.get("history_time_deferred", 0) < 400
+                                and not any(metrics.get(name) for name in (
+                                    "history_size_deferred", "history_read_errors", "split_read_errors"))
+                                and time.monotonic() < nhl_finish and process_time() < cpu_end
+                                and nhl_goalie_room and nhl_goalie_room()):
+                            columns.extend(nhl_pp_relay.batch(
+                                inputs, history, directory / "history.db", primary_boxes, refs, bare, columns,
+                                at, member._iso(now), nhl_finish, time.monotonic, _full_receipt, cpu_end))
+                    except nhl_pp_facts.BAD:
+                        pass
+                metrics["_nhl_pp_relay"] = finish_boxes
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff

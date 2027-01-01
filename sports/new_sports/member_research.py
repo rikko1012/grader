@@ -529,7 +529,11 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         if nhl_prices and metrics and (seal_periods := metrics.pop("_nhl_pp_seal_periods", None)):
             seal_periods()  # before any window, turn or fact cache write
         if nhl_prices and metrics and (seal_columns := metrics.pop("_nhl_pp_columns", None)):
-            seal_columns(metrics.pop("_nhl_pp_pins", None))
+            inputs = metrics.pop("_nhl_pp_pins", None)
+            seal_columns(inputs)
+            finish_boxes = metrics.pop("_nhl_pp_relay", None)
+            if inputs and finish_boxes and hasattr(history, "resident_nhl"):
+                finish_boxes(inputs, history)
         if bind and not nhl_prices:
             bind(nhl_handoff, as_of, False)
             for reader in board_pages:
