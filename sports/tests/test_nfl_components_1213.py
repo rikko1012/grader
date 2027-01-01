@@ -1,5 +1,6 @@
 """NFL supporting data stays separate from scored prop results."""
 import json
+import sqlite3
 from contextlib import closing
 
 import pytest
@@ -68,3 +69,20 @@ def test_shape_role_stat_period_guards():
         assert not support.kind(r)
     assert not support.row("passer",{"pass_att":True,"pass_td":-1,"pass_yds":float('nan')},
                            {}, "2026-11-05","DAL")
+
+
+def test_a_supporting_row_beside_an_ordinary_prop_keeps_the_newest_games(tmp_path, monkeypatch):
+    """Jan 1, 2027: the supporting pass reused the name of the newest-games map, so every full NFL pass ended in a TypeError."""
+    monkeypatch.setenv("SCOUT_LISTED_NEWEST_1231", "1")
+    for flag in ("SCOUT_PERIOD_LISTINGS", "SCOUT_PP_COMBINED", "SCOUT_UD_COMBINED"):
+        monkeypatch.setenv(flag, "1")
+    root = seed(tmp_path, {"passing.passingAttempts": 32, "passing.passingYards": 238, "passing.interceptions": 0})
+    prop = make(title="Passing Yards", stat="pass_yds")
+    listed.write(root, "nfl", "underdog", dict(v=1, league="nfl", book="underdog", at=NOW, rows=[make(), prop]))
+    log = {}
+    with closing(sqlite3.connect(tmp_path / "games.db")) as db:
+        db.row_factory = sqlite3.Row
+        out = lr.compute(db, "nfl", [make(), prop], NOW, lr.time.monotonic() + 10, supporting={}, log=log)
+    key = lr.binding("nfl", prop)
+    assert out[key][1] and log[key][0] == "344" and len(log[key][4]) == len(out[key][1])
+    assert lr.run(root, NOW)["nfl"] == 1

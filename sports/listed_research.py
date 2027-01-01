@@ -458,11 +458,11 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 opponent = labels[players[pid]["opp_id"]]
                 if opponent:
                     for view in profiles[pid]:
-                        log = lines[pid, view]
-                        if len(log) < 10:
+                        played = lines[pid, view]
+                        if len(played) < 10:
                             game = nfl_context.row(view, boxes[pid], context_facts[pid], g["start"][:10], opponent)
                             if game:
-                                log.append(game)
+                                played.append(game)
             boxes = {k: v for k, v in boxes.items() if k in players}
         need_pbp = any(
             any(scope != "full_game" or stat not in bx for scope, stat in wanted[pid])

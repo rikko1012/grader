@@ -46,7 +46,7 @@ def test_real_entrypoint_protects_members_and_pair_sidecars(tmp_path, monkeypatc
         return dict(status='ok', sports={})
     monkeypatch.setattr(member, 'time', SimpleNamespace(monotonic=lambda: tick[0]))
     monkeypatch.setattr(member, 'run', publish)
-    monkeypatch.setattr(listed_research, 'run', lambda *a: take('listed', 11.))
+    monkeypatch.setattr(listed_research, 'run', lambda *a, **k: take('listed', 11.))
     monkeypatch.setattr(period_trials, 'run', lambda *a: take('pg09', 2.))
     monkeypatch.setattr(usage_trials, 'run_one', lambda p, s, supplemental=False: take(('period_' if supplemental else 'usage_') + s, .55))
     monkeypatch.setattr(td_split, 'run', lambda *a, seconds: take('td_split', seconds))
