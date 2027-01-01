@@ -274,6 +274,7 @@ def _wait_slot(kind, end, first):
     gate = threading.Lock()
     gate.acquire()
     board = kind == "boards"
+    job = getattr(LOCAL, "job", None)
     progress = None
     with _COUNTER_LOCK:
         if first:
@@ -291,6 +292,8 @@ def _wait_slot(kind, end, first):
                 if _CAPACITY[0] is gate and _HEAVY.acquire(False):
                     return True
             left = end - time.monotonic()
+            if left > 0 and job and job.poll():
+                return False
             if left <= 0 and progress is not None:
                 with _COUNTER_LOCK:
                     if COUNTS["admitted"] - COUNTS["running"] > progress:
@@ -321,6 +324,14 @@ def _wait_slot(kind, end, first):
                 _wake_first()
 
 
+def _small_turn(kind, started, waited):
+    with _COUNTER_LOCK:
+        row = _row(kind, False)
+        _add(row, "answered_without_slot")
+        if waited:
+            _wait_peak(row, started)
+
+
 @contextmanager
 def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
@@ -328,6 +339,7 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     An optional refresh already handed back the current copy. A cold request
     gets a short chance for an earlier build to finish. A nested input must
     never queue behind its own caller. All limits are released on failure.
+    LOCAL.job (team_turn.py): a reader whose answer may be made without a slot while it queues. It then leaves with no slot.
     """
     if not pressure_on():
         yield True
@@ -348,12 +360,21 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     started = time.monotonic()
     end = started + (0 if optional else COLD_WAIT_S)
     waited = False
+    job = None if optional else getattr(LOCAL, "job", None)
     while True:
+        if job and time.monotonic() <= end and job.poll():
+            _small_turn(kind, started, waited)
+            yield False
+            return
         reason = "capacity"
         acquired = _take_slot(optional, kind)
         if not acquired and not optional and time.monotonic() < end:
             acquired = _wait_slot(kind, end, not waited)
             waited = True
+            if not acquired and job and job.answer is not None:
+                _small_turn(kind, started, waited)
+                yield False
+                return
         if acquired:
             reason = "memory"
             admitted = False

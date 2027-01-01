@@ -194,6 +194,21 @@ def optional_turn(reserve_mb=350):
                 _OPTIONAL_HERE.mb -= extra
 
 
+@contextmanager
+def held_room(mb):
+    """Count `mb` of a turn that goes on with less room than it was admitted with. No check: the larger admission was the check."""
+    global _OPTIONAL_RESERVED
+    with _OPTIONAL_LOCK:
+        _OPTIONAL_RESERVED += mb
+        _OPTIONAL_HERE.mb = getattr(_OPTIONAL_HERE, "mb", 0) + mb
+    try:
+        yield
+    finally:
+        with _OPTIONAL_LOCK:
+            _OPTIONAL_RESERVED -= mb
+            _OPTIONAL_HERE.mb -= mb
+
+
 def must_yield(memory):
     """True while a running job that can repeat its work has to stop: process memory passed 90% of the limit."""
     limit, held = memory.get("container_limit_mb"), held_mb(memory)
