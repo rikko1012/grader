@@ -1259,12 +1259,17 @@ def _match_nhl_forwards(index, now, doc, checked):
             item["rec"].update(history=view["history"], history_until=stop)
 
 
-def _nhl_linked_games(index, now, doc, checked):
+def _nhl_linked_games(index, now, doc, checked, *, reverified=False):
     """Recount game values at the target line. Only the display history and its expiry may change."""
-    from workspace_nhl_games import references
     from offer_contracts.nhl_peer import BAD
     try:
-        for item, (games, stop, stamp) in references(doc, checked, index, now, _tab_deadline):
+        if reverified:
+            from workspace_nhl_reverified import references
+            refs = references(doc, checked, index, now, _tab_deadline, SOURCE_MAX_AGE_S, SNAPSHOT_MAX_AGE_S)
+        else:
+            from workspace_nhl_games import references
+            refs = references(doc, checked, index, now, _tab_deadline)
+        for item, (games, stop, stamp) in refs:
             source = dict(item["row"], _nhl_reference=games, _linked_games=True,
                           period_until=stop, _peer_stamp=stamp)
             series = _past_games(source, "nhl")
@@ -1275,6 +1280,8 @@ def _nhl_linked_games(index, now, doc, checked):
                     tally["nhl_named_games"] = True
                 item["row"] = source
                 item["rec"].update(history=tally, history_until=stop)
+                if reverified:
+                    item["_reverified"] = True  # private switch guard on a pinned card
     except BAD:
         return  # Optional game logs never block a fresh board.
 
@@ -1487,20 +1494,28 @@ def _swap_shared(srv, sport, before, after):
                 srv._RESULTS[key] = (*hit[:2], after, *hit[3:])
 
 
+def _reverified_off(entry):
+    if not entry.get("_reverified"):
+        return False
+    from workspace_nhl_reverified import enabled
+    return not enabled()
+
+
 def _retire_periods(srv):
     """One replacement per boundary. Keep the original quote, source clocks, locks and feed revision."""
     with _PERIOD_LOCK:
         s = _SNAP.get("nhl")
         now = time.time()
-        if not s or now < s.get("history_until", float("inf")):
+        if not s or (now < s.get("history_until", float("inf")) and not _reverified_off(s)):
             return s
+        disabled = _reverified_off(s)
         index = dict(s["index"])
         due, retired = float("inf"), 0
         for key, item in index.items():
             stop = item["row"].get("period_until")
             if not stop:
                 continue
-            if now < stop:
+            if now < stop and not (disabled and item.get("_reverified")):
                 due = min(due, stop)
                 continue
             row = _without_period(item["row"])
@@ -1509,12 +1524,16 @@ def _retire_periods(srv):
             if "until" in item:
                 rec["offer"]["expires_at"] = item["rec"]["offer"]["expires_at"]
             index[key] = dict(item, row=row, rec=rec)
+            index[key].pop("_reverified", None)
             retired += bool(item["rec"]["history"]["l10"])
         coverage = dict(s["coverage"])
         coverage["with_history"] -= retired
         coverage["pending_history"] += retired
         body = _board_bytes("nhl", [x["rec"] for x in index.values()], s["feeds"], coverage)
         fresh = dict(s, index=index, body=body, coverage=coverage)
+        if disabled:
+            fresh.pop("_reverified", None)
+            fresh["etag"] = None  # A later opt-in needs the worker packet again.
         _period_limit(fresh, due)
         _bind_research(s, fresh)
         _bind_portraits("nhl", fresh)
@@ -1529,7 +1548,8 @@ def _price_flags(sport):
     if sport == "nhl":
         from offer_contracts import nhl_full
         from workspace_nhl_games import enabled
-        return base + (nhl_full.enabled(), nhl_full.both_enabled(), enabled())  # linked games are read from the last slot
+        from workspace_nhl_reverified import enabled as reverified
+        return base + (nhl_full.enabled(), nhl_full.both_enabled(), reverified(), enabled())
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
 
 
@@ -1615,6 +1635,8 @@ def _build(srv, sport):
         _match_nhl_forwards(index, now, doc, checked)
     if sport == "nhl" and price_flags[-1] and doc.get("research_prices"):
         _nhl_linked_games(index, now, doc, checked)
+    if sport == "nhl" and price_flags[-2] and doc.get("nhl_reverified_games"):
+        _nhl_linked_games(index, now, doc, checked, reverified=True)
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -1666,6 +1688,8 @@ def _build(srv, sport):
         # The proof's own end. A record's also stops at its quote, which moves with every price feed: read here, each feed would look
         # like new research and send the readers of the finished board away to wait for the next (league_ready._why_not).
         due = _history_end(index)
+        if price_flags[-2] and doc.get("nhl_reverified_games") and any(x.get("_reverified") for x in index.values()):
+            publication["_reverified"] = True
         publication["coverage"] = coverage
         publication["quote_until"] = publication["good_until"]
         _period_limit(publication, due)
@@ -1692,7 +1716,8 @@ def snapshot(srv, sport):
     s = _SNAP.get(sport)
     if s and time.time() >= s.get("price_due", math.inf):
         s = _retire_quotes(srv, sport)
-    if sport == "nhl" and s and s.get("history_until", float("inf")) <= time.time() <= s["built_at"] + SNAPSHOT_MAX_AGE_S:
+    if (sport == "nhl" and s and time.time() <= s["built_at"] + SNAPSHOT_MAX_AGE_S
+            and (s.get("history_until", float("inf")) <= time.time() or _reverified_off(s))):
         s = _retire_periods(srv)
     if s is None or not 0 <= time.time() - s["built_at"] <= SNAPSHOT_MAX_AGE_S:
         return None
@@ -1751,7 +1776,7 @@ def price_state(snap, book, rid):
     if cfb_fantasy_prices.FIELD in x:
         panel = cfb_fantasy_prices.display(snap, x, now, _tab_deadline(row))
         key += ((cfb_fantasy_prices.FIELD, prices.digest(panel)),)
-    if now < row.get("period_until", 0):
+    if now < row.get("period_until", 0) and not _reverified_off(x):
         if row.get("_nhl_reference"):
             key += (("position", row.get("_peer_stamp") or row["nhl_position_form"][0]),)
         elif (row.get("research_log") or {}).get("prior_only"):
@@ -1776,7 +1801,7 @@ def line_doc(srv, sport, book, rid, snap=None):
     ladder = prices.public(x["price_data"], row["offer"], now, _tab_deadline(row)) if x.get("price_data") else []
     if extra and not ladder:
         return 404, {"error": "offer_unavailable"}
-    if (extra or row.get("_nhl_reference")) and "period_until" in row and now >= row["period_until"]:
+    if (extra or row.get("_nhl_reference")) and "period_until" in row and (now >= row["period_until"] or _reverified_off(x)):
         # Drop only expired evidence, leaving the same still-open price.
         row = _without_period(row)
         r = _ladder_record(row, sport, len(ladder)) if extra else _bare_record(row, sport)
