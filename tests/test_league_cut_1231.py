@@ -829,10 +829,10 @@ def test_a_retired_board_is_not_handed_to_the_next_process(evening, monkeypatch,
         slow(e)
         assert e.read()[1]["partial"] == 1
     saved = bh.save(server, tmp_path)
-    assert [r["sport"] for r in saved] == ([e.sport] if what in ("same", "short board") else [])
+    assert [r["sport"] for r in saved] == ([e.sport] if what in ("same", "short board", "off") else [])     # off = as before cut-1231
     bh.load(tmp_path)
     got = bh.first(e.sport)
-    if what == "same":
+    if what in ("same", "off"):
         assert gone in set(map(key, json.loads(got["body"])["records"]))
     elif what == "short board":
         doc = json.loads(got["body"])

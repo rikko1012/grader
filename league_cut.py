@@ -29,7 +29,10 @@ it, also when the app returns to the first number: the line returns with the nex
 note() writes down with every publication what changed against the one before it. The chain of those notes from the board the answer was made
 from to the board of this moment must be whole, else the answer is refused, as before. So it is when a switch, a self-audit hold or a price
 source changed, when the board is workspace_ready.BOARD_S old (110 s), when a clock ended that no line here explains, or when most lines
-would leave. All of it is asked again at the moment of delivery."""
+would leave. All of it is asked again at the moment of delivery.
+
+One line that cannot be read counts as gone, and so does what hangs on it. When more than a few cannot be read, or anything else here fails,
+the league goes by the rules of before for OFF_S (failed): nothing here may raise to a member or keep a board from him that he had before."""
 import itertools
 import json
 import math
@@ -50,12 +53,15 @@ AHEAD_COPY_S = 3.0       # the copy is made this long before the wait ends: on a
 AGAIN_S = 2.0            # a refused copy is not tried again for this long (or until the next publication)
 _PUBS = itertools.count(1)
 _GUARD = threading.Lock()
-STATS = {"sent": 0, "made": 0, "lines": 0, "removed": 0, "closed": 0, "letters": 0, "letters_kept": 0, "last_ms": None, "most_ms": 0,
+OFF_S, _OFF = 600.0, {}
+FEW, FEW_SHARE = 20, .05     # so many lines that cannot be read are skipped. More: the format is another one (as in board_nowait)
+STATS = {"unreadable": 0, "sent": 0, "made": 0, "lines": 0, "removed": 0, "closed": 0, "letters": 0, "letters_kept": 0, "last_ms": None, "most_ms": 0,
          "errors": 0, "refused": {}, "ended": {}, "build_s": {}}
 
 
 def on(sport=None):
-    return ((sport is None or sport in LEAGUES)
+    """`sport`: one of LEAGUES, and not given up (failed). Without: the switch alone."""
+    return ((sport is None or sport in LEAGUES and time.monotonic() >= _OFF.get(sport, -math.inf))
             and os.environ.get("SCOUT_LEAGUE_CUT_1231", "1").strip().lower() not in ("0", "false", "off", "no"))
 
 
@@ -63,9 +69,26 @@ def narrow(sport):
     return sport in NARROW and os.environ.get("SCOUT_LEAGUE_NARROW_1231", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def reset():
+def failed(sport):
+    """Something nobody thought of: the rules of before for OFF_S."""
     with _GUARD:
-        STATS.update(sent=0, made=0, lines=0, removed=0, closed=0, letters=0, letters_kept=0, last_ms=None, most_ms=0, errors=0,
+        STATS["errors"] += 1
+        _OFF[sport] = time.monotonic() + OFF_S
+
+
+def _skipped(bad, of):
+    """`bad` of `of` lines could not be read. Raises when that is no longer a single odd one."""
+    if bad:
+        with _GUARD:
+            STATS["unreadable"] += bad
+        if bad > max(FEW, FEW_SHARE * of):
+            raise ValueError(f"{bad} of {of} cannot be read")
+
+
+def reset():
+    _OFF.clear()
+    with _GUARD:
+        STATS.update(unreadable=0, sent=0, made=0, lines=0, removed=0, closed=0, letters=0, letters_kept=0, last_ms=None, most_ms=0, errors=0,
                      refused={}, ended={}, build_s={})
 
 
@@ -86,7 +109,8 @@ def built(sport, seconds):
 
 def state():
     with _GUARD:
-        return {"on": on(), "narrow": [s for s in NARROW if narrow(s)], **{k: json.loads(json.dumps(v)) if isinstance(v, dict) else v for k, v in STATS.items()}}
+        return {"on": on(), "narrow": [s for s in NARROW if narrow(s)],
+                "given_up": [s for s in LEAGUES if on() and not on(s)], **{k: json.loads(json.dumps(v)) if isinstance(v, dict) else v for k, v in STATS.items()}}
 
 
 # ------------------------------------------------------------------------------------------- what one publication changed (the publisher)
@@ -150,12 +174,21 @@ def _twins(sport, touched, *boards):
     def group(rec):
         p = rec["player"]
         return ge._name(sport, p.get("name") or ""), str(p.get("team") or "").strip().upper()
-    ids = {group(rec): set() for rec in touched}
+    ids, whole, known = {}, [], []
+    for rec in touched:
+        try:
+            ids[group(rec)] = set()
+            known.append(rec)
+        except Exception:                                    # noqa: BLE001 - nobody can tell whose namesake he is
+            whole.append(_who(rec))
     for board in boards:
         for x in board.values():
-            if (some := ids.get(group(x["rec"]))) is not None and (one := ge._person_id(sport, x["rec"]["player"])):
-                some.add(one)
-    return [_who(rec) for rec in touched if len(ids[group(rec)]) > 1]
+            try:
+                if (some := ids.get(group(x["rec"]))) is not None and (one := ge._person_id(sport, x["rec"]["player"])):
+                    some.add(one)
+            except Exception:                                # noqa: BLE001 - it says nothing about anybody
+                continue
+    return whole + [_who(rec) for rec in known if len(ids[group(rec)]) > 1]
 
 
 def _game(x):
@@ -165,35 +198,80 @@ def _game(x):
                          frozenset(((p.get("team"), o.get("team_name")), (p.get("opponent"), o.get("opponent_name")))))
 
 
+def _named(x):
+    """The player of a line that cannot be read, all he has, as far as it still says who he is."""
+    try:
+        return {_who(x["rec"])}
+    except Exception:                                        # noqa: BLE001
+        return set()
+
+
+def _game_of(x):
+    try:
+        one = x["rec"]["event"].get("id")
+        hash(one)
+        return {one}
+    except Exception:                                        # noqa: BLE001
+        return set()
+
+
 def _changes(before, after, sport=None):
     """(the offers that left, what something happened to, the games with a new start or club), or None = most of the board is another one.
     The second: (name, key, id, stat) of a player, or (name, key, id) = all he has."""
-    out, people, touched, moved = set(), set(), [], []
+    out, people, touched, moved, games, bad = set(), set(), [], [], set(), 0
     for k, p in before.items():
         x = after.get(k)
         if x is p:
             continue
-        kind = "out" if x is None else _kind(p, x)
-        if kind is None:
+        try:
+            kind = "out" if x is None else _kind(p, x)
+            if kind is None:
+                continue
+            whole = x is not None and _him(p["rec"], x["rec"])
+            both = [one["rec"] for one in ((p, x) if x is not None else (p,))]
+            his = {_who(rec) if whole else (*_who(rec), _stat(rec)) for rec in both}
+            game = None if x is None else _game(x)
+            hash(game)
+        except Exception:                                    # noqa: BLE001 - it is gone, and nothing else he has is certain
+            bad += 1
+            out.add(k)
+            people |= _named(p) | _named(x)
+            games |= _game_of(p) | _game_of(x)
             continue
         if kind == "out":
             out.add(k)
-        whole = x is not None and _him(p["rec"], x["rec"])
-        for one in (p, x) if x is not None else (p,):
-            people.add(_who(one["rec"]) if whole else (*_who(one["rec"]), _stat(one["rec"])))
-            touched.append(one["rec"])
+        people |= his
+        touched += both
         if x is not None:
-            moved.append(x)
+            moved.append(game)
     if len(out) > MOST * len(before):
         return None
-    new = [x for k, x in after.items() if k not in before]
-    people.update((*_who(x["rec"]), _stat(x["rec"])) for x in new)       # a new line can move the chance of his others
+    for k, x in after.items():
+        if k in before:
+            continue
+        try:
+            his, game = (*_who(x["rec"]), _stat(x["rec"])), _game(x)
+            hash(game)
+        except Exception:                                    # noqa: BLE001
+            bad += 1
+            people |= _named(x)
+            games |= _game_of(x)
+            continue
+        people.add(his)                                      # a new line can move the chance of his others
+        touched.append(x["rec"])
+        moved.append(game)
     if narrow(sport):
-        people.update(_twins(sport, touched + [x["rec"] for x in new], before, after))
-    now = set(map(_game, itertools.chain(moved, new)))
+        people.update(_twins(sport, touched, before, after))
+    now = set(moved)
     ids = {g[0] for g in now}
-    now.difference_update(_game(x) for x in before.values() if x["rec"]["event"].get("id") in ids)
-    return frozenset(out), frozenset(people), frozenset(g[0] for g in now)
+    for x in before.values():
+        try:
+            if x["rec"]["event"].get("id") in ids:
+                now.discard(_game(x))
+        except Exception:                                    # noqa: BLE001 - counted above, unless it is the same unread line as ever
+            continue
+    _skipped(bad, len(before) + len(after))
+    return frozenset(out), frozenset(people), frozenset(games | {g[0] for g in now})
 
 
 def note(sport, previous, publication):
@@ -210,7 +288,7 @@ def note(sport, previous, publication):
         log = (*previous["log"], (last, next(_PUBS), _changes(previous["index"], publication["index"], sport)))[-STEPS:] if last else ()
         publication.update(pub=log[-1][1] if log else next(_PUBS), log=log)
     except Exception:                                        # noqa: BLE001 - no note = answers from before it are refused, as they were
-        STATS["errors"] += 1
+        failed(sport)
         publication.update(pub=next(_PUBS), log=())
 
 
@@ -235,9 +313,13 @@ def made(sport, snap, retry, proof_until, price_rows_until):
     if not on(sport) or not snap.get("pub") or not snap.get("built_at") or snap.get("price_due") is None:
         return {}
     import workspace_newsports as wn
-    return {"pub": snap["pub"], "graded_at": snap["at"], "built_at": snap["built_at"], "doc_end": snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S,
-            "ends": tuple(x for x in {snap["price_due"], snap.get("history_until", math.inf), retry, proof_until or math.inf} if x < math.inf),
-            "tail_until": price_rows_until}
+    try:
+        ends = {snap["price_due"], snap.get("history_until", math.inf), retry, proof_until or math.inf}
+        return {"pub": snap["pub"], "graded_at": snap["at"], "built_at": snap["built_at"], "doc_end": snap["built_at"] + wn.SNAPSHOT_MAX_AGE_S,
+                "ends": tuple(x for x in ends if x < math.inf), "tail_until": price_rows_until}
+    except Exception:                                        # noqa: BLE001 - the board itself is finished and goes out
+        failed(sport)
+        return {}
 
 
 def ended(sport, e, now):
@@ -264,7 +346,7 @@ class _Lines:
         text = body.decode("ascii")                          # one byte per character: a place in the text is a place in the body
         read, self.sport, self.up, self.names, people = json.JSONDecoder().raw_decode, sport, {}, [], {}
         self.fields, self.key, self.span, self.end, self.proof, self.who, self.stat, self.period = [], [], [], [], [], [], [], []
-        self.pair, self.game, self.narrow = [], [], narrow(sport)
+        self.pair, self.game, self.narrow, self.bad = [], [], narrow(sport), 0
         if text[:1] != "{":
             raise ValueError("not a board")
         i = 1
@@ -297,28 +379,40 @@ class _Lines:
             i += 1
         if i + 1 != len(text):
             raise ValueError("not a board")
+        _skipped(self.bad, len(self.key))
         self.names = [frozenset(map(self._find, x)) for x in self.names]
 
     def _line(self, ge, rec, e, people):
+        try:
+            line = self._read(ge, rec, e)
+            hash((line[0], *line[3:]))
+        except Exception:                                    # noqa: BLE001 - over, so it leaves, and his others close
+            self.bad += 1
+            line = ("", ""), 0.0, 0.0, next(iter(_named({"rec": rec})), ("", "", "")), None, None, None
+        key, end, proof, person, stat, period, game = line
+        n = people.get(person)
+        if n is None:
+            n = people[person] = len(self.names)
+            self.names.append(self._person(ge, person))
+            self.pair.append(" + " in person[0])
+        self.key.append(key)
+        self.end.append(end)
+        self.proof.append(proof)
+        self.who.append(n)
+        self.stat.append(stat)
+        self.period.append(period)
+        self.game.append(game)
+
+    def _read(self, ge, rec, e):
+        """(app and id, its end, its end as evidence, the player, stat, period, game)"""
         o, ev, s = rec["offer"], rec.get("event") or {}, rec.get("scout") or {}
         end = min([_time(v) for v in (o.get("expires_at"), rec.get("expires_at"), *(rec.get(k) for k in _CLOCKS)) if v is not None]
                   # a start behind the document is not this line's end (the later maps of a running series)
                   + [t for v in (ev.get("start_utc"), ev.get("lock_utc")) if v is not None and (t := _time(v)) > e["built_at"]], default=0.0)
         proof = min([_time(v) for k in ("donor_until", "exchange_until", "alternate_until", "stake_until") if (v := s.get(k)) is not None],
                     default=math.inf)
-        person = _who(rec)
-        n = people.get(person)
-        if n is None:
-            n = people[person] = len(self.names)
-            self.names.append(self._person(ge, person))
-            self.pair.append(" + " in person[0])
-        self.key.append((o["platform"], o["offer_id"]))
-        self.end.append(end)
-        self.proof.append(min(proof, ge._donor_until(rec, e["graded_at"]) or math.inf))
-        self.who.append(n)
-        self.stat.append(_stat(rec) if self.narrow else None)
-        self.period.append(rec["market"].get("period"))
-        self.game.append(ev.get("id"))
+        return ((o["platform"], o["offer_id"]), end, min(proof, ge._donor_until(rec, e["graded_at"]) or math.inf), _who(rec),
+                _stat(rec) if self.narrow else None, rec["market"].get("period"), ev.get("id"))
 
     def _tokens(self, ge, person):
         name, key, pid = person
@@ -392,7 +486,7 @@ def _cut(sport, body, e, changed, feeds, now):
     listed = {(x, t.stat[n], t.period[n]) for n in range(first, last) if touched[t.who[n]] and not shut[n] for x in t.names[t.who[n]]}
     for n in (*range(first), *range(last, len(shut))):
         shut[n] = shut[n] or touched[t.who[n]] and not any((x, t.stat[n], t.period[n]) in listed for x in t.names[t.who[n]])
-    until, total, removed, closed, rows, letters, kept = math.inf, 0, 0, 0, 0, 0, 0
+    until, total, removed, closed, rows, letters, kept, bad = math.inf, 0, 0, 0, 0, 0, 0, 0
     fields, parts, lost = {}, [b'{"partial":1'], []                     # where a field lies in `parts`; the lines that left
     for name, a, z, span in t.fields:
         if span is None:
@@ -412,8 +506,16 @@ def _cut(sport, body, e, changed, feeds, now):
                 if not tail:
                     lost.append((i, j))
             elif shut[n]:
-                new = _shut(ge, body[i:j])
-                closed += new is not None
+                try:
+                    new = _shut(ge, body[i:j])
+                    closed += new is not None
+                except Exception:                            # noqa: BLE001 - what cannot be closed leaves
+                    bad += 1
+                    new = b""
+                    removed += not tail
+                    rows += tail
+                    if not tail:
+                        lost.append((i, j))
             if new is None:                                  # neighbours that stay go over in one piece, byte for byte
                 run = (run[0] if run else i, j)
                 kept += graded
@@ -435,6 +537,7 @@ def _cut(sport, body, e, changed, feeds, now):
             parts.append(b',"' + name.encode() + b'":[' + b",".join(some) + b"]")
             if tail:
                 until = min(until, e["tail_until"])
+    _skipped(bad, len(t.key))
     _facts(body, t, fields, parts, lost, feeds)
     parts.append(b"}")
     with _GUARD:                                             # of the last copy
@@ -452,8 +555,13 @@ def _facts(body, t, fields, parts, lost, feeds):
             parts[fields["feeds"]] = b',"feeds":' + json.dumps(now, separators=(",", ":")).encode()
     if "coverage" in where and lost:
         c = json.loads(where["coverage"])
-        recs = [json.loads(body[i:j]) for i, j in lost]
-        read = sum(bool(((r.get("history") or {}).get("l10") or {}).get("n")) for r in recs)
+        recs = [r if isinstance(r := json.loads(body[i:j]), dict) else {} for i, j in lost]
+
+        def known(r):
+            h = r.get("history")
+            l10 = h.get("l10") if isinstance(h, dict) else None
+            return bool(isinstance(l10, dict) and l10.get("n"))
+        read = sum(map(known, recs))
         for k, n in (("current_offers", len(recs)), ("with_history", read), ("pending_history", len(recs) - read)):
             if type(c.get(k)) is int:
                 c[k] = max(0, c[k] - n)
@@ -544,7 +652,7 @@ def _serve(srv, sport, e, stop, ahead=False):
             lr._trim()
         except Exception as x:                               # noqa: BLE001 - not proved = not sent
             if not isinstance(x, Refused):
-                STATS["errors"] += 1
+                failed(sport)
             e.pop("cut", None)
             e["uncut"] = snap["pub"], now, x.args[0] if isinstance(x, Refused) else "error"
         finally:
@@ -557,19 +665,27 @@ def wait(srv, sport, e, run):
     """board_handoff.wait_first() for a reader whose kept answer `e` was retired: FIRST_WAIT_S at most, and no longer than `e` can still be
     cut. Its copy is made shortly before the wait ends. NotYet = the next board is not there."""
     import board_handoff as bh
+    import board_nowait
     import league_ready as lr
     import workspace_ready as wr
     t0, now = time.monotonic(), time.time()
-    if _against(sport, e, lr._slot(sport), now):
+    try:
+        why = _against(sport, e, lr._slot(sport), now)
+    except Exception:                                        # noqa: BLE001
+        failed(sport)
+        why = "error"
+    if why:
         return bh.wait_first(run)
     spare = min(AHEAD_COPY_S, max(1.0, (STATS["last_ms"] or 0) / 500))                # twice the last copy
-    end = t0 + max(0.0, min(bh.FIRST_WAIT_S, min(e["snap_at"] + wr.BOARD_S, e["doc_end"]) - now - spare))
+    end = t0 + max(0.0, min(board_nowait.time_left(bh.FIRST_WAIT_S), min(e["snap_at"] + wr.BOARD_S, e["doc_end"]) - now - spare))
     if run.wait(max(0.0, end - AHEAD_COPY_S - t0)):
         return None
     try:
         _serve(srv, sport, e, end, ahead=True)
     except Refused:                                          # said and counted when the wait is over
         pass
+    except Exception:                                        # noqa: BLE001 - this reader waits on, as before
+        failed(sport)
     if not run.wait(max(0.0, end - time.monotonic())):
         bh.STATS["asked_again"] += 1
         raise bh.NotYet()
@@ -579,7 +695,7 @@ def serve(srv, sport, answers, stop=None):
     """The best of these finished answers without what changed since, for league_ready.send(); None = "board_starting", as before."""
     stop, seen = time.monotonic() + WAIT_S if stop is None else stop, []
     for e in answers:
-        if e is None or any(e is x for x in seen):
+        if e is None or any(e is x for x in seen) or not on(sport):
             continue
         seen.append(e)
         try:
@@ -587,5 +703,5 @@ def serve(srv, sport, answers, stop=None):
         except Refused as x:
             _count("refused", x.args[0])
         except Exception:                                    # noqa: BLE001
-            STATS["errors"] += 1
+            failed(sport)
     return None

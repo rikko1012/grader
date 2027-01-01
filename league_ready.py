@@ -142,26 +142,58 @@ def _late_ok(sport, e, why, now):
 def answer(srv, sport, make):
     """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot).
     cut-1231: where that would be "board_starting" or no board at all, the finished answer without what changed since (league_cut)."""
+    if not league_cut.on(sport):
+        return _answer(srv, sport, make)
     import board_handoff
-    before, t0 = _READY.get(sport), time.monotonic() if league_cut.on(sport) else None
+    before, t0 = _READY.get(sport), time.monotonic()
     try:
         got, pending = _answer(srv, sport, make), None
     except board_handoff.NotYet as e:
         got, pending = None, e
-    if got is None and league_cut.on(sport):
-        got = _overtaken(srv, sport, before) or league_cut.serve(srv, sport, (before,))
-        if got is None and pending is not None and before is not None and before.get("pub"):
-            # Nothing of the kept answer can be sent. The page waits 15 s: so does its reader, nearly, for the board that is being made.
-            run, stop = _RUNS.get(sport), t0 + board_handoff.FIRST_WAIT_S + league_cut.MORE_S
-            if run is not None:
-                run.wait(max(0.0, stop - time.monotonic()))
-            current = _READY.get(sport)
-            if current is not None and current is not before:
-                got = (current if _repair_deliverable(sport, current, before, run)
-                       else _overtaken(srv, sport, before, max(stop, time.monotonic()) + 1))
+    if got is None:
+        try:
+            got = _instead(srv, sport, make, before, pending, t0)
+        except board_handoff.NotYet:
+            pass
+        except Exception:                                           # noqa: BLE001 - never the member's problem
+            league_cut.failed(sport)
+        if got is None and pending is not None and sport != "nhl" and not league_cut.on(sport):
+            return _answer(srv, sport, make)                        # given up meanwhile: this reader too goes by the rules of before
     if got is None and pending is not None:
         raise pending
     return got
+
+
+def _instead(srv, sport, make, before, pending, t0):
+    """What a reader gets in place of "board_starting", or None."""
+    import board_handoff
+    import board_nowait
+    got = _overtaken(srv, sport, before) or league_cut.serve(srv, sport, (before,))
+    if got is not None or pending is None:
+        return got
+    # Nothing of it can be sent. The page waits 15 s: so does its reader, nearly, for the board that is being made.
+    stop = t0 + board_handoff.FIRST_WAIT_S + league_cut.MORE_S
+    if before is None:
+        # A start: the first board was made and a hold, a switch or a price source changed under it (they arrive one after the other in the
+        # first minute). The next one is made at once, not two seconds later when the page asks again.
+        left = stop - time.monotonic()
+        if _READY.get(sport) is None or left < 1:
+            return None
+        try:
+            with board_nowait.within(left):
+                got = _first(srv, sport, make, time.time(), repair=True)
+        except board_handoff.NotYet:
+            pass
+        return got or _overtaken(srv, sport, before, time.monotonic() + 1)
+    if before.get("pub"):
+        run = _RUNS.get(sport)
+        if run is not None:
+            run.wait(max(0.0, stop - time.monotonic()))
+        current = _READY.get(sport)
+        if current is not None and current is not before:
+            return (current if _repair_deliverable(sport, current, before, run)
+                    else _overtaken(srv, sport, before, max(stop, time.monotonic()) + 1))
+    return None
 
 
 def _overtaken(srv, sport, before, stop=None):
@@ -185,14 +217,18 @@ def _just_made(sport, e, prior, why):
     be against it; the board of this moment, holds, switches, price sources and every clock are asked again. Hockey has its own rule."""
     if e is None or e is prior or why != "board too old" or sport == "nhl" or not league_cut.on(sport):
         return False
-    import workspace_newsports as wn
-    same, have, _ = _sources(sport, time.time())                    # _why_not stops at the age, before it looks at these
-    snap, now = _slot(sport), time.time()
-    return bool(snap and snap.get("body") is not None and snap["at"] >= e["snap_at"] and hash(snap["body"]) == e["src"]
-                and snap.get("hold_rev", 0) == e.get("hold_rev", 0) and same == e["same"] and e["have"] <= have
-                and sport in wn.enabled() and snap.get("price_flags") == wn._price_flags(sport)
-                and e["at"] <= now < min(e["hard"], e["until"], _hard(sport, snap))
-                and _READY.get(sport) is e and _slot(sport) is snap)
+    try:
+        import workspace_newsports as wn
+        same, have, _ = _sources(sport, time.time())                # _why_not stops at the age, before it looks at these
+        snap, now = _slot(sport), time.time()
+        return bool(snap and snap.get("body") is not None and snap["at"] >= e["snap_at"] and hash(snap["body"]) == e["src"]
+                    and snap.get("hold_rev", 0) == e.get("hold_rev", 0) and same == e["same"] and e["have"] <= have
+                    and sport in wn.enabled() and snap.get("price_flags") == wn._price_flags(sport)
+                    and e["at"] <= now < min(e["hard"], e["until"], _hard(sport, snap))
+                    and _READY.get(sport) is e and _slot(sport) is snap)
+    except Exception:                                               # noqa: BLE001 - answer() goes by the rules of before
+        league_cut.failed(sport)
+        return False
 
 
 def withdrawn(sport, e, now):

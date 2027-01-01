@@ -149,10 +149,16 @@ def _answers(srv, now):
             out.append((sport, {"body": e["body"], "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
                                 "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
     for sport, e in list(league_ready._READY.items()):   # every other league's (its text is not kept: save() unpacks it)
-        if sport in league_ready.LEAGUES and league_ready.withdrawn(sport, e, now):
+        retired, cut = False, None
+        if sport in league_ready.LEAGUES and league_ready.league_cut.on():
+            try:
+                if retired := league_ready.withdrawn(sport, e, now):
+                    cut = league_ready.league_cut.current(sport, e, now)
+            except Exception:                            # noqa: BLE001 - this league is not carried over, the others are
+                retired, cut = True, None
+        if retired:
             # A line left or moved, or a hold came, since this answer was made. Only its short copy (league_cut) may go on, to its own end.
             gone.add(sport)
-            cut = league_ready.league_cut.current(sport, e, now)
             if cut and cut["br"]:
                 out.append((sport, {"body": None, "br": cut["br"], "etag": cut["etag"], "at": cut["from"], "snap_at": e["snap_at"],
                                     **dict.fromkeys(("until", "proof_until"), cut["until"] if cut["until"] < 1e12 else None)}))
