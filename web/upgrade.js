@@ -465,7 +465,7 @@
         let any = false;
         for (const [s, d] of got) {
           const b = own(R.boards, s) ? R.boards[s] : null;
-          if (b && b.at && !b.error) continue;                      /* the full board is already here */
+          if (b && (b.at && !b.error || b.early)) continue;           /* the full board is already here, or a copy of it is on screen */
           const pack = firstPack(s, d);
           if (!pack) continue;
           any = true;

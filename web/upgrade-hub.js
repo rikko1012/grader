@@ -1984,7 +1984,7 @@ export function mount(C) {
     const group=s=>my.length||layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
     const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
     const markup=['all',...grouped].map(s=>group(s)+(pending.has(s)
-      ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
+      ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="${SPORTS[s]}, checking for lines" aria-busy="true">${SPORTS[s]}</button>`
       :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}"${sportNote(s)}>${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
@@ -3746,7 +3746,7 @@ export function mount(C) {
     else{const parts=[],part=(html,r)=>parts.push(boardPart(html,r)),put=(r,g)=>{const p=rowPart(r,()=>row(r,g));parts.push(p);drawn.push({id:key(r),group:g,part:p});};drawn=[];
       for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last){part(gameRow(r,list,cols));drawn.push({part:parts.at(-1)});}last=g;
         put(r,group);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))put(x);}
-      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));if(firsts)R.first.painted(visibleSports());}
+      putRows($('hub-rows'),parts);rowFlags($('hub-rows'));if(firsts){R.first.painted(visibleSports());firstIdle();}}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${total.toLocaleString()} ${total===1?'player':'players'} · ${lines.toLocaleString()} ${lines===1?'line':'lines'}`);
     $('hub-clear').hidden=askOn()||!activeFilters()&&(H.book==='all'||QOL())&&!H.q&&!H.research?.active();
     const opt=$('hub-alts');
@@ -4249,12 +4249,14 @@ export function mount(C) {
   function onFirst(){return !!H.shown&&visibleSports().some(firstOf);}
   /* a total over the sports on the tab: from the copy while a sport is early, counted once it is read; null when one is not known */
   function firstSum(pick,count){let n=0;for(const s of visibleSports()){const p=firstOf(s),v=p?pick(p.f.counts,s):count(s);if(!Number.isInteger(v))return null;n+=v;}return n;}
+  /* switch-1231: a member who chose the sort everybody starts with (Edge, highest first) sees the same players in the same order, so the
+     copy is drawn for that choice too. It was refused, and every sport tapped waited behind empty cards for its whole board. */
   function plainView(){
     if(!prefsDone)return false;                              /* the member's own apps, order and sort are not known yet */
     if(window.AppPlace?.later)return false;                  /* the app was left on a later page of the board (app-like.js) */
     if(V3UI()&&!H.research)return false;                     /* the board's own look is still on its way: rows are never drawn without it */
     const a=H.research?.apps?.()||H.pendingResearchApps||{};
-    return !NEXT&&!H.sortChosen&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
+    return !NEXT&&H.sort===DEFAULT_SORT&&H.sortDir===sortDirOf(DEFAULT_SORT)&&H.book==='all'&&!H.q&&H.page===0&&H.view==='list'&&
       ['side','stat','league','game','minGrade'].every(k=>H[k]==='all')&&!['onlyDiff','watched','freshOnly','soonOnly','movedOnly'].some(k=>H[k])&&
       !a.order?.length&&!a.hide?.length&&!H.research?.active()&&(!H.research?.pane||H.research.pane()==='board')&&!H.pendingOpen&&!H.pendingShare&&!deferredBook;
   }
@@ -4309,15 +4311,16 @@ export function mount(C) {
     window.addEventListener('scout:research-ready',go,{once:true});
     if(document.readyState==='complete')done();else window.addEventListener('load',()=>{if(!H.research)done();},{once:true});
   }
+  const firstWant=()=>visibleSports().filter(s=>{const b=R.boards[s];return !b.at&&!b.early&&!b.error;});
+  /* a copy came: it is drawn when the open tab still has nothing of its own */
+  function firstLanded(){if(H.section==='board'&&isOpen()&&plainView()&&firstPut(firstWant()))paintBoard();}
   function firstOpen(){
     if(!BF||!R.first.on()||!plainView())return;
-    const open=()=>visibleSports().filter(s=>{const b=R.boards[s];return !b.at&&!b.early&&!b.error;}), want=open(), at=H.sport;
+    const want=firstWant(), at=H.sport;
     if(!want.length||firstPut(want))return;
     const miss=want.filter(s=>!R.first.doc(s)&&!firstEmpty(s)), ask=at==='all'&&miss.length>1?'all':miss[0];
     if(!ask)return;
-    R.first.ask(ask).then(ok=>{
-      if(ok&&H.sport===at&&H.section==='board'&&isOpen()&&plainView()&&firstPut(open()))paintBoard();
-    });
+    R.first.ask(ask).then(ok=>{if(ok&&H.sport===at)firstLanded();});
   }
   /* the copy ran out, or access did: the board repaints in this same turn */
   if(BF)R.first.changed=any=>{
@@ -4325,17 +4328,24 @@ export function mount(C) {
     if(H.shareEarly&&!R.first.doc(H.shareEarly.s.sport))shareQuiet();
     if(any&&collectBoards()&&isOpen()&&H.section==='board')paintBoard();
   };
-  /* SCOUT_SPORTS_IDLE: two seconds after a board has settled, one request brings the other sports' copies, so a tab tap draws at once.
+  /* SCOUT_SPORTS_IDLE: as soon as the open board shows its cards (its short copy is enough), one low-priority request brings the other
+     sports' copies, so a tab tap draws at once. It waited for the whole board and two seconds more, and a member taps sooner than that.
+     Still one request per visit, answered from kept bytes, spread over half a second so pages opened together do not ask together.
      Asked again only after a touch, five minutes apart at least; never hidden, on data saver or on a 2g link */
   let idleTimer=0,idleAt=0;
   function idleDue(){
     const c=navigator.connection;
     return BF&&!!window.scoutFlags?.idle&&R.first.on()&&!document.hidden&&!(c&&(c.saveData===true||/^(slow-)?2g$/.test(c.effectiveType||'')))&&
-      isOpen()&&H.section==='board'&&visibleSports().every(s=>R.boards[s].at&&!R.boards[s].early&&!R.boards[s].refreshFailed)&&allowed().some(s=>!R.boards[s].at&&!R.first.doc(s));
+      isOpen()&&H.section==='board'&&H.sport!=='all'&&visibleSports().every(s=>(R.boards[s].at||firstOf(s))&&!R.boards[s].refreshFailed)&&allowed().some(s=>!R.boards[s].at&&!R.first.doc(s));
   }
   function firstIdle(touch=false){
     if(idleTimer||(idleAt&&(!touch||Date.now()-idleAt<300000))||!idleDue())return;
-    idleTimer=setTimeout(()=>{idleTimer=0;if(!idleDue())return;idleAt=Date.now();R.first.ask('all',false);},2000);
+    idleTimer=setTimeout(()=>{idleTimer=0;if(!idleDue())return;idleAt=Date.now();R.first.ask('all',false).then(ok=>{if(ok)firstLanded();});},300+Math.random()*500);
+  }
+  /* the copies end within a minute or two. A finger on a sport asks for that one now; the tap that follows joins the same request */
+  function firstPress(s){
+    const b=R.boards[s];
+    if(BF&&b&&s!==H.sport&&!b.at&&!b.early&&!b.error&&!NEXT&&H.sort===DEFAULT_SORT&&R.first.on()&&allowed().includes(s)&&!R.first.doc(s))void R.first.ask(s);
   }
   function retryBoard(s){
     const b=R.boards[s], prior=retryBoards.get(s);
@@ -8291,7 +8301,8 @@ export function mount(C) {
     'genie-try'(text){$('hub-q').value=text;H.asking=text;A.offer='';A.said='';askBoard(text);},
     'genie-undo':askUndo,
     'genie-build'(){const b=A.build;if(!b)return;H.q=H.asking=A.offer=A.said='';A.build=null;$('hub-q').value='';H.studioTab='build';section('studio');genieBuild(b.command,b.found).then(x=>{if(!x.ok)$('hub-generation-status').textContent=x.said;});},
-    sport(id){askDrop();H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){askDrop();H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;if(visibleSports().some(s=>!R.boards[s].at&&!R.boards[s].error))H.loading=true;   /* before the first paint, or the bar counts this sport as empty */
+    firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
@@ -8811,7 +8822,7 @@ export function mount(C) {
     /* a finger on the toolbar: the full board starts now, so its menus are full when they open */
     const reach=e=>{if(early()&&e.target.closest?.('.h-toolbar,.rx-bar,.rx-book-list,.rx-markets-nav')&&!e.target.closest('#hub-sports,.rx-sport-list'))void R.first.full(H.sport);};
     document.addEventListener('pointerdown',reach,{passive:true,capture:true});document.addEventListener('focusin',reach);
-    document.addEventListener('pointerdown',()=>{if(idleAt)firstIdle(true);},{passive:true,capture:true});
+    document.addEventListener('pointerdown',e=>{const tab=e.target.closest?.('#hub-sports [data-hub=sport]');if(tab)firstPress(tab.dataset.id);else if(idleAt)firstIdle(true);},{passive:true,capture:true});
     /* "+N": the names of the other props are written when a pointer or the keyboard reaches the button, so they are no part of a row's sameness */
     const names=e=>{const t=e.target.closest?.('.h-prop-toggle'),g=t&&!firstOf(t.dataset.id.split('|')[0])&&H.groups?.get(t.dataset.id);if(g?.length>1)t.title=propLines(g);};
     $('hub-rows').addEventListener('pointerover',names,{passive:true});$('hub-rows').addEventListener('focusin',names);

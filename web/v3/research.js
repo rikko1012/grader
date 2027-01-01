@@ -781,7 +781,7 @@
     settleLater();
     return true;
   }
-  let lastSport='', alignFrame=0;
+  let lastSport='', alignFrame=0, stayed=false;
    // A count update is not a request to move the strip. Avoid measuring layout
    // during mutation delivery, especially while a board is still being built.
    function anchorSport(shown,resized=false){
@@ -790,6 +790,10 @@
      if(!current){lastSport='';cancelAnimationFrame(alignFrame);return;}
      const key=current.id+'|'+shown.map(o=>o.id).join('+');
      if(key===lastSport)return;
+     // A tapped sport that is already in full view stays under the finger,
+     // also when the counts of the other sports arrive a moment later.
+     const before=lastSport.split('|')[0];
+     if(before&&before!==current.id)stayed=true;
      lastSport=key;
      cancelAnimationFrame(alignFrame);
      // ResizeObserver already runs after layout, before the new width is
@@ -805,6 +809,10 @@
        .filter(b=>b.getClientRects().length);
      const index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
      if(index<0)return;
+     if(stayed){
+       const bar=sportsBar.getBoundingClientRect(),tab=entries[index].getBoundingClientRect();
+       if(tab.left>=bar.left+9&&tab.right<=bar.right-14)return;
+     }
      // Show the selected sport next to its peers. Reserve room for the
      // whole label at either extreme and leave member-initiated scroll alone.
      const bounds=sportsBar.getBoundingClientRect(),selected=entries[index],type=digital.has(selected.dataset.id);
@@ -961,6 +969,7 @@
      exps=false;
      // The next board can be empty, loading, or have only one market. Retire
      // the old shortcuts synchronously, including the directory behind them.
+     rowKept=!marketNav.hidden;
      directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
      page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
      const {games,teams,tiers,rival,role,periods,marketPeriod,...rest}=f;
@@ -976,6 +985,7 @@
    // Every loaded offer, not just a player's first card. A market is always the hub's
    // own sport|stat key, even when two fantasy providers use the same display name.
    let directory=[], marketSearch='',marketTab='all',lastMarket='';
+   let rowKept=false;
    // Only a display preference. Store no player, member or betting information.
    try{H.marketRates=localStorage.getItem('pg:market-rates')==='1';}catch{}
    const marketText = s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
@@ -1043,13 +1053,17 @@
        marketNav.hidden=true;
        return;
      }
-     if(H.shown){
+     // After a tap on another sport the row that was there holds its place, so
+     // the cards do not land lower than their outlines.
+     const waiting=rowKept&&!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     if(!waiting)rowKept=false;
+     if(H.shown||waiting){
        // A first-page packet has no reliable total. Keep the buttons in
        // place. The same delegated first-page handler replays a tap after
        // the complete board arrives, without showing partial markets.
        marketNav.hidden=false;
        setMarkup(marketNav,button('markets',icon('explore',15)+'<span>Markets</span>','',
-         'class="rx-markets-open" aria-label="Browse markets" aria-haspopup="dialog"')+
+         'class="rx-markets-open" aria-label="Browse markets" aria-haspopup="dialog"'+(waiting?' disabled':''))+
          '<div class="rx-market-rail"><span class="rx-market-wait" role="status">Loading markets…</span></div>');
        lastMarket='';
        return;
