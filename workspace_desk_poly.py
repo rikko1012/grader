@@ -459,19 +459,35 @@ def _level(rows,lowest):
     return top,amount
 
 
-def _quote(raw,market,game,index,now):
+def _book_time(raw,market,game,index,now):
     if not isinstance(raw,dict) or str(raw.get("market","")).lower()!=market["condition"]:
         return None
     token=market["tokens"][index]
-    if raw.get("asset_id")!=token or raw.get("closed") or raw.get("suspended"):
+    if raw.get("asset_id")!=token:
         return None
     seen=str(raw.get("timestamp",""))
     if not re.fullmatch(r"[0-9]{13}",seen) or not -3000<=now-int(seen)<PRICE_MS or int(seen)<game["start"]:
         return None
+    return int(seen)
+
+
+def _withdrawal(raw,market,game,index,now):
+    # Absence, malformed levels and duplicate tokens are not a clock.
+    seen=_book_time(raw,market,game,index,now)
+    if seen is not None and (raw.get("closed") is True or raw.get("suspended") is True
+                             or raw.get("asks")==[] or raw.get("bids")==[]):
+        return seen
+    return None
+
+
+def _quote(raw,market,game,index,now):
+    seen=_book_time(raw,market,game,index,now)
+    if seen is None or raw.get("closed") or raw.get("suspended"):
+        return None
     bid,ask=_level(raw.get("bids"),False),_level(raw.get("asks"),True)
     if not bid or not ask or bid[0]>=ask[0]:
         return None
-    return min(now,int(seen)),dict(label=market["labels"][index],ask=ask[0],bid=bid[0],size=ask[1])
+    return seen,dict(label=market["labels"][index],ask=ask[0],bid=bid[0],size=ask[1])
 
 
 def attach(games,books,now):
@@ -492,15 +508,24 @@ def attach(games,books,now):
             if market["expires"]<=now:
                 continue
             pair=[_quote(found.get(t),market,game,i,now) for i,t in enumerate(market["tokens"])]
+            observer=_LISTING_ACCEPT.get()
             if not all(pair):
+                if observer:
+                    # Match the same complete, synchronized receipt required
+                    # for a price. A partial or malformed peer clears the
+                    # display but cannot poison the next valid order book.
+                    stamps=[q[0] if q else _withdrawal(found.get(t),market,game,i,now)
+                            for i,(t,q) in enumerate(zip(market["tokens"],pair))]
+                    if all(stamps) and abs(min(now,stamps[0])-min(now,stamps[1]))<=2500:
+                        observer.current_book(game,market,stamps[0] if not pair[0] else None,
+                                              stamps[1] if not pair[1] else None,now,withdrawn=True)
                 continue
             (at,a),(bt,b)=pair
-            if (abs(at-bt)>2500 or a["bid"]+b["bid"]>1+1e-8 or a["ask"]+b["ask"]<1-1e-8):
+            if (abs(min(now,at)-min(now,bt))>2500 or a["bid"]+b["bid"]>1+1e-8 or a["ask"]+b["ask"]<1-1e-8):
                 continue
-            observer=_LISTING_ACCEPT.get()
             if observer and not observer.current_book(game,market,at,bt,now):
                 continue
-            price=min(at,bt)
+            price=min(now,at,bt)
             markets.append(dict(id=market["id"],kind=market["kind"],title=market["title"],seen=price,
                                 until=min(price+PRICE_MS,game["until"],market["expires"]),sides=[a,b],
                                 **({"scope":"moneyline"} if market.get("scope")=="moneyline" else {})))
@@ -830,22 +855,29 @@ class ReceiptOrder:
         self.owners=collections.OrderedDict()
         self.books=collections.OrderedDict()
 
-    def current_book(self,game,market,at,bt,now):
-        """Only the two token clocks, never a price to fall back to."""
+    def current_book(self,game,market,at,bt,now,*,withdrawn=False):
+        """Keep only the earliest acceptable millisecond for each exact token."""
         key=_fingerprint((game["source"],game["id"],game["start"],market["id"],
                           market["condition"],market["tokens"],market["labels"]))
         while self.books and next(iter(self.books.values()))[0]<=now:
             self.books.popitem(last=False)
         prior=self.books.get(key)
-        if prior and (at<prior[1] or bt<prior[2]):
+        if withdrawn:
+            # A definite empty or closed book beats the same clock. Do
+            # not move the companion's clock without its own proof.
+            at=max(prior[1] if prior else 0,at+1 if at is not None else 0)
+            bt=max(prior[2] if prior else 0,bt+1 if bt is not None else 0)
+        elif prior and (at<prior[1] or bt<prior[2]):
             return False
         if not prior or (at,bt)!=prior[1:]:
-            self.books[key]=(now+PRICE_MS,at,bt)
+            # An exchange can be up to 3 s ahead. Keep the ordering proof
+            # through its replay window. Display deadlines stay clamped.
+            self.books[key]=(max(now,at,bt)+PRICE_MS,at,bt)
             self.books.move_to_end(key)
             # Even a full minute of 40 wire turns, each a full book page.
             if len(self.books)>40*MAX_MARKETS:
                 self.books.popitem(last=False)
-        return True
+        return not withdrawn
 
     def retire(self,sport,present,seen,scope=None):
         """A complete negative listing needs no new cache or synthetic ID.
