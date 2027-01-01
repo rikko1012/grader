@@ -34,7 +34,7 @@
     let proof='',autoSolve=true,market=null,marketUntil=Infinity,practice=null,quick=null;
     let playerCutoff=Infinity;
     let shared=null,sharedTicket=0,checkedAlternate=-1,interacted=false,renewBy=Infinity,nextCheck=Infinity;
-    let previewBoard=null,retryUntil=0,memberEpoch=0;
+    let previewBoard=null,retryUntil=0,busyUntil=0,alternateMisses=0,memberEpoch=0;
     let parked=null,retryRead=0,misses=0;
     let siteChosen=false,manual=false,checking=false,attached=null,autoPaused=false,quickOpen=false,inspecting=false;
     let practiceSheet=null,practiceRevision=0,practiceBusy=false,practiceError='';
@@ -67,7 +67,7 @@
       cancelImport();clearDates();practice=null;
       pauseCentral();manual=quickOpen=interacted=false;shared=quick=null;
       reset();market=null;marketUntil=playerCutoff=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
-      if(full){slates.clear();site='draftkings';siteChosen=false;memberEpoch++;retryUntil=0;}
+      if(full){slates.clear();site='draftkings';siteChosen=false;memberEpoch++;retryUntil=busyUntil=alternateMisses=0;}
       // A previous NBA/NFL fallback is not the member's site preference.
       // College and hockey have automatic roster rules only for DraftKings.
       else if(!siteChosen&&!slates.size)site='draftkings';
@@ -101,6 +101,15 @@
       const wait=Math.max(60000,Number.isFinite(err.retryAt)?err.retryAt-Date.now():0);
       retryUntil=Math.max(retryUntil,now()+jitter(wait));
       nextCheck=Math.max(nextCheck,retryUntil);
+    }
+    // A pending salary read is a wait request for this member. Do not
+    // reset it on navigation, treat it as a withdrawal, or renew a lease.
+    const canReadAt=()=>Math.max(retryUntil,busyUntil,retryRead);
+    function waitForSalary(result,attempt){
+      const seconds=Number.isSafeInteger(result.retryAfter)?result.retryAfter:3;
+      const minimum=Math.min(30000,3000*2**Math.min(attempt,4));
+      busyUntil=Math.max(busyUntil,now()+jitter(Math.max(minimum,seconds*1000)));
+      nextCheck=canReadAt();
     }
     const identity=x=>JSON.stringify([x.revision,x.slate.site,x.slate.sport,x.slate.id,x.slate.format,x.slate.start]);
     const constrained=()=>!!(lock.size||omit.size||accepted.size||blockedGames.size||captain||
@@ -152,10 +161,21 @@
         S.panel==='dfs'&&S.data===board&&loaded===board&&S.cfg?.slates&&board?.expires>now()&&
         sport()===league&&active()&&!document.hidden&&!S.loading&&
         autoSolve&&!autoPaused&&!building&&!lineup&&!prior&&!lock.size&&!omit.size&&!accepted.size&&!blockedGames.size&&!captain&&set.count()===1;
-      if(sent<Math.max(retryUntil,retryRead)||checkedAlternate===ticket||!['nba','nfl'].includes(league)||!usable())return;
+      if(sent<canReadAt()||checkedAlternate===ticket||!['nba','nfl'].includes(league)||!usable())return;
       checkedAlternate=ticket;
       const target=site==='draftkings'?'fanduel':'draftkings',epoch=memberEpoch;
       w.GraderBoard.deskGames('/api/upgrade/desk?sport='+league+'&desk_mode=slate&site='+target).then(result=>{
+        // Honor a wait even if the phone went into the background.
+        // Installing a roster still requires the full foreground check.
+        if(epoch!==memberEpoch||ticket!==sharedTicket||sport()!==league||
+           shared!==original||doc!==original||manual||S.panel!=='dfs')return;
+        if(result?.pending===true){
+          waitForSalary(result,alternateMisses++);
+          C.next();
+          return;
+        }
+        if(!usable())return;
+        alternateMisses=0;
         const fresh=()=>usable()&&result?.slate?.site===target&&currentPublication(result,league,sent,now())&&
           D.dfsDeadline(result.slate)>now();
         if(!fresh())return;
@@ -190,7 +210,7 @@
       if(S.panel!=='dfs'||manual||!active()||!S.data)return;
       if(!S.cfg?.slates){withdraw();pauseCentral();return;}
       if(checking||transferring||document.hidden)return;
-      if(now()<Math.max(retryUntil,retryRead)){nextCheck=Math.max(retryUntil,retryRead);return;}
+      if(now()<canReadAt()){nextCheck=canReadAt();return;}
       const ticket=++sharedTicket,league=sport(),sent=now(),epoch=memberEpoch;
       let source=site,delay=45000;
       const automatic=!siteChosen&&!shared&&!parked&&!prompt&&!slates.size&&['nba','nfl'].includes(league);
@@ -216,7 +236,7 @@
           // Admission pressure has no evidence of a withdrawal. Retry without
           // extending the current proof or resetting locks and exclusions.
           if(result?.pending===true){
-            return defer((Number.isSafeInteger(result.retryAfter)?result.retryAfter:3)*1000);
+            return waitForSalary(result,misses++);
           }
           const target=result?.slate?.site;
           if(result?.available===false&&!result.error&&!result.slate&&!result.players){
@@ -281,7 +301,9 @@
           // original view still needs to clear its previous export controls.
           if(!sameView())return;
           if(shared&&renewBy<=now())suspend();
-          checking=false;nextCheck=manual?Infinity:Math.max(retryUntil,now()+delay);
+          checking=false;
+          const t=now(),retry=canReadAt();
+          nextCheck=manual?Infinity:retry>t?retry:t+delay;
           draw();C.next();
         });
     }
@@ -296,7 +318,16 @@
       if(renewBy<=t){suspend();if(!manual)nextCheck=t;}
       if(nextCheck<=t){nextCheck=Infinity;central();}
       if(marketUntil<=t)marketUntil=Infinity;
-      if(playerCutoff<=t){playerCutoff=Infinity;if(until>t)prepare();}
+      if(playerCutoff<=t){
+        playerCutoff=Infinity;
+        if(until>t){
+          const refreshLeaders=quick?.unfilled;
+          prepare();
+          // If a salary changes eligibility, replace the entire strip from
+          // today's eligible pool. A positional shortfall takes priority.
+          if(refreshLeaders&&!quick)showLeaders();
+        }
+      }
       if(until<=t){
         clearPracticeSheet();
         stop();set.clear(true);proof='';autoSolve=false;lineup=prior=null;lock.clear();omit.clear();accepted.clear();captain='';until=Infinity;
@@ -598,6 +629,12 @@
       return {...layout,...set.config(),players:pool.filter(ready).map(p=>({id:p.id,team:p.team,game:p.game,positions:p.positions,
         salary:p.salary,captain_salary:p.captain_salary,points:inputPoints(p)})),captain:captain||undefined,lock:Array.from(lock)};
     }
+    function showLeaders(){
+      if(shared&&slateOpen()&&!constrained()&&set.count()===1&&!lineup&&!building){
+        quick=w.PGDfsInstant.build(eligible(),sport(),site,now(),true);
+        quick.unfilled=true;
+      }
+    }
     function run(automatic=false){
       if(!available()||building||!slateOpen()||!(S.data?.expires>now())){msg='Choose an upcoming supported contest first.';draw();return;}
       autoPaused=false;
@@ -615,7 +652,12 @@
           msg='Inputs changed during the build. Check current lines and try again.';lineup=null;set.clear();
         }else if(!result.ok){
           msg=result.error||'No eligible lineup fits the current cap and locks.';
-          if(automatic)tryAlternate();
+          if(automatic){
+            // Even with every role present the cap or team limits can
+            // prevent a lineup. Show only this publication's ready players.
+            showLeaders();
+            tryAlternate();
+          }
         }
         else if(!w.verifyDfsPortfolio(jobInput,result)||result.ids?.length!==rules.slots.length||new Set(result.ids).size!==rules.slots.length||result.ids.some(id=>!ready(find(id)))||
             result.salary>rules.cap||!finite(result.points)||!finite(result.salary))msg='A lineup slot changed. Rebuild to check the cap again.';
@@ -716,14 +758,15 @@
     }
     // A research lineup exists on the very first board render. Positions
     // come from the sport, never from a different site's contest file.
-    const roleGap=()=>!!(shared&&quick?.missing&&!lineup&&!building&&slateOpen()&&
+    const sharedLeaders=()=>!!(shared&&(quick?.missing||quick?.unfilled)&&!lineup&&!building&&slateOpen()&&
       autoSolve&&!autoPaused&&!lock.size&&!omit.size&&!accepted.size&&!blockedGames.size&&!captain);
+    const roleGap=()=>!!(quick?.missing&&sharedLeaders());
     function instantBlock(){
       if(!(S.data.expires>now()))return '';
       const priced=!!(doc&&rules&&!rules.custom&&lineup&&!building&&slateOpen()&&
         lineup.ids.every(id=>ready(find(id))&&!avgAccepted(find(id))));
       const gap=roleGap();
-      if(!priced&&!gap&&(doc||!quick?.rows?.length))return '';
+      if(!priced&&!gap&&((doc&&!sharedLeaders())||!quick?.rows?.length))return '';
       const rows=priced?lineup.ids.map((id,i)=>({id,slot:rules.slots[i].name,multiplier:rules.slots[i].multiplier||1})):quick.rows;
       const full=priced||quick.kind==='lineup',count=rows.length;
       const names=full?{nfl:'Projected offense',nhl:'Projected skaters'}:{};
@@ -741,7 +784,7 @@
       }).join('');
       return '<section class="pgq'+(quickOpen?' is-open':'')+'"'+(gap?' data-gap="true"':'')+' aria-label="Automatic fantasy projections">'+
         '<div class="pgq-title"><div><h3>'+title+'</h3><p>'+subtitle+'</p></div>'+total+'</div>'+
-        '<div class="pgq-grid">'+cards+'</div>'+
+        '<div class="pgq-grid" data-count="'+count+'">'+cards+'</div>'+
         (count>3?button('quick-more',(quickOpen?'Show fewer':'View all '+count+' players')+icon('down',14),'','','pgq-expand','aria-expanded="'+quickOpen+'"'):'')+
         '</section>';
     }
@@ -999,7 +1042,7 @@
     function view(){
       if(loaded!==S.data)prepare();
       marketUntil=Infinity;
-      const rows=poolRows(),p=find(chosen),gap=roleGap();
+      const rows=poolRows(),p=find(chosen),gap=sharedLeaders();
       const menu=doc&&rules?'<div class="pgd-dfs-tools">'+tabs('right-pane',[['profile','Breakdown'],['lineup','Lineup']],roster?'lineup':'profile','View')+
         button('lineup',icon('dfs')+(lineup?'Lineup · '+pts(lineup.points):'Lineup · '+lock.size+' locked'),'View lineup','','pgd-show-lineup pgd-soft')+'</div>':'';
       const layout='<section class="pgd-results">'+eventSelection()+poolFilters()+rows+'</section>';
@@ -1131,7 +1174,7 @@
       else if(k==='athlete'||k==='slot'||k==='instant'||k==='lineup'){
         if(k!=='lineup'){
           const p=k==='athlete'?shown[Number(key)]:find(key);
-          if(k==='instant'&&(!(doc&&!roleGap()?lineup?.ids?.includes(key)&&slateOpen():quick?.rows.some(r=>r.id===key))||
+          if(k==='instant'&&(!(doc&&!sharedLeaders()?lineup?.ids?.includes(key)&&slateOpen():quick?.rows.some(r=>r.id===key))||
               !ready(p)||!(S.data.expires>now())))return;
           if(!p)return;chosen=p.id;roster=false;inspecting=true;
         }else{roster=true;inspecting=false;}
