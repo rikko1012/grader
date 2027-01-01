@@ -1009,7 +1009,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board", "std_said")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -1017,7 +1017,7 @@ class Read:
         self._quotes = self._singles = self._form_key = self._payouts = None
         self.exchange_until, self._paired = math.inf, None
         self.donor_until, self.inputs = math.inf, 0
-        self.exact = None
+        self.exact = self.std_said = None
         self.from_full = False
         self.previous_only = self.unproven = False
         self.sure = False                                    # a new number printed a chance no unproven projection may (UNPROVEN_LIMIT)
@@ -1228,6 +1228,7 @@ class Read:
     def add(self, rec, now=None, *, shared=False, _observation=None):
         if rec.get("sleeper_listing_only"):
             return
+        rec = _on_basis(rec)
         now = time.time() if now is None else now
         end = None
         if shared:
@@ -1302,6 +1303,7 @@ class Read:
         is read from: PrizePicks, then Underdog, then the other apps by name (an app's standard line before its goblin or demon)."""
         if not one_on() or not graded(rec) or (self.sport == "tennis" and _set_price_only(rec, rec["scout"])):
             return False
+        rec = _on_basis(rec)
         now = time.time() if now is None else now
         if until is None:
             until = _donor_until(rec, now)
@@ -2092,6 +2094,70 @@ def _offered_estimate(r, now):
         return
 
 
+def alt_same_on():
+    """SCOUT_ALT_SAME_LINE_1231=1 (off until the owner decides: it moves printed chances): one-1 for a goblin or demon at exactly the
+    standard line. The same bet carries the same chance."""
+    return os.environ.get("SCOUT_ALT_SAME_LINE_1231", "0").strip() == "1"
+
+
+def _say(out, read, now):
+    """Keep what the prop's standard line prints (view's last answer), for a goblin or demon at that very number."""
+    if not alt_same_on() or not isinstance(read, Read) or not isinstance(out, dict) or out.get("price_ladder_only"):
+        return
+    at, sc = getattr(read.lines, "at", None), out.get("scout") or {}
+    line = (out.get("offer") or {}).get("line")
+    if (at is None or line != at[1] or standard_line.app_of(out) != at[0] or sc.get("std") or out.get("comparison_only")
+            or protected(sc) or not all(_num(sc.get(k)) for k in ("p_over", "p_under"))):
+        return
+    until = min(_donor_until(out, now), *(sc[k] for k in ("donor_until", "alternate_until") if _num(sc.get(k))), math.inf)
+    if now < until < math.inf:
+        read.std_said = _alt_ident(out), line, {k: sc.get(k) for k in ("p_over", "p_under", "p_push", "chance_basis", "side", "ap")}, until
+
+
+def _standard_said(rec, read, now):
+    """The printed read of the standard row at this very line: (its numbers, until), or None. Same event, player, start, sport, stat and
+    period only. A standard row that prints no chance says nothing here: the goblin or demon keeps its own estimate."""
+    got = getattr(read, "std_said", None) if alt_same_on() else None
+    if got and got[1] == rec["offer"]["line"] and got[0] == _alt_ident(rec) and now < got[3]:
+        return got[2:]
+    return None
+
+
+def _as_standard(rec, new, said, sides, sample):
+    """The goblin or demon with the standard line's own chance. Its projection stays its recent form; it has no stake and no `grade`."""
+    was, until = said
+    if sample:
+        until = min(until, sample[4])
+        new["projection"] = sample[3]
+    # Both sides on sale and the standard line names none (its projection and its chance disagree): this line names none either.
+    side = sides[0] if len(sides) == 1 else was["side"]
+    new.update(side=side, p_side=was["p_" + side] if side else None, p_push=was["p_push"], ap=was["ap"] or "model", alternate_until=min(until, rec["inventory_until"]),
+               validation=dict(kind="alternate_model", label="Standard line's chance",
+                               detail="The standard line has this same number, so both lines show the same chance."
+                                      + (" The projection shows recent player form." if sample else "")),
+               **{"p_" + s: was["p_" + s] if s in sides else None for s in SIDES})
+    if was["chance_basis"] is not None:
+        new["chance_basis"] = was["chance_basis"]
+    if side:
+        new["model_grade"] = letter(rec["sport"], new["p_side"], 1.)
+    return dict(rec, scout=new, research_only=True, slip_ok=False, view_only=True)
+
+
+def _waits(rec, read):
+    """A goblin or demon at the standard number that came before the standard row: it is read again once that row has printed."""
+    return bool(alt_same_on() and rec.get("price_ladder_only") and read.lines is not None and read.lines.at is not None
+                and read.lines.at[1] == rec["offer"]["line"] and read.std_said is None)
+
+
+def _heard(rec, read):
+    return bool(alt_same_on() and rec.get("price_ladder_only") and read.std_said is not None and read.std_said[1] == rec["offer"]["line"])
+
+
+def _alt_ident(rec):
+    return (rec["event"]["id"], rec["player"]["id"], _epoch(rec["event"]["start_utc"]), rec["sport"], rec["market"]["stat"],
+            rec["market"]["period"])
+
+
 def _special_view(rec, read, now):
     """A real PP rung without a standalone payout. Never inject a fixed
     Goblin/Demon prior into a forecast or influence the standard prop.
@@ -2133,6 +2199,8 @@ def _special_view(rec, read, now):
         if rec["market"]["stat"] in MILESTONES:
             return dict(rec, scout=new)
     sample = _alternate_read(rec, t)
+    if sides and (said := _standard_said(rec, read, t)):
+        return _as_standard(rec, new, said, sides, sample)
     po, how = None, None
     matched = read and line in read.one and line in read.model
     if matched and isinstance(read, Read) and rec["sport"] in _ALT_STATS:
@@ -2358,6 +2426,15 @@ def _binding_offer(rec):
             return "native_research"
 
 
+_MODEL_0U = "The model allocated 0U to this line."
+
+
+def no_units(sport):
+    """Why a sport's own line has 0U. A soccer or tennis line only says that it has no stake."""
+    name = sport if sport in ("soccer", "tennis") else None
+    return f"This {name} line is shown without a stake." if name else _MODEL_0U
+
+
 def _bound_result(rec, original, lock=None):
     """Final veto after grade sharing, sizing and comparison-line formatting."""
     lock = lock or _binding_offer(original)
@@ -2384,7 +2461,8 @@ def _bound_result(rec, original, lock=None):
     elif _sold_against(original):
         reason = workspace_points.NO_STAKE if sc.get("side") else "The model’s side is unavailable. Stake 0U."
     else:
-        reason = (None if raw.get("units") else raw.get("stake_reason")) or "The sport model allocated 0U."
+        reason = (None if raw.get("units") else raw.get("stake_reason")) or (
+            no_units(rec.get("sport")) if rec.get("sport") in ("soccer", "tennis") else "The sport model allocated 0U.")
     # Keep the specific evidence warning on an already restricted research
     # card. The final veto still clears every allocation and featured marker.
     detail = lock == "withheld" and sc.get("no_stake") == "missing_history" and rec.get("research_only")
@@ -2920,12 +2998,75 @@ def _point_hold(rec, *, split=None, member=None):
     return out
 
 
+def _on_basis(rec):
+    """truth-1231: a row already shown with the completed game log is graded again on the list its number was made from."""
+    if "history_basis" not in rec:
+        return rec
+    rec = dict(rec, history=rec["history_basis"])
+    del rec["history_basis"]
+    return rec
+
+
+# truth-1231: every sentence here that names a number of past games. (the sentence, the same one without the number)
+_FROM_LIST = re.compile(r"History estimate from (\d+) decided games at this line, adjusted toward even\.")
+_OVER_LAST = re.compile(r"Over in (\d+) of the last (\d+) games at this line\.")
+_FORM_LAST = re.compile(r"from the last (\d+) games against this line\.")
+_SHARE_LAST = re.compile(r"(Over|Under) in (\d+) of the last (\d+) games, weighed")
+_WENT = re.compile(r"Went (over|under) in (\d+) of (\d+) games\.")
+EARLIER = " The chance uses an earlier game list than the results shown."
+
+
+def _counts_said(text, shown, was, part):
+    """One sentence beside the results of its card. shown = the l20 a member sees, was = the l20 the chance was made from when that is an
+    earlier list, part = nobody checked that these are the player's last games (workspace_listings._part)."""
+    if not isinstance(text, str) or "games" not in text:
+        return text
+    n, sides = shown.get("n"), {s: shown.get(s) for s in SIDES}
+    decided = (sides["over"] or 0) + (sides["under"] or 0)
+    new = text
+    if was is not None:
+        if was != shown:
+            new = _FROM_LIST.sub("History estimate at this line, adjusted toward even.", new)
+        new = _OVER_LAST.sub(lambda m: m[0] if (int(m[1]), int(m[2])) == (sides["over"], decided) else "From past games at this line.", new)
+        new = _SHARE_LAST.sub(lambda m: m[0] if (int(m[2]), int(m[3])) == (sides[m[1].lower()], decided) else "Past results at this line, weighed", new)
+        new = _WENT.sub(lambda m: m[0] if (int(m[2]), int(m[3])) == (sides[m[1]], decided) else "Past results at this line.", new)
+        new = _FORM_LAST.sub(lambda m: "against this line." if int(m[1]) != n else m[0], new)
+        if new != text:
+            new += EARLIER
+        new = _FORM_LAST.sub(r"from \1 games against this line.", new)        # as many games, but not the last ones
+    if part:
+        new = _OVER_LAST.sub(r"Over in \1 of \2 games at this line.", new)
+        new = _SHARE_LAST.sub(r"\1 in \2 of \3 games, weighed", new)
+        new = _FORM_LAST.sub(r"from \1 games against this line.", new)
+    return new
+
+
+def _counts_agree(rec):
+    """No sentence on a card names another number of games than the results beside it, and none calls a list with a gap the last games.
+    Words only. The same row comes back when nothing is said."""
+    if not isinstance(rec, dict) or not ("history_basis" in rec or rec.get("history_part")) or not isinstance(rec.get("scout"), dict):
+        return rec
+    l20 = lambda h: (h or {}).get("l20") or {}
+    shown, was, sc, new = l20(rec.get("history")), l20(rec["history_basis"]) if "history_basis" in rec else None, rec["scout"], {}
+    say = lambda text: _counts_said(text, shown, was, bool(rec.get("history_part")))
+    if (text := say(sc.get("stake_reason"))) != sc.get("stake_reason"):
+        new["stake_reason"] = text
+    for block, key in (("validation", "detail"), ("hold", "reason")):
+        old = sc.get(block)
+        if isinstance(old, dict) and (text := say(old.get(key))) != old.get(key):
+            new[block] = dict(old, **{key: text})
+    return dict(rec, scout=dict(sc, **new)) if new else rec
+
+
 def view(rec, read=None, now=None, *, _seen=None):
     """The member's copy of one row; a contract of the Kalshi tab, there and on a card, by _kalshi_view as well."""
     if isinstance(rec, dict) and rec.get("price_only"):
         return rec                                           # Kalshi's live stream: a price beside the others, without a letter, side or chance
     out = _view_of(rec, read, now, _seen=_seen)              # the row itself only; its other form (_kalshi_as) starts clean
-    return _kalshi_view(rec, read, now, out) if _kalshi_form(rec) else out
+    out = _counts_agree(_kalshi_view(rec, read, now, out) if _kalshi_form(rec) else out)
+    if alt_same_on():
+        _say(out, read, time.time() if now is None else now)
+    return out
 
 
 def _kalshi_form(rec):
@@ -2998,6 +3139,18 @@ def _kalshi_view(rec, read, now, out, lines=None, tab=None):
 
 
 def _view_of(rec, read=None, now=None, *, _seen=None):
+    if isinstance(rec, dict) and ("history_newest" in rec or "history_basis" in rec):
+        # truth-1231 (workspace_listings._newest): the results a member sees come from every finished game. The number is
+        # still made from the row's own first list, so this changes no side, chance, projection, letter or stake.
+        shown = rec["history"] if "history_basis" in rec else rec["history_newest"]
+        raw = _on_basis(rec)
+        raw = {k: v for k, v in raw.items() if k != "history_newest"}
+        out = _view_of(raw, read, now, _seen=_seen)
+        out = dict(out, history=shown, history_basis=raw["history"])
+        if "parity" in out:
+            import board_parity
+            out = board_parity.attach(out)                   # its last-10 comparison follows the results shown beside it
+        return out
     # _seen is (standard-line entry, donor deadline) from this exact JSON
     # offset and clock. New rows, alternate reads and later calls start clean.
     if isinstance(rec, dict) and _expired_exchange(rec.get("scout"), now):
@@ -3861,7 +4014,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
             # Shared add already included this row in the minimum deadline.
             new = view(rec, read, now, _seen=(entry, read.donor_until)) if entry is not None else view(rec, read, now)
             sc = new.get("scout") or {}
-            if sc.get("std") and read is not None and read.given is None:
+            if sc.get("std") and read is not None and (read.given is None or _waits(rec, read)):
                 # On the primary board the donors and prices are already final. Only finish the
                 # freshly created pointer. Keep the full replay for repricing, existing pointers, point
                 # holds, and NBA curve checks that could still see a sibling's first read on this line.
@@ -3870,7 +4023,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                            and sc["std"].get("line") is not None
                            and (sport != "nba" or sc.get("ap") not in ("model+books", "books")
                                 or rec["offer"]["line"] in read.said)
-                           and not (read._paired and read.expired_pair(rec, now)))
+                           and not (read._paired and read.expired_pair(rec, now))
+                           and not _waits(rec, read))
                 later.append((len(parts) + 1, new if pending else rec, read, pending))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
@@ -3920,7 +4074,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     for at, rec, read, pending in later:
         if pending:
             parts[at] = dump(_complete_reference(rec, read.given)).encode()
-        elif read.given is not None:
+        elif read.given is not None or _heard(rec, read):
             parts[at] = dump(view(rec, read, now)).encode()
     try:
         while seen and (bad := [r for r in _above(seen) if not any(r is k for k in known.values())]):
@@ -3962,6 +4116,7 @@ def _withdraw(bad, seen, parts, rows, row, dump, now):
     """sm-1p: these props go back to the reading of before; their rows are written again."""
     for read in bad:
         read.period, read.mid, read.said, read.given = False, (), {}, None
+        read.std_said = None
     mine = {id(r) for r in bad}
     again = [(who, i) for who, v in seen.items() for i, x in enumerate(v) if id(x[2]) in mine]
     for last in (False, True):                               # twice: another line of the prop reads the letter of its standard line
@@ -4146,7 +4301,7 @@ def _joined_views(sport, recs, bindings, targets):
                         sc["units"], sc["stake_reason"] = lowered(r, was["units"])
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was
             STATS["errors"] += 1
-        out.append(_slip_bound(offer_sizing.apply(r, original), original))
+        out.append(_counts_agree(_slip_bound(offer_sizing.apply(r, original), original)))
     return out
 
 
@@ -4248,6 +4403,8 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
 
 def _numbers(reads):
     """One number for the standard lines and letters a graded board names: a tab made beside other ones is made again."""
+    if alt_same_on():
+        return hash(tuple((k, r.lines.at, r.given, r.std_said and tuple(r.std_said[2].values())) for k, r in reads.items() if r.lines is not None))
     return hash(tuple((k, r.lines.at, r.given) for k, r in reads.items() if r.lines is not None))
 
 
@@ -5183,7 +5340,7 @@ def receipt(sport, payload, rec=None):
         own = payload.get("units_model", payload.get("units"))
         units = payload.get("units")
         if not (_num(own) and own > 0 and _num(units) and units > 0):
-            return dict(payload, units=0., stake_reason=payload.get("stake_reason") or "The model allocated 0U to this line.")
+            return dict(payload, units=0., stake_reason=payload.get("stake_reason") or no_units(sport))
         if units > own:
             return dict(payload, units=own, stake_reason=f"The model limits this line to {own:g}U.")
     if _num(payload.get("units")) and payload["units"] > 0:

@@ -8,6 +8,7 @@ import json
 import research_trends
 import math
 import os
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -559,6 +560,15 @@ def _unavailable_estimate(record, f):
         s['offer_fact']['chance_withheld'] = True
 
 
+def _opponent_team(o, research):
+    """ESPN's id of the opposing team, as the sports service proved it for this very match, else None."""
+    ident, team = research.get('identity') or {}, research.get('opponent_id')
+    if (o.get('sport') == 'soccer' and isinstance(team, str) and re.fullmatch(r'soccer:team:espn:[1-9][0-9]{0,19}', team)
+            and str(ident.get('event_id')).startswith(f"soccer:espn:{ident.get('competition')}:")):
+        return team
+    return None
+
+
 def settles_line(o, research, forecast=None):
     """A full-match soccer line whose match has no extra time: the player's regulation-time games are the full matches this line
     settles on, exactly as the forecast reads them (sports/expansion_forecasts.fit). True only on that proof."""
@@ -612,7 +622,9 @@ def _record(o, research, forecast=None):
                    'team': o.get('team') or '', 'opponent': opponent, 'role': role,
                    # rel-1210b review: the feed's own name (year tag kept) only where it differs - the slip rules (Underdog both-sides,
                    # tennis 'team') and EV keys read it, as before boards-15, so a display tweak never merges two same-named players
-                   **({'feed_name': o['player']} if shown != o['player'] else {})},
+                   **({'feed_name': o['player']} if shown != o['player'] else {}),
+                   # The team facts of the index carry ESPN's team id; the app's short team name fits few of them.
+                   **({'opponent_id': rival} if (rival := _opponent_team(o, research)) else {})},
         'market': {'stat': o['stat'], 'stat_label': o['label'], 'period': period,
                    'period_label': PERIODS.get(period, period), 'line_type': line_type_of(o)},
         'offer': {'platform': o['platform'], 'platform_label': remote.LABEL.get(o['platform'], o['platform']),
@@ -1320,7 +1332,9 @@ def _board_samples(records, index, sources, now, cards=None):
             if shown is None:
                 shown = records.copy()
             shown[i] = dict(r, research_sample=sample)
-            if kind == "player" and "competition" not in sample:
+            # A log linked by name (tennis_player_log.named) shows results only: no projection, chance or letter is made of it.
+            if (kind == "player" and "competition" not in sample
+                    and not (item.get("athlete_log") or {}).get("name_link")):
                 import form_projection
                 import grade_every
                 if grade_every.enabled():

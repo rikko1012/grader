@@ -77,15 +77,41 @@ def test_changed_price_names_leg_and_new_odds_over_http(env,monkeypatch):
     assert len(got)==1                                                       # a refused draft is not on the record
 
 
-def test_ev_slips_carry_expires_at_from_oldest_source(env,monkeypatch):
+def _ev_cutoffs(env, monkeypatch, *, starting_age):
+    from datetime import datetime, timezone
+    from offer_sizing import quote_window
+    from workspace_books import _ts
+
+    # Keep two independent clocks. The oldest source is on the opposite
+    # end of the fixture from the oldest app quote.
+    now = int(time.time())
+    until = {}
+    for i, offer in enumerate(row for row in env.rows if row['book'] == 'prizepicks'):
+        seen = now - 1200 + 10 * i
+        offer['updated_at'] = datetime.fromtimestamp(seen, timezone.utc).isoformat()
+        until[str(offer['id'])] = seen + quote_window('cs2')
     monkeypatch.setenv('SCOUT_PICKEM_EV','1')
     doc=ev_doc(env)
-    for i,r in enumerate(doc['rows']):r['sources']=[dict(kind='sportsbook',age_s=30+i)]
+    for i,r in enumerate(doc['rows']):
+        r['sources'] = [dict(kind='sportsbook', age_s=starting_age + 5 * i)]
     monkeypatch.setattr(we,'shared',lambda *a:(200,json.dumps(doc).encode()))
     st,d=get(env,'ev-slips?app=prizepicks&entry=power&n=2&slips=1&sports=cs2')
     assert st==200 and d['slips'],d
-    from workspace_books import _ts
+    slip = d['slips'][0]
     rows={(r['key'],r['side']):r for r in doc['rows']}
-    ages=[rows[('|'.join((l['sport'],l['book'],str(l['row_id']))),l['side'])]['sources'][0]['age_s'] for l in d['slips'][0]['legs']]
-    want=doc['as_of']+we.price_limits()['sportsbook']-max(ages)
-    assert abs(_ts(d['slips'][0]['expires_at'])-want)<=1
+    ages = [rows[('|'.join((leg['sport'], leg['book'], str(leg['row_id']))), leg['side'])]['sources'][0]['age_s']
+            for leg in slip['legs']]
+    quotes = [until[str(leg['row_id'])] for leg in slip['legs']]
+    assert len(set(ages)) == len(set(quotes)) == 2
+    book = int(doc['as_of'] + we.price_limits()['sportsbook'] - max(ages))
+    return _ts(slip['expires_at']), book, min(quotes)
+
+
+def test_ev_slips_carry_expires_at_from_oldest_source(env, monkeypatch):
+    actual, book, quote = _ev_cutoffs(env, monkeypatch, starting_age=we.price_limits()['sportsbook'] - 120)
+    assert actual == book < quote
+
+
+def test_ev_slips_stop_at_earlier_app_quote(env, monkeypatch):
+    actual, book, quote = _ev_cutoffs(env, monkeypatch, starting_age=30)
+    assert actual == quote < book

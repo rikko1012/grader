@@ -58,6 +58,8 @@ def test_real_gap_and_best_table_respect_actual_sides_and_terms(monkeypatch):
     js = (Path(__file__).parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     gap = js[js.index("  function gapOf(r)"):js.index("  /* ui-1209: bump")]
     table = js[js.index("  function bestLinesHtml(r)"):js.index("  function statsTabHtml(r)")]
+    cents = js[js.index("  const askCents = "):]
+    cents = "const PICKEM = ['prizepicks', 'underdog'];" + cents[:cents.index("\n") + 1]
     data = json.dumps([current, b, one, both])
     program = """
 const assert = require('node:assert/strict');
@@ -66,7 +68,7 @@ let doc = paired;
 const MX = {gap_min: 1}, bestOf = () => doc, mxDoc = () => doc, mxRow = () => null;
 const mxWhy = () => '', gapChip = () => '', sportsbookId = () => false;
 const sideWord = String, esc = String, pct = String, num = Number.isFinite;
-""" + gap + table + """
+""" + cents + gap + table + """
 row.scout.side = 'over';
 assert.equal(gapOf(row).line, 15.5);
 row.scout.side = 'under';

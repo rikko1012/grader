@@ -233,6 +233,44 @@ def _box_rows(data, opponent):
     return rows
 
 
+def newest_on():
+    """truth-1231: a list row shows the same finished games as the board row of its prop (sports/listed_newest.py). 0 = its own first list."""
+    return os.environ.get("SCOUT_LISTED_NEWEST_1231", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def newest_grades_on():
+    """SCOUT_LISTED_NEWEST_GRADES_1231=1: grades, chances and projections read those games too. Off: only the results on the card do."""
+    return newest_on() and os.environ.get("SCOUT_LISTED_NEWEST_GRADES_1231", "0").strip() == "1"
+
+
+# the stats of the history file (sports/markets.MARKETS): for these alone listed_newest can tell whether a list misses a game
+_WHOLE = {"nba": frozenset(("points", "rebounds", "assists", "threes", "pra", "pr", "pa", "ra", "steals", "blocks", "stocks", "turnovers")),
+          "nfl": frozenset(("pass_yds", "pass_att", "pass_cmp", "pass_td", "pass_int", "rush_yds", "rush_att", "rec", "rec_yds",
+                            "rush_rec_yds", "pass_rush_yds", "targets"))}
+
+
+def _part(lg, stat, period):
+    """The games of this list were never compared with the player's own game log (touchdowns, longest plays, quarters, fantasy points):
+    some can be missing, so no sentence may call them his last ones."""
+    return newest_on() and lg in _WHOLE and (period != "full_game" or stat not in _WHOLE[lg])
+
+
+def _newest(lg, r, proof, now, app, base):
+    """The completed game log of a row whose own list (`base`, _history's answer) misses finished games, or None. Display only."""
+    if not base[0] or not base[1] or not newest_on() or newest_grades_on() or r[14] or not isinstance(proof.get("newest"), dict):
+        return None
+    got = _completed(lg, r, proof, now, base[0])
+    return got[1] if got and got[1] != base[1] else None
+
+
+def _completed(lg, r, proof, now, pid):
+    item = (proof.get("newest") or {}).get(_binding(lg, r))
+    if not isinstance(item, list) or len(item) != 2:
+        return None
+    got = _checked(lg, r, [pid.rsplit(":", 1)[-1], *item], now)
+    return got if got[0] == pid and got[1] else None
+
+
 def _history(lg, r, proof, now, app=None):
     """history-p1 is computed upstream. No guessing at previously unbound facts."""
     if r[14] or not isinstance(proof, dict) or not offer_stats.accepts(lg, r, app):
@@ -241,6 +279,11 @@ def _history(lg, r, proof, now, app=None):
     if item is None and lg == "nba" and app == "prizepicks":
         from history_point import nba_forms
         item = nba_forms.lookup(proof, r, now)
+    got = _checked(lg, r, item, now)
+    return (newest_grades_on() and got[1] and _completed(lg, r, proof, now, got[0])) or got
+
+
+def _checked(lg, r, item, now):
     if not item or not isinstance(item, list) or len(item) != 3:
         return None, [], None
     pid, series, point = item
@@ -288,8 +331,31 @@ def _history(lg, r, proof, now, app=None):
     return lg + ":player:espn:" + str(pid), games, point
 
 
+def _tallies(series, line, period, period_label):
+    values = [g[2] for g in series]
+    history = {
+        "scope": period,
+        "scope_label": period_label,
+        "recent": None,
+        "avg": sum(values[:10]) / len(values[:10]) if values else None,
+    }
+    for n in (5, 10, 20):
+        xs = values[:n]
+        history["l" + str(n)] = (
+            {
+                "n": len(xs),
+                "over": sum(x > line for x in xs),
+                "under": sum(x < line for x in xs),
+                "push": sum(x == line for x in xs),
+            }
+            if xs
+            else None
+        )
+    return history
+
+
 def _record(lg, app, at, r, events, proof, now, names=None, *,
-            variant="standard", public_id=None, verified=None):
+            variant="standard", public_id=None, verified=None, newest=None):
     key, start, gid, aid, who, club, opp, role, stat, label, period, line, o, u, combo = r[:15]
     lock = r[15] if len(r) == 16 else start
     if not _val(lock) or not now < lock <= start:
@@ -331,7 +397,10 @@ def _record(lg, app, at, r, events, proof, now, names=None, *,
         }
     if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
         event = {**event, "lock_utc": _iso(lock)}
-    pid, series, point = verified if verified is not None else _history(lg, r, proof, now, app)
+    if verified is None:
+        verified = _history(lg, r, proof, now, app)
+        newest = _newest(lg, r, proof, now, app, verified) if isinstance(proof, dict) else None
+    pid, series, point = verified
     period_form = None
     if (lg == "nfl" and app == "prizepicks" and role == "QB" and not pid and not series
             and not combo and isinstance(proof, dict) and proof.get("nfl_period_forms") and 0 <= now - at < FRESH):
@@ -363,25 +432,7 @@ def _record(lg, app, at, r, events, proof, now, names=None, *,
         "moved_at": None,
     }
     period_label = core.PERIOD[period]
-    values = [g[2] for g in series]
-    history = {
-        "scope": period,
-        "scope_label": period_label,
-        "recent": None,
-        "avg": sum(values[:10]) / len(values[:10]) if values else None,
-    }
-    for n in (5, 10, 20):
-        xs = values[:n]
-        history["l" + str(n)] = (
-            {
-                "n": len(xs),
-                "over": sum(x > line for x in xs),
-                "under": sum(x < line for x in xs),
-                "push": sum(x == line for x in xs),
-            }
-            if xs
-            else None
-        )
+    history = _tallies(series, line, period, period_label)
     short = "Research" if series else "Line only"
     if combo:
         reason = "Combined line for the listed players. Individual player grades do not apply."
@@ -445,7 +496,12 @@ def _record(lg, app, at, r, events, proof, now, names=None, *,
         workspace_points.attach(rec, point)
     if period_form:
         nfl_period_form.bind(rec, period_form, now, _ts, FRESH)
-    return rid, rec, series
+    if series and _part(lg, stat, period):
+        rec["history_part"] = True
+    if newest:
+        # The grade reads `history`. grade_every.view puts these counts in its place once the row is read.
+        rec["history_newest"] = _tallies(newest, line, period, period_label)
+    return rid, rec, newest or series
 
 
 def ruled_out_on():
@@ -1400,6 +1456,7 @@ def _line(view, book, rid):
     r = json.loads(entry[0])
     if _ts(r["event"].get("lock_utc") or r["event"]["start_utc"]) <= time.time():
         return None
+    results = r.get("history_newest") or r["history"]
     games = [dict(date=g[0], opponent=g[1], value=g[2]) for g in json.loads(entry[1])]
     recovered = False
     if not games and view.get("nfl_catch_games") and time.time() < (view.get("proof_until") or 0):
@@ -1450,8 +1507,8 @@ def _line(view, book, rid):
         "forecast": None,
         "history": {
             "series": games,
-            "tally": r["history"]["l10"],
-            "avg": r["history"]["avg"],
+            "tally": results["l10"],
+            "avg": results["avg"],
             "scope": period,
         },
         "context": {"rows": context},

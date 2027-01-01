@@ -99,14 +99,15 @@ console.log(JSON.stringify([...html.matchAll(/<tr data-v3s-row="\d+">(.*?)<\/tr>
 def test_books_and_lines_names_the_side_of_a_chance_without_a_letter():
     """Bovada 4.5 read "Graded at 3.5 · C 67.5%" while the Lines block above said 32.5% for the Over."""
     out = run(r"""
-const cell=cut('${C.oneSided(q)?esc(C.oneSided(q))',"`:` <b>${pct(nfP(q))}</b>`:''}");
-const f=new Function('q','C','notOffered','offFact','sideWord','nfSide','nfText','holdText','nfP','num','pct','esc','return `'+cell+'`');
+const own=cut('    const ownRead=q=>{',"\n    };\n"),quotes=[];
+const cell=cut('${C.oneSided(q)?esc(C.oneSided(q))',"?` <b>${pct(nfP(q))}</b>`:''}");
+const f=new Function('q','C','notOffered','offFact','sideWord','nfSide','nfText','holdText','nfP','num','pct','esc','quotes',own+'return `'+cell+'`');
 const go=(scout,off)=>f({scout},{oneSided:()=>null,verdictText:r=>'C Under'},()=>!!off,()=>off,s=>s==='over'?'Over':'Under',q=>q.scout.side,()=>off&&off.text,
- s=>s.hold.short,q=>q.scout.p_side,x=>typeof x==='number',x=>(x*100).toFixed(1)+'%',String).replace(/<[^>]*>/g,'');
+ s=>s.hold.short,q=>q.scout.p_side,x=>typeof x==='number',x=>(x*100).toFixed(1)+'%',String,quotes).replace(/<[^>]*>/g,'');
 console.log(JSON.stringify([go({side:'under',p_side:.675,hold:{short:'Graded at 3.5 · C'}}),go({side:'under',p_side:.571,grade:'C'}),
  go({side:null,p_side:null,hold:{short:'No forecast'}}),go({side:'under',p_side:.7,hold:{short:'x'}},{kind:'model_side_not_offered',text:'only Over offered'})]));
 """, ROOT / "web/upgrade-hub.js")
-    assert out == ["Graded at 3.5 · C · Under 67.5%", "C Under 57.1%", "No forecast", "Model Under · only Over offered 70.0%"]
+    assert out == ["Under 67.5% Graded at 3.5 · C", "C Under 57.1%", "No forecast", "Model Under · only Over offered 70.0%"]
 
 
 @node

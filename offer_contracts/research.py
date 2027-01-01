@@ -181,6 +181,30 @@ class Catalog:
                     cell[2].append(game_id)
                     self.team_samples += 1
 
+    def allowed(self, league, name, team_id, game, when, sums):
+        """One finished match of a team, already added up: {stat: [total, appearances]} of the players it met. For
+        competitions whose single rows are archived; the caller never adds the same match with add() too."""
+        ts, league, game = seconds(when), short(league), short(game, 180)
+        name, team_id = short(name), short(team_id)
+        if ts is None or not self.min_time <= ts < self.at or not game or not name or not team_id:
+            return
+        game_id = self.game_ids.setdefault((league, game), len(self.game_ids))
+        if (ts, game) >= self.names.get((league, team_id), ((0, ""),))[0]:
+            self.names[league, team_id] = (ts, game), name, team_id
+        for stat, (total, n) in sums.items():
+            stat = short(stat, 64)
+            if (not stat or type(n) is not int or n < 1 or type(total) not in (int, float) or not math.isfinite(total)
+                    or abs(total) > 1e6):
+                continue
+            self.labels.setdefault(stat, stat.replace("_", " ").capitalize())
+            cell = self.cells.setdefault((league, stat, "", team_id), [0., 0, array("I")])
+            cell[0] += total
+            cell[1] += n
+            cell[2].append(game_id)
+            self.team_samples += 1
+        if len(self.labels) > MAX_LABELS or len(self.cells) > MAX_CELLS or self.team_samples > MAX_TEAM_SAMPLES:
+            raise OverflowError("research summary budget")
+
     def finish(self):
         _check(self.deadline)
         unit = "map" if self.sport in MAP_SPORTS else "game"

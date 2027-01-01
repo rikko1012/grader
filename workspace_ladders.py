@@ -102,7 +102,7 @@ def _entry(info, selected, now):
         return
     event_key = (raw[1], tuple(sorted((w._team(lg, raw[5]), w._team(lg, raw[6])))))
     item = w._record(lg, APP, at, raw, {event_key: event}, {}, now, variant=kind,
-                     public_id=rid, verified=proved)
+                     public_id=rid, verified=proved, newest=(small or {}).get("newest"))
     if not item:
         return
     _, rec, games = item
@@ -286,6 +286,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                         if target and base[8] == "field_goals":
                             kicks_until = proof["at"] + periods.AGE
             exposed = w._history(lg, base, history_proof, now, APP)
+            newest = w._newest(lg, base, history_proof, now, APP, exposed) if isinstance(history_proof, dict) else None
             period_form = None
             if (lg == "nfl" and not standard and kind == "demon" and len(rows) == 1
                     and base[7] == "RB" and not exposed[0] and isinstance(proof, dict) and proof.get("nfl_period_forms")):
@@ -294,7 +295,7 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 period_form = nfl_period_form.checked(proof, base, target, now, w._team, w._ts)
                 if period_form:
                     exposed = period_form[0], [], None
-            item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed)
+            item = w._record(lg, APP, at, base, events, proof, now, names, verified=exposed, newest=newest)
             if not item:
                 blocked["closed"] += len(rows)
                 continue
@@ -349,6 +350,8 @@ def collect(lg, source, snap, events, proof, now, names, ruled, cards, moved, ro
                 if form:
                     exposed = exposed[0], exposed[1], form
                     small = {"kicks_until": kicks_until}
+            if newest:
+                small = dict(small or {}, newest=newest)
             data = [lg, at, expires, ident, event, player, exposed, hit, small, public, choices]
             blob = w._dump(data)
             # No copying arbitrary member docs per line. A group is one immutable

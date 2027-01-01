@@ -407,6 +407,7 @@ function render() {
   const active = document.activeElement, fk = focusKey(active);
   const range = active?.type === 'search' ? [active.selectionStart, active.selectionEnd] : null;
   paintBox();
+  C.added?.();
   armExpiry();
   if (fk && !box.contains(document.activeElement)) {
     const el = box.querySelector(fk);

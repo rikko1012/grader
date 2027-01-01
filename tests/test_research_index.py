@@ -342,3 +342,17 @@ def test_a_newer_build_wins_over_the_saved_index_and_the_switch_keeps_nothing(mo
     monkeypatch.setattr(ri, "_KEPT", None)
     ri._save("mlb", _kept("mlb"))
     assert json.loads(ri.snapshot("nba", NOW))["at"] is None and not list(tmp_path.rglob("mlb*"))
+
+
+def test_a_soccer_index_names_its_competitions_here(monkeypatch):
+    """The sports service sends the code of a competition; the page prints the name this service knows."""
+    import workspace_sports as sports
+    now = int(time.time())
+    row = ["Club", "shots", 2.0, 9, 6, 2.0, 1, 4, "", "eng.1", "soccer:team:espn:1"]
+    doc = dict(sport="soccer", at=now, source="ESPN", days=120, unit="game", scope="regulation", labels={"shots": "Shots"}, min_games=5,
+               min_teams=4, players=[["P", "P1", "Club", "Other", "", "eng.1", now - 90, 1, 1]], defense=[row, row[:9] + ["zzz.9", row[10]]])
+    monkeypatch.setattr(ri, "_LOADED", {})
+    monkeypatch.setattr(ri, "_save", lambda *a: None)
+    monkeypatch.setattr(sports, "call", lambda *a, **k: (doc, None))
+    assert ri.refresh(None, "soccer")
+    assert json.loads(ri.snapshot("soccer", now))["labels"] == {"shots": "Shots", "eng.1": "Premier League"}

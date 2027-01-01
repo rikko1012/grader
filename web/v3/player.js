@@ -833,14 +833,18 @@
   function winLabel(r, label, size, n) { return n < size ? label + ' · ' + n + ' ' + unitOf(r, n) : label; }
   /* the printed name of the prop (web/upgrade-cards.js statName): one name per sport, stat and period */
   function statOf3(r) { var ui = window.scoutNames; return String((ui && ui.statName ? ui.statName(r) : r.market.stat_label) || ''); }
-  function genericGrid(r, doc) {
-    var all = series(doc), line = samePeriod3(r, doc) ? lineNum(r.offer.line) : null, inv = r.scout && r.scout.side === 'under';
+  /* counts at 0.5 are mostly 0 and 1, in any sport: with one decimal 0.05 reads 0.1 and its gap to the line does not add up */
+  function lowCount(r) { return lineNum(r.offer.line) === 0.5 ? 2 : 1; }
+  function genericGrid(r, doc, study) {
+    var all = series(doc), dp = lowCount(r), line = samePeriod3(r, doc) ? lineNum(r.offer.line) : null, inv = r.scout && r.scout.side === 'under';
     if (!all.length) return '';
+    /* the same games as the Results tab, as many as this card lists */
+    if (study && study.comparable && study.researchState === 'ready' && study.rows && study.rows.length >= all.length) all = study.rows.filter(function (g) { return num(g.value); }).slice(0, all.length);
     var avg = function (n) { var w = all.slice(0, n); return w.length ? w.reduce(function (a, g) { return a + g.value; }, 0) / w.length : null; };
     var w10 = all.slice(0, 10).map(function (g) { return g.value; }).sort(function (a, b) { return a - b; }), mid = Math.floor(w10.length / 2);
     var med = w10.length ? (w10.length % 2 ? w10[mid] : (w10[mid - 1] + w10[mid]) / 2) : null;
     var vs = function (v) { return num(v) && num(line) ? v - line : null; };
-    var row = function (label, v, size) { var n = Math.min(size, all.length); return n ? statRow(winLabel(r, label, size, n), fx(v, 1), delta(vs(v), 1), tone(vs(v), line, inv)) : ''; };
+    var row = function (label, v, size) { var n = Math.min(size, all.length); return n ? statRow(winLabel(r, label, size, n), fx(v, dp), delta(vs(v), dp), tone(vs(v), line, inv)) : ''; };
     var left = [statRow('Recent ' + unitOf(r, 2) + ' shown', esc(all.length), '', ''), row('Average L5', avg(5), 5), row('Average L10', avg(10), 10)];
     var right = [row('Median L10', med, 10), all.length > 10 ? row('Average L20', avg(20), 20) : '', w10.length ? statRow(winLabel(r, 'Range L10', 10, w10.length), raw(w10[0]) + '–' + raw(w10[w10.length - 1]), '', '') : ''];
     /* soccer full-match lines: the history is regulation time (history.scope_label), never labelled with the line's own period */
@@ -917,7 +921,7 @@
      and no sample of 0 is counted; the reason above says it once. */
   function ownNone(r) {
     var sc = (r && r.scout) || {};
-    return !!sc.chance_withheld && /used none of this player/i.test([(sc.validation || {}).detail, (sc.hold || {}).reason].join(' '));
+    return !!(sc.chance_withheld || sc.p_side == null && !sc.side) && /used none of this player/i.test([(sc.validation || {}).detail, (sc.hold || {}).reason].join(' '));
   }
   V.researchNote = function (r, note) { return ownNone(r) ? String(note || '').replace(/\s*The estimate uses[^.]*\./g, '').trim() : note; };
   var SCOPE_NOTE = {cs2: 'Each series counts once: the total of the line’s maps.', lol: 'Each series counts once: the total of the line’s games.',
@@ -1406,7 +1410,7 @@
        Over 50.0%"): the strip no longer says — while the Lines tab gives a figure (CS2 records carry no market_chance of their own) */
     var dm = doc && doc.market;
     if (dm && dm.available && (side === 'over' || side === 'under') && num(dm['p_' + side])) {
-      var n = /^(\d+) market sources? at this line$/i.exec(String(dm.source || '')), bk = /^(.+?) prices\b/i.exec(String(dm.source || ''));
+      var n = /^(\d+) market (?:source|price)s?\b/i.exec(String(dm.source || '')), bk = /^(.+?) prices\b/i.exec(String(dm.source || ''));
       return {v: (dm['p_' + side] * 100).toFixed(1) + '%', src: n ? 'From ' + n[1] + (n[1] === '1' ? ' book' : ' books') : bk ? 'From ' + bk[1] + ' prices' : 'From book prices', full: typeof dm.source === 'string' && dm.source.length <= 48 ? cap1(dm.source) : ''};
     }
     var fs = (doc && doc.grade_inputs && doc.grade_inputs.factors) || [];
@@ -1596,7 +1600,7 @@
       var own = hub && !on && hub.hasAttribute('data-own-0u');
       var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
       if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small>' + dockPick(r, st) + '</div>' + dockSlip()
-        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="' + esc('Add 0U: ' + r.player.name + ' ' + hub.textContent.trim().replace(/^Add | at 0U$/g, '') + ', own slip only') + '"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>Added' : own ? 'Add 0U' : 'Add') + '</span></button>';
+        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="' + esc('Add 0U: ' + r.player.name + ' ' + hub.textContent.trim().replace(/^Add | at 0U$/g, '') + ', own slip only') + '"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>On slip' : own ? 'Add 0U' : 'Add') + '</span></button>';
       return '<div class="sc-dock__ctx">' + who + (note && note.textContent.trim() ? '<small class="v3p-dock-why">' + esc(note.textContent.trim()) + '</small>' : '') + '</div>' + slip;
     }
     return '<div class="sc-dock__ctx">' + who + (sub ? '<small data-v3p-combo>' + esc(sub) + '</small>' : '') + '</div>' + slip;
@@ -2249,7 +2253,7 @@
       };
       return '<div class="mp-compare">' + leg('a', x, left) + '<span>' + esc(label) + '</span>' + leg('b', y, right) + '</div>';
     };
-    var rows = row('Average', now.avg, prev.avg, fx(now.avg, 1), fx(prev.avg, 1), max)
+    var rows = row('Average', now.avg, prev.avg, fx(now.avg, lowCount(r)), fx(prev.avg, lowCount(r)), max)
       + row('Median', now.mid, prev.mid, raw(now.mid), raw(prev.mid), max);
     if (line != null) {
       var count = function (s, key) { return s.dec ? s[key] + '/' + s.dec : '—'; };
@@ -2758,7 +2762,7 @@
         + ' aria-label="' + esc([niceDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value), parts && parts.label, flag].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i>' + (parts ? parts.html : '') + (flag ? '<span class="v3s-flag" title="' + esc(flag) + '" aria-hidden="true"></span>' : '') + '</i><small>' + axisDay(g) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
-    var dp = vals.some(function (v) { return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9; }) ? 2 : 1;
+    var dp = vals.some(function (v) { return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9; }) ? 2 : lowCount(r);
     var kpi = function (label, v) { return '<div><small>' + esc(label) + '</small><b class="sc-num">' + v + '</b></div>'; };
     var sum = [];
     if (t) {
@@ -2956,10 +2960,10 @@
       cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0,
         html: 'Over in <b class="sc-num">' + t.over + '</b>, Under in <b class="sc-num">' + t.under + '</b>' + (t.push ? ', push in <b class="sc-num">' + t.push + '</b>' : '') + ' at ' + esc(line) + '.', smp: 'Last ' + t.n + ' ' + unit(t.n)});
       var avg = win.reduce(function (a, g) { return a + g.value; }, 0) / win.length, gap = avg - line;
-      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), 1)) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
+      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, lowCount(r))) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), lowCount(r))) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
+        cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, lowCount(r))) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, lowCount(r))) + '</b>.', smp: 'Last 10 ' + unit(10)});
       }
       var hh = doc.h2h;
       if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
@@ -3303,6 +3307,8 @@
       '%</dd></div><div><dt>Break-even</dt><dd>' + (ref.be * 100).toFixed(2) +
       '%</dd></div></dl><small>' + note + '</small></div>';
   }
+  /* The server keeps its own sentence: Auto-build reads it word for word. Here a soccer or tennis line only says that it has no stake. */
+  function zeroWords(r,text){const name={soccer:'soccer',tennis:'tennis'}[r&&r.sport];return name?String(text).replace('The model allocated 0U to this line.','This '+name+' line is shown without a stake.'):text;}
   function gradeRead(r, side, ref) {
     var sc = r.scout || {}, o = r.offer || {}, v = sc.validation || {}, z = sc.sizing || {};
     // Native CS2 can publish a grade or Lean without an allocation. Those
@@ -3328,7 +3334,7 @@
     if (price && sc.units === 0) status = '0U';
     return '<div class="v3p-basis"><div><b>' + esc(price ? 'Price check' : source) + '</b>' +
       (status ? '<b class="sc-num">' + status + '</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
-      (sized && sc.stake_reason && !priceExplained ? '<p>' + esc(sc.stake_reason.replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
+      (sized && sc.stake_reason && !priceExplained ? '<p>' + esc(zeroWords(r, sc.stake_reason).replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +
       (price || basis) + '</div>';
   }
   function ev3Html(r, doc, st, id, brief) {
@@ -3339,10 +3345,10 @@
       var n = chartN(id, all).n, win = all.slice(0, n), t = split(win, line);
       if (t.dec) cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0, html: 'Over ' + esc(line) + ' in <b class="sc-num">' + t.over + ' of ' + t.dec + '</b>' + (t.push ? ' (' + t.push + (t.push === 1 ? ' push' : ' pushes') + ' not counted)' : '') + '.', smp: 'Last ' + t.n + ' ' + unit(t.n), tag: RES});
       var avg = win.reduce(function (a, g) { return a + g.value; }, 0) / win.length, gap = avg - line;
-      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, ' + esc(fx(Math.abs(gap), 1)) + ' ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length), tag: RES});
+      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, lowCount(r))) + '</b>, ' + esc(fx(Math.abs(gap), lowCount(r))) + ' ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length), tag: RES});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
+        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: formSide(a5, b5, line, up), html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, lowCount(r))) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, lowCount(r))) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
       }
       var hh = doc.h2h;
       if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
@@ -3372,7 +3378,7 @@
     if (!body && !used) body = '<p class="v3p-ev3__used">No past results for this prop yet.</p>';
     if (!brief && part('evline')) { body = used + body; used = ''; }
     if (!brief) body = gradeRead(r,side,doc.grade_reference) + body;
-    return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
+    return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side && (sc.side || sc.offer_fact) ? 'What the numbers say about ' + esc(S + ' ' + line) + '.' : 'What the numbers say at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : publicRecord(r)) + '</section>';
   }
   /* splits.prepare has verified this research against the offer. Keep the two teams'
@@ -3490,7 +3496,9 @@
     if (!doc) return '';
     var maps = doc.map_mix || [], hh = doc.h2h, html = '';
     var r = doc.record || {}, form = r.point_estimate;
-    if (form && num(form.projection) && !(r.scout || {}).chance_withheld) {
+    /* the head's projection is this same recent-form estimate after its correction: two numbers for one thing are not printed */
+    var said = form && !/^(first_goal_scorer|first_td_scorer)$/.test((r.market || {}).stat || '') && (r.scout || {}).ap === 'form' && num(r.scout.projection) && !form.previous_clubs_only && !(r.sport === 'cfb' && form.model === 'cfb-usage-form-1');
+    if (form && num(form.projection) && !said && !(r.scout || {}).chance_withheld) {
       var qbWork = r.sport === 'cfb' && form.model === 'cfb-usage-form-1';
       var combinedYards = (r.market || {}).stat === 'pass_rush_yds';
       var firstScorer = /^(first_goal_scorer|first_td_scorer)$/.test((r.market || {}).stat || '');
@@ -3690,7 +3698,7 @@
     if (ph) anchor = put(box, 'v3p-pool2', ph, anchor); else drop(box, 'v3p-pool2');
     var ev = r.cs2_research_only ? '' : ev3Html(r, doc, st, id, false);
     if (ev) anchor = put(box, 'v3p-evfull3', ev, anchor); else drop(box, 'v3p-evfull3');
-    var grid = doc && !r.cs2_research_only ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
+    var grid = doc && !r.cs2_research_only ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc, study)) : '';
     anchor = put(box, 'v3p-res3', grid + summaryHtml(r, doc), anchor);
     if (r.sport === 'cs2' && !r.cs2_research_only) {
       var mh = maps3Html(r, doc, id, study);
@@ -4388,12 +4396,12 @@
     var a = f && r.sport !== 'nfl' && f.allowed, m = f && f.match, hh = samePeriod3(r, doc) && (!study || study.comparable) && doc.h2h;
     if (a && opp && num(a.rate) && num(a.mean) && num(a.rank) && num(a.total)) {
       var most = a.rank <= a.total / 2, n = most ? a.rank : a.total - a.rank + 1;
-      var dp = r.sport === 'nhl' && a.mean < 2 ? 2 : 1;      /* 0.16 goals and 0.24 goals are not both 0.2 */
+      var dp = (r.sport === 'nhl' || r.sport === 'soccer') && a.mean < 2 ? 2 : 1;      /* 0.16 goals and 0.24 goals are not both 0.2 */
       add(allows(a.role), a.rate.toFixed(dp) + ' per player a ' + a.unit,
         (n === 1 ? '' : nth(n) + ' ') + (most ? 'most' : 'fewest') + ' of ' + a.total + ' teams, average ' + a.mean.toFixed(dp) + ' per player');
     }
     if (hh && hh.opponent && line != null && num(hh.over) && num(hh.under) && hh.over + hh.under > 0)
-      add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, 1) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));
+      add('Last ' + (hh.n === 1 ? 'meeting' : hh.n + ' meetings') + ' with ' + hh.opponent, at(hh.over, hh.under), (num(hh.avg) ? 'average ' + fx(hh.avg, lowCount(r)) : '') + (hh.push ? (num(hh.avg) ? ', ' : '') + hh.push + (hh.push === 1 ? ' push' : ' pushes') + ' not counted' : ''));
     if (m && num(m.rank) && m.total > 3)
       add('Place in this match', '#' + m.rank + ' of ' + m.total, 'players listed for ' + stat + ', by ' + (m.basis === 'L10 avg' ? 'average of the last 10' : m.basis));
     var out = (doc.context && doc.context.rows || []).filter(function (x) { return x && x.label === 'Teammates out' && Array.isArray(x.names); })[0];
@@ -4415,10 +4423,12 @@
     var proj = num(p) && !bare ? 'Projected ' + p.toFixed(1) + ', line ' + line : '', n = Math.min(all.length > 5 ? 10 : 5, all.length), t = n > 2 ? split(all.slice(0, n), line) : null;
     if (!t || !t.dec) return proj ? proj + '.' : '';
     var say = function (s, x, k) { return cap1(s) + ' in ' + x[s] + ' of the last ' + k + (x.push ? ' (' + x.push + (x.push === 1 ? ' push)' : ' pushes)') : ''); };
-    if (t[side] * 2 >= t.dec) return (proj ? proj + '. ' : '') + say(side, t, n) + '.';
+    /* "but" joins two facts that disagree: the projection against the results, never two that point the same way */
+    var way = !proj || p === line ? 0 : (side === 'over' ? p > line : p < line) ? 1 : -1;
+    if (t[side] * 2 >= t.dec) return (proj ? proj + (way < 0 && t[side] * 2 > t.dec ? ', but ' : '. ') : '') + say(side, t, n) + '.';
     var n2 = Math.min(20, all.length), t2 = n2 > 10 ? split(all.slice(0, n2), line) : null;
     if (t2 && t2[side] * 2 > t2.dec) return say(o, t, n) + ', but ' + say(side, t2, n2) + '.' + (proj ? ' Projected ' + p.toFixed(1) + '.' : '');
-    return (proj ? proj + ', but ' : '') + say(o, t, n) + '.';
+    return (proj ? proj + (way > 0 ? ', but ' : '. ') : '') + say(o, t, n) + '.';
   }
 
   /* "slide": a finger drawn sideways along the bars picks one after the other and the last one stays; up and down is the page's own

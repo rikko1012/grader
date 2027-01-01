@@ -117,7 +117,7 @@ def test_add_from_the_bar_keeps_the_place_and_says_added(browser, env):  # noqa:
         p.wait_for_timeout(500)
         after = p.evaluate(GEO)
         assert after["seen"] and abs(after["top"] - before["top"]) <= 2, (before["top"], after["top"])
-        assert p.locator(".v3p-dock-add .v3p-dock-s").inner_text().strip() == "Added" and p.locator(".v3p-dock-n").inner_text() == "1"
+        assert p.locator(".v3p-dock-add .v3p-dock-s").inner_text().strip() == "On slip" and p.locator(".v3p-dock-n").inner_text() == "1"
         t = p.locator("#u-toast").bounding_box()                                   # the message with Undo stands on the bar, not over it
         assert t["y"] + t["height"] <= after["bar"]["t"] + 1, (t, after["bar"])
         p.locator("#u-toast .u-toast-undo").tap()

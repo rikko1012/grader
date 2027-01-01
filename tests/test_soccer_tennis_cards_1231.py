@@ -170,3 +170,52 @@ def test_the_match_price_is_found_under_either_spelling():
     assert not team_odds.games("tennis", events, doc, fit, NOW)
     got = team_odds.games("tennis", events, doc, fit, NOW, known)["e"]
     assert got["teams"] == ["Aleksandr Testov", "Danil Prizman"] and got["prices"] == [148, -190]
+
+
+# ------------------------------------------------------------------------------------------- whom the line is against (SOC-4)
+def test_the_opposing_team_id_is_only_the_one_of_this_very_match():
+    o, q, f = soccer()
+    q["identity"]["event_id"] = "soccer:espn:eng.1:740:740"
+    team = "soccer:team:espn:380"
+    q["opponent_id"] = team
+    assert wx._record(o, q, f)["player"]["opponent_id"] == team
+    for research in (dict(q, opponent_id=None), dict(q, opponent_id="Wolves"), dict(q, opponent_id=[team]), dict(q, identity=None),
+                     dict(q, identity=dict(q["identity"], competition="eng.fa"))):
+        assert wx._opponent_team(o, research) is None
+    assert wx._opponent_team(dict(o, sport="tennis"), q) is None
+    plain = {k: v for k, v in q.items() if k != "opponent_id"}
+    a, b = wx._record(o, plain, f), wx._record(o, q, f)
+    assert b["player"].pop("opponent_id") and a == b                # nothing else of the line moves, no number and no letter
+
+
+def test_the_board_row_finds_its_team_in_the_index(tmp_path, monkeypatch):
+    """The whole way: sports answer, board row, page code. The index row is made up, in the shape the index has."""
+    import subprocess
+    from pathlib import Path
+    import grade_every
+    doc = source("soccer")
+    o = doc["offers"][0]
+    o["opponent"] = "Wolves"
+    for q in doc["research"].values():
+        q["identity"]["event_id"] = "soccer:espn:eng.1:740:740"
+        q["opponent_id"] = "soccer:team:espn:380"
+    monkeypatch.setattr(wx, "_current_document", lambda *a, **k: (doc, False))
+    monkeypatch.setattr(grade_every, "_OUT", {})
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
+    code, body = wx._build(None, "soccer")
+    assert code == 200
+    rows = json.loads(grade_every.build("soccer", body)[0])["records"]
+    index = dict(sport="soccer", scope="regulation", unit="game", min_games=5, labels={}, defense=[
+        ["Wolverhampton Wanderers", "shots", .9, 60, 6, 1, 5, 20, "", "eng.1", "soccer:team:espn:380"],
+        ["Wolves", "shots", 3, 60, 6, 1, 1, 20, "", "aus.1", "soccer:team:espn:9"]])
+    (tmp_path / "in.json").write_text(json.dumps([index, rows]))
+    js = ("const d=require(process.argv[1]),[c,rows]=JSON.parse(require('fs').readFileSync(process.argv[2]));"
+          "console.log(JSON.stringify(rows.map(r=>[r.offer.offer_id,(d.allowedTo(c,r)||{}).rate??null])))")
+    page = Path(wx.__file__).parent / "web" / "v3" / "research-defense.js"
+    out = subprocess.run(["node", "-e", js, str(page), str(tmp_path / "in.json")], capture_output=True, text=True, timeout=60)
+    found = dict(json.loads(out.stdout)) if out.returncode == 0 else out.stderr
+    ids = {r["offer"]["offer_id"]: r["market"]["period"] for r in rows}
+    assert "full_game" in ids.values() and "first_half" in ids.values()
+    full = {k for k, r in ((r["offer"]["offer_id"], r) for r in rows)
+            if r["market"]["period"] == "full_game" and r["player"].get("opponent_id")}
+    assert full and {k for k, v in found.items() if v is not None} == full and {found[k] for k in full} == {.9}

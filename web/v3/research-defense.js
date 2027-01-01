@@ -7,10 +7,11 @@
   const comparable=(x,c)=>Array.isArray(x)&&x.length>=10&&!!fold(name(x))&&!!fold(x[1])&&
     [x[2],x[3],x[4],x[5],x[6],x[7]].every(Number.isFinite)&&x[3]>=x[4]&&Number.isInteger(x[4])&&
     x[4]>=Math.max(c?.unit==='map'?10:5,c?.min_games||0)&&x[6]>0&&x[7]>=x[6];
-  const safeUnit=(r,unit)=>{
-    const scope=r.market.period;
+  const safeUnit=(r,c)=>{
+    const scope=r.market.period, unit=c.unit;
     if(unit==='map')return /^(?:map[1-7]|maps[1-7]_?[1-7]|[1-7]|12|123)$/.test(scope);
-    if(r.sport==='soccer')return scope==='regulation';
+    // Soccer rows are regulation time. A full-match line fits only where the server says that is what it settles on (no extra time).
+    if(r.sport==='soccer')return c.scope==='regulation'&&(scope==='regulation'||scope==='full_game'&&r.history?.settles_line===true);
     if(r.sport==='tennis')return ['match','full_match'].includes(scope);
     return unit==='game'&&scope==='full_game';
   };
@@ -28,16 +29,17 @@
   const FOOTBALL=/^(nfl|cfb)$/;
   function clubIndex(c,role='',listing=false){
     if(!role&&!listing&&FOOTBALL.test(c?.sport))return ()=>null;
-    const names=new Map(), rows=(c?.defense||[]).filter(x=>comparable(x,c)&&x[8]===role);
+    const names=new Map(), ids=new Map(), put=(map,k,x)=>{if(!map.has(k))map.set(k,[]);map.get(k).push(x);}, rows=(c?.defense||[]).filter(x=>comparable(x,c)&&x[8]===role);
     for(const x of rows){
-      const k=idx(name(x),x[1]);
-      if(!names.has(k))names.set(k,[]);
-      names.get(k).push(x);
+      put(names,idx(name(x),x[1]),x);
+      if(c.sport==='soccer'&&x[10])put(ids,JSON.stringify([String(x[10]),fold(x[1])]),x);
     }
     return r=>{
-      if(!r||r.sport!==c?.sport||!safeUnit(r,c.unit)||!fold(r.player.opponent)||!metric(r))return null;
+      if(!r||r.sport!==c?.sport||!safeUnit(r,c)||!fold(r.player.opponent)||!metric(r))return null;
       if(role&&fold(cell(r))!==fold(role))return null;
-      let set=names.get(idx(r.player.opponent,metric(r)));
+      // Soccer: the app's short team name ("Wolves") rarely is the index's. The server's team id decides where it is known.
+      const club=r.sport==='soccer'&&r.player.opponent_id;
+      let set=club?ids.get(JSON.stringify([String(club),metric(r)])):names.get(idx(r.player.opponent,metric(r)));
       if(!set?.length&&r.sport==='nhl')set=names.get(idx(CLUBS[fold(r.player.opponent)]||'',metric(r)));
       if(!set?.length)return null;
       const tid=r.player.opponent_id;
@@ -108,7 +110,7 @@
       return button('spoke','<i>'+(i+1)+'</i><span><b>'+e(c.labels[x[1]]||x[1])+'</b><small>#'+x[6]+' of '+x[7]+' · '+x[4]+' '+e(c.unit)+'s</small></span>'+
         bar+'<strong>'+fix(x[2],2)+'</strong><em>'+fix(x[5],2)+'</em>',x[1],'aria-pressed="'+(x[1]===focus[1])+'"');
     }).join('');
-    return lead+'<section class="rx-compare" data-defense="'+e(name(focus))+'"><header><div class="rx-focus-name"><span aria-hidden="true" class="rx-club" data-rx-sport="'+e(c.sport)+'" data-rx-club="'+e(name(focus))+'"></span><h3>'+e(name(focus))+'<small>'+e([focus[8],focus[9]].filter(Boolean).join(' · '))+'</small></h3>'+
+    return lead+'<section class="rx-compare" data-defense="'+e(name(focus))+'"><header><div class="rx-focus-name"><span aria-hidden="true" class="rx-club" data-rx-sport="'+e(c.sport)+'" data-rx-club="'+e(name(focus))+'"></span><h3>'+e(name(focus))+'<small>'+e([focus[8],c.labels[focus[9]]||focus[9]].filter(Boolean).join(' · '))+'</small></h3>'+
       '<p>Allowed per player per '+e(c.unit)+' · '+focus[4]+' '+e(c.unit)+'s for '+e(c.labels[focus[1]]||focus[1])+'</p></div>'+(on.length?link(focus,on.length):'')+'</header>'+
       '<div class="rx-comparison '+(plot?'has-radar':'')+'">'+plot+'<div><div class="rx-legend"><b>Opponent</b><em>League mean</em></div>'+body+'</div></div>'+
       (plot?'<p>Each spoke compares the opponent’s rate with the same stat’s league mean. Pick a stat to rank every opponent.</p>':'')+'</section>';

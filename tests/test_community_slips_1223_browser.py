@@ -140,7 +140,7 @@ def test_private_demo_checks_and_shares_without_public_link_or_report(browser, s
         assert "Private demo" in p.locator(".cs-head").inner_text()
         assert not p.locator("[data-cs=copy]").count()
         card.locator("[data-cs=add]").click()
-        p.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On your slip'")
+        p.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On slip'")
         card.locator("[data-cs=like]").click()
         p.wait_for_function("document.querySelector('.cs-card [data-cs=like]').getAttribute('aria-pressed')==='true'")
         card.locator("[data-cs=menu]").click()
@@ -217,7 +217,7 @@ def test_build_share_see_add_report(browser, site):
                 assert f"{100 * leg['chance']:.1f}%" in words
         assert "Tester" not in b.locator(".cs").inner_text()
         card.locator("[data-cs=add]").click()
-        b.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On your slip'")
+        b.wait_for_function("document.querySelector('.cs-card [data-cs=add]').textContent==='On slip'")
         card.locator("[data-cs=like]").click()
         b.wait_for_function("document.querySelector('.cs-card [data-cs=like]').getAttribute('aria-pressed')==='true'")
         shot(b, "j5-added")

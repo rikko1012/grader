@@ -1126,6 +1126,11 @@ def prepare(srv, key, settle=False):
             if type(cutoff) not in (int, float) or not math.isfinite(cutoff) or cutoff <= time.time():
                 return "later"
             until = min(until if until is not None else math.inf, cutoff)
+    end = _price_end(sport, key, doc, at)             # small-1231: the board row can stay as it was past the end of its price
+    if end is not None:
+        if end <= time.time():
+            return "later"
+        until = min(until if until is not None else math.inf, end)
     if sport == "nhl" and rec.get("price_ladder_only") and rec.get("offer", {}).get("expires_at"):
         until = min(until or float("inf"), rec["inventory_until"], rec.get("history_until", float("inf")))
     import workspace_market_edge
@@ -1141,6 +1146,26 @@ def prepare(srv, key, settle=False):
         _quiet(_keep, srv, key, raw, sig, at, doc, parts["cards"])
     clock.done()
     return "partly" if not whole else "settled" if short or empty else "ok"
+
+
+def _price_end(sport, key, doc, at):
+    """When the first price a newer sport's card prints is over (its own line, the other app's, a special line), or None: the kept copy ends
+    with it. The app line itself ends with its row on the board, which knows the forecast and the source it stands on too."""
+    import workspace_api as api
+    if sport not in api.NEW_SPORTS:
+        return None
+    own = (doc.get("record") or {}).get("offer") or {}
+    more = [_epoch(b["expires_at"]) for b in [*(doc.get("books") or ()), *(doc.get("price_ladder") or ())]
+            if isinstance(b, dict) and b.get("expires_at")]
+    ends = [t for t in more if t is None or t > at]   # another line that was over when the card was made is in that card already
+    if own.get("expires_at"):
+        ends.append(_epoch(own["expires_at"]))
+    s = _board(sport)
+    x = s and _entry(s, key[1:])
+    if isinstance(x, dict) and "row" in x:
+        import workspace_newsports
+        ends.append(workspace_newsports._tab_deadline(x["row"]))
+    return min((0 if t is None else t for t in ends), default=None)          # a time that cannot be read proves no price
 
 
 def _books(srv, sport, e):
@@ -1162,8 +1187,10 @@ def _books(srv, sport, e):
         if st == 200:
             # A warm batch sends bytes only. After a quote ends, leave this
             # block to the direct card read until the worker ranks it again.
+            import workspace_api as api
+            newer = sport in api.NEW_SPORTS                 # small-1231: every line of a newer sport's block, whichever book lists it
             until = min((_epoch(x["expires_at"]) or 0 for x in doc.get("lines") or ()
-                         if sport in ("nba", "nfl") and x.get("book") in ("prizepicks", "underdog")
+                         if (newer or sport in ("nba", "nfl") and x.get("book") in ("prizepicks", "underdog"))
                          and x.get("expires_at") is not None), default=float("inf"))
             e["books"] = {"piece": Piece(json.dumps(doc, separators=(",", ":")).encode()), "at": time.time(),
                           "built": built, "gen": gen, "prop": e["prop"], "until": until}

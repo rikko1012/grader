@@ -70,6 +70,15 @@ def tabs_clean(page, clear=3):
     return [t["id"] for t in m["tabs"]]
 
 
+def stats_tab(page):
+    """The Stats tab's text; the card is back on its first tab afterwards."""
+    tab = lambda t: page.locator(f'#hub-card [data-hub="card-tab"][data-id="{t}"]').first.click()  # noqa: E731
+    tab("stats")
+    text = clean(page.locator("#hub-card").inner_text()).casefold()
+    tab("overview")
+    return text
+
+
 def open_board(browser, env, size, sport):
     c = context(browser, env, size)
     c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
@@ -105,7 +114,9 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         page.locator("#hub-card-title").wait_for(timeout=10000)
         page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
         card = clean(page.locator("#hub-card").inner_text())
-        assert "wnba rotation" in card.casefold()
+        stats = stats_tab(page)
+        assert "recent results" in stats and "wnba rotation" not in stats      # these games carry no minutes: the block promises none
+        assert "recent results" not in card.casefold()                          # and it is printed once
         assert "points" in card.casefold() and not BAD.search(card), card[:400]
         no_h_scroll(page)
         shot(page, f"ns-card-wnba-{size['width']}")
@@ -235,7 +246,9 @@ def test_share_link_to_a_new_sport_prop(browser, env, ns, monkeypatch, tmp_path,
         page.locator("#hub-card-title").wait_for(timeout=20000)
         assert "jordan avery-holloway" in page.locator("#hub-card-title").inner_text().casefold()
         card = clean(page.locator("#hub-card").inner_text())
-        assert "wnba rotation" in card.casefold()
+        stats = stats_tab(page)
+        assert "recent results" in stats and "wnba rotation" not in stats      # these games carry no minutes: the block promises none
+        assert "recent results" not in card.casefold()                          # and it is printed once
         assert "points" in card.casefold() and not BAD.search(card), card[:400]
         shot(page, f"ns-share-on-{size['width']}")
         btn = page.locator('#hub-card [data-hub="copy-link"]')

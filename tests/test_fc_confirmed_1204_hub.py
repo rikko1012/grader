@@ -149,7 +149,7 @@ def test_hub_sports_panel_shows_the_recheck_only_when_later(tmp_path):
     both, made_only, earlier = json.loads(out.stdout)
     assert f"W({T1})" in both and "Re-checked with the same inputs" in both and f"W({T3})" in both
     for h in (made_only, earlier):
-        assert "Projected at" in h and "Re-checked" not in h
+        assert "Forecast made" in h and "Re-checked" not in h
 
 
 WORKSPACE = r"""

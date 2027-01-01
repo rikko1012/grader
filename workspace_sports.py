@@ -1165,6 +1165,12 @@ def _price(v):
     return f"{v[0]} / {v[1]}" if isinstance(v, (list, tuple)) and len(v) == 2 else v
 
 
+def _market_source(n, same):
+    """What a market chance was made from. A book that quotes another number was moved to this line, so it is not a price at it."""
+    here = sum(1 for b in same or () if b.get("in_consensus"))
+    return f"{n} market {'price' if n == 1 else 'prices'}" + (" at this line" if here >= n else f", {n - here} moved to this line" if here else ", moved to this line")
+
+
 def _book_rows(mk, line):
     """Every book of this market, split by whether it prices this exact line: a different line is never lined up beside it."""
     same, other = [], []
@@ -3021,7 +3027,7 @@ def line_doc(srv, lg, book, rid, snap=None):
     doc = {"record": rec, "forecast": forecast, "history": hist_out, "books": books, "market_books": {"same": same, "other": other},
                  "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"], lg) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
-                 "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
+                 "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": _market_source(mk["sources"], same)} if mk else {"available": False, "reason": "No market price at this exact line."}}
     if lg == "nba" and x.get("model") == "sm-1" and x.get("st") in _NBA_ROTATION_STATS and "projection" in rec["scout"]:
         # The player cache can still carry the superseded starter mean after
         # the board has reverted to the native point or suppressed it.

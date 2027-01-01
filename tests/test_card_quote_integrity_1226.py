@@ -117,7 +117,7 @@ def test_older_best_line_cannot_overrule_the_same_listing_or_read_out_a_raw_cs2_
     run_renderer(r"""
 const key=x=>x.offer.platform, myBooks=xs=>xs, otherAppLists=()=>false, different=()=>false;
 C.priceText=(r,sd)=>r.offer[sd].price;
-const compare=eval(['(function(){const priceSummary=summary;',arrow('unavailableReason'),arrow('bestText').split('\n')[0],arrow('bestSay').split('\n')[0],
+const compare=eval(['(function(){const priceSummary=summary;',arrow('unavailableReason'),"const PICKEM=['prizepicks','underdog'];",arrow('askCents').split('\n')[0],arrow('bestText').split('\n')[0],arrow('bestSay').split('\n')[0],
                     fn('quoteSide'),arrow('priceRow'),fn('compareCell'),'return compareCell;})()'].join('\n'));
 const r=row();r.player={name:'Player'};
 const book={book:'fanduel',label:'FanDuel',short:'FD',line:2.5};

@@ -174,7 +174,7 @@ def test_the_lines_tab_lists_what_the_block_lists_and_best_is_really_better():
     assert block.count("3 min ago") == 3 and "Best" not in same      # one number everywhere at no better price: nothing is best
     cells = {r.split('scope="row">')[1].split("<")[0]: r for r in two.split("<tr")[1:]}
     assert two.count("Best") == 2 and "Best" in cells["FanDuel"].split("<td")[2] and "Best" in cells["HotStreak"].split("<td")[3]
-    assert b1["who"] == "Same at every book" and b1["price"] == "" and b2["who"] == "FanDuel" and b2["price"] == "\u2212105"
+    assert b1["who"] == "Same line at every book" and b1["price"] == "" and b2["who"] == "FanDuel" and b2["price"] == "\u2212105"
     assert b3["line"] == 6.5 and b3["who"] == "HotStreak"
 
 
