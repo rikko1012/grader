@@ -584,6 +584,16 @@ def _published_inputs(srv, sport):
         return None
 
 
+def _trim(body, now):
+    """g10-0101: (the last good answer without the games past their own end, when the next one ends), or None."""
+    doc = json.loads(body)
+    ends = {eid: _ts(q["expires_at"]).timestamp() for eid, q in doc["events"].items()}
+    doc["events"] = {eid: q for eid, q in doc["events"].items() if ends[eid] > now}
+    if not doc["events"]:
+        return None
+    return encode(doc), min(ends[eid] for eid in doc["events"])
+
+
 def _hard_until(body, now):
     """Strict validity ceiling of a team_odds JSON body: never past any event's expires_at
     (which already bounds start_utc, lock_utc and price age) and capped at +300 s."""
@@ -595,15 +605,18 @@ def _hard_until(body, now):
         return None
     if not events:
         return now + TTL + 90.0
-    end = now + 300.0
+    import tab_trim
+    end = first = now + 300.0
     for quote in events.values():
         if not isinstance(quote, dict):
             return None
         exp = _ts(quote.get("expires_at"))
         if exp is None:
             return None
-        end = min(end, exp.timestamp())
-    return end if end > now else None
+        first = min(first, exp.timestamp())
+    if tab_trim.on():
+        return end, None, _trim, first
+    return first if first > now else None
 
 
 def shared(srv, sport, snapshot, record):

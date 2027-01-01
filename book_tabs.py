@@ -332,6 +332,26 @@ def _more_pending(srv, sport, timeout=None):
     return queued or (index is not None and not index.is_set())
 
 
+def _more_ends(r):
+    o, ev = r.get("offer") or {}, r.get("event") or {}
+    return o.get("expires_at"), ev.get("start_utc"), ev.get("lock_utc")
+
+
+def _more_trim(body, now):
+    """g10-0101: (the last good answer without the props past their price end, start or lock, when the next one ends), or None."""
+    import workspace_books as wb
+    doc = json.loads(body)
+    rows, ends = [], [float("inf")]
+    for r in doc["records"]:
+        end = min([wb._ts(f) or 0.0 for f in _more_ends(r) if f is not None] or [float("inf")])
+        if end > now:
+            rows.append(r)
+            ends.append(end)
+    if doc["records"] and not rows:
+        return None
+    return json.dumps(dict(doc, records=rows), separators=(",", ":")).encode(), min(ends)
+
+
 def _more_hard_until(body, now):
     """Strict validity ceiling of a more-props JSON body: never past any offer expires_at,
     game start/lock, book withdrawal, or +300 s."""
@@ -343,28 +363,31 @@ def _more_hard_until(body, now):
         return None
     if not isinstance(recs, list):
         return None
-    end = now + 300.0
+    import tab_trim
+    end = first = now + 300.0
     used = set()
     for r in recs:
         if not isinstance(r, dict):
             return None
-        o = r.get("offer") or {}
-        ev = r.get("event") or {}
-        pid = o.get("platform")
+        pid = (r.get("offer") or {}).get("platform")
         if pid:
             used.add(pid)
-        for field in (o.get("expires_at"), ev.get("start_utc"), ev.get("lock_utc")):
+        for field in _more_ends(r):
             if field is None:
                 continue
             ts = wb._ts(field)
             if ts is None:
                 return None
-            end = min(end, ts)
+            first = min(first, ts)
+    trim = tab_trim.on()
+    if not trim:
+        end = first
     if end <= now:
         return None
     used = tuple(sorted(used))
     snap_w = tuple(wb.withdrawn(p) for p in used)
-    return (end, (lambda _now: tuple(wb.withdrawn(p) for p in used) == snap_w))
+    valid = (lambda _now: tuple(wb.withdrawn(p) for p in used) == snap_w)
+    return (end, valid, _more_trim, first) if trim else (end, valid)
 
 
 def send_more(h, srv, sport):

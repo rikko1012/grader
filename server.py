@@ -64,6 +64,7 @@ import slips
 import slip_batches
 import background_turn           # mem-1224: large background remakes one at a time
 import smoke_ns                 # the owner's live smoke-test namespace (X-Load-Test + X-Test-Member): own files, no production log
+import tab_trim
 import comparison
 import prizepicks
 import records
@@ -277,7 +278,22 @@ def _current_edge_display(key, entry, now, limit):
             and 0 <= now - last[3] < ttl)
 
 
-_HARD_END = {}  # id(value tuple in _RESULTS) -> (hard_until_ts, still_valid_fn_or_None)
+_HARD_END = {}  # id(value tuple in _RESULTS) -> (hard_until_ts, still_valid_fn_or_None[, tab_trim.Copy])
+
+
+def _fallback_body(hit, now):
+    """The body a reader gets in place of a refusal, or None."""
+    if not _fallback_ok(hit, now):
+        return None
+    info = _HARD_END.get(id(hit)) or ()
+    if len(info) < 3 or info[2] is None:
+        return hit[2]
+    if not tab_trim.on():
+        return hit[2] if now < info[2].first else None
+    try:
+        return info[2].get(hit[2], now)
+    except Exception:                                       # noqa: BLE001 - a copy that cannot be read is no copy
+        return None
 
 
 def tab_last_good_on():
@@ -293,7 +309,7 @@ def _fallback_ok(hit, now):
     info = _HARD_END.get(id(hit))
     if not info:
         return False
-    end, valid = info
+    end, valid = info[:2]
     if not now < end:
         return False
     if valid is not None:
@@ -374,9 +390,9 @@ def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
     _RES_BYTES[0] += incoming
     _HARD_END.pop(id(value), None)                     # the address may have been an answer that other code removed
     if hard is not None and status == 200 and tab_last_good_on():
-        end_ts, valid_fn = hard if isinstance(hard, tuple) else (hard, None)
+        end_ts, valid_fn, *rows = hard if isinstance(hard, tuple) else (hard, None)
         if isinstance(end_ts, (int, float)) and end_ts > now + keep:
-            _HARD_END[id(value)] = (float(end_ts), valid_fn)
+            _HARD_END[id(value)] = (float(end_ts), valid_fn, tab_trim.Copy(*rows)) if rows else (float(end_ts), valid_fn)
 
 
 FAIL_KEEP = 2.0         # a failed computation is handed to everyone asking within this many seconds - never longer
@@ -600,8 +616,9 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None, hard_until=None)
                 bg.set()
         return served
     if failed is not None:
-        if _fallback_ok(fallback, time.time()):
-            return fallback[1], fallback[2]
+        last = _fallback_body(fallback, time.time())
+        if last is not None:
+            return 200, last
         try:
             return _cold_result(key, _raise_or_return(failed), "cached_503", fail[2])
         finally:
@@ -619,16 +636,18 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None, hard_until=None)
             done = ev.wait(900 if wait is None else wait)
         if not done:
             if wait is not None:
-                if _fallback_ok(fallback, time.time()):
-                    return fallback[1], fallback[2]
+                last = _fallback_body(fallback, time.time())
+                if last is not None:
+                    return 200, last
                 if _large(key):
                     background_turn.cold_failure(_large_kind(key), "wait_timeouts", key=key)
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
             return shared(original, compute, ttl, stale=stale, hard_until=hard_until)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
-            if _fallback_ok(fallback, time.time()):
-                return fallback[1], fallback[2]
+            last = _fallback_body(fallback, time.time())
+            if last is not None:
+                return 200, last
             try:
                 return _cold_result(key, _raise_or_return(failed), "joined_503", getattr(ev, "refused", None))
             finally:
@@ -651,12 +670,14 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None, hard_until=None)
                 background_turn.discovered_busy()
             return result
         result = _lead(key, compute, ttl, ev, stale, hard_until=hard_until)
-        if result[0] == 503 and _fallback_ok(fallback, time.time()):
-            return fallback[1], fallback[2]
+        last = _fallback_body(fallback, time.time()) if result[0] == 503 else None
+        if last is not None:
+            return 200, last
         return _cold_result(key, result, "leader_503", getattr(ev, "refused", None))
     except Exception:
-        if _fallback_ok(fallback, time.time()):
-            return fallback[1], fallback[2]
+        last = _fallback_body(fallback, time.time())
+        if last is not None:
+            return 200, last
         raise
     finally:
         ev = fail = None

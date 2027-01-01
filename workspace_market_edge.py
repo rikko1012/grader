@@ -604,6 +604,36 @@ def _shared_key(sport):
     return key
 
 
+def _edge_row_end(row):
+    """When this favoured side stops (its own price end), or None = it has none (only a reason why there is no number)."""
+    until = row.get("until") or (row.get("evidence") or {}).get("until")
+    return None if until is None else until / 1000.0
+
+
+def _edge_trim(body, now):
+    """g10-0101: (the last good answer without the lines and edges past their own end, when the next one ends), or None."""
+    doc = json.loads(body)
+    ends = [float("inf")]
+
+    def alive(items, end_of):
+        out = {}
+        for k, v in items.items():
+            end = end_of(v)
+            if end is None or end > now:
+                out[k] = v
+                ends.append(end or float("inf"))
+        return out
+
+    def prop_end(ent):
+        exp = ent.get("expires_at")
+        return None if exp is None else wb._ts(exp) or 0.0          # an end nobody can read has passed
+    props, rows = doc["props"], doc.get("rows") or {}
+    doc["props"], doc["rows"] = alive(props, prop_end), alive(rows, _edge_row_end)
+    if (props or rows) and not (doc["props"] or doc["rows"]):
+        return None
+    return json.dumps(doc, default=str, separators=(",", ":")).encode(), min(ends)
+
+
 def _edge_hard_until(sport):
     def calc(body, now):
         try:
@@ -613,7 +643,7 @@ def _edge_hard_until(sport):
             return None
         if not isinstance(props, dict):
             return None
-        end = now + 240.0
+        end = first = now + 240.0
         for ent in props.values():
             if not isinstance(ent, dict):
                 continue
@@ -622,7 +652,14 @@ def _edge_hard_until(sport):
                 ts = wb._ts(exp)
                 if ts is None:
                     return None
-                end = min(end, ts)
+                first = min(first, ts)
+        import tab_trim
+        trim = tab_trim.on()
+        if trim:
+            for row in (doc.get("rows") or {}).values():
+                first = min(first, _edge_row_end(row) or first)
+        else:
+            end = first
         deadlines = (bp.state("dabble").get("deadlines") or {}).get(sport) or ()
         for t in deadlines:
             if t > now:
@@ -631,7 +668,8 @@ def _edge_hard_until(sport):
         if end <= now:
             return None
         expected_key = _shared_key(sport)
-        return (end, (lambda _now: _shared_key(sport) == expected_key))
+        valid = (lambda _now: _shared_key(sport) == expected_key)
+        return (end, valid, _edge_trim, first) if trim else (end, valid)
     return calc
 
 

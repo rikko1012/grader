@@ -1028,13 +1028,15 @@ def shared_with_dabble(srv, key, compute, sports, **options):
         # Only fall back while the cached entry still sits in srv._RESULTS (respects test clears/pops)
         # and is strictly inside its own hard_until / Dabble deadline.
         import smoke_ns
+        body = last[2]
         full_key = smoke_ns.shared_key(key + last[0])
         rg = getattr(srv, "_RG", None)
         res = getattr(srv, "_RESULTS", None)
         if rg is not None and res is not None:
             with rg:
                 entry = res.get(full_key)
-            if not getattr(srv, "_fallback_ok", lambda *_: False)(entry, now):
+            body = getattr(srv, "_fallback_body", lambda *_: None)(entry, now)      # without the rows past their own end
+            if body is None:
                 return None
         else:
             ttl_val = options.get("ttl", getattr(srv, "RESULT_TTL", 0))
@@ -1052,7 +1054,7 @@ def shared_with_dabble(srv, key, compute, sports, **options):
             except BaseException:
                 with _DABBLE_BG_LOCK:
                     _DABBLE_BG[key] = -now
-        return last[1], last[2]
+        return last[1], body
 
     for _ in range(2):
         try:
