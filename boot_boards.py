@@ -84,14 +84,9 @@ def reset(*, clear_dir: bool = False) -> None:
 
 
 def _dir() -> Path | None:
+    # Only a real server start names the folder (server.py, configure): nothing is saved or served before that.
     with _LOCK:
         base = _DIR
-    if base is None:
-        env_dir = os.environ.get("CS2_DATA_DIR")
-        if env_dir:
-            p = Path(env_dir)
-            if p.is_dir():
-                base = p
     if base is None:
         return None
     return base / DIR_NAME
