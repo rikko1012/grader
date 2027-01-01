@@ -42,7 +42,7 @@ CHARTING = "charting / tracking data (PFF, NFL Next Gen Stats, Second Spectrum) 
 
 # (key, group, label, source, status, how)
 _NBA = [
-    ("min_proj", "Minutes & usage", "Projected minutes", BOX, "derived",
+    ("min_proj", "Minutes & usage", "Minutes, recent trend", BOX, "derived",
      "ewm minutes, the role-change and teammate-out adjustments applied (factors.nba_minutes)"),
     ("min_l5", "Minutes & usage", "Minutes L5", BOX, "derived", "mean"),
     ("min_l10", "Minutes & usage", "Minutes L10", BOX, "derived", "mean"),
@@ -210,6 +210,15 @@ REGISTRY = {"nba": {k: dict(zip(("key", "group", "label", "source", "status", "h
                     for k, *rest in _NBA + _COMMON},
             "nfl": {k: dict(zip(("key", "group", "label", "source", "status", "how"), (k, *rest)))
                     for k, *rest in _NFL + _COMMON}}
+# A football player with no target, carry or tackle has no box-score row, so these averages leave that game out: the label says so.
+for _k, _label in (("stat_l3", "This stat, mean of the last 3 games with a box-score entry"),
+                   ("stat_l5", "This stat, mean of the last 5 games with a box-score entry"),
+                   ("stat_l10", "This stat, mean of the last 10 games with a box-score entry"),
+                   ("stat_season", "This stat, season mean of games with a box-score entry"),
+                   ("stat_prior", "This stat, prior-season mean of games with a box-score entry"),
+                   ("stat_home_away", "This stat, mean at this venue type (home / away), season + prior, games with a box-score entry"),
+                   ("games_season", "Games this season with a box-score entry")):
+    REGISTRY["nfl"][_k]["label"] = _label
 # market columns already carried by the board row: listed for completeness, never duplicated into the payload
 ON_ROW = {"book_consensus", "sharp_chance", "pickem_line"}
 

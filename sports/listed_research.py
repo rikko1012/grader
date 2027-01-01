@@ -18,7 +18,7 @@ import time
 
 from history_point import estimate, fantasy, nba_forms, nfl_catch, nfl_period_form, offer_stats, period_forecast
 from history_point.offer_stats import binding
-from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
+from . import names, listed, listed_newest, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from . import paired_games
 from .games import rush_receipts, store
 
@@ -309,7 +309,7 @@ def _day_of(days, g):
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None,
             photo_ids=None, fantasy_parts=None, pair_kicks=None, key_of=binding, ladder_log=None, sums=None,
-            period_review=None, catch_review=None, days=None):
+            period_review=None, catch_review=None, days=None, log=None):
     # Exact raw boxes recur across games. Cache only their small, unreconciled
     # stat conversions within this read. Team checks get a fresh copy every time.
     small_box = lru_cache(maxsize=192)(_nfl_raw) if lg == "nfl" else None
@@ -597,6 +597,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         if point and key in prior_only:
             point=dict(point,previous_clubs_only=True)
         results[key] = [pid, detail[group], point]
+        if log is not None and r[10] == "full_game" and key not in prior_only and listed_newest.covers(lg, r[8]):
+            log[key] = pid, r[8], r[2], r[1], [(*x, d[1]) for x, d in zip(samples[group], detail[group])]
         if sums is not None and group in sums:
             sums[key] = sums[group]
     for key, (pid, view, gid, aid) in (related or {}).items():
@@ -872,6 +874,7 @@ def run(root, at=None, seconds=11):
                     context, photo_ids, parts = {}, {}, {}
                     sums = {} if period_forecast.on(lg) else None
                     days = defaultdict(set)
+                    log = {} if listed_newest.on() else None      # truth-1231: the board's own finished games
                     kicks = {} if lg == "nfl" else None
                     ladder_log = None
                     review = None
@@ -890,7 +893,7 @@ def run(root, at=None, seconds=11):
                                 stats["catch_invalid"] = True
                     out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
                                   supporting=context, nba_cache=nba_cache, photo_ids=photo_ids, fantasy_parts=parts,
-                                  pair_kicks=kicks, key_of=key_of, days=days,
+                                  pair_kicks=kicks, key_of=key_of, days=days, log=log,
                                   **({"ladder_log": ladder_log} if ladder_log else {}),
                                   **({"period_review": review} if review and review.rows else {}),
                                   **({"catch_review": catches} if catches and catches.rows else {}),
@@ -993,11 +996,19 @@ def run(root, at=None, seconds=11):
                     data = catches.append(data, out, at, deadline, WIRE_LIMIT, team)
                 except nfl_catch.INVALID:
                     stats["catch_invalid"] = True
+            more = b""
+            if log:
+                more = listed_newest.pack(root.parent / "snapshots" / lg / "history", lg,
+                                          {k: v for k, v in log.items() if k in out}, at, deadline, days)
+            if more:
+                stats["newest_bytes"] = len(more)
             if days:
                 pack = b',"game_days":' + json.dumps({k: sorted(v) for k, v in days.items()}, separators=(",", ":")).encode() + b"}"
                 if len(data) - 1 + len(pack) <= WIRE_LIMIT:
                     data = data[:-1] + pack
                     stats["game_days_bytes"] = len(pack)
+            if more and len(data) - 1 + len(more) <= WIRE_LIMIT:    # last: it never takes the room of what the file held before
+                data = data[:-1] + more
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
