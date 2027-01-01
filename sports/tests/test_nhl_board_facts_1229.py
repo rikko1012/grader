@@ -25,6 +25,7 @@ def seal(o):
 @pytest.fixture
 def source(tmp_path, monkeypatch):
     monkeypatch.setenv("SPORTS_NHL_BOARD_FACTS_1229", "1")
+    monkeypatch.setenv("SPORTS_NHL_DEFERRED_CARRY_0101", "0")
     root, rows, boxes, details = slate(tmp_path, monkeypatch)
     for pid, group in details.items():
         group[0]["stats"]["first_period:shots_on_goal"] = 1
