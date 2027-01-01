@@ -516,12 +516,12 @@ def attach(games,books,now):
                     # display but cannot poison the next valid order book.
                     stamps=[q[0] if q else _withdrawal(found.get(t),market,game,i,now)
                             for i,(t,q) in enumerate(zip(market["tokens"],pair))]
-                    if all(stamps) and abs(min(now,stamps[0])-min(now,stamps[1]))<=2500:
+                    if all(stamps) and abs(stamps[0]-stamps[1])<=2500:
                         observer.current_book(game,market,stamps[0] if not pair[0] else None,
                                               stamps[1] if not pair[1] else None,now,withdrawn=True)
                 continue
             (at,a),(bt,b)=pair
-            if (abs(min(now,at)-min(now,bt))>2500 or a["bid"]+b["bid"]>1+1e-8 or a["ask"]+b["ask"]<1-1e-8):
+            if (abs(at-bt)>2500 or a["bid"]+b["bid"]>1+1e-8 or a["ask"]+b["ask"]<1-1e-8):
                 continue
             if observer and not observer.current_book(game,market,at,bt,now):
                 continue

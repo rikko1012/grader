@@ -193,6 +193,8 @@
       if(!g){
         g={id:gid,sport,start,lock:start,event:e.id,game:pick(e.label,e.id),name:p.name,role:pick(p.role),team:pick(p.team_abbr,p.team),opponent:pick(p.opponent),
            pid:p.id,player,stat:m.stat,label:pick(m.stat_label,m.stat),period:m.period,periodLabel:pick(m.period_label,m.period),line,offers:new Map()};
+        // The desk preserves data.now across timer-only refreshes.
+        if(sport==='nhl')g.roleCheckedAt=now;
         groups.set(gid,g);
       }else if(!chanceOnly){
         // A normalized display key alone is never an identity proof.
@@ -259,6 +261,7 @@
           }
         }
         if(!extra&&displayHold(r,s,now))prev.held=true;
+        if(sport==='nhl'&&!extra&&!prev.extra&&prev.row?.player?.role!==p.role)prev.roleConflict=true;
         if(extra||!prev.extra)return;
       }
       if(!open){
@@ -396,6 +399,9 @@
   function profiles(data,forMatch=false){
     const map=new Map(),s=data.sport;
     const known=t=>ok(t)&&/[a-z0-9]/i.test(t)&&!/^(?:unknown|unk|tbd|tba|none|null|na|unlisted|free agent)$/i.test(t.trim());
+    // Only the salary-free NHL view uses board roles to assign lineup slots.
+    // A group's first row may have expired or come from a different book.
+    const hockey=!forMatch&&s==='nhl'?new Map():null;
     for(const g of data.groups){
       if(g.sport!==data.sport||g.period!=='full_game'||!finite(g.start)||!(g.start>data.now)||
         !known(g.team)||!known(g.opponent)||team(s,g.team)===team(s,g.opponent)||!ok(g.pid)||!fold(g.name)||/[+\/]/.test(g.team+g.opponent)||
@@ -428,6 +434,15 @@
         // Keep canonical identity anchors even if they have no usable salary
         // components. Never read an app's proprietary fantasy score as DFS.
         if(g.stat.startsWith('pp_')||g.stat==='fantasy_score')continue;
+        if(hockey&&/^nhl:nhl:[1-9]\d*$/.test(g.pid)&&/^nhl:nhl:[1-9]\d*$/.test(g.event)){
+          if(!hockey.has(item))hockey.set(item,new Set());
+          const role=r.player.role,roleTime=Math.max(data.now,g.roleCheckedAt??data.now);
+          if(ok(role)&&!q.roleConflict&&!q.ambiguousStandard&&!r.view_only&&!r.price_ladder_only&&!r.inventory_only&&
+             !r.history?.stale&&!r.history?.unsupported&&q.seen<=roleTime&&
+             roleTime<Math.min(until,g.lock,dfsDeadline(r.player),deadline(r.history_until),q.overUntil??Infinity,q.underUntil??Infinity)&&
+             (r.scout?.forecast_at==null||parse(r.scout.forecast_at)<=roleTime))
+            hockey.get(item).add(role);
+        }
         const range=r.scout?.range80;
         const st={mean:q.mean,line:g.line,held:q.held,standard:q.variant==='standard',source:q.label,seen:q.seen,model:q.model,until,key:q.id};
         if(one(q.pOver)&&one(q.push)){st.over=q.pOver*(1-q.push);st.push=q.push;}
@@ -444,6 +459,15 @@
         if(!item.byStat.has(g.stat))item.byStat.set(g.stat,[]);
         item.byStat.get(g.stat).push(st);
       }
+    }
+    // A broad F cannot choose between positions. Prefer a single explicit
+    // forward role on this exact profile. Keep only an observed F on a tie.
+    if(hockey)for(const [item,roles] of hockey){
+      const broad=roles.delete('F');
+      if([...roles].some(role=>!['C','LW','RW'].includes(role))){
+        if(broad||roles.size>1)item.ambiguous=true;
+        else item.role=roles.values().next().value;
+      }else item.role=roles.size===1?roles.values().next().value:broad?'F':'';
     }
     // The player browser and the imported salary pool resolve the same
     // identity. A supporting provider row must never create a second entry.

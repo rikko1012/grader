@@ -111,3 +111,31 @@ def test_withdrawal_never_blocks_a_different_condition_or_keeps_levels():
     assert order.current_book(game, other, MS+8000, MS+8200, MS+16000)
     assert len(order.books) == 2
     assert all(len(v) == 3 and all(type(t) is int for t in v) for v in order.books.values())
+
+
+@pytest.mark.parametrize("first,second", [
+    (-1000, 1500), (1500, -1000), (500, 3000), (3000, 500),
+    (-1000, 1501), (1501, -1000), (499, 3000), (3000, 499),
+])
+@pytest.mark.parametrize("withdrawn", [False, True])
+def test_raw_pair_skew_precedes_display_clamp(first, second, withdrawn):
+    order = poly.ReceiptOrder(None)
+    packet = books()
+    for side, delta in zip(packet, (first, second)):
+        side["timestamp"] = str(MS+delta)
+    if withdrawn:
+        packet[0]["closed"] = True
+    quoted = attach(order, packet, MS)
+    aligned = abs(first-second) <= 2500
+    assert bool(quoted) == (aligned and not withdrawn)
+    assert bool(order.books) == aligned
+    if quoted:
+        price, = quoted
+        assert price["seen"] == MS+min(0, first, second)
+        assert price["until"] == price["seen"]+poly.PRICE_MS
+    if withdrawn:
+        # Only an aligned negative may block a tied, otherwise valid pair.
+        replay = [dict(side, timestamp=str(MS+first)) for side in books()]
+        assert bool(attach(order, replay, MS+4000)) == (not aligned)
+        replay[0]["timestamp"] = str(MS+first+1)
+        assert attach(order, replay, MS+4001)
