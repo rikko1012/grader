@@ -1053,11 +1053,14 @@
        marketNav.hidden=true;
        return;
      }
+     // H.shown can include a first page for a sport the member just left.
+     // Only that sport and All have to wait for its full market directory.
+     const early=H.shown&&(H.sport==='all'||R.boards[H.sport]?.early);
      // After a tap on another sport the row that was there holds its place, so
      // the cards do not land lower than their outlines.
-     const waiting=rowKept&&!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     const waiting=rowKept&&!early&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
      if(!waiting)rowKept=false;
-     if(H.shown||waiting){
+     if(early||waiting){
        // A first-page packet has no reliable total. Keep the buttons in
        // place. The same delegated first-page handler replays a tap after
        // the complete board arrives, without showing partial markets.

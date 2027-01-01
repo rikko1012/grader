@@ -174,6 +174,32 @@ def test_the_markets_row_does_not_push_the_cards_down(opened):
     assert not p.errors
 
 
+def test_returning_to_a_complete_board_keeps_its_markets(opened):
+    launch, api = opened
+    api.lines["cs2"] = [line(10 + i, api.now, "cs2", stat=stat, period="maps12", market__stat_label=label)
+                        for i, (stat, label) in enumerate((("kills", "Kills"), ("hs", "Headshots")))]
+    api.hold = False
+    p = launch(w=390)
+    p.wait_for_selector('.rx-markets-nav [data-rid="cs2|hs"]')
+    p.wait_for_selector("#hub-sports [data-id=nhl]")
+    until(p, lambda: "all" in api.asks)
+    api.hold = True
+    p.evaluate(TAP, "nhl")
+    p.wait_for_function(OPEN, arg="nhl")
+    until(p, lambda: any(sport == "nhl" for _, sport in api.held))
+    assert p.locator(".rx-market-wait").is_visible()
+    assert p.evaluate(TAP, "cs2")
+    p.locator(".rx-markets-open").click()
+    choices = p.locator('dialog[data-kind="markets"] .rx-market-results [data-rx=market]')
+    assert set(choices.evaluate_all("bs=>bs.map(b=>b.dataset.rid)")) == {"cs2|kills", "cs2|hs"}
+    assert not p.locator(".rx-market-wait").is_visible()
+    p.locator('dialog[data-kind="markets"] [data-rx=close]').last.click()
+    p.evaluate(TAP, "all")
+    p.wait_for_selector(".rx-market-wait")  # All still includes the partial NHL board.
+    api.release()
+    assert not p.errors
+
+
 def test_a_sport_in_full_view_stays_where_it_was_tapped(opened):
     launch, api = opened
     api.hold = False
