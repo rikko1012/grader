@@ -24,6 +24,11 @@ from . import nhl_pp_keep, nhl_sources, nhl_window, store
 from .nhl_pp_facts import BAD, _publish
 
 NAME = ".nhl-board-pages-v1.bin"
+MARKS_NAME = ".nhl-board-pages-marks-v1.bin"
+MARKS_LIMIT = 64 * 1024
+RESTART_SWITCH = "SPORTS_NHL_RESTART_0101"
+MAX_NEW_ROWS = 20_000
+UNSTAMPED = "9999-12-31T23:59:59+00:00"
 VERSION = "regular-2:" + nhl_pp_keep.VERSION
 LIMIT = nhl_sources.FILE_LIMIT
 MAX_PLAYERS = 512
@@ -31,8 +36,17 @@ MAX_RAW = nhl_sources.MAX_PLAYER_BYTES
 LIFE = nhl_sources.MAX_SECONDS
 CHECK_SECONDS = 1.25
 PLAN_SECONDS = .15  # per file, inside the existing check and prime clocks
+PLAN_DELTA_SECONDS = .50
 MARK_GROUP = 32
 ERRORS = BAD + (zlib.error,)
+
+
+def restart_on():
+    """G8b (SPORTS_NHL_RESTART_0101, default on; "0" = exact prior behavior): verify saved NHL board
+    pages across coverage/partial-write restarts via O(log N) append-only rowid watermarks instead of
+    walking every player's index on cold OS pages, and finish already-computed in-memory position
+    comparisons when the read loop hits form_deadline."""
+    return os.getenv(RESTART_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 class Pages:
@@ -66,15 +80,145 @@ class Pages:
         self.ready = set()
         self.validated = set()  # actual reads, never populated by a planning hint
         self.direct = {}  # successful primary reads only, never persisted as pages
-        self.batched = self.read_marks = self.mark_timeouts = 0
+        self.batched = self.read_marks = self.delta_marks = self.mark_timeouts = 0
         self.shared = {}
         self.room = self.capacity = 0
+        self._marks_file = path.with_name(MARKS_NAME)
+        self._snap_mark = None
+        self._marks = {}
+        if restart_on() and self.source.stamp and self.source.alive():
+            self._snap_mark = self._capture_snap_mark(con)
+            self._marks = self._load_marks()
         try:
             self._load()
         except ERRORS:
             self.slots.clear()
             self.used = 0
         self.pending = set(self.slots)
+
+    def _capture_snap_mark(self, con):
+        """Capture O(log N) append-only watermarks on the already-pinned connection."""
+        try:
+            hi = con.execute("SELECT rowid, observed FROM observations ORDER BY rowid DESC LIMIT 1").fetchone()
+            if hi is None:
+                obs_min, obs_max = 0, 0
+            else:
+                if store._instant(hi[1]) > self.cutoff:
+                    return None
+                obs_max = int(hi[0])
+                lo = con.execute("SELECT rowid FROM observations ORDER BY rowid ASC LIMIT 1").fetchone()
+                obs_min = int(lo[0]) if lo else 0
+            if self.imports:
+                irow = con.execute(
+                    "SELECT rowid, imported_at FROM import_availability ORDER BY rowid DESC LIMIT 1"
+                ).fetchone()
+                if irow:
+                    imp_max = int(irow[0])
+                    unstamped = (irow[1] is None or irow[1] == UNSTAMPED
+                                 or store._instant(irow[1]) > self.cutoff)
+                else:
+                    imp_max, unstamped = 0, False
+                if not unstamped:
+                    has_idx = con.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='import_availability_unstamped'"
+                    ).fetchone()
+                    if has_idx:
+                        unstamped = con.execute(
+                            f"SELECT 1 FROM import_availability INDEXED BY import_availability_unstamped "
+                            f"WHERE imported_at='{UNSTAMPED}' LIMIT 1"
+                        ).fetchone() is not None
+                    else:
+                        unstamped = con.execute(
+                            "SELECT 1 FROM (SELECT imported_at FROM import_availability ORDER BY rowid DESC LIMIT 64) "
+                            f"WHERE imported_at IS NULL OR imported_at='{UNSTAMPED}' OR imported_at>? LIMIT 1",
+                            (self.cutoff,),
+                        ).fetchone() is not None
+            else:
+                imp_max, unstamped = 0, False
+            return [self.cutoff, obs_min, obs_max, imp_max, bool(unstamped)]
+        except ERRORS:
+            return None
+
+    def _load_marks(self):
+        try:
+            with self._marks_file.open("rb") as f:
+                check, raw = f.read(32), f.read(MARKS_LIMIT)
+            if len(raw) + 32 > MARKS_LIMIT or check != hashlib.sha256(raw).digest():
+                return {}
+            parsed = json.loads(raw)
+            if (not isinstance(parsed, list) or len(parsed) != 3
+                    or parsed[0] != VERSION or parsed[1] != self.origin
+                    or not isinstance(parsed[2], dict)):
+                return {}
+            out = {}
+            for snap, mk in parsed[2].items():
+                if (isinstance(snap, str) and snap and isinstance(mk, list) and len(mk) == 5
+                        and isinstance(mk[0], str) and type(mk[1]) is int and type(mk[2]) is int
+                        and type(mk[3]) is int and type(mk[4]) is bool
+                        and 0 <= mk[1] <= mk[2] and mk[3] >= 0):
+                    out[snap] = mk
+            return out
+        except ERRORS:
+            return {}
+
+    def _save_marks(self):
+        if (not restart_on() or not self._snap_mark or self._snap_mark[4]
+                or not self.source.stamp or not self.slots):
+            return
+        if shutil.disk_usage(self._marks_file.parent).free < 512 * 1024 * 1024:
+            return
+        live_snaps = {slot[2] for slot in self.slots.values() if slot[2]}
+        if not live_snaps:
+            return
+        out = {s: mk for s, mk in self._marks.items() if s in live_snaps}
+        if self.source.stamp in live_snaps:
+            out[self.source.stamp] = self._snap_mark
+        if not out:
+            return
+        payload = json.dumps([VERSION, self.origin, out], separators=(",", ":"), allow_nan=False).encode("ascii")
+        if len(payload) + 32 <= MARKS_LIMIT:
+            _publish(self._marks_file, payload)
+
+    def _plan_delta(self, pending, ready, stop):
+        """Verify pending slots via O(log N) append-only rowid delta instead of per-player index scans."""
+        if (not restart_on() or not pending or not self._snap_mark or self._snap_mark[4]
+                or not self._marks or not self.source.alive() or time.monotonic() >= stop):
+            return pending
+        _, cur_min, cur_max, cur_imp, _ = self._snap_mark
+        by_snap = {}
+        for pid in pending:
+            snap = self.slots[pid][2]
+            if snap and snap in self._marks:
+                by_snap.setdefault(snap, []).append(pid)
+        if not by_snap:
+            return pending
+        con = self.source.con
+        for snap, pids in by_snap.items():
+            if time.monotonic() >= stop or not self.source.alive():
+                break
+            saved_cutoff, saved_min, saved_max, saved_imp, saved_unstamped = self._marks[snap]
+            if (saved_unstamped or saved_cutoff > self.cutoff or cur_imp != saved_imp
+                    or cur_min != saved_min or not 0 <= cur_max - saved_max <= MAX_NEW_ROWS):
+                continue
+            if cur_max == saved_max:
+                changed = set()
+            else:
+                con.set_progress_handler(lambda: int(time.monotonic() >= stop), 512)
+                try:
+                    changed = {r[0] for r in con.execute(
+                        "SELECT DISTINCT player FROM observations WHERE rowid > ?", (saved_max,)
+                    )}
+                finally:
+                    con.set_progress_handler(None, 0)
+            if time.monotonic() >= stop or not self.source.alive():
+                break
+            for pid in pids:
+                mark = self.slots[pid][1]
+                if pid not in changed and mark[2] <= self.cutoff:
+                    self.source.marks[pid] = mark
+                    ready.add(pid)
+                    self.delta_marks += 1
+        return [pid for pid in pending if pid not in ready]
 
     def plan(self, players, stop):
         """Skip duplicate payload reads only. The actual get still verifies each frame."""
@@ -87,6 +231,7 @@ class Pages:
         # covering index as Source.mark can check a whole group on this pin.
         # Never assign a new frame stamp here, including on a complete group.
         pending = [pid for pid in current if pid not in ready]
+        pending = self._plan_delta(pending, ready, stop)
         con = source.con
         for i in range(0, len(pending), MARK_GROUP):
             if time.monotonic() >= stop or not source.alive():
@@ -304,7 +449,13 @@ class Pages:
 
     def save(self):
         # Filesystem writes happen only after the archive snapshots close.
-        if not self.dirty or shutil.disk_usage(self.file.parent).free < 512*1024*1024:
+        if not self.dirty:
+            if (restart_on() and self._snap_mark and not self._snap_mark[4]
+                    and self.source.stamp and self.source.stamp not in self._marks
+                    and any(slot[2] == self.source.stamp for slot in self.slots.values())):
+                self._save_marks()
+            return
+        if shutil.disk_usage(self.file.parent).free < 512*1024*1024:
             return
         payload = bytearray(json.dumps([VERSION, self.origin]).encode("ascii") + b"\n")
         for pid, (stamp, mark, snapshot, blob) in self.slots.items():
@@ -314,6 +465,7 @@ class Pages:
             payload += head
             payload += blob
         _publish(self.file, payload)
+        self._save_marks()
 
 
 def time_from(value):
@@ -409,7 +561,8 @@ class Slate:
     def _plan(self, path, players, deadline, *, whole=False):
         roster = list(dict.fromkeys(players))
         start = time.monotonic()
-        stop = min(self.end, deadline, start + min(PLAN_SECONDS, self.left))
+        plan_cap = PLAN_DELTA_SECONDS if restart_on() else PLAN_SECONDS
+        stop = min(self.end, deadline, start + min(plan_cap, self.left))
         if (len(roster) >= 24 and stop > start
                 and os.getenv("SPORTS_NHL_BOARD_PLAN_1229", "1") == "1"):
             # Only the original prime and prefetch roster can take these
@@ -609,6 +762,8 @@ class Slate:
                     metrics[f"nhl_board_{kind}_prime_skipped"] = len(pages.ready)
                 if pages.batched:
                     metrics[f"nhl_board_{kind}_batch_marks"] = pages.batched
+                if pages.delta_marks:
+                    metrics[f"nhl_board_{kind}_delta_marks"] = pages.delta_marks
                 if pages.read_marks:
                     metrics[f"nhl_board_{kind}_read_marks"] = pages.read_marks
                 for key in ("hit", "exact", "changed", "saved"):

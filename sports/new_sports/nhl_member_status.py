@@ -36,7 +36,7 @@ COUNTS = frozenset(
 } | {
     f"nhl_board_{kind}_{name}"
     for kind in ("boxes", "splits")
-    for name in ("no_pin", "unstamped", "prime_skipped", "batch_marks", "read_marks", "hit", "exact", "changed", "saved")
+    for name in ("no_pin", "unstamped", "prime_skipped", "batch_marks", "delta_marks", "read_marks", "hit", "exact", "changed", "saved")
 } | PP_CLOCKS | BEFORE_NAMES
 
 
