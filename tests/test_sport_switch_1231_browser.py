@@ -74,6 +74,14 @@ class Api:
         route.fallback()
 
 
+def until(p, ready):
+    for _ in range(25):
+        if ready():
+            return
+        p.wait_for_timeout(100)
+    raise AssertionError("not within 2.5 s")
+
+
 @pytest.fixture
 def opened(phone, monkeypatch, flags):  # noqa: F811
     for k in ("SCOUT_BOARD_FIRST", "SCOUT_SPORTS_IDLE", "SCOUT_MY_SPORTS"):
@@ -98,9 +106,8 @@ def test_a_tapped_sport_is_there_at_once(opened, sort):
     api.sort = SORT[sort]
     p = launch()
     assert api.held, "the first cards come from the short copy, the full board is still away"
-    with p.expect_response(re.compile("board-first[?]sport=all"), timeout=2500):
-        pass
-    p.wait_for_timeout(250)
+    until(p, lambda: "all" in api.asks)
+    p.wait_for_timeout(300)
     for s in ("nba", "nfl"):
         assert p.evaluate(TAP, s), s
     assert api.asks == ["cs2", "all"], "one request for all the other sports"
@@ -129,10 +136,7 @@ def test_the_copies_that_come_after_the_tap_are_drawn(opened):
     launch, api = opened
     api.slow, api.no_copy = True, ("nba",)
     p = launch()
-    for _ in range(40):
-        if api.late:
-            break
-        p.wait_for_timeout(100)
+    until(p, lambda: api.late)
     assert len(api.late) == 1 and not p.evaluate(TAP, "nba")
     p.wait_for_timeout(500)
     assert api.asks == ["cs2", "all", "nba"] and not p.evaluate(OPEN, "nba")
@@ -150,11 +154,14 @@ def test_the_markets_row_does_not_push_the_cards_down(opened):
     p.wait_for_function(OPEN, arg="cs2")
     p.wait_for_selector("#hub-sports [data-id=nba]")
     p.wait_for_selector(".rx-markets-open:enabled")
+    p.wait_for_function("n=>document.querySelector('.rx-sport-list').textContent.trim()===n+' sports'", arg=len(SPORTS))
+    bar = p.locator(".rx-sport-list").inner_text().strip()
     api.hold = True
     top = "()=>{const n=document.querySelector('.rx-markets-nav');return n.hidden?null:[Math.round(n.getBoundingClientRect().top),Math.round(n.getBoundingClientRect().height)]}"
     p.evaluate(TAP, "nba")
     p.wait_for_timeout(300)
     empty = p.evaluate(top)
+    assert p.locator(".rx-sport-list").inner_text().strip() == bar, "the number of sports does not drop on a tap"
     assert not p.locator(ROW).count() and empty, "the row keeps its place over the empty shapes"
     assert p.locator(".rx-markets-open").is_disabled()
     api.release()

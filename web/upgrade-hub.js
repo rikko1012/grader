@@ -8283,7 +8283,8 @@ export function mount(C) {
     'genie-try'(text){$('hub-q').value=text;H.asking=text;A.offer='';A.said='';askBoard(text);},
     'genie-undo':askUndo,
     'genie-build'(){const b=A.build;if(!b)return;H.q=H.asking=A.offer=A.said='';A.build=null;$('hub-q').value='';H.studioTab='build';section('studio');genieBuild(b.command,b.found).then(x=>{if(!x.ok)$('hub-generation-status').textContent=x.said;});},
-    sport(id){askDrop();H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){askDrop();H.mySport=null;askedSport=id;H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;if(visibleSports().some(s=>!R.boards[s].at&&!R.boards[s].error))H.loading=true;   /* before the first paint, or the bar counts this sport as empty */
+    firstOpen();H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'qol-keep-search'(){const q=H.q;actions['clear-filters']();H.q=q;paintBoard();},
