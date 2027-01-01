@@ -316,7 +316,8 @@ def _nhl_size_room(available, pending, measured, current, doc=None, now=None):
             return False
     else:
         try:
-            if not measured or len(pending.position_forms) > 8:
+            # The NHL reader admits up to 16 first-period references. Charge every one.
+            if not measured or len(pending.position_forms) > 16:
                 return False
             # Pending.publish charges one list delimiter per complete row.
             # Reserve every row, even if a lock or row cap will exclude it.
@@ -712,6 +713,38 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
             metrics["_nhl_pp_columns"] = seal_columns
             if nhl_finish is None:
                 metrics["_nhl_pp_short"] = True
+            elif (isinstance(nhl_handoff, dict) and previous is None and locks_from is None
+                  and os.getenv("SPORTS_NHL_PP_RELAY_0101", "1") == "1"):
+
+                from time import process_time
+                cpu_end = process_time() + 2.75
+                primary_boxes = nhl_handoff.get(directory / "history.db")
+                primary_split = nhl_handoff.get(directory / "splits" / "history.db")
+
+                def finish_boxes(inputs, history):
+                    # All ordinary offers and pinned periods have priority.
+                    # No new read, no second lookup window, no record on expiry.
+                    from . import nhl_pp_facts, nhl_pp_relay
+                    try:
+                        if (not spare_periods and 0 < metrics.get("history_time_deferred", 0) < 400
+                                and not any(metrics.get(name) for name in (
+                                    "history_size_deferred", "history_read_errors", "split_read_errors"))
+                                and time.monotonic() < nhl_finish and process_time() < cpu_end
+                                and nhl_goalie_room and nhl_goalie_room()):
+                            stop = min(nhl_finish, time.monotonic() + nhl_pp_relay.SECONDS)
+                            columns.extend(nhl_pp_relay.batch(
+                                inputs, history, directory / "history.db", primary_boxes, refs, bare, columns,
+                                at, member._iso(now), stop, time.monotonic, _full_receipt, cpu_end))
+                            if (primary_split and time.monotonic() < stop and process_time() < cpu_end
+                                    and os.getenv("SPORTS_NHL_PP_PAIRS_0101", "1") == "1"):
+                                from . import nhl_pp_pairs
+                                columns.extend(nhl_pp_pairs.batch(
+                                    inputs, history, directory / "history.db", primary_boxes, primary_split,
+                                    refs, bare, columns, at, member._iso(now), stop, time.monotonic,
+                                    _full_receipt, cpu_end))
+                    except nhl_pp_facts.BAD:
+                        pass
+                metrics["_nhl_pp_relay"] = finish_boxes
         options = {"nhl_prices": True, "metrics": metrics} if sport == "nhl" else {}
         if sport == "nhl" and nhl_handoff is not None:
             options["nhl_handoff"] = nhl_handoff

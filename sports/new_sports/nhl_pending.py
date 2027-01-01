@@ -198,8 +198,9 @@ class Pending:
                                < member.SOURCE_MAX_AGE_S - member.SNAPSHOT_MAX_AGE_S
                                for k in ("player_observed_at", "event_observed_at"))):
                     continue
+                # Only the corrected games cross this wire. Keep the shared 80 ms for remaining skaters.
                 card = research.card(rows, "nhl", pid, offer["stat"], offer["line"], before=at, known_by=at,
-                                     context_filter={"completed": True, "role": "skater"}, game_limit=20)
+                                     context_filter={"completed": True, "role": "skater"}, game_limit=20, games_only=True)
                 games = [[g["event_id"], g["start"], g["opponent"], g["value"]] for g in card["games"]]
                 if (not games or any(r.get("source") != "nhl" or r.get("player_id") != pid for r in rows)
                         or any(not re.fullmatch(r"nhl:nhl:[1-9][0-9]*", key) or key == proof["event_id"]
