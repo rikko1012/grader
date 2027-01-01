@@ -592,6 +592,14 @@ def budget_mb(mem=None):
 # the lane is full, so history / player-context / Kalshi start later after a deploy (still inside the 1-h rule + turn).
 # SPORTS_JOB_STARVE_S=0 still turns the rule off for every job.
 ARCHIVE_STARVE_S = 1800.0
+ARCHIVE_CONTINUE_S = max(600.0, min(6 * 3600.0, _env_num("SPORTS_ARCHIVE_CONTINUE_S", 1800.0)))
+
+
+def archive_batch_0101_on(env=None):
+    """G5b part 2 (SPORTS_ARCHIVE_BATCH_0101, default ON; "0" = exact prior 6h sleep): when archive
+    finishes rc==0 with more_pending=True and rows_moved>0, re-queue at ARCHIVE_CONTINUE_S (default 30 min)
+    so it continues draining at the saved cursor in free slots instead of sleeping 6 hours."""
+    return _flag_on("SPORTS_ARCHIVE_BATCH_0101", True, env)
 
 BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale); see the books row in sports/RUNBOOK.md
 
@@ -2943,6 +2951,29 @@ class Scheduler:
         self.start(name)
         return True
 
+    def _archive_more_pending(self, last_start):
+        """True when the just-finished archive pass reported more_pending=True with rows_moved>0."""
+        if not self.runs_path:
+            return False
+        path = Path(self.runs_path).parent / "archive" / "records" / "last_pass.json"
+        try:
+            if not path.is_file() or path.stat().st_size > 65536:
+                return False
+            import json
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(doc, dict):
+            return False
+        if not (doc.get("finished") is True and doc.get("more_pending") is True):
+            return False
+        if (doc.get("rows_moved") or doc.get("rows") or 0) <= 0:
+            return False
+        written = doc.get("written_at")
+        if last_start is not None and isinstance(written, (int, float)) and written < last_start - 5:
+            return False
+        return True
+
     def _finish(self, name, rc, ran):
         # A formerly active 180s board cannot tolerate another full 120s
         # sleep after a single 90s timeout. Capture the nonempty signal
@@ -2985,6 +3016,8 @@ class Scheduler:
                 if retry_active_board and st["failures_in_a_row"] == 1:
                     back = min(back, 15.0)
                 wait = max(wait, back)
+        if name == "archive" and rc == 0 and archive_batch_0101_on() and self._archive_more_pending(st.get("last_start")):
+            wait = min(wait, ARCHIVE_CONTINUE_S)
         no_quotes, retry_at = False, None
         if name=="ingest-kalshi" and rc==0:
             from . import kalshi_cycle

@@ -804,6 +804,21 @@ def disk_room_0101_on():
     return os.environ.get("SPORTS_DISK_ROOM_0101", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def archive_batch_0101_on():
+    """G5b part 2 (SPORTS_ARCHIVE_BATCH_0101, default ON; "0" = exact prior single-part commit + 6h sleep):
+    batches up to SPORTS_ARCHIVE_BATCH_PARTS (default 4, <=20,000 rows) verified 5,000-row archive files
+    into one BEGIN IMMEDIATE commit (same verified-archive-before-delete protocol, no VACUUM) and lets the
+    scheduler continue at the same cursor in the next free slot while more_pending is true."""
+    return os.environ.get("SPORTS_ARCHIVE_BATCH_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _batch_parts():
+    try:
+        return max(1, min(8, int(os.environ.get("SPORTS_ARCHIVE_BATCH_PARTS", "4"))))
+    except ValueError:
+        return 4
+
+
 CACHE_KB = int(os.environ.get("SPORTS_ARCHIVE_CACHE_KB", "32768"))   # pass connection page cache: index pages reused across deletes (measured 64 MB: -38 % reads, +79 MB)
 
 
@@ -1106,6 +1121,131 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
         **({"lock": end - t_lock} if warm else {})}}
 
 
+_ORIG_ARCHIVE_PART = _archive_part
+
+
+def _archive_parts_batch(con, specs, now_s, kinds=("offer",), adir=None, label="offer", preset=6, warm=False):
+    """Archive 1..N parts (each <= PART_ROWS into its own verified .jsonl.xz file so the archive read LRU stays
+    small) using ONE combined BEGIN IMMEDIATE commit (manifest + arch-2 index + sorted-rid DELETE).
+    Preserves the exact verified-archive-before-delete and crash-safety invariants: every file is written,
+    fsynced, hash+payload verified, atomically renamed, dir-fsynced, and re-read BEFORE BEGIN IMMEDIATE."""
+    if len(specs) == 1:
+        r = _archive_part(con, *specs[0], now_s, kinds=kinds, adir=adir, label=label, preset=preset, warm=warm)
+        return [r], dict(r.get("split_s") or {})
+    sql = part_sql(kinds)
+    t_read = time.monotonic()
+    adir = Path(adir) if adir is not None else archive_dir()
+    adir.mkdir(parents=True, exist_ok=True)
+    try:
+        import shutil
+        free = shutil.disk_usage(adir).free / 1e6
+    except OSError:
+        free = None
+    if free is not None and free < DISK_FLOOR_MB:
+        raise RuntimeError(f"disk free {free:.0f} MB < floor {DISK_FLOOR_MB:.0f} MB - archive postponed")
+    all_rids = sorted(r for _, _, rids in specs for r in rids)
+    if len(set(all_rids)) != len(all_rids):
+        raise RuntimeError("duplicate rids in archive batch")
+    if warm:
+        _warm(con, all_rids)
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS arch_ids (r INTEGER PRIMARY KEY)")
+    # Capture combined stat BEFORE reading/writing any file so any mutation during file write
+    # or rename is caught inside BEGIN IMMEDIATE and aborts cleanly with 0 rows deleted.
+    con.execute("DELETE FROM temp.arch_ids")
+    con.executemany("INSERT INTO temp.arch_ids (r) VALUES (?)", ((r,) for r in all_rids))
+    stat = con.execute(sql["stat"]).fetchone()
+    next_seq = {}
+    dims = {}
+    speed = _speed_on()
+    prepared = []
+    write_s = check_s = 0.0
+    for league, day, rids in specs:
+        key = (league, day)
+        if key not in next_seq:
+            next_seq[key] = con.execute(
+                "SELECT COALESCE(MAX(seq) + 1, 0) FROM archive_files WHERE kind=? AND league IS ? AND day=?",
+                (label, league, day)).fetchone()[0]
+        seq = next_seq[key]
+        next_seq[key] = seq + 1
+        name = f"{label}-{league}-{day}-{seq:04d}.jsonl.xz"
+        final, tmp = adir / name, adir / f".{name}.tmp"
+        con.execute("DELETE FROM temp.arch_ids")
+        con.executemany("INSERT INTO temp.arch_ids (r) VALUES (?)", ((r,) for r in rids))
+        rows = con.execute("SELECT * FROM records WHERE rid IN (SELECT r FROM temp.arch_ids) "
+                           "ORDER BY event_id, player_id, source, source_key, revision").fetchall()
+        if len(rows) != len(rids):
+            raise RuntimeError("archive candidates changed before the write")
+        tw0 = time.monotonic()
+        h = hashlib.sha256()
+        with lzma.open(tmp, "wb", preset=preset) as f:
+            for r in rows:
+                ln = _line(r) + b"\n"
+                h.update(ln)
+                f.write(ln)
+        _fsync(tmp)
+        digest = h.hexdigest()
+        _step("written", tmp=tmp)
+        tc0 = time.monotonic()
+        write_s += tc0 - tw0
+        n, d2, back, bad = _read_checked(tmp) if speed else (*_read_file(tmp), None)
+        if n != len(rows) or d2 != digest or back != [r["rid"] for r in rows]:
+            raise RuntimeError(f"archive {name} failed verification ({len(rows)} expected, {n} re-read)")
+        if not speed:
+            with lzma.open(tmp, "rb") as f:
+                bad = [d.get("rid") for d in (json.loads(raw) for raw in f.read().split(b"\n") if raw) if not _payload_ok(d)]
+        if bad:
+            raise PayloadRejected(f"archive {name}: {len(bad)} payloads do not re-derive their content hash; nothing removed",
+                                  bad)
+        os.replace(tmp, final)
+        _fsync(adir)
+        _step("renamed", final=final)
+        n3, d3 = _read_digest(final) if speed else _read_file(final)[:2]
+        if n3 != len(rows) or d3 != digest:
+            raise RuntimeError(f"archive {name} re-read after the rename does not match; nothing removed")
+        size = final.stat().st_size
+        plan2 = _prep_index2(con, rows, dims)
+        check_s += time.monotonic() - tc0
+        prepared.append({
+            "name": name, "final": final, "league": league, "day": day, "seq": seq,
+            "rows": len(rows), "digest": digest, "size": size,
+            "min_rid": min(r["rid"] for r in rows), "max_rid": max(r["rid"] for r in rows),
+            "plan2": plan2,
+        })
+    con.execute("DELETE FROM temp.arch_ids")
+    con.executemany("INSERT INTO temp.arch_ids (r) VALUES (?)", ((r,) for r in all_rids))
+    t_move = time.monotonic()
+    read_s = max(0.0, t_move - t_read - write_s - check_s)
+    con.execute("BEGIN IMMEDIATE")
+    t_lock = time.monotonic()
+    try:
+        again = con.execute(sql["stat"]).fetchone()
+        if tuple(again) != tuple(stat):
+            raise RuntimeError("rows of archive batch changed during the archive; nothing removed")
+        for p in prepared:
+            cur = con.execute("INSERT INTO archive_files (file, kind, league, day, seq, rows, sha256, bytes, min_rid, max_rid, "
+                              "archived_at, version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                              (p["name"], label, p["league"], p["day"], p["seq"], p["rows"], p["digest"], p["size"],
+                               p["min_rid"], p["max_rid"], now_s, VERSION))
+            fid = cur.lastrowid
+            _step("manifest", final=p["final"])
+            _write_index2_fast(con, p["plan2"], fid, dims)
+        cur = con.execute(sql["delete"])
+        if cur.rowcount != len(all_rids):
+            raise RuntimeError(f"delete of archive batch touched {cur.rowcount} rows, expected {len(all_rids)}")
+        _step("deleted", final=prepared[-1]["final"])
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    end = time.monotonic()
+    split_s = {
+        "read": read_s, "write": write_s, "check": check_s, "move": end - t_move,
+        **({"lock": end - t_lock} if warm else {}),
+    }
+    results = [{"file": p["name"], "rows": p["rows"], "bytes": p["size"]} for p in prepared]
+    return results, split_s
+
+
 def _epoch(ts):
     try:
         return int(datetime.strptime(str(ts), TS).replace(tzinfo=timezone.utc).timestamp())
@@ -1365,6 +1505,27 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
         prog["part_rows_max"] = max(prog["part_rows_max"] or 0, r["rows"])
         return part_s[-1]
 
+    def do_batch(specs):
+        tp = time.time()
+        results, split_s = _archive_parts_batch(
+            con, specs, out["at"], **({"preset": ROOM_PRESET, "warm": True} if room else {}))
+        elapsed = time.time() - tp
+        per = elapsed / max(1, len(results))
+        for _ in results:
+            part_s.append(per)
+        split = prog.setdefault("part_split_s", {})
+        for k, v in split_s.items():
+            split[k] = round(split.get(k, 0.0) + v, 2)
+        for r in results:
+            out["parts"].append(r["file"])
+            out["rows"] += r["rows"]
+            out["bytes"] += r["bytes"]
+            prog["part_rows_min"] = min(prog["part_rows_min"] or r["rows"], r["rows"])
+            prog["part_rows_max"] = max(prog["part_rows_max"] or 0, r["rows"])
+        prog.update(rows_moved=out["rows"], parts=len(out["parts"]), bytes=out["bytes"])
+        prog["batches"] = prog.get("batches", 0) + 1
+        return elapsed
+
     try:
         ensure_schema(con)
         install(con)
@@ -1391,8 +1552,8 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
                 save()
             stage("parts")
         else:
-            out["stopped"] = (_drain_room if room else _drain)(con, now, deadline, max_parts, out, prog, do_part, save, stage,
-                                                               state)
+            out["stopped"] = (_drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, state, do_batch=do_batch)
+                              if room else _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state))
             if out["stages"][-1][0] != "parts":
                 stage("parts")
         try:                                            # bounded wait on readers (was the store's 30 s busy timeout)
@@ -1586,7 +1747,7 @@ def _key_order(cur):
     return (cur[0], cur[1] is not None, cur[1] or "", cur[2])
 
 
-def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, state):
+def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, state, *, do_batch=None):
     """The streaming loop of SPORTS_CANONICAL_ROOM_1222: small scan batches, and every league's cold rows leave in the order they
     were found, PART_ROWS at a time. The rows still held are therefore always the newest finds, and the saved resume key (from
     before the oldest of them, as in _drain) moves on with every part: no row is skipped and the next pass goes on where this
@@ -1608,6 +1769,8 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
     marks = {}                                          # batch -> the resume key from before it
     held, emitted, batch, slowest, exhausted, wrapped = set(), set(), 0, 0.0, False, False
     disk0101 = disk_room_0101_on()
+    batch_cap = _batch_parts() if (disk0101 and archive_batch_0101_on() and do_batch is not None
+                                   and _archive_part is _ORIG_ARCHIVE_PART) else 1
     parts_written, parts_total_s = 0, 0.0
     refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}
     skip = {int(k) for k, v in refused.items() if v >= REFUSE_AFTER}
@@ -1664,6 +1827,52 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
             elif batch - oldest() >= ROOM_HOLD_BATCHES:
                 ready = [min(pending, key=lambda lg: pending[lg][0][2])]
         if ready:
+            if batch_cap > 1:
+                limit = batch_cap if not max_parts else min(batch_cap, max(1, max_parts - len(out["parts"])))
+                specs, taken = [], []
+                ordered = sorted(ready, key=lambda k: (pending[k][0][2],
+                                                       0 if (len(pending) > 1 and k != cur_lg and len(pending[k]) < PART_ROWS) else 1,
+                                                       k))
+                for lg_pick in ordered:
+                    buf = pending[lg_pick]
+                    off = 0
+                    while len(specs) < limit and off < len(buf):
+                        rem = len(buf) - off
+                        if rem < PART_ROWS and off > 0 and not final:
+                            break
+                        chunk = buf[off:off + PART_ROWS]
+                        specs.append((lg_pick, max(d for _, d, _ in chunk), [r for r, _, _ in chunk]))
+                        taken.append((lg_pick, len(chunk)))
+                        off += len(chunk)
+                        if rem < PART_ROWS:
+                            break
+                    if len(specs) >= limit:
+                        break
+                try:
+                    took = do_batch(specs) if len(specs) > 1 else do_part(*specs[0])
+                    slowest = max(slowest, took)
+                    parts_written += len(specs)
+                    parts_total_s += took
+                except PayloadRejected as e:
+                    for r in e.rids:
+                        refused[str(r)] = refused.get(str(r), 0) + 1
+                    while len(refused) > REFUSED_MAX:
+                        refused.pop(next(iter(refused)))
+                    if not state:
+                        state.update(saved)
+                    state["refused"] = dict(refused)
+                    prog["refused_rows"] = len(refused)
+                    raise
+                for lg_pick, n_take in taken:
+                    chunk = pending[lg_pick][:n_take]
+                    held.difference_update(r for r, _, _ in chunk)
+                    pending[lg_pick] = pending[lg_pick][n_take:]
+                    if not pending[lg_pick]:
+                        del pending[lg_pick]
+                update_state()
+                _step("part done")
+                save()
+                continue
             if disk0101:
                 lg = min(ready, key=lambda k: (pending[k][0][2],
                                                0 if (len(pending) > 1 and k != cur_lg and len(pending[k]) < PART_ROWS) else 1,
