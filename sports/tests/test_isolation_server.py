@@ -348,3 +348,68 @@ def test_owner_mode_in_a_fresh_process_imports_nothing_for_non_owners(tmp_path):
     for p in ("/sports", "/api/sports/status", "/api/sports/offers?league=nba", "/api/sports/token"):
         assert out[p] == unknown, p
     assert out["/auth/me"][0] == 200
+
+
+from sports.tests.test_kalshi_feed_1230 import store as kalshi_store  # noqa: E402,F401 - the fixture
+
+
+@pytest.mark.parametrize("mode", ["service", "proxy"])
+def test_the_kalshi_stream_reaches_the_web_tab_the_way_the_boards_do(kalshi_store, monkeypatch, mode):
+    """server.Handler._sports_route -> gateway -> this service, with the real token: the path book_providers.KALSHI_LIVE takes."""
+    import threading
+    import time
+
+    import book_providers as bp
+    import server
+    import workspace_sports as ws
+    from sports import gateway, kalshi_feed as kf, service
+    from sports.tests.test_kalshi_feed_1230 import joined, tick
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv("SPORTS_API_MODE", mode)
+    monkeypatch.setenv("SPORTS_API_INTERNAL", "0")
+    for k in ("SCOUT_BOOK_KALSHI_PROPS", "SCOUT_DFS_KALSHI_PROPS"):
+        monkeypatch.setenv(k, "1")
+    monkeypatch.setitem(kf._BODY, "at", 0.)
+    monkeypatch.setattr(ws, "_TOKEN", {"token": None, "exp": 0.0, "base": ""})
+    f, _, now = joined(n=2)
+    for t in f.book:
+        f.message(tick(t))
+    f.flush()
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    at = f"127.0.0.1:{srv.server_address[1]}"
+    monkeypatch.setenv("SPORTS_API_BASE", "http://" + at)
+    monkeypatch.setenv("SPORTS_UPSTREAM", at)
+    if hasattr(gateway, "_PROXY"):
+        monkeypatch.setattr(gateway, "_PROXY", type(gateway._PROXY)())
+    try:
+        # the web service asks for the stream only after a board answer said that the service has the key
+        from sports import web
+        dispatch, asked = web.dispatch, []
+        monkeypatch.setattr(web, "dispatch", lambda req: (200, {"records": []}, "application/json") if req.path == "/api/sports/board" else dispatch(req))
+        monkeypatch.setattr(kf, "live_body", lambda real=kf.live_body: asked.append(1) or real())
+        monkeypatch.setattr(ws, "_KALSHI_FEED", {"key": False})
+        for k in kf.SECRETS:
+            monkeypatch.delenv(k, raising=False)
+        ws.call(server, "/api/sports/board", {"sport": "nba"})
+        assert ws.kalshi_live(server) is None and not asked
+        for k in kf.SECRETS:
+            monkeypatch.setenv(k, "made up")
+        ws.call(server, "/api/sports/board", {"sport": "nba"})
+        assert ws.kalshi_live(server)["state"] == "live" and asked
+        doc = ws.call(server, "/api/sports/kalshi/live")[0]
+        assert doc["state"] == "live" and len(doc["markets"]) == 2
+        monkeypatch.setattr(bp, "_STATE", {})
+        monkeypatch.setattr(bp, "KALSHI_LIVE", lambda: ws.kalshi_live(server))
+        def down(url, **k):
+            raise bp.FetchError("HTTP 500", 500)
+        bp.poll_kalshi_props(None, fetch=down)
+        assert bp.offers("kalshi_props", "nba") == []                         # display only: the graded tab has the public list alone
+        rows = bp.kalshi_reading("nba", time.time())[0].values()
+        assert {(o["player"], o["team"], o["line"], o["over"]["price"], o["under"]["price"]) for o in rows} == {
+            ("Mae Upton", "NYK", 9.5, .46, .56), ("Lou Garner", "BOS", 14.5, .46, .56)}
+        assert all(abs(o["observed_at"] - now.t) < 2 for o in rows)
+    finally:
+        srv.shutdown()
+        srv.server_close()

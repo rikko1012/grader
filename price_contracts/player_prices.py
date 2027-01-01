@@ -16,7 +16,7 @@ MAJOR = ("nba", "nfl")          # their boards come from the main books store; t
 SPORTSBOOKS = ("fanduel", "betrivers", "unibet_au", "bovada")
 EXCHANGES = ("kalshi", "polymarket")
 _WIRE_KEYS = {"sport", "book", "source_id", "player", "team", "teams", "start", "stat", "period",
-              "line", "kind", "seen", "expires", "over", "under"}
+              "line", "kind", "seen", "expires", "over", "under", "price_only"}
 _EXCHANGE_STATS = {"nhl": ("minutes", "plus_minus"), "mlb": ("hits_runs_rbi",), "wnba": ("stocks",)}
 _MAX_ROWS = 8000  # bounded member transport: three sports books plus one shared exchange batch
 _AGE = 300                      # how long one published answer of the sports service counts as current
@@ -163,4 +163,8 @@ def _public(r, sport, now):
         if not isinstance(r["team"], str) or not r["team"].strip():
             return None
         row["team"] = r["team"]
+    if "price_only" in r:                      # a price from a live stream: shown as it is, never graded and never a grade input
+        if r["price_only"] is not True:
+            return None
+        row["price_only"] = True
     return row

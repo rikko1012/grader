@@ -103,7 +103,7 @@ def _file(path):
 
 
 def _verified(r, sport, now):
-    if not isinstance(r, dict) or set(r) != KEYS or r.get("sport") != sport or not _number(r["line"]):
+    if not isinstance(r, dict) or set(r) - {"price_only"} != KEYS or r.get("price_only", True) is not True or r.get("sport") != sport or not _number(r["line"]):
         return False
     if r["book"] == "kalshi":
         t = TICKER.fullmatch(r.get("source_id") or "")
@@ -129,17 +129,75 @@ def _verified(r, sport, now):
             and (len(prices) == 1 or sum(prices) >= 1 - 1e-9))
 
 
-def offers(sport, now):
-    """Bounded read-only public market data for the sports service sidecar. No cache initialization or I/O writes."""
+_STREAM = {}                            # sport -> (made at, {source_id: row}, {ticker: closed at}); the schedule and rosters -> read again every 5 minutes
+
+
+def _streamed(sport, now, rows):
+    """Kalshi's live stream (sports/kalshi_feed.py) beside the saved rows: the same markets through the same _quote, each at the moment its
+    own price arrived. The saved rows can carry a letter, so the stream neither moves nor removes one: it only fills in where no saved row
+    is current, marked price_only. With SPORTS_KALSHI_FEED_GRADES=1 the newer reading of a contract is kept instead, and one the
+    stream saw close, or whose newest state is no valid price, leaves. The saved file is not touched."""
+    from price_contracts import kalshi_contract
+    from sports import kalshi_feed
+    if not (kalshi_feed.on() and kalshi_feed.keyed()):          # no key: a store left from before is not read, nor what was read of it
+        return rows
+    made, live, listed, catalog, ended = _STREAM.get(sport) or (0, {}, 0, None, {})
+    if not 0 <= now - made < 30:
+        live, ended, markets = {}, kalshi_feed.closed(now), []
+        for m in kalshi_feed.read((sport,), now, TTL)[1]:
+            if not m.get("title"):
+                continue                                        # just listed: the public list names it in a while
+            if kalshi_contract.read(m, m["series"], now)[0] is None:
+                ended[m["ticker"]] = max(m["seen"], ended.get(m["ticker"], 0))
+            else:
+                markets.append(m)
+        if markets and not 0 <= now - listed < 300:
+            listed, catalog = now, _catalog(sport, now)
+        for event in kalshi_feed.events(markets):
+            series, parent = event["series_ticker"], event["event_ticker"]
+            hits = catalog[0].get(parent[len(series) + 1:], []) if series in SERIES[sport] else []
+            pair = parse_game(event["sub_title"])
+            if len(hits) != 1 or pair not in ((None, None), (hits[0][3], hits[0][4])):
+                continue
+            for m in event["markets"]:
+                try:
+                    row = _quote(m, parent, hits[0], catalog[1], series, m["seen"])
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+                if row:
+                    closes = kalshi_contract.epoch(m.get("close_time"))
+                    live[row["source_id"]] = dict(row, expires=min(row["expires"], closes)) if closes else row
+        _STREAM[sport] = now, live, listed, catalog, ended
+    if ended and kalshi_feed.grades_on():
+        rows = [r for r in rows if r.get("book") != "kalshi" or ended.get(r["source_id"], 0) < r["seen"]]
+    if not live:
+        return rows
+    if not kalshi_feed.grades_on():
+        have = {r["source_id"] for r in rows if _verified(r, sport, now)}
+        return rows + [dict(r, price_only=True) for k, r in live.items() if k not in have][:max(0, MAX_ROWS - len(rows))]
+    kept = [r for r in rows if not (r["source_id"] in live and live[r["source_id"]]["seen"] >= r["seen"])]
+    have = {r["source_id"] for r in kept}
+    return (kept + [r for k, r in live.items() if k not in have])[:MAX_ROWS]
+
+
+def offers(sport, now, stream=True):
+    """Bounded read-only public market data for the sports service sidecar. No cache initialization or I/O writes.
+    stream=False: the saved rows alone, for collect(), which writes them back: a streamed price is never saved among them."""
     if not _on() or sport not in SERIES or not _number(now) or not member.member_on(sport):
         return []
     try:
         rows = _file(member._default_root() / sport / STATE).get("rows") or []
         if not isinstance(rows, list) or len(rows) > MAX_ROWS:
             return []
+        try:
+            rows = _streamed(sport, now, rows) if stream else rows
+        except Exception:                               # noqa: BLE001 - the saved rows do not depend on the stream
+            pass
+        filled = {r["source_id"] for r in rows if r.get("price_only")}
+        rows = [r for r in rows if r.get("price_only") or r["source_id"] not in filled]      # an expired saved row and its streamed price
         counts = Counter(r["source_id"] for r in rows)
         return [r for r in rows if counts[r["source_id"]] == 1 and _verified(r, sport, now)]
-    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return []
 
 
@@ -453,7 +511,7 @@ def collect(league, games_result, player_result, deadline):
                 state["poly_hold"] = max(state.get("poly_hold", 0), exc.not_before)
                 save(cursor, state)
             return {"state": "failed", "series": series, "error": net.error_label(exc)}
-        other = [r for r in offers(sport, seen)
+        other = [r for r in offers(sport, seen, stream=False)
                  if not (r["book"] == "polymarket" if poly else r["source_id"].startswith(series + "-"))]
         retained = _save(member._default_root() / sport / STATE, other + rows)
         return {"state": "observed" if rows else "empty", "series": series, "valid": len(rows), "stored": retained}

@@ -375,6 +375,11 @@
           "nba": {"KXNBAPTS": ["points", "game"], "KXNBAREB": ["rebounds", "game"], "KXNBAAST": ["assists", "game"], "KXNBA3PT": ["threes", "game"]},
           "nfl": {"KXNFLPASSYDS": ["pass_yds", "game"], "KXNFLRECYDS": ["rec_yds", "game"], "KXNFLRSHYDS": ["rush_yds", "game"], "KXNFLREC": ["rec", "game"], "KXNFLPASSTDS": ["pass_td", "game"]}
         },
+        "stream_series": {
+          "nba": {"KXNBAPRA": ["pra", "game"], "KXNBAPR": ["pr", "game"], "KXNBAPA": ["pa", "game"], "KXNBARA": ["ra", "game"], "KXNBASTL": ["steals", "game"], "KXNBABLK": ["blocks", "game"]},
+          "nfl": {"KXNFLPASSATT": ["pass_att", "game"], "KXNFLPASSCOMP": ["pass_cmp", "game"], "KXNFLPASSINT": ["pass_int", "game"], "KXNFLRSHATT": ["rush_att", "game"], "KXNFLRRYDS": ["rush_rec_yds", "game"]}
+        },
+        "stream_max_offers": 8000,
         "poll_s": 300,
         "stale_after_s": 1200,
         "timeout_s": 15,

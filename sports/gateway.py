@@ -250,7 +250,8 @@ class _Proxy:
                     with self.lock:
                         self.fails = 0 if r.status < 500 else self.fails
                     _bump("proxied")
-                    return r.status, body, ctype, {}
+                    feed = r.getheader("X-Kalshi-Feed")         # the service's word that it has Kalshi's key (workspace_sports._kalshi_said)
+                    return r.status, body, ctype, {"X-Kalshi-Feed": feed} if feed else {}
                 except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
                     c.close()
                     if reused and attempt == 0:

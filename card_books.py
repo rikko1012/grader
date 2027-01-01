@@ -104,7 +104,7 @@ def _side(v, kind):
 def _chances(r, extra=False):
     """(p_over, p_under) exactly as that record's own card prints them (pb-2: scout.shown on a whole line), or (None, None)."""
     s = r.get("scout") or {}
-    if s.get("chance_withheld") or (extra and (s.get("hold") or not s.get("side"))):
+    if s.get("chance_withheld") or (extra and (s.get("hold") and not (s.get("std") or {}).get("chance") or not s.get("side"))):
         return None, None
     d = s.get("shown") if isinstance(s.get("shown"), dict) else None
     d = d if d and d.get("basis") == "excl_push" and _num(d.get("p_push")) else s
@@ -184,10 +184,29 @@ def _key(r):
     return wme.prop_key(r)
 
 
+def _contracts(sport, s, stream=False):
+    """{(prop key, line): Kalshi ticker} the NBA / NFL board lists itself."""
+    if sport not in ("nba", "nfl"):
+        return {}
+    import workspace_sports
+    return workspace_sports.exchange_tickers(sport, s, stream)
+
+
+def _exchange_lines(sport, s, now, stream=False):
+    """Those contracts at their newest reading: the price the board's own Kalshi row shows, and no line for one that is gone. Without Kalshi's
+    live stream: whether such a line stands here decides if the tab's line, with its letter, does (_streamed lays the stream over it)."""
+    if _contracts(sport, s, stream):
+        import workspace_sports
+        for ticker, r in workspace_sports.exchange_now(sport, s, now, stream):
+            x = line_of(dict(r, market=dict(r["market"], line_type="alternate")), "ask", extra=True)
+            if x:
+                yield _key(r), dict(x, _contract=ticker)
+
+
 def _snapshot_rows(sport, recs, s):
     """The book rows the NBA / NFL snapshot keeps beside its records (Hard Rock Bet, ladder rungs, exchanges)."""
     index = (s or {}).get("index") or {}
-    seen = {}
+    seen, listed = {}, _contracts(sport, s)
     for r in recs if index else ():
         o = r.get("offer") or {}
         x = index.get((o.get("platform"), o.get("offer_id")))
@@ -203,6 +222,8 @@ def _snapshot_rows(sport, recs, s):
             if k not in seen or t > seen[k][0]:
                 seen[k] = (t, b, r)
     for (pk, book, line), (_t, b, r) in seen.items():
+        if book == "kalshi" and (pk, line) in listed:
+            continue                             # _exchange_lines has it
         exch = b.get("kind") == "mid" or book in EXCHANGES
         if exch:
             bid, ask = we._exchange(b.get("over"))
@@ -324,7 +345,7 @@ def _live_rows(fresh, done):
 def _as_exchange(o, book):
     """That feed's offer as the exchange's own: its contract prices are asks, under the exchange's rules (time limit, far rungs)."""
     sides = {k: {"offered": (o.get(k) or {}).get("offered") is True, "ask": (o.get(k) or {}).get("price")} for k in ("over", "under")}
-    return dict(o, platform=book, **sides)
+    return dict(o, platform=book, tab=o.get("platform"), **sides)      # tab: whose list it is from (grade_every._kalshi_form)
 
 
 def _extra_lines(srv, sport):
@@ -353,6 +374,8 @@ def _extra_lines(srv, sport):
                                 main=(r.get("market") or {}).get("line_type") != "alternate")
                     if not x:
                         continue
+                    if (r.get("extra") or {}).get("contract"):
+                        x["_contract"] = r["extra"]["contract"]
                     if (r.get("extra") or {}).get("reference_only"):
                         x["reported"] = True     # DraftKings through ESPN: the number is known, whose price is whose is not
                     rows.append((_key(r), x))
@@ -417,7 +440,7 @@ def _comparison_lines(srv, sport, s, now):
     if not hit or hit[0] != tail or len(hit) < 4 or hit[3] != source:
         doc, rows = json.loads(b"{" + tail[1:] + b"}"), []
         for r in (doc.get("novig_rows") or []) + (doc.get("comparison_rows") or []):
-            x = line_of(r, r["offer"].get("price_kind") or "decimal", main=True)
+            x = line_of(r, r["offer"].get("price_kind") or "decimal", main=not r.get("price_only"))
             if x:
                 if r.get("sleeper_listing_only"):
                     # A listing does not outlive either input. Keep the original
@@ -530,7 +553,7 @@ def collect(srv, sport, recs, s, now):
             seen[k] = y = dict(x)
             out.setdefault(pk, []).append(y)
     for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
-                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done),
+                   lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done), lambda: _exchange_lines(sport, s, now),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:
             add(source())
@@ -548,7 +571,46 @@ def collect(srv, sport, recs, s, now):
                 if sport in we.MARKET_SPORTS and got["book"] in we.APPS and got["_end"] < x["_end"]:
                     x["_read_until"] = got["_end"]
         _mains(lines)
+    try:
+        _streamed(sport, s, now, out)
+    except Exception as e:                       # noqa: BLE001 - the live stream is optional, the card is not
+        print("[card-books]", sport, "stream", type(e).__name__, str(e)[:120], flush=True)
     return out
+
+
+def _streamed(sport, s, now, out):
+    """kalshi-live-1230: Kalshi's live stream over a card that is otherwise finished. The board's own Kalshi lines, which have no letter, take
+    a newer price or leave with a contract that closed; one the card has no line for is added beside the others, never as Kalshi's
+    main line while it has one. A line with an id (the Kalshi tab's, with its letter and chance) is not touched."""
+    if sport not in ("nba", "nfl") or not bp.kalshi_streaming():
+        return
+    fresh, new, names = {(pk, x["_contract"]): x for pk, x in _exchange_lines(sport, s, now, True)}, {}, _contracts(sport, s, True)
+    for pk, lines in out.items():
+        for x in [x for x in lines if x["book"] == "kalshi" and not x["id"]]:
+            contract = x.get("_contract") or names.get((pk, x["line"]))
+            y, seen = fresh.get((pk, contract)), _ts(x["seen_at"]) or 0
+            if y is not None and (x.get("_contract") or (_ts(y["seen_at"]) or 0) > seen):
+                x.update({k: y[k] for k in ("over", "under", "seen_at", "expires_at", "_end")}, _contract=contract)
+                continue
+            if not x.get("_contract") and not bp.kalshi_gone(contract, seen, now):
+                x["_contract"] = contract        # the board's own copy, of which the stream said nothing newer
+                continue
+            lines.remove(x)
+            rest = [z for z in lines if z["book"] == "kalshi"]
+            if x["main"] and rest:
+                min(rest, key=lambda z: (_skew(z), abs(z["line"] - x["line"]), z["line"]))["main"] = True
+    for (pk, _), y in fresh.items():
+        if now < y["_end"] and not any(x["book"] == "kalshi" and x["line"] == y["line"] for x in out.get(pk) or ()):
+            new.setdefault(pk, []).append(dict(y))
+    for pk, rows in new.items():
+        lines = out.setdefault(pk, [])
+        had = any(x["book"] == "kalshi" for x in lines)
+        for x in _mains(rows):
+            x["main"], x["_at"] = x["main"] and not had, False
+            got = next((y for y in lines if y["id"] and y["book"] in we.APPS and y["line"] == x["line"] and y.get("p_over") is not None), None)
+            if got:                              # as every line without its own read: the app's chance at this number, for as long as it stands
+                x["p_over"], x["p_under"], x["_read_until"] = got["p_over"], got.get("p_under"), got["_end"]
+        lines.extend(rows)
 
 
 def index(srv, sport):
@@ -732,7 +794,7 @@ def _public(x):
 
 def _still_listed(x, now):
     """An app move or provider withdrawal beats every card cache."""
-    if wb.withdrawn(x.get("book")):
+    if wb.withdrawn(x.get("book")) or x.get("_contract") and bp.kalshi_gone(x["_contract"], _ts(x["seen_at"]), now, stream=not x["id"]):
         return False
     if not x.get("_sleeper_listing"):
         return True

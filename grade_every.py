@@ -1009,7 +1009,7 @@ def _two_sided_price(rec, plat):
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -1024,6 +1024,8 @@ class Read:
         self.period = None                                   # sm-1p, sm-1l: (family, part, mean) of a number read from the full-game forecast; False = withdrawn
         self.period_inputs = None
         self.modifiers = None
+        self.asks = self.board = None                        # std-3: the rungs of a prop only the Kalshi tab has as a card reads them, and
+        #                                                      the board's empty read of it, which a card goes by
         self.lines, self.given = None, None                  # std-1: the prop's standard numbers, and the letter given at its standard line
         self.one, self.said = {}, {}                         # one-1: {line: (order, the published pick there)}, {line: the chance worked out there}
 
@@ -2919,6 +2921,83 @@ def _point_hold(rec, *, split=None, member=None):
 
 
 def view(rec, read=None, now=None, *, _seen=None):
+    """The member's copy of one row; a contract of the Kalshi tab, there and on a card, by _kalshi_view as well."""
+    if isinstance(rec, dict) and rec.get("price_only"):
+        return rec                                           # Kalshi's live stream: a price beside the others, without a letter, side or chance
+    out = _view_of(rec, read, now, _seen=_seen)              # the row itself only; its other form (_kalshi_as) starts clean
+    return _kalshi_view(rec, read, now, out) if _kalshi_form(rec) else out
+
+
+def _kalshi_form(rec):
+    """A contract of the Kalshi tab: "tab" as the tab lists it, "card" as a card shows it (card_books._as_exchange), else None."""
+    o = rec.get("offer") if isinstance(rec, dict) else None
+    app = o.get("platform") if isinstance(o, dict) else None
+    return "tab" if app == "kalshi_props" else "card" if app == "kalshi" and o.get("tab") == "kalshi_props" else None
+
+
+def _kalshi_as(rec, form):
+    """The same contract in the other form: a tab says what a side costs as its price, a card as its ask."""
+    o, tab = rec["offer"], form == "tab"
+    if _kalshi_form(rec) == form:
+        return rec
+    sides = {}
+    for k in SIDES:
+        v = o.get(k) if isinstance(o.get(k), dict) else {}
+        sides[k] = {"offered": v.get("offered") is True, "price" if tab else "ask": v.get("ask" if tab else "price")}
+    o = {k: v for k, v in o.items() if k != "tab"} if tab else dict(o, tab="kalshi_props")
+    return dict(rec, offer=dict(o, platform="kalshi_props" if tab else "kalshi", **sides))
+
+
+def _kalshi_asks(read, rec, board=None):
+    if _kalshi_form(rec) == "tab" and standard_line.kalshi_on():
+        read.board = read.board or board
+        read.asks = (read.asks or []) + [standard_line.entry(_kalshi_as(rec, "card"))]
+
+
+def _kalshi_aside(rec, out, lines):
+    """_aside, and a card keeps showing the chance it showed beside the letter."""
+    new = _aside(out, lines)
+    if _kalshi_form(rec) == "card" and new is not out:
+        new["scout"]["std"]["chance"] = True
+    return new
+
+
+def _kalshi_view(rec, read, now, out, lines=None, tab=None):
+    """std-3 (Dec 30, 2026): a Kalshi ladder's nearest rung became a standard line of its own beside another number everybody else uses
+    (Under 9.5 points with an A, PrizePicks at 5), and a card, which reads the same contract as an ask, said another letter than the tab.
+    A contract at a number that is no other app's or sportsbook's standard shows its chance without a letter; where nobody else has the
+    prop, as before. Tab and card say one letter, the lower of the two. A letter only goes down or away here; the chance never moves.
+    lines: the prop's standards where the read does not have the tab's own yet; tab: the read the tab makes of a prop only it has."""
+    sc = out.get("scout") if isinstance(out, dict) else None
+    if not isinstance(sc, dict) or not sc.get("grade") or not standard_line.kalshi_on():
+        return out
+    lines = lines or getattr(read, "lines", None)
+    if not _side(rec, "over") and not _side(rec, "under"):    # nothing for sale
+        return _kalshi_aside(rec, out, lines)
+    if lines is not None:
+        others, line = lines.without_kalshi(), rec["offer"].get("line")
+        # beside a whole number ("5") the contract's own price decides as well: 4.5 for 33 cents is no even line, nor is one without a price
+        if others is not None and (line not in others.halves()
+                                   or line not in others.numbers() and not standard_line.even_asks(_kalshi_as(rec, "card"))):
+            return _kalshi_aside(rec, out, others)
+        if lines.side(standard_line.entry(_kalshi_as(rec, "tab"))):
+            return _kalshi_aside(rec, out, others or lines)
+    board = asks = None
+    if _kalshi_form(rec) == "tab":
+        board, asks = getattr(read, "board", None), getattr(read, "asks", None)
+    if asks and board is None and standard_line.Lines(asks).side(standard_line.entry(_kalshi_as(rec, "card"))):
+        return _kalshi_aside(rec, out, lines)                # the board does not list the prop at all: a card stands at another rung
+    low = _view_of(_kalshi_as(rec, "card" if _kalshi_form(rec) == "tab" else "tab"), board or tab or read, now).get("scout") or {}
+    was, name = sc["grade"], low.get("grade")
+    if name is None and (low.get("std") or tab is not None or board is not None):
+        return _kalshi_aside(rec, out, getattr(tab or read, "lines", None))
+    if was in RANK and name in RANK and RANK.index(name) > RANK.index(was):
+        kept = {k: v for k, v in sc.items() if k != "featured"}
+        return dict(out, scout=dict(kept, grade=name, **{k: low[k] for k in ("units", "units_model", "stake_reason") if k in low and k in sc}))
+    return out
+
+
+def _view_of(rec, read=None, now=None, *, _seen=None):
     # _seen is (standard-line entry, donor deadline) from this exact JSON
     # offset and clock. New rows, alternate reads and later calls start clean.
     if isinstance(rec, dict) and _expired_exchange(rec.get("scout"), now):
@@ -3707,6 +3786,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                                 people[who] = read
                         reads[k] = read
                     eligible = reads[k].add(rec, now, shared=True, _observation=observed)
+                    if eligible:
+                        _kalshi_asks(reads[k], rec, (base or {}).get(k))
                     if matches is not None and eligible:
                         # The same row just cleared _donor_until at this exact now.
                         matches.collect(rec, reads[k], now, _from_shared_add=True)
@@ -4249,7 +4330,7 @@ def _listed(text, dec, *, positions=False, checkpoint=None):
             count += 1
             position = i
             rec, i = dec(text, i)
-            if isinstance(rec, dict):
+            if isinstance(rec, dict) and not rec.get("price_only"):
                 yield (position, rec) if positions else rec
             while i < len(text) and text[i] in ", \n\r\t":
                 i += 1
@@ -4275,6 +4356,7 @@ def _joined(rows, base, sport, now, *, positions=None):
                 if not read.add(rec, now, shared=True):
                     continue
                 end = read.donor_until
+                _kalshi_asks(read, rec)
             elif closed(rec, now) or now >= (end := _donor_until(rec, now)):
                 continue
             elif rec["offer"]["line"] not in read.one:
@@ -4527,6 +4609,8 @@ def _member_read(sport, rec, base):
 
 def member_row(sport, rec):
     """One board or tab record with the grade and stake the board shows, for the card's list of every app's line."""
+    if isinstance(rec, dict) and rec.get("price_only"):
+        return rec
     if isinstance(rec, dict) and rec.get("cs2_research_only"):
         return view(rec)
     if isinstance(rec, dict) and rec.get("sleeper_listing_only"):
@@ -4565,15 +4649,47 @@ def member_rows(sport, recs):
     if not base or not standard_line.on():
         return [member_row(sport, r) for r in recs]
     now = time.time()
-    reads = _joined((r for r in recs if isinstance(r, dict) and prop_key(r) not in base["reads"]), None, sport, now) or {}
-    out = []
+    reads = _joined((r for r in recs if isinstance(r, dict) and not r.get("price_only") and prop_key(r) not in base["reads"]), None, sport, now) or {}
+    out, tab, own = [], {}, {}
+    if standard_line.kalshi_on() and any(_kalshi_form(r) == "card" for r in recs):
+        known = {k: v for k, v in base["reads"].items() if not v.bare() and now < v.donor_until}      # as the tab does (_build)
+        tab = _kalshi_lines(recs, known, now)
+        own = _joined([_kalshi_as(r, "tab") for r in recs if _kalshi_form(r) == "card" and prop_key(r) not in known], None, sport, now) or {}
     for r in recs:
         read = reads.get(prop_key(r)) if isinstance(r, dict) else None
         try:
-            out.append(member_row(sport, r) if read is None else view(r, read, now))
+            new = member_row(sport, r) if read is None else view(r, read, now)
+            if (tab or own) and _kalshi_form(r) == "card":
+                k = prop_key(r)
+                new = _kalshi_view(r, base["reads"].get(k) or read, now, new, tab.get(k), own.get(k))
+            out.append(new)
         except Exception:                                    # noqa: BLE001 - the line shows as it was
             STATS["errors"] += 1
             out.append(r)
+    return out
+
+
+def _kalshi_lines(recs, reads, now):
+    """{prop: its standards with the Kalshi tab's rungs}, for a card made before the tab was: the same answer in either order. A copy,
+    the board's own read is not added to."""
+    by = {}
+    for r in recs:
+        try:
+            if _kalshi_form(r) != "card":
+                continue
+            read = reads.get(prop_key(r))
+            if read is None or read.lines is None or "kalshi_props" in read.lines.main:
+                continue
+            r = _kalshi_as(r, "tab")
+            if not closed(r, now) and now < _donor_until(r, now):
+                by.setdefault(prop_key(r), (read.lines, []))[1].append(standard_line.entry(r))
+        except Exception:                                    # noqa: BLE001 - one odd row stays as it was
+            STATS["errors"] += 1
+    out = {}
+    for k, (had, rows) in by.items():
+        out[k] = standard_line.Lines()
+        out[k].main, out[k].at = dict(had.main), had.at
+        out[k].more(rows)
     return out
 
 

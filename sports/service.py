@@ -641,7 +641,11 @@ def kalshi_alerts(o, jobs, now=None):
     02:29Z (4 h) while the feed age said 93 min and nothing alerted. This reads the persisted sweep progress
     (kalshi_pacing.props.sports.<league>.last_series_ok, written by the worker) and warns when a league's newest successful
     series read is older than SPORTS_ALERT_KALSHI_PROPS_STALE_S (7,200 s; 0 = off). Admin ops only; no new read."""
-    out = []
+    out, feed = [], o.get("kalshi_feed")
+    if isinstance(feed, dict) and feed.get("on") and feed.get("key"):       # kalshi-live-1230: the live stream has its key and is not running
+        down = (time.time() if now is None else now) - (feed.get("since") or 0)
+        if feed.get("state") in ("key refused", "stopped", "unreadable") or (feed.get("state") == "waiting" and down > 900):
+            out.append({"level": "warn", "code": "kalshi_stream_down", "detail": {"state": feed["state"], "error": feed.get("error")}})
     try:
         lim = float(os.environ.get("SPORTS_ALERT_KALSHI_PROPS_STALE_S", KALSHI_PROPS_STALE_S))
     except ValueError:
@@ -1012,7 +1016,7 @@ def ops():
             "forward_leagues": settle_stages("model/api/forward_leagues.json"),     # fo-1: per-league forward stamps
             "learning_state": settle_stages("model/learning_state.json"),
             "expansion_learning": expansion_learning_status(), "expansion_storage": expansion_storage(),
-            "expansion_pp_soccer": expansion_pp_soccer(), "kalshi_pacing": kalshi_pace.status(),
+            "expansion_pp_soccer": expansion_pp_soccer(), "kalshi_pacing": kalshi_pace.status(), "kalshi_feed": __import__("sports.kalshi_feed", fromlist=["x"]).status(),
             "token_configured": authtoken.configured(), "feeds": feed_state(),
             "encoding": dict(ENC_STATS, cached_bodies=len(_ENC)),
             "restarts": service_life.recent(10), "rss_high": service_life.high_recent(5), "cgroup": service_life.cgroup()}
@@ -1370,6 +1374,10 @@ class Handler(BaseHTTPRequestHandler):
             if ops_admin or (claims and claims["role"] == "admin"):
                 return self._send(200, scout_flags.effective(scout_flags.SPORTS), headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == "/api/sports/admin/kalshi_series" and method == "GET":     # same auth: the daily list of Kalshi's sports series
+            if ops_admin or (claims and claims["role"] == "admin"):
+                return self._send(200, __import__("sports.kalshi_feed", fromlist=["x"]).catalogue(), headers=cors)
+            return self._send(403, {"error": "admin_only"}, headers=cors)
         if u.path == RO1_SUMMARY_PATH and method == "GET" and ro1_summary_on():   # same auth as /admin/ops
             if ops_admin or (claims and claims["role"] == "admin"):
                 code, data = ro1_summary()
@@ -1401,8 +1409,13 @@ class Handler(BaseHTTPRequestHandler):
         if not flags.on("SPORTS_API"):
             return self._send(404, {"error": "not found"}, headers=cors)
         q ={k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/sports/kalshi/live" and method == "GET":     # kalshi-live-1230: the stream's NBA and NFL prices, for the web service's Kalshi tab
+            from . import kalshi_feed
+            return self._send(200, kalshi_feed.live_body(), "application/json", cors)
         req = web.Request(path=u.path, query=q, method=method, body=body, member=claims["sub"], role=claims["role"], delete=claims.get("delete"))
         self._member_ok = True
+        if u.path == "/api/sports/board" and _kalshi_keyed():
+            cors = dict(cors or {}, **{"X-Kalshi-Feed": "1"})           # the web service asks for the stream's prices only when it reads this
         try:
             code, data, ctype = web.dispatch(req)
         except Exception as e:                          # noqa: BLE001 - one route's failure is that route's 503
@@ -1606,14 +1619,17 @@ def _stop_children(join_s=None):
     """sg-stability 2026-11-20: a deploy's SIGTERM reaches the job children too: the scheduler stops starting jobs and
     gives every running child SIGTERM plus a grace (Scheduler.terminate_all) before the kill, inside Render's shutdown
     window. Never raises; returns at most join_s (grace + 2 s) later."""
-    sch, t = _SCHED.get("obj"), _SCHED.get("thread")
-    if sch is None:
-        return
+    _KALSHI_FEED["stop"].set()
+    sch, t, feed = _SCHED.get("obj"), _SCHED.get("thread"), _KALSHI_FEED["thread"]
     try:
-        sch.stop()
         grace = float(os.environ.get("SPORTS_CHILD_TERM_GRACE_S", "8"))
-        if t is not None and t.is_alive() and t is not threading.current_thread():
-            t.join(grace + 2.0 if join_s is None else join_s)
+        until = time.monotonic() + (grace + 2.0 if join_s is None else join_s)
+        if sch is not None:
+            sch.stop()
+        # the feed's thread ends its one child in the same time: asked, 5 s, killed (kalshi_feed._end)
+        for x in (t if sch is not None else None, feed):
+            if x is not None and x.is_alive() and x is not threading.current_thread():
+                x.join(max(0.0, until - time.monotonic()))
     except Exception:                                   # noqa: BLE001 - the exit itself must never be blocked
         pass
 
@@ -1736,8 +1752,26 @@ def supervise(stop=None, jobs=None):
     return sch
 
 
+_KALSHI_FEED = {"stop": threading.Event(), "thread": None}
+
+
+def _kalshi_keyed():
+    from . import kalshi_feed
+    return kalshi_feed.on() and kalshi_feed.has_key()
+
+
+def start_kalshi_feed():
+    """kalshi-live-1230: Kalshi's price stream in one child process (sports/kalshi_feed.py). Without the key or with the switch off: nothing."""
+    from . import kalshi_feed
+    if not _kalshi_keyed():
+        return
+    _KALSHI_FEED["thread"] = threading.Thread(target=kalshi_feed.supervise, args=(_KALSHI_FEED["stop"],), daemon=True, name="kalshi-feed")
+    _KALSHI_FEED["thread"].start()
+
+
 def serve(host="0.0.0.0", port=None):
     port = int(port or os.environ.get("PORT", "10000"))
+    os.environ.pop("_SCOUT_KALSHI_KEYED", None)         # kalshi_feed.KEYED is this service's word to its workers: here only the key counts
     tune_allocator()                                    # sched-sweep-1212: before the request threads start
     srv = Server((host, port))
     boot = service_life.boot(VERSION)                   # names the previous exit (or "unclean") on disk + in ops
@@ -1750,6 +1784,7 @@ def serve(host="0.0.0.0", port=None):
         pass
     threading.Thread(target=_watchdog, args=(srv,), daemon=True, name="sports-watchdog").start()
     supervise()
+    start_kalshi_feed()
     print(f"scout sports service {VERSION} on {host}:{srv.server_address[1]} (threads {THREADS}, db pool "
           f"{web.DB_POOL}, token {'set' if authtoken.configured() else 'NOT SET - every request refused'})",
           flush=True)

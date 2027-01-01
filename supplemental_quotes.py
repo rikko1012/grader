@@ -129,6 +129,7 @@ def _record(sport, r, q, end):
         return {k: obj[k] for k in fields.split() if k in obj}
 
     return {
+        **({"price_only": True} if q.get("price_only") else {}),
         "sport": sport, "exchange_only": True, "comparison_only": True, "slip_ok": False,
         "key": _line_key(r, line),
         "event": select(e, "id id_kind label teams competition competition_label start_utc lock_utc status"),
@@ -146,9 +147,35 @@ def _record(sport, r, q, end):
     }
 
 
-def build(sport, records, quotes, now, people=None, *, sleeper_listings=None):
+def build(sport, records, quotes, now, people=None, *, sleeper_listings=None, found=None):
     games = records if isinstance(records, Fixtures) else Fixtures(sport, records, now)
-    return _matched(sport, games, quotes, now, people, sleeper_listings)
+    return _matched(sport, games, quotes, now, people, sleeper_listings, found)
+
+
+def _price_only(q):
+    return isinstance(q, dict) and q.get("price_only") is True
+
+
+def _added(sport, games, streamed, quotes, taken, now, people, least):
+    """The rows of the price only quotes (Kalshi's live stream), matched by themselves so that nothing about the others depends on them:
+    never at a book's line another quote was read for, and only prices good until `least`, so that they never end the others' answer sooner."""
+    try:
+        names = {(q.get("book"), q.get("source_id")) for q in quotes if isinstance(q, dict) and isinstance(q.get("source_id"), str)}
+        rows, _ = build(sport, games, [q for q in streamed if (q.get("book"), q.get("source_id")) not in names], now, people)
+        return [r for r in rows if (r["offer"]["platform"], r["key"]) not in taken and _row_end(r) >= least]
+    except Exception:                       # they cost only themselves
+        return []
+
+
+def _fill(sport, more, rows, shown, tail, most, room):
+    """(the price only rows for the cards, those of them for the board) within what `rows` left of the same limits."""
+    try:
+        more = prop_lines_all.nearest(more, most - len(rows), lambda r: 1)
+        more = prop_lines_all.nearest(more, room - len(tail) - 32, lambda r: len(json.dumps(r, separators=(",", ":"))) + 1)
+        board = [r for r in more if not r.get("book_only") and not (sport not in ("nba", "nfl") and r["offer"]["platform"] in SPORTSBOOKS)]
+        return more, prop_lines_all.nearest(board, MAX_ROWS - len(shown), lambda r: 1)
+    except Exception:
+        return [], []
 
 
 def _one(a, b):
@@ -165,7 +192,7 @@ def _one(a, b):
                                     -sum(r["offer"][s]["price"] or 0 for s in ("over", "under"))))
 
 
-def _matched(sport, games, quotes, now, people=None, sleeper_listings=None):
+def _matched(sport, games, quotes, now, people=None, sleeper_listings=None, taken=None):
     ids = Counter((q["book"], q["source_id"]) for q in quotes if isinstance(q, dict)
                   and isinstance(q.get("book"), str) and isinstance(q.get("source_id"), str))
     found, deadlines = {}, {}
@@ -215,6 +242,8 @@ def _matched(sport, games, quotes, now, people=None, sleeper_listings=None):
             deadlines[k] = end
         except (ValueError, TypeError, KeyError, AttributeError, OSError, OverflowError):
             continue
+    if taken is not None:
+        taken.update(found)                 # every line a quote was read for, also where two of them contradict each other
     rows = [r for r in found.values() if r is not None]
     return rows, min(deadlines.values(), default=float("inf"))   # no row: no row deadline (inputs still invalidate)
 
@@ -509,9 +538,12 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         quotes = [q for q in quotes if not isinstance(q, dict) or q.get("book") not in SPORTSBOOKS]     # the board of 21 December
     if data:
         quotes.extend(novig_quotes.offers(sport, now, data))
+    streamed = [q for q in quotes if _price_only(q)] if keep_on() else []
+    quotes = [q for q in quotes if not _price_only(q)]
     rows, result, tail, extra = [], body, b"", b""
+    more, less, taken = [], [], set()       # price only rows of the cards, those on the board, the lines the others hold
     sleeper = flags[-1]
-    if quotes or sleeper:
+    if quotes or sleeper or streamed:
         records, meetings = record_iter(sport, snap, body), None
         # An already-indexed board can establish the meeting history before
         # Sleeper has a publication. Never read an extra board to warm it.
@@ -554,8 +586,12 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             except Exception:
                 pass
         options = {"sleeper_listings": sleeper_listings} if sleeper_listings else {}
+        if streamed:
+            options["found"] = taken
         rows, expiry = build(sport, games, quotes, now, *((everyone,) if everyone else ()), **options)
         hard = min(hard, expiry)
+        if streamed:
+            more = _added(sport, games, streamed, quotes, taken, now, everyone, hard if rows else now + 60)
         shown = rows
         if prop_lines_all.on():
             # Over the limit the ladders' far rungs leave, never every book at once (before: no row at all).
@@ -566,9 +602,9 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
             _observed(sport, now, now, quotes, error="row_budget")
             _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
             return body
+        room = MAX_BYTES + 2_000_000
         if rows:
             tail = _tail(rows)
-            room = MAX_BYTES + 2_000_000
             if len(tail) > room and prop_lines_all.on():
                 rows = prop_lines_all.nearest(rows, int(room * .95), lambda r: len(json.dumps(r, separators=(",", ":"))) + 1)
                 tail, shown = _tail(rows), _body_rows(sport, rows, len(body))
@@ -576,9 +612,14 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 _observed(sport, now, now, quotes, error="byte_budget")
                 _keep(sport, body, data, flags, now, now + NEGATIVE_S, body)
                 return body
+        if more:
+            more, less = _fill(sport, more, rows, shown, tail, *((CARD_ROWS, room) if prop_lines_all.on() else (MAX_ROWS, MAX_BYTES)))
+        if rows or more:
+            if more:
+                tail = _tail(rows + more)
             if previous and previous[7] == tail:
                 tail = previous[7]              # one copy: the card's and the tabs' rows were read from it
-            extra = tail if shown is rows else _tail(shown)
+            extra = tail if shown is rows and len(less) == len(more) else _tail(shown + less)
             if previous and previous[8] == extra:
                 extra = previous[8]
             if not extra:
@@ -596,21 +637,28 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
         rows = [r for r in rows if r["offer"]["platform"] not in gone and _row_end(r) > finish + LATE_S]
         hard = min([stamp + age] + [_row_end(r) for r in rows])
         shown = _body_rows(sport, rows, len(body)) if prop_lines_all.on() else rows
-        tail = _tail(rows) if rows else b""
-        extra = tail if shown is rows else _tail(shown)
+        more, less = ([r for r in x if r["offer"]["platform"] not in gone and _row_end(r) >= (hard if rows else finish + LATE_S)] for x in (more, less))
+        tail = _tail(rows + more) if rows or more else b""
+        extra = tail if shown is rows and len(less) == len(more) else _tail(shown + less)
         result = b"".join((memoryview(body)[:-1], extra, b"}")) if extra else body
+    elif more and (gone or min(map(_row_end, more)) - finish < LATE_S):         # they are alone here: the rows of the others end no later
+        more, less = ([r for r in x if r["offer"]["platform"] not in (gone or ()) and _row_end(r) > finish + LATE_S] for x in (more, less))
+        tail = _tail(rows + more) if rows or more else b""
+        extra = tail if shown is rows and len(less) == len(more) else _tail(shown + less)
+        result = b"".join((memoryview(body)[:-1], extra, b"}")) if extra else body
+    hard = min([hard] + [_row_end(r) for r in more])
     until = min(until, hard)
     if not now <= finish < until or later is not data or newer != flags:
         if keep_on() and now <= finish < hard and gone is not None:
             # feeds-1223: with four or five sources publishing every minute or two a build of a few seconds rarely ended on the inputs
             # it began with, and the whole board then went out without one Novig or extra-book price. The rows are seconds old and end
             # at their own times: they are served, and the next reader's build takes the newer ones.
-            _observed(sport, now, min(finish + CHANGED_S, hard), quotes, rows)
+            _observed(sport, now, min(finish + CHANGED_S, hard), quotes + streamed, rows + more)
             _keep(sport, body, later, newer, finish, min(finish + CHANGED_S, hard), result, hard, tail, extra)
             return result
         BARE["a switch moved" if gone is None else "every price ended during the build"] += 1
         _keep(sport, body, later, newer, finish, finish + CHANGED_S, body)
         return body
-    _observed(sport, now, until, quotes, rows)
+    _observed(sport, now, until, quotes + streamed, rows + more)
     _keep(sport, body, data, flags, now, until, result, hard, tail, extra)
     return result

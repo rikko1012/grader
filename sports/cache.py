@@ -45,6 +45,15 @@ def get(bucket, name, max_age_s=None):
         return None
 
 
+def saved_at(bucket, name):
+    """When that answer was saved, or None."""
+    try:
+        row = _con().execute("SELECT at FROM kv WHERE bucket = ? AND name = ?", (bucket, name)).fetchone()
+    except sqlite3.Error:
+        return None
+    return row[0] if row else None
+
+
 def put(bucket, name, data):
     try:
         blob = zlib.compress(json.dumps(data, separators=(",", ":")).encode("utf-8"), 6)
