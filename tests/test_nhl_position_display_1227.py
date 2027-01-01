@@ -62,6 +62,7 @@ def test_form_changes_no_pick_or_tracking_permission(serve, monkeypatch, units):
     assert rec["history"]["l10"]["over"] == 1
     assert rec["research_only"] and rec["slip_ok"] is False
     assert rec["scout"]["ap"] == "payout" and "separately" in rec["scout"]["validation"]["detail"]
+    assert rec["scout"]["validation"]["label"] == before["scout"]["validation"]["label"] == "Research grade"
     assert rec["scout"]["units"] == 0 and rec["scout"]["no_stake"] == "unmatched_forecast"
     for name in ("side", "p_side", "p_over", "p_under", "grade", "ap", "units", "projection", "no_stake"):
         assert rec["scout"][name] == before["scout"][name], name

@@ -3486,7 +3486,10 @@ def _view(rec, read=None, now=None, checked_until=None):
         if "exchange_form" in x:
             new["donor_until"] = x["until"]
             new["validation"]["basis"] = "xf-1"
-    if how in ("model", "form", "payout") and _nhl_missing_log(rec):
+    # A comparison log does not turn a payout estimate into a model forecast.
+    position_payout = (how == "payout" and sport == "nhl" and rec["offer"].get("platform") == "underdog"
+                       and sc.get("read_rev") == "no-forecast" and (rec.get("history") or {}).get("nhl_position_reference"))
+    if position_payout or (how in ("model", "form", "payout") and _nhl_missing_log(rec)):
         new["validation"]["label"] = "Research grade"
     if protected(sc):
         new["source_hold"] = sc.get("reliability") or "chance_withheld"
