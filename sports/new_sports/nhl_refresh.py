@@ -21,6 +21,7 @@ MARKS_NAME = ".nhl-standard-games-marks-v1.bin"
 SWITCH = "SCOUT_NHL_HISTORY_1228"
 CARRY_SWITCH = "SPORTS_NHL_DEFERRED_CARRY_0101"
 MARK_SWITCH = "SPORTS_NHL_CARRY_MARK_0101"
+RESTART_SWITCH = "SPORTS_NHL_RESTART_0101"
 LIMIT = 3 * 1024 * 1024
 MARK_LIMIT = 64 * 1024
 MAX_NEW_ROWS = 20_000
@@ -32,8 +33,27 @@ LIFE = 20 * 60   # since the worker read, never since a price change
 BAD = (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, OverflowError, RecursionError)
 IDS = ("event_id", "player_id")
 ROLES = {"F": ("C", "L", "R"), "D": ("D",), "LW": ("L",), "RW": ("R",), "C": ("C",), "G": ("G",)}
+FORWARD_ROLES = {"F": ("C", "L", "R"), "C": ("C", "L", "R"), "LW": ("C", "L", "R"), "RW": ("C", "L", "R"), "D": ("D",), "G": ("G",)}
 FIELDS = tuple(k for k in m.OFFER_KEYS if k not in ("line", "sides", "revision", "observed_at"))
 UD_PLAYER = re.compile(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+
+def restart_enabled(env=None):
+    src = os.environ if env is None else env
+    return (src.get(RESTART_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and os.getenv(RESTART_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
+def _role_ok(o, role, *, broad=True):
+    """Exact position match for precise markets (1P SOG, PP fantasy/PPP) and D/G;
+    for non-precise full-game forward markets (first_goal_scorer, UD PPP, +/-, etc.),
+    allow any forward slot (C/LW/RW <-> C/L/R), matching member_research.py."""
+    if not broad:
+        return role in ROLES.get(o.get("role"), ())
+    from offer_contracts import nhl_market
+    if nhl_market.precise(o.get("platform"), o.get("stat"), o.get("scope")):
+        return role in ROLES.get(o.get("role"), ())
+    return role in FORWARD_ROLES.get(o.get("role"), ())
 
 
 def carry_enabled(env=None):
@@ -285,11 +305,15 @@ class Proofs:
         self.board_source = self.board = None
         self.carry_context = None
         self.mark_enabled = None
+        self.restart_enabled = None
         self.build_mark = None
         self.repricing = None
 
     def mark_on(self):
         return bool(self.mark_enabled) if self.mark_enabled is not None else mark_enabled()
+
+    def restart_on(self):
+        return bool(self.restart_enabled) if self.restart_enabled is not None else restart_enabled()
 
     def capture_mark(self, directory, as_of):
         if self.build_mark is None and self.mark_on():
@@ -331,7 +355,7 @@ class Proofs:
                     or o["platform"] == wire.PP and not all(nhl_period.PROVIDER.fullmatch(o[k]) for k in IDS)
                     or o["platform"] == wire.UD and not (UD_PLAYER.fullmatch(o["player_id"])
                         and re.fullmatch(r"nhl:underdog:[1-9][0-9]*", o["event_id"]))
-                    or proof["role"] not in ROLES.get(o["role"], ())
+                    or not _role_ok(o, proof["role"], broad=self.restart_on())
                     or not proof["team_id"] or not proof["opponent_id"]
                     or str(proof["team_id"]) == str(proof["opponent_id"])):
                 return
@@ -954,7 +978,7 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                     or facts.get("roster_basis") or facts.get("delayed_slot")
                     or proof["player_id"] != pid or proof["event_id"] != eid
                     or wire.ts(proof["source_start"]) != start_ts
-                    or proof["role"] not in ROLES.get(o["role"], ())
+                    or not _role_ok(o, proof["role"], broad=proofs.restart_on())
                     or (nhl_market.precise(o["platform"], o["stat"], o["scope"]) and proof["role"] == "G")
                     or not proof["team_id"] or not proof["opponent_id"]
                     or str(proof["team_id"]) == str(proof["opponent_id"])

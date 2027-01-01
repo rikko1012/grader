@@ -252,3 +252,164 @@ def test_position_comparisons_finish_in_memory_when_read_loop_hits_form_deadline
                 assert "nhl_position_form" in row
             else:
                 assert all("nhl_position_form" not in r for r in doc["rows"])
+
+
+def test_forward_slot_mismatch_non_precise_markets_saved_and_carried_while_precise_and_d_g_stay_strict(tmp_path, monkeypatch):
+    """G8b part 2: live NHL hour showed nhl_carry_no_saved=37 and 22-24 line dips on late builds
+    because Underdog forwards listed at a different forward slot than NHL's roster (LW/RW/C vs C/L/R)
+    get research_log on non-precise full-game markets (first_goal_scorer, UD power_play_points,
+    plus_minus, etc.) on healthy builds, yet nhl_refresh.Proofs.observe() rejected them via strict
+    ROLES. With SPORTS_NHL_RESTART_0101=1 those full-game forward rows are saved and carried (0 dips);
+    precise markets (1P SOG), D vs forward, G vs skater, and feed role changes still fail closed."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from contextlib import contextmanager
+    import hashlib
+    import json
+    from sports.new_sports import member, nhl_refresh, quotes, splits
+    from sports.tests.test_nhl_pending_form_1226 import NOW, UD, at, facts
+
+    def seal(o):
+        data = {k: v for k, v in o.items() if k not in ("observed_at", "opponent_name", "source_updated_at", "revision")}
+        data["identity_status"] = "provider_only"
+        o["revision"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+    def setup(case_dir):
+        base_o, _, base_events, base_roster, base_games = facts()
+        root = case_dir / "ns"
+        nhl_dir = root / "nhl"
+        (nhl_dir / "splits").mkdir(parents=True)
+        game_start = at(4 * 3600)
+        events = [dict(base_events[0], start=game_start, observed_at=at(-60), status="scheduled", source="nhl")]
+        players, offers, box_rows, split_rows = [], [], [], []
+        # 6 Underdog forwards whose book forward slot differs from official NHL forward slot:
+        # (LW->C, RW->L, C->R, LW->R, RW->C, C->L)
+        pairs = [("LW", "C"), ("RW", "L"), ("C", "R"), ("LW", "R"), ("RW", "C"), ("C", "L")]
+        for i, (ud_role, nhl_role) in enumerate(pairs):
+            pid = f"nhl:nhl:{700 + i}"
+            name = f"Wing Center{i:02d}"
+            ud_pid = f"nhl:underdog:{i + 10:08x}-1111-2222-3333-444455556666"
+            players.append(dict(base_roster[0], id=pid, name=name, role=nhl_role, observed_at=at(-60)))
+            for g_idx in range(3):
+                g_start = at(-(g_idx + 2) * 86400)
+                g_obs = at(-120)
+                box = dict(
+                    base_games[0], player_id=pid,
+                    event_id=f"nhl:nhl:{2026023000 + i * 10 + g_idx}",
+                    start=g_start, observed_at=g_obs, known_at=g_obs,
+                    stats=dict(base_games[0]["stats"], plus_minus=1, shots_on_goal=3),
+                )
+                box_rows.append(box)
+                det = splits._detail(
+                    box, {"full_game:first_goal_scorer": int(g_idx == 0), "full_game:power_play_points": 1}, g_obs,
+                )
+                det["stats"]["first_period:shots_on_goal"] = 1
+                det["context"]["first_period"] = [240, 2, 6, nhl_role]
+                split_rows.append(det)
+            for stat, scope, label in (
+                ("first_goal_scorer", "full_game", "First Goal Scorer"),
+                ("power_play_points", "full_game", "Power Play Points"),
+                ("plus_minus", "full_game", "Plus/Minus"),
+                ("shots_on_goal", "first_period", "1st Period Shots on Goal"),
+            ):
+                o = dict(
+                    base_o, player=name, player_id=ud_pid, role=ud_role, stat=stat,
+                    scope=scope, label=label, line=0.5, start=game_start,
+                    offer_id=f"mm-{i:02d}-{stat}", observed_at=at(-10),
+                )
+                seal(o)
+                offers.append(o)
+        store.append(nhl_dir / "history.db", box_rows)
+        store.append(nhl_dir / "splits" / "history.db", split_rows)
+        return root, events, players, offers
+
+    def run_once(root, events, players, offers, seconds, *, restart_flag, late=False):
+        now_dt = NOW + timedelta(seconds=seconds)
+        env = {
+            member.SNAPSHOT_ENV: "1", member.switch_name("nhl"): "1",
+            "SCOUT_MEMBER_WORKLOAD": "0", "SPORTS_NHL_BOARD_FACTS_1229": "0",
+            "SPORTS_NHL_BOARD_PAGES_1229": "0", "SPORTS_NHL_PP_FACTS_1227": "0",
+            "SPORTS_NHL_DEFERRED_CARRY_0101": "1", "SPORTS_NHL_CARRY_MARK_0101": "1",
+            "SPORTS_NHL_PREV_PRIORITY_0101": "0", FLAG: restart_flag,
+        }
+        if late:
+            env["SCOUT_FORM_WAIT_1221"] = "0"
+        fresh_ev = [dict(e, observed_at=at(seconds - 30)) for e in events]
+        fresh_pl = [dict(p, observed_at=at(seconds - 30)) for p in players]
+        live = [dict(o, observed_at=at(seconds - 2)) for o in offers]
+        member.write(root / "nhl" / dict(member.SNAPSHOTS)[UD],
+                     quotes._inventory("nhl", UD, at(seconds - 2), dict(offers=live, received=len(live))))
+        clock = SimpleNamespace(wall=1000.0)
+        real_batch = store.history_batch
+
+        @contextmanager
+        def timed_batch(*a, **kw):
+            with real_batch(*a, **kw) as real_read:
+                class Timed:
+                    def __getattr__(self, k):
+                        return getattr(real_read, k)
+                    def __call__(self, *ra, **rkw):
+                        if late:
+                            clock.wall += 5.0
+                        return real_read(*ra, **rkw)
+                yield Timed()
+
+        with monkeypatch.context() as mp:
+            mp.setenv(FLAG, restart_flag)
+            mp.setattr(member.os, "fsync", lambda fd: None)
+            mp.setattr(member, "source_success", lambda *a: now_dt.timestamp() - 10)
+            mp.setattr(mr.discover, "load", lambda *a, **kw: (fresh_ev, fresh_pl))
+            mp.setattr(mr, "time", SimpleNamespace(monotonic=lambda: clock.wall))
+            mp.setattr(mr, "process_time", lambda: 0.0)
+            mp.setattr(mr.store, "history_batch", timed_batch)
+            rep = member.run(root, now=now_dt, env=env, sports=["nhl"],
+                             budget_s=2.0 if late else 60.0)
+        assert rep["status"] == "ok", rep
+        snap = member.read_snapshot(root, "nhl", now_dt, cache=False)
+        _, saved = nhl_refresh.load_saved(root / "nhl")
+        return rep["sports"]["nhl"]["counts"], snap, saved
+
+    # Compare OFF vs ON on identical mismatched-forward slate:
+    results = {}
+    for flag in ("0", "1"):
+        root, events, players, offers = setup(tmp_path / f"mode_{flag}")
+        c0, snap0, saved0 = run_once(root, events, players, offers, 0, restart_flag=flag, late=False)
+        # Healthy build attaches research_log to all 18 full-game rows (6 players * 3 stats),
+        # and refuses 1P SOG (precise market).
+        fg_logs0 = sum("research_log" in r and r["offer"]["scope"] == "full_game" for r in snap0["rows"])
+        p1_logs0 = sum("research_log" in r and r["offer"]["scope"] == "first_period" for r in snap0["rows"])
+        assert fg_logs0 == 18 and p1_logs0 == 0
+        # Late build defers most rows: OFF drops them (nhl_carry_no_saved), ON carries all deferred FG rows!
+        c1, snap1, saved1 = run_once(root, events, players, offers, 75, restart_flag=flag, late=True)
+        fg_logs1 = sum("research_log" in r and r["offer"]["scope"] == "full_game" for r in snap1["rows"])
+        results[flag] = (len(saved0), fg_logs1, c1)
+
+    # OFF: 0 of 18 full-game mismatched-forward rows saved -> late build dips sharply
+    assert results["0"][0] == 0
+    assert results["0"][1] < 18
+    assert results["0"][2].get("nhl_carry_no_saved", 0) >= 12
+    # ON: all 18 full-game rows saved (0 precise 1P SOG saved) -> late build loses ZERO full-game logs!
+    assert results["1"][0] == 18
+    assert results["1"][1] == 18
+    assert results["1"][2].get("nhl_deferred_carried", 0) >= 12
+
+    # Safety: precise market (1P SOG), D vs forward, G vs skater still strictly refused by _role_ok!
+    assert not nhl_refresh._role_ok({"platform": UD, "stat": "shots_on_goal", "scope": "first_period", "role": "LW"}, "C", broad=True)
+    assert not nhl_refresh._role_ok({"platform": "prizepicks", "stat": "power_play_points", "scope": "full_game", "role": "D"}, "C", broad=True)
+    assert not nhl_refresh._role_ok({"platform": UD, "stat": "first_goal_scorer", "scope": "full_game", "role": "D"}, "C", broad=True)
+    assert not nhl_refresh._role_ok({"platform": UD, "stat": "first_goal_scorer", "scope": "full_game", "role": "C"}, "D", broad=True)
+    assert not nhl_refresh._role_ok({"platform": UD, "stat": "first_goal_scorer", "scope": "full_game", "role": "C"}, "G", broad=True)
+    assert not nhl_refresh._role_ok({"platform": UD, "stat": "saves", "scope": "full_game", "role": "G"}, "C", broad=True)
+    assert nhl_refresh._role_ok({"platform": UD, "stat": "first_goal_scorer", "scope": "full_game", "role": "LW"}, "C", broad=True)
+
+    # Safety: changing the feed's role (LW -> RW) invalidates _key(o) so carry still refuses!
+    root_chg, events_chg, players_chg, offers_chg = setup(tmp_path / "role_changed")
+    run_once(root_chg, events_chg, players_chg, offers_chg, 0, restart_flag="1", late=False)
+    mut_offers = []
+    for o in offers_chg:
+        mo = dict(o, role="RW" if o["role"] == "LW" else "LW")
+        seal(mo)
+        mut_offers.append(mo)
+    c_chg, snap_chg, _ = run_once(root_chg, events_chg, players_chg, mut_offers, 75, restart_flag="1", late=True)
+    assert c_chg.get("nhl_deferred_carried", 0) == 0
+    assert c_chg.get("nhl_carry_skip_quote", 0) > 0
