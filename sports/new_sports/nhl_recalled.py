@@ -78,7 +78,7 @@ def _candidates(offers, events, at):
             continue
         fixture = rosters._fixture(pp)
         event = _one([e for e in events if rosters._matches(e, fixture)])
-        if not event or event["context"]["game_type"] != 2 or not 0 <= at-wire.ts(event["observed_at"]) < 3600:
+        if not event or event["context"]["game_type"] != 2 or not 0 <= at-wire.ts(event["observed_at"]) < rosters._life():
             continue
         binding = [event["id"], pp["start"], pp["team"], pp["player"], ROLES[ud["role"]],
                    *[[o["event_id"], o["player_id"]] for o in (pp, ud)]]
@@ -119,7 +119,7 @@ def collect(root, offers, events, client, spare, deadline, clock):
     retry = getattr(client, "retry_slot", False)
     try:
         now = clock().timestamp()
-        retained = [p for p in _read(root) if 0 <= now-wire.ts(p["at"]) < 3600]
+        retained = [p for p in _read(root) if 0 <= now-wire.ts(p["at"]) < rosters._life()]
         for binding, event, _ in _candidates(offers, events, now):
             if any(p["binding"] == binding and now-wire.ts(p["at"]) < 2700 for p in retained):
                 continue
@@ -131,7 +131,7 @@ def collect(root, offers, events, client, spare, deadline, clock):
             team_docs = []
             for club in event["teams"]:
                 doc, seen = rosters._recent(rosters._roster(root, club), "players", clock())
-                if not seen or not rosters._valid(doc, club, now):
+                if not seen or not rosters._valid(doc, club, now, rosters._life()):
                     break
                 team_docs.append(doc)
             if len(team_docs) != 2 or any(_people(d["players"], name) for d in team_docs):
@@ -207,7 +207,7 @@ def lookup(root, rows, events, players, at):
         found = {}
         for binding, event, apps in _candidates((r["offer"] for r in valid), events, now):
             page = _one([p for p in pages if p["binding"] == binding])
-            if not page or not 0 <= now-wire.ts(page["at"]) < 3300:
+            if not page or not 0 <= now-wire.ts(page["at"]) < rosters._life() - 300:
                 continue
             eid, start, team, name, role = binding[:5]
             pid = page["player_id"]
@@ -246,7 +246,7 @@ def lookup(root, rows, events, players, at):
 def previous_games(boxes, check, page, at):
     """A real appearance on this same club must corroborate the official player profile."""
     try:
-        if not boxes or check["checked_at"] != at or not 0 <= wire.ts(at)-wire.ts(page["at"]) < 3300:
+        if not boxes or check["checked_at"] != at or not 0 <= wire.ts(at)-wire.ts(page["at"]) < rosters._life() - 300:
             return False
         newest = boxes[0]
         if (newest["event_id"] != page["last"] or newest["team"] != check["team_id"]
