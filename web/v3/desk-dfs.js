@@ -116,11 +116,14 @@
       prepare();
       if(paused)msg='The contest changed. Your previous lineup was cleared. Showing current projections.';
     }
-    function currentPublication(result,league,sent,t){
+    function issuedPublication(result,league,sent,t){
       return !!(result?.available===true&&result.slate?.id&&Number.isSafeInteger(result.now)&&Number.isSafeInteger(result.until)&&
-        result.now<=t+4000&&result.now>=sent-8000&&result.until>t&&result.until<=D.parse(result.slate?.start)&&
+        result.now<=t+4000&&result.now>=sent-8000&&result.until>result.now&&result.until<=D.parse(result.slate?.start)&&
         sent+75000>t&&sides.includes(result.slate?.site)&&result.slate.sport===league&&
         Array.isArray(result.players)&&result.players.length&&/^[a-f0-9]{32}$/.test(result.revision)&&Rules.forSlate(result.slate));
+    }
+    function currentPublication(result,league,sent,t){
+      return issuedPublication(result,league,sent,t)&&result.until>t;
     }
     // A file passing the import checks need not support a complete lineup.
     // Try the other source once per renewal, with no UI switch until its
@@ -210,8 +213,17 @@
             if(untouched)tryAlternate(true);
             return;
           }
-          if(!currentPublication(result,league,sent,t)||
+          if(!issuedPublication(result,league,sent,t)||
              source!==target&&(!automatic||siteChosen||slates.size||inspecting||S.panelOpen))return defer();
+          // A valid response can cross an earlier lock in transit. Its
+          // deadline still supersedes the old export on this exact site.
+          if(result.until<=t){
+            if(source===target&&(shared||parked)){
+              if((shared?identity(shared):parked.key)!==identity(result))withdraw();
+              else suspend();
+            }
+            return defer();
+          }
           misses=retryRead=0;
           // Initial auto already tried DraftKings when FanDuel came back.
           // Later renewals read only one site, so either one may need a fallback.
