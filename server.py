@@ -394,6 +394,18 @@ def _cold_result(key, result, event, reason=None):
     return result
 
 
+def _team_turn(key, compute, optional):
+    """team_turn.Job of a cold team-odds answer, or None: a refresh, a build inside another's turn and smoke tests go the ordinary way."""
+    make = getattr(compute, "small_turn", None)
+    if (make is None or optional or key[:1] != ("ws_team_odds",) or not background_turn.pressure_on() or background_turn.discovering()
+            or getattr(background_turn.LOCAL, "building", False) or smoke_ns.active()):
+        return None
+    try:
+        return make()
+    except Exception:                                   # noqa: BLE001 - a display never depends on its short cut
+        return None
+
+
 def _build_shared(key, compute, *, optional=False, failure_event=None):
     """Protect the web process, including cold requests that do not use a warmer.
 
@@ -401,6 +413,8 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
     shared's existing expiry, failure backoff and waiter wake-up all still apply.
     """
     if not _large(key):
+        if failure_event is not None:
+            failure_event.admitted = True               # this build runs: whoever waits for it needs no slot meanwhile (team_turn.py)
         return compute()
     # A cold team display can join two completed snapshots in a bounded
     # local turn. Misses still need normal admission, as do all refreshes.
@@ -418,10 +432,25 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
     # A small sport should not be stuck behind every large sport's reservation.
     big = any(isinstance(k, str) and k in ("nba", "nfl", "nhl", "cfb", "cbb") for k in key[:4])
     reserve = 650 if "ws_market_sheet" in key[:2] else 440 if big or "ws_pickem_ev" in key[:2] else 210
-    with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key),
-                                    failure_event=failure_event) as admitted:
-        if admitted:
-            return compute()
+    job = _team_turn(key, compute, optional)
+    background_turn.LOCAL.job = job
+    try:
+        with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key),
+                                        failure_event=failure_event) as admitted:
+            background_turn.LOCAL.job = None
+            if admitted and failure_event is not None:
+                failure_event.admitted = True
+            if admitted and not (job and job.waiting()):
+                return compute()
+        if job:
+            if job.answer is not None:
+                return job.answer
+            if admitted:
+                return job.finish()                     # the slot is back: an input is made elsewhere, only the small join is left
+    finally:
+        background_turn.LOCAL.job = None
+        if job:
+            job.close()
     # A leader can finish publishing one of our two inputs while all heavy
     # slots remain occupied. Recheck only that case, once. The tiny join
     # still has to reserve memory and verify both inputs and all deadlines.
