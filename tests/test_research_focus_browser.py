@@ -271,6 +271,75 @@ def test_a_busy_server_is_asked_again_before_a_button_shows(browser, env, monkey
         ctx.close()
 
 
+@pytest.mark.parametrize("scenario", ["gateway", "busy", "leave", "background", "denied", "limited"])
+def test_first_focus_read_is_bounded_and_stays_on_its_card(browser, env, monkeypatch, scenario):
+    """A restart before the first answer must neither strand a member nor multiply GETs."""
+    import time
+
+    monkeypatch.setattr(focus, "enabled", lambda: True)
+    ctx, p = open_fixture(browser, env, monkeypatch, {"width": 390, "height": 850}, "dark")
+    try:
+        r = p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")
+        offer = r["offer"]
+        q = dict(sport=r["sport"], book=offer["platform"], id=str(offer["offer_id"]),
+                 revision=offer["revision"])
+        anchor = focus._tag(r, q)
+        calls = []
+
+        def respond(route):
+            calls.append((route.request.method, route.request.url, time.monotonic()))
+            i = len(calls)
+            if scenario == "busy" and i <= 3:
+                return route.fulfill(status=503, json={"error": "busy"})
+            if scenario == "denied":
+                return route.fulfill(status=403, json={"error": "denied"})
+            if scenario == "limited":
+                return route.fulfill(status=429, json={"error": "busy"})
+            if scenario in ("gateway", "leave", "background") and i == 1:
+                return route.fulfill(status=502, body="Bad gateway", headers={"Retry-After": "2"})
+            if scenario == "gateway" and i == 2:
+                return route.fulfill(status=504, body="Gateway timeout")
+            route.fulfill(json=dict(anchor=anchor, tab="similar", data=fake_source(anchor, "similar")))
+
+        p.route("**/research-focus?*", respond)
+        with p.expect_response(lambda z: "/research-focus?" in z.url):
+            tab3(p, "matchup")
+        el = p.locator(".rf-panel")
+        if scenario == "leave":
+            tab3(p, "results")
+            p.wait_for_timeout(2600)
+            assert len(calls) == 1
+            assert not el.is_visible()
+            tab3(p, "matchup")
+        elif scenario == "background":
+            p.evaluate("Object.defineProperty(document, 'hidden', {value:true, configurable:true})")
+            p.wait_for_timeout(2500)
+            assert len(calls) == 1
+            p.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+        elif scenario in ("denied", "limited"):
+            p.wait_for_timeout(2200)
+            assert len(calls) == 1
+            return
+        else:
+            el.locator("[data-rf-opt=role], [data-rf=retry]").first.wait_for(timeout=15000)
+            assert len(calls) == 3
+            if scenario == "busy":
+                retry = el.locator("[data-rf=retry]")
+                assert retry.is_visible()
+                retry.click()
+            else:
+                assert calls[1][2] - calls[0][2] >= 1.95
+                assert not el.locator("[data-rf=retry]").count()
+        el.locator("[data-rf-opt=role]").first.wait_for(timeout=7000)
+        assert len(calls) == {"gateway": 3, "busy": 4, "leave": 2, "background": 2}[scenario]
+        assert {method for method, _, _ in calls} == {"GET"}
+        assert len({url for _, url, _ in calls}) == 1
+        assert parse_qs(urlsplit(calls[0][1]).query) == {k: [v] for k, v in dict(q, tab="similar").items()}
+        assert not p.errors, p.errors
+    finally:
+        ctx.close()
+
+
 def test_only_automatic_cs2_archive_checks_use_one_attempt(browser, env, monkeypatch):
     """Exercise the real member API retry loop after a partial first answer."""
     from collections import Counter

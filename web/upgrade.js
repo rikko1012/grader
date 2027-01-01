@@ -199,7 +199,7 @@
         if (r.status === 401 || r.status === 403) firstClear();
         const err = await failed(r.status, doc);
         if (receipt) throw withRetryTime({status:r.status, headers:r.headers, scoutAt:receipt.at}, err);
-        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?"))) throw withRetryTime(r, err, true);
+        if (body === undefined && (path === "me" || path.startsWith("sport-lines?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?") || path.startsWith("research-focus?"))) throw withRetryTime(r, err, true);
         throw distinct || path.startsWith("card-lines?") || path.startsWith("market-edge?") ? withRetryTime(r, err) : err;
       }
       if (hitsMember && isObj(doc?.rows)) {
@@ -260,6 +260,8 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
+        // The visible card owns the two retries. Keep the generic busy loop out of this GET.
+        if (mode === "focus-panel" && body === undefined && path.startsWith("research-focus?")) throw e;
         // The CS2 archive schedules its own background checks. A busy slot consumes this check.
         if (mode === "cs2-archive-recheck" && path.startsWith("research-focus?sport=cs2&tab=similar&")) throw e;
         if (body !== undefined || (path === "me" && !R.me) || path.startsWith("card-lines?") || path.startsWith("market-edge?") || path.startsWith("more-props?") || path === "book-lines" || path.startsWith("book-lines?") || path.startsWith("book-board?") || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;

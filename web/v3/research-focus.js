@@ -524,7 +524,7 @@
    s.cache.delete(k);s.waiting.add(k);paint(s);
    let again=0;                                             /* a busy server is asked again twice before the member sees a button */
    try{
-     const doc=await header.api(focusURL(r,k));
+     const doc=await header.api(focusURL(r,k),'focus-panel');
      const expiry=k==='matchup'?Math.min(Date.parse(doc?.data?.price?.expires_at)||Infinity,Date.parse(r.event.lock_utc||r.event.start_utc)):Infinity;
      if(same(s,doc,k))s.cache.set(k,{data:doc.data,expiry:Math.min(now+120000,expiry)});
      else s.cache.set(k,{expiry:now+30000});
@@ -534,11 +534,20 @@
        s.timer=setTimeout(()=>{if(s.tab===k&&visible(s))paint(s);},Math.max(20,expiry-(header.now?.()??Date.now())+25));
      }
    }catch(err){
-     if(err?.status===503&&(s.tries[k]||0)<2)again=1500*(s.tries[k]=(s.tries[k]||0)+1);
+     // During a restart, a proxy can answer before the research service can.
+     const attempt=(s.tries[k]||0)+1;
+     const wait=Math.max(1500*attempt,(err?.retryAt||0)-Date.now());
+     if([502,503,504].includes(err?.status)&&attempt<=2&&wait<=90000){
+       s.tries[k]=attempt;again=wait;
+     }
      else{s.tries[k]=0;s.cache.set(k,{retry:err?.status!==404,expiry:now+12000});}
    }
    finally{
-     if(again)setTimeout(()=>{s.waiting.delete(k);if(k===s.tab)open(s);},again);
+     if(again)setTimeout(()=>foreground(()=>{
+       s.waiting.delete(k);
+       if(k===s.tab&&visible(s))open(s);
+       else s.tries[k]=0;
+     }),again);
      else{s.waiting.delete(k);if(visible(s)&&k===s.tab){paint(s);checkArchive(s,s.cache.get(k));}}
    }
  }
