@@ -1604,15 +1604,15 @@ export function mount(C) {
   function readQueue(foreground=false,hints=false){
     const pending=[];
     let active=0, wake=0, pressure=0, reserved=null, until=0;
-    let refused='', pauseUntil=0;
+    let refused='', pauseUntil=0, pauses=0;
     function drain(manual=false){
       if(wake){clearTimeout(wake);wake=0;}
       while(pending.length){
         const i=pending.findIndex(t=>t.sport===H.sport);
         const tapped=foreground&&i>=0;
         if(active>=(tapped?3:2))return;
-        // Once per burst, let a slot clear after two different sports
-        // refused optional reads. Reuse the queue's timer. A gesture,
+        // Let a slot clear when two different sports refuse optional
+        // reads in succession. Reuse the queue's timer. A gesture,
         // retry or manual refresh still gets the ordinary queue.
         const left=!active&&pauseUntil&&!manual?pauseUntil-Date.now():0;
         if(left>0&&pending.every(t=>t.automatic)&&
@@ -1646,10 +1646,17 @@ export function mount(C) {
         }
         const t=pending.splice(Math.max(0,i),1)[0];
         active++;
-        Promise.resolve().then(t.read).then(t.resolve,e=>{
+        Promise.resolve().then(t.read).then(value=>{
+          if(hints)refused='';
+          t.resolve(value);
+        },e=>{
           // Keep inventory pressure local to the hint queue. A missing
           // board says nothing about capacity for a different sport.
-          if(hints&&e?.status===503&&e.doc?.error==='temporarily_busy')run.busy(e,t.sport);
+          if(hints){
+            const busy=e?.status===503&&e.doc?.error==='temporarily_busy';
+            if(!busy||!t.automatic)refused='';
+            if(busy)run.busy(e,t.automatic?t.sport:null);
+          }
           // A first board's busy response also slows background price
           // starts. The caller keeps the original error and full Retry-After.
           const b=R.boards[t.sport];
@@ -1674,13 +1681,16 @@ export function mount(C) {
     run.busy=(e,sport)=>{
       if(e?.status!==503)return;
       const now=Date.now(),limit=now+4000;
-      if(now>=pressure){refused='';pauseUntil=0;}
+      if(now>=pressure){refused='';pauseUntil=0;pauses=0;}
       pressure=Math.max(pressure,Math.min(e.retryAt||limit,limit));
-      if(sport&&!pauseUntil){
-        // Never delay a single remaining tab's inventory check.
-        if(refused&&refused!==sport&&pending.length>(hints?1:0))
+      // A cold start can refuse several pairs before a slot opens. Allow
+      // two more short gaps for automatic hints only, never the final tab.
+      if(sport&&now>=pauseUntil&&pauses<(hints?3:1)){
+        if(refused&&refused!==sport&&pending.length>(hints?1:0)){
           pauseUntil=Math.min(pressure,now+450+Math.floor(Math.random()*300));
-        refused=sport;
+          pauses++;
+          refused='';
+        }else refused=sport;
       }
     };
     return run;
