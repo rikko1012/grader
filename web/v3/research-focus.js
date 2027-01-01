@@ -420,8 +420,9 @@
    return 'research-focus?'+new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
  }
  // A partial archive is still a verified result list. Open the filters and
- // manual check after the two quick reads, then space out the last three.
- const archiveDelays=[1500,3000,15000,30000,60000];
+ // manual check after the two quick reads. A cold archive can still be
+ // adding lines and team prices several minutes after the board appears.
+ const archiveDelays=[1500,3000,15000,30000,60000,75000,120000,255000];
  function foreground(fn){
    if(!document.hidden){fn();return;}
    const resume=()=>{
@@ -456,7 +457,7 @@
      clearTimeout(c.job?.timer);
    }
    const job=c.job={requested:manual};
-   job.timer=setTimeout(()=>foreground(run),manual?0:archiveDelays[c.checks||0]);
+   job.timer=setTimeout(()=>foreground(run),manual?0:(c.delays||archiveDelays)[c.checks||0]);
    async function run(){
      if(c.job!==job)return;
      if(!active()){c.job=null;c.checking=false;return;}
@@ -474,6 +475,16 @@
            (!n(x.line)||x.line===y.line)&&(!n(x.projection)||x.projection===y.projection)&&
            (!x.book||x.book===y.book)&&(!x.at||x.at===y.at);
        }))return;
+       // A late line gain can leave another short-lived receipt underway.
+       // Borrow time from the next check but keep the final price check
+       // at the same point, even if that first follow-up gains more lines.
+       const i=c.checks;
+       if(!job.requested&&i===archiveDelays.length-2&&doc.data.archive_pending===true&&
+          before.some((x,j)=>!n(x.line)&&n(after[j].line))){
+         c.delays=archiveDelays.slice();
+         c.delays[i+1]+=c.delays[i]-8000;
+         c.delays[i]=8000;
+       }
        const o=s.filters;
        const membershipChange=(o.lines||o.odds)&&before.some((x,i)=>
          o.lines&&!n(x.line)&&n(after[i].line)||o.odds&&!prob(x.win_p)&&prob(after[i].win_p));

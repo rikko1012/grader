@@ -25,8 +25,8 @@ async function archivePage(t){
   await page.addScriptTag({path:path.resolve(__dirname,'../web/v3/research-focus.js')});
   const r={sport:'cs2',player:{team:'A',opponent:'B',key:'x'},market:{stat:'hs',period:'maps12'},
     offer:{platform:'underdog',offer_id:'offer',line:16.5,revision:'r1'},event:{id:'event',start_utc:'2027-01-02T13:00:00Z'}};
-  const start=(pending=true,lines=0,size=35,sport='cs2',filter='')=>page.evaluate(({r,anchor,pending,lines,size,filter})=>{
-    const rows=Array.from({length:size},(_,i)=>({player:'P'+i,team:'C',date:'2026-12-01',value:i,spot:3,win_p:.65}));
+  const start=(pending=true,lines=0,size=35,sport='cs2',filter='',priced=size)=>page.evaluate(({r,anchor,pending,lines,size,filter,priced})=>{
+    const rows=Array.from({length:size},(_,i)=>({player:'P'+i,team:'C',date:'2026-12-01',value:i,spot:3,win_p:i<priced ? .65 : null}));
     window.reply=(count,pending=false)=>({tab:'similar',anchor,data:{archive_pending:pending,
       rows:rows.map((x,i)=>i<count?{...x,line:10,projection:11,book:'underdog'}:{...x})}});
     // Give every other row a saved price. Filling the gaps later must
@@ -51,7 +51,7 @@ async function archivePage(t){
     }};
     window.build=()=>ScoutV3.matchFocus({header,doc,head,r,peerFallback:'<p>Fallback</p>'});
     document.querySelector('section').innerHTML=build();
-  },{r:{...r,sport},anchor:focus.identity({...r,sport}),pending,lines,size,filter});
+  },{r:{...r,sport},anchor:focus.identity({...r,sport}),pending,lines,size,filter,priced});
   const schedule=()=>page.evaluate(()=>jobs.map(x=>x.ms));
   const panel=page.locator('[data-rf-panel]');
   return {page,errors,start,schedule,panel};
@@ -156,7 +156,8 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   // A cold read may repeatedly omit all prices after the same card already
   // showed 29. Never accept that downgrade or start a second request.
   await start(true,0,51);
-  for(const [delay,count] of [[1500,29],[3000,0],[15000,29],[30000,0],[60000,29]]){
+  for(const [delay,count] of [[1500,29],[3000,0],[15000,29],[30000,0],[60000,29],
+                            [75000,29],[120000,0],[255000,29]]){
     assert.deepEqual(await schedule(),[delay]);
     await page.evaluate(()=>{
       document.querySelector('header').__v3Card.now=()=>Date.now()+240000;
@@ -168,7 +169,7 @@ test('CS2 archive retries leave the verified table usable',async t=>{
     assert.doesNotMatch(await panel.innerText(),/Loading|Fallback/);
   }
   await page.evaluate(()=>{build();build();});
-  assert.equal(await page.evaluate(()=>calls.length===6&&new Set(calls).size===1),true);
+  assert.equal(await page.evaluate(()=>calls.length===9&&new Set(calls).size===1),true);
   assert.deepEqual(await schedule(),[]);
   await panel.locator('[data-rf=archive]').evaluate(b=>b.click());
   assert.deepEqual(await schedule(),[0]);
@@ -243,6 +244,49 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   await start();
   await page.evaluate(()=>{document.querySelector('main').dataset.v3tab='role';jobs.shift().fn();});
   assert.equal(await page.evaluate(()=>calls.length),1);
+  assert.deepEqual(errors,[]);
+});
+
+test('a cold CS2 archive adds lines then team prices after the first five checks',async t=>{
+  const {page,errors,start,schedule,panel}=await archivePage(t);
+  await start(true,0,105,'cs2','',0);
+  const check=async (ms,count,complete=false)=>{
+    assert.deepEqual(await schedule(),[ms]);
+    await page.evaluate(()=>{jobs.shift().fn();build();build();});
+    assert.deepEqual(await schedule(),[]);
+    await page.evaluate(({count,complete})=>{
+      const doc=reply(count,true);
+      if(complete){
+        delete doc.data.archive_pending;
+        doc.data.rows.slice(0,70).forEach(row=>row.win_p=.65);
+      }
+      answer(doc);
+    },{count,complete});
+  };
+  for(const ms of [1500,3000,15000,30000,60000])await check(ms,ms===60000?29:0);
+  assert.match(await panel.innerText(),/29 saved lines/);
+  const before=await page.evaluate(()=>{
+    const box=document.querySelector('main');
+    window.rank=box.querySelector('[data-rf-opt=spot]');
+    rank.value='3';rank.dispatchEvent(new Event('change',{bubbles:true}));
+    window.region=box.querySelector('.rx-scroll');
+    window.watched=box.querySelectorAll('tbody tr')[6];
+    region.focus({preventScroll:true});
+    box.scrollTop+=watched.getBoundingClientRect().top-box.getBoundingClientRect().top-5;
+    return watched.getBoundingClientRect().top;
+  });
+  await check(75000,51);
+  assert.match(await panel.innerText(),/51 saved lines/);
+  assert.equal(await panel.locator('[data-rf-opt=odds]').count(),0);
+  await check(8000,51); // borrow one check while the new receipt is still warm
+  await check(367000,51,true); // give back the time, last check still at 559.5 s
+  assert.equal(await panel.locator('[data-rf-opt=odds]').count(),1);
+  assert.equal(await page.evaluate(y=>document.activeElement===region&&rank.value==='3'&&
+    watched.isConnected&&Math.abs(watched.getBoundingClientRect().top-y)<=1,before),true);
+  assert.equal(await panel.locator('[data-rf=archive]').count(),0);
+  await page.evaluate(()=>{build();build();});
+  assert.deepEqual(await schedule(),[]);
+  assert.equal(await page.evaluate(()=>calls.length),9);
   assert.deepEqual(errors,[]);
 });
 

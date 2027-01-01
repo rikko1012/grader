@@ -365,10 +365,11 @@ def _peer_doc(api, srv, x, started=None):
         verified, pending = recent
     # This tab publishes historical row prices only. Tonight's separate team
     # price feeds a top-level field discarded by _public, never these rows.
-    doc = R.similar(x, data, R.prices(), list(verified.values()))
+    prices = R.peer_prices()
+    doc = R.similar(x, data, prices, list(verified.values()))
     if recent is not None:
         doc["_rechecked"] = True
-    if pending:
+    if pending or isinstance(prices, R.PendingPrices):
         doc["archive_pending"] = True
     import hltv_maps
     names = {}
