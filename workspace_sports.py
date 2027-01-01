@@ -512,16 +512,19 @@ def _service(srv, path, query, etag, timeout):
     if etag:
         head["If-None-Match"] = etag
     try:
-        with _open_routed(base, path_q, head, timeout) as r:
-            raw = r.read(RESP_MAX + 1)
-            if len(raw) > RESP_MAX:
-                raise Down("response over the cap")
-            if r.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
-            if path == "/api/sports/archive":
-                _hold(path, query).pop("streak", None)            # it answers: the failures were not in a row
-            _kalshi_said(path, r.headers)
-            return 200, raw, r.headers.get("ETag")
+        import background_turn
+        with background_turn.wait_turn():
+            with _open_routed(base, path_q, head, timeout) as r:
+                raw = r.read(RESP_MAX + 1)
+                hdrs = r.headers
+        if len(raw) > RESP_MAX:
+            raise Down("response over the cap")
+        if hdrs.get("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
+        if path == "/api/sports/archive":
+            _hold(path, query).pop("streak", None)            # it answers: the failures were not in a row
+        _kalshi_said(path, hdrs)
+        return 200, raw, hdrs.get("ETag")
     except urllib.error.HTTPError as e:
         if e.code == 304:
             _kalshi_said(path, e.headers)

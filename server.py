@@ -566,7 +566,12 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         if not hit and background_turn.hint_primary(key, _INFLIGHT, joining=True) and not ev.is_set():
             background_turn.discovered_busy()
             return _ADMISSION_BUSY
-        if not ev.wait(900 if wait is None else wait):
+        if getattr(ev, "admitted", False) or background_turn.slots_busy():
+            with background_turn.wait_turn():
+                done = ev.wait(900 if wait is None else wait)
+        else:
+            done = ev.wait(900 if wait is None else wait)
+        if not done:
             if wait is not None:
                 if _large(key):
                     background_turn.cold_failure(_large_kind(key), "wait_timeouts", key=key)

@@ -420,3 +420,200 @@ def test_cs2_and_lol_unaffected_by_restart_boards_switch(restart_env, monkeypatc
     e["same"], e["have"], e["prices"] = lr._sources("cs2", t0)
     assert not lr._still_valid_on_outage("cs2", e, t0 + lr.LIVE_S + 5)
     assert not lr._still_valid_on_outage("lol", e, t0 + lr.LIVE_S + 5)
+
+
+def test_nested_shared_waiters_yield_heavy_slot_preventing_1246_cascade(monkeypatch):
+    """Reproduces the 12:46-12:50Z non-restart 503 burst (market-edge 25, more-props 11+,
+    team-odds 15, board 1): when 1 slow sports board holds a heavy slot and 2 dependent
+    builds (market-edge, more-props) wait on its in-flight event, OFF pins all 3 slots
+    and turns unrelated cold requests into 503 _ADMISSION_BUSY. ON yields the waiters'
+    slots during ev.wait(), keeping unrelated sports/routes at 0 refusals."""
+    import background_turn as bt
+    import membudget
+
+    monkeypatch.setattr(membudget, "worker_headroom", lambda *a, **kw: {"allowed": True, "headroom_mb": 4000, "required_mb": 0, "reason": "ready"})
+    monkeypatch.setattr(bt, "COLD_WAIT_S", 0.25)
+
+    for mode, want_ok in (("0", False), ("1", True)):
+        monkeypatch.setenv(FLAG, mode)
+        with server._RG:
+            server._RESULTS.clear()
+            server._INFLIGHT.clear()
+        bt.COUNTS["high"] = 0
+        slow_entered = threading.Event()
+        release_slow = threading.Event()
+        waiters_started = [threading.Event(), threading.Event()]
+        outcomes = {}
+
+        def slow_board():
+            slow_entered.set()
+            release_slow.wait(3.0)
+            return 200, b'{"board":"nba"}'
+
+        def dep_build(idx, label):
+            def fn():
+                waiters_started[idx].set()
+                return server.shared(("ws_sports", "nba", "u1"), slow_board, ttl=20)
+            outcomes[label] = server.shared((label, "nba"), fn, ttl=20)
+
+        t0 = threading.Thread(target=lambda: outcomes.setdefault("board", server.shared(("ws_sports", "nba", "u1"), slow_board, ttl=20)))
+        t0.start()
+        assert slow_entered.wait(2.0)
+
+        t1 = threading.Thread(target=dep_build, args=(0, "ws_market_edge"))
+        t2 = threading.Thread(target=dep_build, args=(1, "ws_more_props"))
+        t1.start(); t2.start()
+        assert waiters_started[0].wait(2.0) and waiters_started[1].wait(2.0)
+        time.sleep(0.08)
+
+        # Unrelated cold requests arrive while slow_board is still running and t1/t2 wait on it:
+        unrelated = {}
+        def run_other(key):
+            unrelated[key] = server.shared(key, lambda: (200, b'{"ok":true}'), ttl=20)
+
+        others = [
+            threading.Thread(target=run_other, args=(("ws_market_edge", "cs2"),)),
+            threading.Thread(target=run_other, args=(("ws_more_props", "nhl"),)),
+            threading.Thread(target=run_other, args=(("ws_team_odds", "dota"),)),
+        ]
+        for t in others:
+            t.start()
+        for t in others:
+            t.join(3.0)
+
+        release_slow.set()
+        for t in (t0, t1, t2):
+            t.join(3.0)
+
+        assert bt.COUNTS["running"] == 0
+        assert bt.COUNTS["high"] <= bt.MAX_LEADERS
+        if want_ok:
+            assert all(v[0] == 200 for v in unrelated.values()), unrelated
+            assert bt.report()["slot_yields"] >= 2
+        else:
+            assert any(v is server._ADMISSION_BUSY for v in unrelated.values()), unrelated
+
+
+def test_queued_board_and_dependent_waiters_never_deadlock_on_heavy_slots(monkeypatch):
+    """Breaks the AB-BA deadlock: when a board registers in _INFLIGHT while waiting for a
+    heavy slot and dependent builds hold all 3 slots waiting on that board's event, ON
+    yields their slots so the board immediately runs and all 4 finish cleanly."""
+    import background_turn as bt
+    import membudget
+
+    monkeypatch.setattr(membudget, "worker_headroom", lambda *a, **kw: {"allowed": True, "headroom_mb": 4000, "required_mb": 0, "reason": "ready"})
+    monkeypatch.setattr(bt, "COLD_WAIT_S", 0.35)
+    monkeypatch.setenv(FLAG, "1")
+    with server._RG:
+        server._RESULTS.clear()
+        server._INFLIGHT.clear()
+
+    board_key = ("ws_expansion", "soccer", "u1")
+    hold = threading.Event()
+    holders_ready = [threading.Event() for _ in range(3)]
+    results = {}
+
+    # Fill all 3 slots momentarily so board_key queues in _wait_slot after inserting _INFLIGHT
+    def holder(i):
+        def fn():
+            holders_ready[i].set()
+            hold.wait(2.0)
+            # Now call board_key while holding our slot!
+            return server.shared(board_key, lambda: (200, b'{"soccer":1}'), ttl=20)
+        results[f"dep{i}"] = server.shared((f"ws_market_edge", f"s{i}"), fn, ttl=20)
+
+    hs = [threading.Thread(target=holder, args=(i,)) for i in range(3)]
+    for t in hs:
+        t.start()
+    for ev in holders_ready:
+        assert ev.wait(2.0)
+
+    # Start board_key — it registers _INFLIGHT and queues in _wait_slot (all 3 slots busy)
+    tb = threading.Thread(target=lambda: results.setdefault("board", server.shared(board_key, lambda: (200, b'{"soccer":1}'), ttl=20)))
+    tb.start()
+    deadline = time.monotonic() + 2.0
+    while board_key not in server._INFLIGHT and time.monotonic() < deadline:
+        time.sleep(0.005)
+    time.sleep(0.03)
+
+    # Release holders into server.shared(board_key) -> they yield their slots -> board runs immediately!
+    t0 = time.monotonic()
+    hold.set()
+    for t in (*hs, tb):
+        t.join(3.0)
+    elapsed = time.monotonic() - t0
+    assert bt.COUNTS["running"] == 0
+    assert all(results.get(k, (0,))[0] == 200 for k in ("board", "dep0", "dep1", "dep2")), results
+    assert elapsed < 0.30, f"deadlocked or stalled: {elapsed:.2f}s"
+
+
+def test_slow_sports_http_reads_yield_heavy_slots_during_network_io(monkeypatch):
+    """When Sports CPU is throttled (83%) and 3 sports HTTP calls take seconds in urlopen/read,
+    OFF pins all 3 heavy slots so unrelated market-edge/more-props/team-odds return 503.
+    ON yields _HEAVY during workspace_sports._service socket I/O and reacquires before
+    decompression/JSON parse, giving 0 refusals while keeping peak active builds <= 3."""
+    import background_turn as bt
+    import membudget
+    import workspace_sports as ws
+
+    monkeypatch.setattr(membudget, "worker_headroom", lambda *a, **kw: {"allowed": True, "headroom_mb": 4000, "required_mb": 0, "reason": "ready"})
+    monkeypatch.setattr(bt, "COLD_WAIT_S", 0.25)
+    monkeypatch.setattr(ws, "_token", lambda srv: ("tok", "http://sports.local"))
+
+    for mode, want_ok in (("0", False), ("1", True)):
+        monkeypatch.setenv(FLAG, mode)
+        with server._RG:
+            server._RESULTS.clear()
+            server._INFLIGHT.clear()
+        bt.COUNTS["high"] = 0
+        entered = [threading.Event() for _ in range(3)]
+        release = threading.Event()
+        idx_lock = threading.Lock()
+        idx = [0]
+
+        class FakeResp:
+            headers = {"ETag": '"e1"'}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, _n=-1):
+                release.wait(3.0)
+                return b'{"ok":true}'
+
+        def slow_open(base, path_q, head, timeout):
+            with idx_lock:
+                i = idx[0]
+                idx[0] += 1
+            if i < 3:
+                entered[i].set()
+            return FakeResp()
+
+        monkeypatch.setattr(ws, "_open_routed", slow_open)
+
+        def slow_sports(tag):
+            def fn():
+                st, raw, _ = ws._service(server, "/api/sports/board", {"league": tag}, None, 5.0)
+                return st, raw
+            return server.shared(("ws_sports", tag), fn, ttl=20)
+
+        slow_threads = [threading.Thread(target=slow_sports, args=(f"lg{i}",)) for i in range(3)]
+        for t in slow_threads:
+            t.start()
+        for ev in entered:
+            assert ev.wait(2.0)
+        time.sleep(0.06)
+
+        # Unrelated market-edge / more-props / team-odds arrive while all 3 sports reads block on I/O
+        got = {}
+        for k in (("ws_market_edge", "cs2"), ("ws_more_props", "nhl"), ("ws_team_odds", "cs2")):
+            got[k] = server.shared(k, lambda: (200, b'{"ok":1}'), ttl=20)
+
+        release.set()
+        for t in slow_threads:
+            t.join(3.0)
+
+        assert bt.COUNTS["running"] == 0
+        assert bt.COUNTS["high"] <= bt.MAX_LEADERS
+        if want_ok:
+            assert all(v[0] == 200 for v in got.values()), got
+        else:
+            assert all(v is server._ADMISSION_BUSY for v in got.values()), got
