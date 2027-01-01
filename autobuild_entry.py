@@ -107,7 +107,7 @@ def decided_return(masses, rates):
 
 def screen(book, kind, size, legs):
     import slip_quality
-    if not slip_quality.priced():
+    if not slip_quality.priced(letters=True):        # Auto-build's own screen
         return None
     return Screen(book, kind or ("power" if book == "prizepicks" else "standard"), size, legs)
 
@@ -122,7 +122,7 @@ def audit_inputs(slips, book, kind, size, screen=None, *, linked=False):
         return
     try:
         import slip_quality
-        enabled = slip_quality.priced()
+        enabled = slip_quality.priced(letters=True)
         if not linked and enabled != (screen is not None):
             return  # settings changed during search, so omit ambiguous evidence
         kind = kind or ("power" if book == "prizepicks" else "standard")

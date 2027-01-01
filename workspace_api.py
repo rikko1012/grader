@@ -1300,7 +1300,7 @@ def _recommendation_scout(sport, raw, side, now):
     return sc if research or units_all.approved(sc) else None
 
 
-def _expansion_model_hold(sport, raw):
+def _expansion_model_hold(sport, raw, *, letters=False):
     """A native letter can have an explicit model hold only on its member copy.
     Rolling back the optional selection check must not reopen that offer. A
     zero alone is not a hold under the independent letter and reserve rules.
@@ -1314,7 +1314,7 @@ def _expansion_model_hold(sport, raw):
             or s.get("grade") not in sq.EXPANSION_GRADES):
         return False
     member = (grade_every.member_row(sport, raw).get("scout") or {})
-    return member.get("no_stake") == "model_hold" and not sq.price_zero(member)
+    return member.get("no_stake") == "model_hold" and not (letters and sq.price_zero(member))
 
 
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
@@ -1322,14 +1322,17 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
     result = _check_sport(srv, l, snap, feeds, now, allowed, automated=automated, generated=generated)
     if not automated:
         return result
-    priced = sq.priced()
+    import offer_sizing
+    # Only a leg the slip generator made follows its letters rule (SCOUT_AB_LETTERS_0101). Prop of the Day (automated, never generated)
+    # and every other automated check keep the offered-price decision and its _recommendation_units exactly as before.
+    priced = sq.priced(letters=True) if generated else offer_sizing.selection_enabled()
     if (not priced and l["sport"] not in sq.EXPANSION_SPORTS) or not result.get("ok"):
         return result
     x = result.get("_x")
     try:
         rec = x if "_every" in result else _leg_record(l["sport"], x)
         if not priced:
-            if not _expansion_model_hold(l["sport"], rec):
+            if not _expansion_model_hold(l["sport"], rec, letters=generated):
                 return result
             sc = None
         else:
@@ -5194,7 +5197,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 if (sport == "cs2" and rec["state"]["kind"] == "ok" and rec["scout"].get("side")
                         and not gen_sports.readable(sport, x, raw, rec)):
                     rec = dict(rec, gen_why="no_forecast")
-                if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x)):
+                if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x, letters=True)):
                     rec = dict(rec, gen_why=why)
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
                     rec = dict(rec, _ab_profile=x["ab_profile"])
@@ -5218,7 +5221,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 if laid:                                   # and the lines only the apps' newest lists have
                     more, extra = gen_sports.listed(sport, laid, now)
                     recs = recs + more
-        if sq.priced():
+        if sq.priced(letters=True):
             # Do this after the shared and listing-only rows have been added.
             # The presentation layer also serves cards, saved views and manual
             # receipts. It must never inherit this more restrictive pool.
@@ -5230,7 +5233,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 recs[i] = offer_sizing.for_selection(candidate, original)
         elif sport in sq.EXPANSION_SPORTS:
             for i, (_, raw) in enumerate(rows):
-                if _expansion_model_hold(sport, raw):
+                if _expansion_model_hold(sport, raw, letters=True):
                     recs[i] = dict(recs[i], gen_why="no_stake")
         del rows
         feed_states = _gen_feeds(snap)
@@ -5713,13 +5716,13 @@ def _why_not_leg(snap, sport, book, rid):
         rec = raw or (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
                       else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
         now = datetime.now(timezone.utc)
-        code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True)
+        code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True, letters=True)
         if code is None and sport == "cs2" and x is not None and not gen_sports.readable(sport, x, rec, rec):
             return "no_forecast"
         if code in gen_sports.OWN and sport not in NEW_SPORTS and gen_sports.board_on():          # gen-2: what the board shows for it is the reason
             new, why = gen_sports.board_row(sport, x, rec, snap)
             if new:
-                return sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True) or "stale"
+                return sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True, letters=True) or "stale"
             code = why or code
     except (KeyError, TypeError, ValueError, AttributeError):
         return "invalid"

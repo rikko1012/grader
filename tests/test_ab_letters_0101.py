@@ -52,7 +52,7 @@ def zero(reason, text, **more):
 PASS = [zero("price_pending", sz.PRICE_PENDING),
         zero("entry_price", "PrizePicks Power 2-pick reference needs 57.74%. The estimate is 56.88% excluding pushes."),
         zero("entry_price", "The original estimate of 56.10% does not clear 57.74% on this offer."),
-        zero("model_hold", sz.ALLOCATED_ZERO),
+        zero("model_hold", sq.ALLOCATED_ZERO),
         zero("price_pending", sz.PRICE_PENDING, ga="ga-1")]
 STAY = [zero("model_hold", "Research only."), zero("model_hold", "The model has a hold on this offer."),
         zero("model_hold", "The original forecast favors the other side."),
@@ -98,29 +98,32 @@ def test_a_sports_own_letter_at_0u_is_a_leg_again_and_a_held_one_never(monkeypat
     native, newer = rec_of(sc), rec_of(dict(sc, ga="ga-1"), sport="nhl", pick_ok=True, result_ok=True)
     board = rec_of(dict(sc, ga="ga-1"), gen_board=True, pick_ok=True, result_ok=True)
     for r in (native, newer, board):
-        assert not sq.stake_denied(r) and sq.exclusion(r, now, None, True) is None
+        assert not sq.stake_denied(r, letters=True) and sq.exclusion(r, now, None, True, letters=True) is None
+        assert sq.exclusion(r, now, None, True) is not None          # no caller but Auto-build gets the letters rule
         assert sq.pool([r], now=now, research_ok=True)[0]
-    assert gen_sports.letter_ok(board)
+    assert gen_sports.letter_ok(board, letters=True) and not gen_sports.letter_ok(board)
     for bad in STAY:
         for r in (rec_of(bad), rec_of(bad, sport="nhl", pick_ok=True, result_ok=True), rec_of(bad, gen_board=True, pick_ok=True, result_ok=True)):
-            assert sq.exclusion(r, now, None, True) is not None, bad
+            assert sq.exclusion(r, now, None, True, letters=True) is not None, bad
             assert not sq.pool([r], now=now, research_ok=True)[0]
-        assert not gen_sports.letter_ok(rec_of(bad))
+        assert not gen_sports.letter_ok(rec_of(bad), letters=True)
     monkeypatch.setenv(SWITCH, "0")
     for r in (native, newer, board):
-        assert sq.exclusion(r, now, None, True) == "no_stake" and not gen_sports.letter_ok(r)
+        assert sq.exclusion(r, now, None, True, letters=True) == "no_stake" and not gen_sports.letter_ok(r, letters=True)
 
 
 def test_the_price_screens_of_dec_27_28_are_under_the_switch(monkeypatch):
     for k in ("SCOUT_SELECTION_PRICE", "SCOUT_GRADE_VALUE"):
         monkeypatch.setenv(k, "1")
     monkeypatch.setenv(SWITCH, "1")
-    assert not sq.priced() and autobuild_entry.screen("prizepicks", "power", 2, []) is None
-    assert sq.book_floor("nfl", "none") == sq.SHARP_DISAGREE_FAIR_P
+    assert not sq.priced(letters=True) and autobuild_entry.screen("prizepicks", "power", 2, []) is None
+    assert sq.book_floor("nfl", "none", letters=True) == sq.SHARP_DISAGREE_FAIR_P
+    assert sq.priced() and sq.book_floor("nfl", "none") == .5          # everyone else: today's pricing, whatever the switch says
     monkeypatch.setenv(SWITCH, "0")
-    assert sq.priced() and autobuild_entry.screen("prizepicks", "power", 2, []) is not None and sq.book_floor("nfl", "none") == .5
+    assert sq.priced(letters=True) and autobuild_entry.screen("prizepicks", "power", 2, []) is not None and sq.book_floor("nfl", "none", letters=True) == .5
+    assert sq.priced() and sq.book_floor("nfl", "none") == .5
     monkeypatch.setenv("SCOUT_SELECTION_PRICE", "0")
-    assert not sq.priced()
+    assert not sq.priced(letters=True) and not sq.priced()
 
 
 # ------------------------------------------------------------------------------------------------------------- the whole way

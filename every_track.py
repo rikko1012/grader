@@ -295,10 +295,10 @@ def picked(srv, leg, now):
     wa = _wa()
     got = _find(srv, leg["sport"], leg["book"], leg["row_id"])
     import slip_quality as sq
-    if got and (got["rec"].get("price_ladder_only") or sq.source_exclusion(got["rec"], got.get("x"))):
+    if got and (got["rec"].get("price_ladder_only") or sq.source_exclusion(got["rec"], got.get("x"), letters=True)):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     rec = grade_every.member_row(leg["sport"], got["rec"]) if got else None
-    if rec and sq.source_exclusion(rec):
+    if rec and sq.source_exclusion(rec, letters=True):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     side_line = bool(rec) and bool((rec.get("scout") or {}).get("std"))
     res = None if side_line else check(srv, leg, now, generated=True)
@@ -349,14 +349,14 @@ def board_pick(srv, leg, snap, feeds, now):
         if not got:
             return check(srv, leg, now)
         raw = got["rec"]
-    if (raw and raw.get("price_ladder_only")) or sq.source_exclusion(raw, x):
+    if (raw and raw.get("price_ladder_only")) or sq.source_exclusion(raw, x, letters=True):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     snap = dict(snap or {})
     if not gen_sports.needs_board(sport, raw, now):
         # A previously eligible leg can have a changed payout without
         # moving its line or losing its letter. Check the same offer again.
         import offer_sizing
-        if sq.priced():
+        if sq.priced(letters=True):
             current = grade_every.member_row(sport, raw)
             s = (offer_sizing.for_selection(current, raw) or {}).get("scout") or {}
             if s.get("sizing") and s.get("no_stake"):
@@ -375,7 +375,7 @@ def board_pick(srv, leg, snap, feeds, now):
     codes = {p["code"] for p in problems}
     if (seen.get("scout") or {}).get("std"):
         problems.append(wa._pr(1, "side", "This is no longer the standard line for the prop."))
-    elif not gen_sports.letter_ok(gen_sports.checked_layer(seen, x)):
+    elif not gen_sports.letter_ok(gen_sports.checked_layer(seen, x), letters=True):
         problems.append(wa._pr(2, "not_gradable", NO_LETTER))
     elif side != seen["scout"]["side"]:
         problems.append(wa._pr(2, "not_gradable", "Grader grades the other side of this line."))
@@ -385,7 +385,7 @@ def board_pick(srv, leg, snap, feeds, now):
             problems.append(wa._pr(2, "display_mismatch", _now_text(view, side), swap=True))
         if res["current"].get("no_result"):
             problems.append(wa._pr(2, "not_gradable", res["current"]["no_result"]))
-        elif rec is None or sq.exclusion(rec, now, None, True) not in (None, "started"):
+        elif rec is None or sq.exclusion(rec, now, None, True, letters=True) not in (None, "started"):
             problems.append(wa._pr(2, "not_gradable", NOT_NOW))
         res = dict(res, current=dict(res["current"], shown=view))
     return dict(res, ok=not problems, problems=problems)

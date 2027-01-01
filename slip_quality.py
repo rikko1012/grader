@@ -146,14 +146,17 @@ def letters_on():
     return os.environ.get("SCOUT_AB_LETTERS_0101", "1").strip() != "0"
 
 
-def priced():
-    """Auto-build applies the offered-price selection rules: the selection switches are on and the letters rule is off."""
+def priced(letters=False):
+    """The offered-price selection rules apply here. letters=True is passed by Auto-build alone (its pool, its final check, its slips):
+    there the letters rule, when on, sets them aside. The board (grade_every), Prop of the Day, a member's own pick, community slips and
+    every other caller never pass it and read today's pricing whatever SCOUT_AB_LETTERS_0101 says (tests/test_ab_letters_scope_0101.py)."""
     import offer_sizing
-    return offer_sizing.selection_enabled() and not letters_on()
+    return offer_sizing.selection_enabled() and not (letters and letters_on())
 
 
 # the no_stake reasons the offered-price check alone writes on a line whose model forecast and letter stand
 PRICE_ZERO = ("price_pending", "entry_price", "model_hold")
+ALLOCATED_ZERO = "The model allocated 0U to this line."      # the very words offer_sizing._apply writes for a plain model 0U (pinned by a test)
 _HELD_KEYS = ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability", "uncalibrated", "unavailable",
               "side_unavailable", "shadow", "hltv_retry", "pb")
 
@@ -162,7 +165,8 @@ def price_zero(sc):
     """The board prints 0U on this line only because of the offered-price check (offer_sizing): its letter rests on the sport's own
     forecast and nothing holds it. True only with the letters rule on. Never true for a hold, a withheld chance, a contained letter, a
     research or comparison estimate (ap), a line with no forecast behind its letter (grade_only, unmatched_forecast, missing_history,
-    pair_research), a CS2 zero (model_zero, cs2_history) or a forecast that favors the other side."""
+    pair_research), a CS2 zero (model_zero, cs2_history) or a forecast that favors the other side. Asked by Auto-build only (the callers
+    that pass letters=True): no board row, Prop of the Day or member's own pick reads it."""
     if not letters_on() or not isinstance(sc, dict):
         return False
     import offer_sizing
@@ -176,7 +180,7 @@ def price_zero(sc):
         return False
     text = text.removesuffix("Stake 0U.").strip()
     if reason == "model_hold":                      # the same reason is written for a held offer and for the other side: only the plain 0U passes
-        return text == offer_sizing.ALLOCATED_ZERO
+        return text == ALLOCATED_ZERO
     if reason == "price_pending":
         return text == offer_sizing.PRICE_PENDING
     return " needs " in text or " does not clear " in text      # entry_price: the sentence made from this offer's own price
@@ -195,15 +199,15 @@ def _is_zero_signal(sport, stat, period):
     return False
 
 
-def book_floor(sport, book, line_type="standard"):
-    """The lowest books' chance a leg of this sport and app may have."""
+def book_floor(sport, book, line_type="standard", *, letters=False):
+    """The lowest books' chance a leg of this sport and app may have. letters: see priced()."""
     import offer_sizing
     need = SHARP_NEED.get((sport, book)) if (line_type or "standard") == "standard" else None
-    floor = 0.5 if priced() else SHARP_DISAGREE_FAIR_P
+    floor = 0.5 if priced(letters) else SHARP_DISAGREE_FAIR_P
     return max(floor, need - SHARP_DISAGREE_PTS) if need else floor
 
 
-def book_disagrees(rec, relaxed=False):
+def book_disagrees(rec, relaxed=False, *, letters=False):
     """The exact line's market favors the other side or misses a stricter floor.
     Only legacy builds relax this check to fill a short batch."""
     side = (rec.get("scout") or {}).get("side")
@@ -213,9 +217,10 @@ def book_disagrees(rec, relaxed=False):
         return False
     # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
     import offer_sizing
-    if relaxed and not priced():
+    if relaxed and not priced(letters):
         return p / (p + other) < SHARP_DISAGREE_FAIR_P
-    return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
+    return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"),
+                                        letters=letters)
 
 
 def page_rules():
@@ -224,8 +229,8 @@ def page_rules():
         return None
     books = part_on("books")
     return {"research_grades": list(research_grades()), "skip": [list(z) for z in ZERO_SIGNAL_MARKETS] if part_on("markets") else [],
-            "book_floor": book_floor(None, None) if books else 0,
-            "book_floors": {f"{s}|{b}": round(book_floor(s, b), 5) for s, b in SHARP_NEED} if books else {}}
+            "book_floor": book_floor(None, None, letters=True) if books else 0,       # Auto-build's own cut ("Build around this")
+            "book_floors": {f"{s}|{b}": round(book_floor(s, b, letters=True), 5) for s, b in SHARP_NEED} if books else {}}
 
 
 # Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
@@ -454,7 +459,7 @@ def source_holds_on():
     return os.environ.get("SCOUT_GEN_SOURCE_HOLDS", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def stake_denied(rec):
+def stake_denied(rec, *, letters=False):
     """An explicit veto survives a stale positive display or an old pool approval.
 
     A native zero or closed letter alone can still have an independent board stake.
@@ -470,18 +475,18 @@ def stake_denied(rec):
             # price cannot remove an evidence hold, even on an old pool copy.
             or (rec.get("sport") in EXPANSION_SPORTS and sc.get("ga") == "ga-1" and not sc.get("ap"))
             or (reason == "grade_only" and rec.get("gen_board") is True)
-            or bool(reason and sc.get("sizing") and not price_zero(sc))
-            or (rec.get("gen_board") is True and not units_all.positive(sc.get("units")) and not price_zero(sc)))
+            or bool(reason and sc.get("sizing") and not (letters and price_zero(sc)))
+            or (rec.get("gen_board") is True and not units_all.positive(sc.get("units")) and not (letters and price_zero(sc))))
 
 
-def source_exclusion(rec, x=None):
+def source_exclusion(rec, x=None, *, letters=False):
     """Auto-build only. Consult the native record before a board read can replace it,
     and the displayed estimate afterwards. Closed letters alone remain eligible."""
     if x and (x.get("pe") is False or x.get("pb") or x.get("no_stake") in ("no_edge", "push_basis", "model_zero")):
         return "no_stake"
     if source_holds_on() and (why := _source_hold(rec, x)):
         return why
-    return "no_stake" if stake_denied(rec) else None
+    return "no_stake" if stake_denied(rec, letters=letters) else None
 
 
 def _source_hold(rec, x):
@@ -575,9 +580,10 @@ def _quote_until(rec, at=None):
     return end
 
 
-def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
+def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False, *, letters=False):
     """None when this record is a pool leg, else the reason it is not. feeds: {platform: {"state"}} of the record's sport.
-    relaxed: allow reserve grades. Only legacy builds also relax the market floor."""
+    relaxed: allow reserve grades. Only legacy builds also relax the market floor.
+    letters: Auto-build's own call (pool, final check); see priced(). Without it the answer never depends on SCOUT_AB_LETTERS_0101."""
     sport, sc, offer = rec.get("sport"), rec.get("scout") or {}, rec.get("offer") or {}
     book, side = offer.get("platform"), sc.get("side")
     if book not in PLATFORMS:
@@ -590,7 +596,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     newer = board or sport in NEWER_SPORTS and gen_all_on()
     if sport not in SPORTS and not newer:
         return "sport"
-    if why := source_exclusion(rec):
+    if why := source_exclusion(rec, letters=letters):
         return why
     if sc.get("stake_basis") == "board" and (type(sc.get("stake_until")) not in (int, float)
                                             or now.timestamp() >= _leg_epoch(sc["stake_until"])):
@@ -664,7 +670,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     mkt = rec.get("market") or {}
     if part_on("markets") and _is_zero_signal(sport, mkt.get("stat"), mkt.get("period")):
         return "zero_signal"
-    if part_on("books") and book_disagrees(rec, relaxed):
+    if part_on("books") and book_disagrees(rec, relaxed, letters=letters):
         return "sharp_disagree"
     grade = sc.get("grade")
     if newer:
@@ -690,7 +696,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     else:
         if grade not in (RESEARCH_GRADES if relaxed else research_grades()) and not (relaxed and sc.get("paid_from") in RESEARCH_GRADES):
             return "grade"                          # std-1 paid_from: a letter that fell only because the side pays less stays in the reserve
-        if sc.get("no_stake") and not price_zero(sc):
+        if sc.get("no_stake") and not (letters and price_zero(sc)):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
         if not research_ok:
             return "research"
@@ -814,7 +820,7 @@ def make_leg(rec, table):
         anchor = q
         # Zero-push offers skip the three-outcome conversion above but
         # still use the same independent prior, with all outcomes decided.
-        if priced() and (typed or sc.get("p_push") == 0):
+        if priced(letters=True) and (typed or sc.get("p_push") == 0):
             anchor = (0.5 + (p_rank - 0.5) * RESEARCH_WEIGHT) * (decided if typed else 1.0)
         selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, anchor, PRIOR_K)
     if newer:                                       # its place counts what the side pays: 60% at 0.8x is not a 60% pick
@@ -879,13 +885,13 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
     reserve: optional candidates for a short batch, counted as excluded until used. With selection pricing on,
     only weaker letters that also clear the adjusted price check qualify. Legacy replays can relax the book floor."""
     import offer_sizing
-    price_guard = priced()
+    price_guard = priced(letters=True)               # the pool is Auto-build's own
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
     for rec in records or ():
         try:
-            r = exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok)
+            r = exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, letters=True)
         except (KeyError, TypeError, AttributeError):
             r = "invalid"
         if r is None:
@@ -897,7 +903,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 leg, r = None, "invalid"
         if r in ("grade", "sharp_disagree") and reserve is not None and rec["sport"] in ("nba", "nfl") and not rec.get("gen_board"):
             try:
-                if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True) is None:
+                if exclusion(rec, now, None if feeds is None else feeds.get(rec.get("sport")) or {}, research_ok, relaxed=True, letters=True) is None:
                     spare = dict(make_leg(rec, table), reserve=r)
                     if spare["grade"] == "Lean":        # its B or C fell to a Lean because the side pays less (std-1): the build says so
                         spare["fill"], spare["margin"] = fill_of(spare)
@@ -912,7 +918,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 pass
         if r == "grade" and reserve is not None and rec["sport"] in NEWER_SPORTS:
             try:
-                if exclusion(rec, now, None if feeds is None else feeds.get(rec["sport"]) or {}, research_ok, relaxed=True) is None:
+                if exclusion(rec, now, None if feeds is None else feeds.get(rec["sport"]) or {}, research_ok, relaxed=True, letters=True) is None:
                     spare = make_leg(rec, table)
                     tier, margin = fill_of(spare)
                     if not price_guard or _supported_rank(rec, spare, reserve=True):
