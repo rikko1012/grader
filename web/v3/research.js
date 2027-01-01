@@ -974,8 +974,8 @@
    const paneText=(id,from)=>id==='community'&&slips?'Slips members shared, with their grades':from[id];
    // Every loaded offer, not just a player's first card. A market is always the hub's
    // own sport|stat key, even when two fantasy providers use the same display name.
-   let rowKept=false;
    let directory=[], marketSearch='',marketTab='all',lastMarket='';
+   let rowKept=false;
    // Only a display preference. Store no player, member or betting information.
    try{H.marketRates=localStorage.getItem('pg:market-rates')==='1';}catch{}
    const marketText = s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'');
