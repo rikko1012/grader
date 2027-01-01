@@ -727,6 +727,31 @@ html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radiu
   .sc-bd-cards .k{margin:0}
 }
 
+/* Keep the first card under the market shortcuts on an empty board load.
+   A rendered rail (including the early packet) already occupies this space.
+   The leading shapes are part of the placeholder, never real controls. */
+@media (max-width:1100px){
+  #hub-board-section[data-rx-mode="board"]:not(.rx-replace,.sc-bd-search,.h-by-game,[data-af-frame],[data-pg-tools="open"])>.rx-markets-nav[hidden]~.h-table-wrap>.sc-bd-cards::before{
+    --slot:min(78px,calc((100vw - 56px) / 4));
+    --step:calc(var(--slot) + 6px);
+    content:"";display:block;grid-column:1/-1;position:relative;top:var(--rx-k-top,6px);
+    height:32px;width:var(--slot);margin:0 0 calc(var(--rx-k-row,48px) - 32px - var(--rx-k-gap,0px)) var(--rx-k-left,16px);
+    border-radius:9px;background:var(--sc-s2);box-shadow:var(--step) 0 var(--sc-s2),calc(2 * var(--step)) 0 var(--sc-s2),calc(3 * var(--step)) 0 var(--sc-s2);
+  }
+}
+@media (min-width:641px) and (max-width:1100px){
+  .sc-bd-cards{--rx-k-row:54px;--rx-k-top:9px}
+}
+@media (min-width:700px) and (max-width:1100px){
+  .sc-bd-cards{--rx-k-gap:10px;--rx-k-left:6px}
+}
+@media (min-width:420px) and (max-width:640px){
+  html[data-app-feel][data-fe-fit] .sc-bd-cards{--rx-k-row:64px;--rx-k-top:14px}
+}
+@media (min-width:641px) and (max-width:1023px) and (orientation:landscape){
+  html[data-app-feel][data-fe-fit] .sc-bd-cards{--rx-k-row:72px;--rx-k-top:18px}
+}
+
 /* reduced motion: no spin, no shimmer, no row fade; the busy state stays visible as a muted, dimmed control */
 @media (prefers-reduced-motion:reduce){
   html[data-ui-v3] #u-hub .h-refresh[aria-busy="true"]{animation:none!important;opacity:.55}

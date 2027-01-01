@@ -2197,3 +2197,50 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > #hub-decision > .h-dec-line:has(>se
     }
   }
 }
+
+/* The line picker has five fields per offer. At phone widths read across
+   one app at a time, keeping both prices beside each other. Single and
+   paired quotes keep their existing side-by-side comparison. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport=cs2] #hub-card-body .h-line-shop > .h-scroll-x:has(>table[data-books=many]){
+  container:cs2-offers / inline-size;
+}
+@container cs2-offers (max-width:560px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport=cs2] #hub-card-body .h-line-shop table[data-books=many]{
+    --offer-type:13px;--offer-tap:44px;
+    --offer-ink:var(--c-text,var(--sc-text));--offer-muted:var(--c-muted,var(--sc-muted));
+    --offer-rule:var(--c-line,var(--sc-hair));--offer-blue:var(--c-blue,var(--sc-accent,#53baff));
+    display:block;min-width:0;width:100%;text-align:left;font-variant-numeric:tabular-nums;
+    & thead{position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+    & tbody{display:grid;gap:4px}
+    & tbody tr{
+      display:grid;grid-template-columns:repeat(12,minmax(0,1fr));align-items:center;
+      padding:0 10px 10px;row-gap:4px;border-block-end:1px solid var(--offer-rule);
+    }
+    & tbody tr.is-selected{background:var(--c-side-selected,var(--sc-s2));border-radius:10px;box-shadow:inset 3px 0 var(--offer-blue);border-color:transparent}
+    & tbody tr td{
+      display:block;float:none;width:auto;min-width:0;margin:0;padding:0;border:0;box-shadow:none;
+      background:none;white-space:normal;overflow-wrap:anywhere;text-wrap:initial;
+      color:var(--offer-ink);font-weight:500;line-height:1.38;font-size:var(--offer-type);text-align:left;
+    }
+    & tbody tr td:first-child{grid-column:1/9;grid-row:1;display:flex;align-items:center;gap:6px;min-height:var(--offer-tap)}
+    & tbody tr td:first-child button{
+      display:flex;align-items:center;justify-content:start;gap:7px;min-width:0;width:100%;
+      min-height:var(--offer-tap);line-height:1.3;font-size:var(--offer-type);font-weight:600;
+      text-align:left;padding:0;white-space:normal;color:var(--offer-ink);
+    }
+    & tbody tr td:first-child span{min-width:0;overflow-wrap:anywhere}
+    & tbody tr td:first-child .pg-book-logo{width:1.3em;height:1.3em;margin-right:5px;vertical-align:middle}
+    & tbody tr td:first-child small{display:inline;color:var(--offer-muted);font-size:.9em}
+    & tbody tr td:first-child b{font:700 1.18em/1.2 var(--c-body,sans-serif);white-space:nowrap;color:var(--offer-ink)}
+    & tbody tr td:last-child{grid-column:9/-1;grid-row:1;text-align:right;color:var(--offer-muted);font-size:calc(var(--offer-type) - 1px)}
+    & tbody tr td:nth-child(2){grid-column:1/7;grid-row:2;padding-right:5px}
+    & tbody tr td:nth-child(3){grid-column:7/-1;grid-row:2;text-align:right}
+    & tbody tr td:nth-child(2)::before{content:"Over ";color:var(--offer-muted)}
+    & tbody tr td:nth-child(3)::before{content:"Under ";color:var(--offer-muted)}
+    & tbody tr td:nth-child(4){grid-column:1/-1;grid-row:3;margin-top:3px}
+    & tbody tr td:nth-child(4) b{white-space:nowrap}
+  }
+  html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport=cs2] #hub-card-body .h-line-shop table[data-books=many]{
+    --offer-type:17px;--offer-tap:59px;
+  }
+}
