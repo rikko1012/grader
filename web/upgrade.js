@@ -1339,6 +1339,29 @@
   // A verified Board allocation can be tracked personally. The separate
   // Auto-build check still requires model funding for these offers.
   const autoBlocked = (r) => adviceBlocked(r) || (R.me?.features?.selection_price === true && r?.scout?.stake_basis === "board" && r.scout.units_model === 0);
+  /* ab-page-0101 (features.ab_letters; rollback SCOUT_AB_LETTERS_0101=0). Auto-build's pool takes a letter that the offered-price check alone
+     put at 0U (slip_quality.price_zero) and a stake the board itself gives. The page refused both, so it threw away slips the server had
+     made. The same rule here, for Auto-build only: alerts, highlights, a member's own add and every stake read keep their own checks, and
+     every hold, other 0U and closed offer stays out. The server's recheck decides after this. */
+  const PRICE_ZERO = ["price_pending", "entry_price", "model_hold"];
+  const ZERO_HELD = ["hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability", "uncalibrated", "unavailable", "side_unavailable", "shadow", "hltv_retry", "pb"];
+  const priceZero = (r) => {
+    const s = r?.scout, z = s?.sizing;
+    if (R.me?.features?.ab_letters !== true || !isObj(z) || !PRICE_ZERO.includes(s.no_stake) || z.reason !== s.no_stake || z.side !== s.side
+        || s.ap || s.pe === false || ZERO_HELD.some((k) => s[k]) || s.offer_fact?.actionable === false || typeof s.stake_reason !== "string") return false;
+    const text = s.stake_reason.replace(/Stake 0U\.$/, "").trim();
+    return s.no_stake === "model_hold" ? text === "The model allocated 0U to this line."
+      : s.no_stake === "price_pending" ? text === "Check the exact entry payout before sizing this pick."
+      : text.includes(" needs ") || text.includes(" does not clear ");
+  };
+  const genBlocked = (r) => {
+    if (R.me?.features?.ab_letters !== true) return autoBlocked(r);
+    if (!priceZero(r)) return adviceBlocked(r);
+    const o = r.offer || {};
+    if (started(r) || o.closed || o.suspended || o.locked || o.promotional || (o.expires_at != null && !(serverNow() < Date.parse(o.expires_at)))) return true;
+    /* every other rule, asked as if the price check had not spoken */
+    return adviceBlocked({ ...r, scout: { ...r.scout, no_stake: null, sizing: null, stake_basis: null, stake_until: null, units: r.scout.units > 0 ? r.scout.units : 0.5 } });
+  };
   function addRefusal(rec, side, late) {
     if (rec.cs2_research_only) return rec.scout.hold.reason;
     const open = layerLeg(rec, late) || personal0u(rec);                /* et-1: the every-line layer's grade is a slip pick; each older reason below stays for every other row */
@@ -1552,7 +1575,7 @@
               || (l.stat != null && l.stat !== r.market.stat)
               || (l.period != null && l.period !== r.market.period)
               || (l.player_key != null && l.player_key !== r.player.key)
-              || r.scout?.chance_withheld || (R.me?.features?.ga_guards ? autoBlocked(r) : stakeExpired(r))) return null;
+              || r.scout?.chance_withheld || (R.me?.features?.ga_guards ? genBlocked(r) : stakeExpired(r))) return null;
           return r;
         });
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
@@ -1705,7 +1728,7 @@
         const terms = R.me?.features?.draft_terms === true ? draftInfo(l, now) : null;
         if (terms?.until > now) next = Math.min(next, terms.until);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (held || (timed && stakeExpired(row)) || (row && R.me?.features?.ga_guards && autoBlocked(row))) st = "refused";
+        else if (held || (timed && !priceZero(row) && stakeExpired(row)) || (row && R.me?.features?.ga_guards && genBlocked(row))) st = "refused";
         else if (terms && terms.state !== "unchanged" && (!got || got.state === "unchanged" || got.state === "retry")) {
           st = terms.state === "retry" ? "refused" : terms.state;
           if (st === "moved" && row && row.offer.line !== l.line) { from = l.line; to = row.offer.line; }
@@ -3920,7 +3943,7 @@
       if (!hub) { await askMe(); if (lostApp()) return; }          /* the reload waits until the server answers again */
       HUB = hub.mount({ api, startState, marketReceipt: doc => marketReceipts.get(doc), lockTime: event => locks.get(event)?.at,
         forecastRange, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, localSay, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personal0u, personalSide, noScore, gaRow, gaBlocked, autoBlocked, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        showClear, research, researchDoc, confirmAlternate, cachedResearch, keptResearch, lineOnlyRead, periodHistory, formBand, formExpiry, offeredRead, cardsReady, cardsAhead, cardAge, cardsRow: (fn) => { AHEAD.row = fn; }, chartSvg, addLeg, addRefusal, removeLeg, makeLeg, generateBatch, entryIssue, trackedProps, batchStatus, legWithheld, serverNow, cs2Pays, draftInfo, pickMultiplier, buildable, layerLeg, personal0u, personalSide, noScore, gaRow, gaBlocked, autoBlocked, genBlocked, priceZero, checkGenerated, boardGen, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     // Let the hub claim its routes first. The classic summary can then load

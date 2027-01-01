@@ -2184,6 +2184,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
                                      **({"price_guard": True} if offer_sizing.enabled() else {}),
                                      **({"selection_price": True} if offer_sizing.selection_enabled() else {}),
+                                     **({"ab_letters": True} if sq.letters_on() else {}),            # ab-page-0101: rollback SCOUT_AB_LETTERS_0101=0
                                      **({"draft_terms": True} if draft_terms_on() else {}),
                                      **({"entry_check": True} if os.getenv("SCOUT_ENTRY_CHECK") == "1" else {}),
                                      **({"gen_all": True} if gen_sports.on() else {}),               # gen-1: rollback SCOUT_GEN_ALL_SPORTS=0
