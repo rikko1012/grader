@@ -975,7 +975,31 @@ SAME_S = 60          # a board the sports service calls unchanged is still made 
 _TAG = {}            # sport -> the ETag of the last full document (kept with the board made from it)
 
 
-def _current_document(srv, sport, etag=None):
+KEEP_S = 150         # keep-0101: how long graded rows outlive a full document the sports service was too busy to send
+
+
+def keep_on():
+    return os.getenv('SCOUT_EXP_KEEP_0101', '1') != '0'
+
+
+def _kept_rows(prev, now):
+    """keep-0101 (owner's rule: a short failure never changes a grade). The sports service answered "busy" about every quarter of an hour
+    and each time every soccer letter was gone until the next read. -> {(platform, row id): the row as the members have it} of the
+    last full board, while that board's own price clock runs and for KEEP_S at most; a second busy answer does not start it again."""
+    if not (keep_on() and prev and prev.get('ua') == units_all.key() and (not prev.get('quote_only') or prev.get('kept_from'))):
+        return {}
+    if not (0 <= now - prev.get('kept_from', prev['at']) < KEEP_S and now < (prev.get('price_due') or 0)):
+        return {}
+    rows = {(r['offer']['platform'], r['offer']['offer_id']): r for r in json.loads(prev['body'])['records']}
+    return {k: rows[k] for k in prev['index'] if k in rows}
+
+
+def _same_offer(o, old):
+    """The very line the kept row was graded on: only the time it was read may differ."""
+    return {k: v for k, v in o.items() if k != 'observed_at'} == {k: v for k, v in old.items() if k != 'observed_at'}
+
+
+def _current_document(srv, sport, etag=None, first=False):
     """On a transport failure, try the smaller current snapshot once.
     Both reads use the internal service and independent bounded cooldowns.
     No re-use of a prior board, no alternate host, no provider fetch."""
@@ -996,6 +1020,17 @@ def _current_document(srv, sport, etag=None):
                 'TimeoutError', 'timeout', 'URLError', 'RemoteDisconnected', 'ConnectionResetError',
                 'IncompleteRead', 'BadGzipFile', 'EOFError', 'waiting after a failure'}):
             raise
+    if first and keep_on() and why.startswith(path + ' 503'):
+        # Nothing graded to show yet: one more try for the full document once its pause is over, before a board without letters.
+        q = {'sport': sport, 'research': '1'}
+        time.sleep(min(max(remote._hold(path, q)['until'] - time.time(), 0) + .05, remote.BREAK_S + .05))
+        try:
+            doc, tag = remote.call(srv, path, q)
+            if isinstance(doc, dict) and doc.get('sport') == sport and isinstance(doc.get('offers'), list):
+                _TAG[sport] = tag
+                return doc, False
+        except remote.Down:
+            pass
     doc, _ = remote.call(srv, path, {'sport': sport}, timeout=2.0)
     if not isinstance(doc, dict) or doc.get('sport') != sport or not isinstance(doc.get('offers'), list):
         raise remote.Down('invalid price snapshot')
@@ -1358,7 +1393,7 @@ def _build(srv, sport):
     prev = _SNAP.get(sport)
     same = (prev if remote.same_on() and prev and prev.get('etag') and prev.get('ua') == units_all.key() and time.time() < prev['good_until']
             else None)
-    doc, quote_only = _current_document(srv, sport, *((same['etag'],) if same else ()))
+    doc, quote_only = _current_document(srv, sport, *((same['etag'],) if same else ()), **({} if prev else {'first': True}))
     if same and doc is remote._NOT_MODIFIED:
         if time.time() < same['good_until']:
             if sport == "soccer" and os.getenv("SCOUT_RESEARCH_1220") != "0":
@@ -1387,6 +1422,7 @@ def _build(srv, sport):
     clocks = {}
     retry_locks, retry_logs = {}, {}
     now = time.time()
+    kept, kept_offers = _kept_rows(prev, now) if quote_only else {}, []
     rejected = damaged = invalid = closed = 0
     for o in doc.get('offers', []):
         if not _eligible(o, sport, now):
@@ -1421,6 +1457,17 @@ def _build(srv, sport):
         current.add((o['platform'], o['offer_id']))
         if eligible <= primary_offer_parity.LIMIT:
             admitted.append(o)
+        if kept:
+            k = (o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24])
+            r = kept.get(k)
+            if r and _same_offer(o, prev['index'][k]['offer']) and _soccer_stamp(r['event']['lock_utc']) > now:
+                index[k] = prev['index'][k]
+                records.append(r)
+                props.setdefault((r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period']), []).append(k)
+                kept_offers.append(prev['index'][k]['offer'])
+                shown_view += bool(r.get('view_only'))
+                retry_logs.pop((o['platform'], o['offer_id']), None)
+                continue
         if quote_only or o['platform'] in carried:
             pending.add((o['platform'], 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]))
             if view_only_on():
@@ -1643,9 +1690,9 @@ def _build(srv, sport):
         body = prev['body']                     # the same bytes = the same object: nothing is graded or compressed again
     # The sports service can refresh one book between the full worker passes.
     # Keep that book's original expiry through every cache, even without an ETag.
-    deadline = _quote_deadline(extras + [o for o in doc.get('offers', []) if isinstance(o, dict)
+    deadline = _quote_deadline(extras + kept_offers + [o for o in doc.get('offers', []) if isinstance(o, dict)
                                and (o.get('platform'), o.get('offer_id')) in current], clocks)
-    deadline = min(deadline, sample_due)
+    deadline = min(deadline, sample_due, prev['price_due'] if kept_offers else float('inf'))
     import publication_watch
     gap = publication_watch.advance(prev, records, now)
     if sport == "soccer" and ladder.enabled():
@@ -1655,6 +1702,7 @@ def _build(srv, sport):
                     **({'retry_locks': retry_locks} if retry_locks else {}),
                     **({'quote_only': True, 'retry_research': not (prev or {}).get('quote_only')}
                        if quote_only else {}),
+                    **({'kept_from': prev.get('kept_from', prev['at'])} if kept_offers else {}),
                     'publication_watch': gap, 'hold_rev': publication_watch.hold_revision(prev, index, body),
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,

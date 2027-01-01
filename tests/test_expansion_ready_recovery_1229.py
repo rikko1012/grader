@@ -14,6 +14,12 @@ import workspace_expansion as web
 from tests.test_board_coverage_1212 import _doc
 
 
+@pytest.fixture(autouse=True)
+def _without_kept_rows(monkeypatch):
+    """The price-only board itself: what is left once keep-0101 (test_expansion_keep_0101.py) is over or off."""
+    monkeypatch.setenv("SCOUT_EXP_KEEP_0101", "0")
+
+
 @pytest.fixture(params=web.SPORTS)
 def board(monkeypatch, request):
     sport = request.param

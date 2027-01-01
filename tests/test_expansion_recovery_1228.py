@@ -9,6 +9,12 @@ from offer_contracts import expansion_context
 from tests.test_board_coverage_1212 import _Srv, _offer
 
 
+@pytest.fixture(autouse=True)
+def _without_kept_rows(monkeypatch):
+    """The price-only board itself: what is left once keep-0101 (test_expansion_keep_0101.py) is over or off."""
+    monkeypatch.setenv("SCOUT_EXP_KEEP_0101", "0")
+
+
 NOW = datetime(2026, 12, 28, 20, tzinfo=timezone.utc).timestamp()
 
 
