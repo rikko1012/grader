@@ -15,7 +15,7 @@ const C={loadBoard:s=>new Promise((resolve,reject)=>{pending[s]={resolve,reject}
 const allowed=()=>['cbb','nfl'],visibleSports=()=>H.sport==='all'?allowed():[H.sport];
 const isMore=()=>true,isOpen=()=>true,isExtra=b=>b==='other',rec=()=>null,collectBoards=()=>true;
 const BF=false,FAST=false,paintBoard=()=>paints++,setBoardBusy=()=>{},openPending=()=>{},checkAlerts=()=>{};
-const observeWarmup=()=>{},retryBoard=()=>{},refreshHints=()=>{},edgeIfStale=()=>{},loadBookLines=()=>{};
+const observeWarmup=()=>{},retryBoard=()=>{},askPartial=()=>{},refreshHints=()=>{},edgeIfStale=()=>{},loadBookLines=()=>{};
 const setTimeout=(fn,ms)=>{if(fn!==refreshHints)waits.push({fn,at:now+ms})};
 const settle=()=>new Promise(r=>setImmediate(r));
 async function tick(ms){

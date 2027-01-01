@@ -1703,39 +1703,56 @@ def _cbb_dfs_blocks(doc, index, now):
     return due
 
 
-def _build(srv, sport):
+def build_boot_body(sport, doc, saved_at, now=None):
+    """G8c: rebuild a new-sport board body purely from a saved upstream doc at current `now`
+    using the current process's code/policy without mutating _SNAP or publication_watch."""
+    if sport not in enabled() or not isinstance(doc, dict):
+        return None, None
+    return _build(None, sport, boot_doc=(doc, saved_at, now))
+
+
+def _build(srv, sport, *, boot_doc=None):
     query = {"sport": sport}
     import supplemental_books
     if sport in supplemental_books.panels() and os.getenv("SCOUT_RESEARCH_1220") != "0":
         query["supplemental"] = "1"
     # boards-1223: the sports service says "the same document as last time" in a few hundred bytes. Then the board stands as it is -
     # not read, built, graded and compressed again - as long as none of its lines has reached its own end.
-    prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
     price_flags = _price_flags(sport)
-    same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev.get("quote_until", prev["good_until"])
-            and prev.get("price_flags", price_flags) == price_flags
-            else None)
-    doc, etag = remote.call(srv, path, query, **({"etag": same["etag"]} if same else {}))
-    now = time.time()
-    if doc is remote._NOT_MODIFIED:
-        if now < same.get("quote_until", same["good_until"]) and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
-            # Even a 304 spanning the evidence boundary can keep the exact quote.
-            if sport == "cbb" and now >= same.get("dfs_until", math.inf):
-                same = _retire_cbb_inputs(srv, same)
-            if sport == "nhl" and now >= same.get("history_until", float("inf")):
-                same = _retire_periods(srv)
-            if same is not None:
-                same["at"] = now
-                return 200, same["body"]
-        doc, etag = remote.call(srv, path, query)       # a line ended while we asked
+    if boot_doc is not None:
+        doc, saved_at, forced_now = boot_doc
+        prev, etag = None, None
+        now = time.time() if forced_now is None else float(forced_now)
+    else:
+        prev, path = _SNAP.get(sport), "/api/sports/newsports/board"
+        same = (prev if remote.same_on() and prev and prev.get("etag") and prev["query"] == query and time.time() < prev.get("quote_until", prev["good_until"])
+                and prev.get("price_flags", price_flags) == price_flags
+                else None)
+        doc, etag = remote.call(srv, path, query, **({"etag": same["etag"]} if same else {}))
         now = time.time()
+        if doc is remote._NOT_MODIFIED:
+            if now < same.get("quote_until", same["good_until"]) and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
+                # Even a 304 spanning the evidence boundary can keep the exact quote.
+                if sport == "cbb" and now >= same.get("dfs_until", math.inf):
+                    same = _retire_cbb_inputs(srv, same)
+                if sport == "nhl" and now >= same.get("history_until", float("inf")):
+                    same = _retire_periods(srv)
+                if same is not None:
+                    same["at"] = now
+                    return 200, same["body"]
+            doc, etag = remote.call(srv, path, query)       # a line ended while we asked
+            now = time.time()
     if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
             or not isinstance(doc.get("rows"), list) or not isinstance(doc.get("feeds"), dict)):
+        if boot_doc is not None:
+            return None, None
         raise remote.Down("wrong sport")
     built = _ts(doc.get("built_at"))
     if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
+        if boot_doc is not None:
+            return None, None
         raise remote.Down("stale snapshot")
-    if "supplemental" in query:
+    if boot_doc is None and "supplemental" in query:
         supplemental_books.observe(sport, doc)
     records, index, props, left = [], {}, {}, {}
     open_until = 0
@@ -1813,6 +1830,23 @@ def _build(srv, sport):
     dfs_due = (_cbb_dfs_blocks(doc, index, now) if sport == "cbb" and price_flags[-1] and doc.get("dfs_blocks")
                else float("inf"))
     body = _board_bytes(sport, records, feeds, coverage)
+    if boot_doc is not None:
+        if not records:
+            return None, None
+        hard = built + SNAPSHOT_MAX_AGE_S
+        if price_due is not None:
+            hard = min(hard, price_due)
+        if dfs_due < math.inf:
+            hard = min(hard, dfs_due)
+        if sport == "nhl":
+            due = _history_end(index)
+            if due < float("inf"):
+                hard = min(hard, due)
+        if open_until:
+            hard = min(hard, open_until)
+        if now >= hard:
+            return None, None
+        return body, {"saved_at": saved_at, "built_at": built, "until": hard}
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     teams = doc.get("game_teams") if isinstance(doc.get("game_teams"), dict) else {}
     for x in index.values():
@@ -1859,6 +1893,12 @@ def _build(srv, sport):
     if not (prev and prev["body"] is body):
         import workspace_api
         workspace_api.pools_due()                       # gen-1: Auto-build's picks of this board are made behind the readers
+    if records:
+        try:
+            import boot_boards
+            boot_boards.save_newsports(sport, doc, now)
+        except Exception:
+            pass
     return 200, body
 
 

@@ -107,6 +107,11 @@ def warm_on():
 def reset():
     _PANEL_WAKE.clear()
     board_nowait.reset()
+    try:
+        import boot_boards
+        boot_boards.reset()
+    except Exception:
+        pass
     with _PANEL_LOCK:
         _PANELS.clear()
     with _GUARD:
@@ -587,6 +592,13 @@ def _answer(srv, sport, make):
             return None
         if first is not None:
             return first
+        import boot_boards
+        boot = boot_boards.first_major(srv, sport, now)
+        if boot is not None:
+            if now >= _FAILED.get(sport, 0):
+                _start(srv, sport, make)
+            STATS["carried"] += 1
+            return boot
     if why and e is not None:
         replacement = _replacement(srv, sport, make, why, e)
         _cards(srv, sport)
@@ -736,6 +748,9 @@ def _first(srv, sport, make, now):
         return None
     run = _start(srv, sport, make, first=True)
     got = board_handoff.first(sport, now, srv)
+    if got is None:
+        import boot_boards
+        got = boot_boards.first_major(srv, sport, now)
     if got is not None:
         STATS["carried"] += 1
         return got
@@ -879,6 +894,11 @@ def keep(srv, sport, body, snap, listing, src):
                 if _why_not(srv, sport, e, time.time()):
                     raise Superseded()
                 read.check(read.snap, listing, base or assembled, assembled, time.time())
+            try:
+                import boot_boards
+                boot_boards.mark_live(sport)
+            except Exception:
+                pass
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first

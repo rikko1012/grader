@@ -1426,27 +1426,41 @@ def _soccer_board_games(records, index, cards, sources, now):
     return [dict(r, board_game=out[id(r)]) if id(r) in out else r for r in records] if out else records
 
 
-def _build(srv, sport):
+def build_boot_body(sport, doc, saved_at, now=None):
+    """G8c: rebuild a soccer/tennis board body purely from a saved full upstream doc at current
+    `now` using the current process's code/policy without mutating _SNAP, _TAG, or _LINKED."""
+    if sport not in SPORTS or not isinstance(doc, dict) or doc.get('sport') != sport or not isinstance(doc.get('offers'), list):
+        return None, None
+    return _build(None, sport, boot_doc=(doc, saved_at, now))
+
+
+def _build(srv, sport, *, boot_doc=None):
     # boards-1223: an unchanged document (304) keeps the board made from it, until one of its lines ends (workspace_newsports._build)
-    prev = _SNAP.get(sport)
-    same = (prev if remote.same_on() and prev and prev.get('etag') and prev.get('ua') == units_all.key() and time.time() < prev['good_until']
-            else None)
-    doc, quote_only = _current_document(srv, sport, *((same['etag'],) if same else ()), **({} if prev else {'first': True}))
-    if same and doc is remote._NOT_MODIFIED:
-        if time.time() < same['good_until']:
-            if sport == "soccer" and os.getenv("SCOUT_RESEARCH_1220") != "0":
-                import supplemental_books
-                supplemental_books.refresh(srv, sport)
-            same['at'] = time.time()
-            _SNAP[sport] = same
-            return 200, same['body']
-        doc, quote_only = _current_document(srv, sport)
-    etag = _TAG.get(sport) if not quote_only else None
+    if boot_doc is not None:
+        doc, saved_at, forced_now = boot_doc
+        prev, quote_only, etag = None, False, None
+    else:
+        prev = _SNAP.get(sport)
+        same = (prev if remote.same_on() and prev and prev.get('etag') and prev.get('ua') == units_all.key() and time.time() < prev['good_until']
+                else None)
+        doc, quote_only = _current_document(srv, sport, *((same['etag'],) if same else ()), **({} if prev else {'first': True}))
+        if same and doc is remote._NOT_MODIFIED:
+            if time.time() < same['good_until']:
+                if sport == "soccer" and os.getenv("SCOUT_RESEARCH_1220") != "0":
+                    import supplemental_books
+                    supplemental_books.refresh(srv, sport)
+                same['at'] = time.time()
+                _SNAP[sport] = same
+                return 200, same['body']
+            doc, quote_only = _current_document(srv, sport)
+        etag = _TAG.get(sport) if not quote_only else None
     sources = doc.get('sources') or {}
     if not isinstance(sources, dict):
+        if boot_doc is not None:
+            return None, None
         raise remote.Down('invalid source states')
     # Reuse the already-loaded Kambi response; never make a provider call here.
-    if sport in ("soccer", "tennis") and os.getenv("SCOUT_RESEARCH_1220") != "0":
+    if boot_doc is None and sport in ("soccer", "tennis") and os.getenv("SCOUT_RESEARCH_1220") != "0":
         import supplemental_books
         supplemental_books.observe(sport, doc)
         supplemental_books.refresh(srv, sport)          # all-props-1222: soccer's own sportsbook panel (never delays or fails this board)
@@ -1459,7 +1473,7 @@ def _build(srv, sport):
     refreshing = {}
     clocks = {}
     retry_locks, retry_logs = {}, {}
-    now = time.time()
+    now = (time.time() if forced_now is None else float(forced_now)) if boot_doc is not None else time.time()
     kept, kept_offers = _kept_rows(prev, now) if quote_only else {}, []
     rejected = damaged = invalid = closed = 0
     for o in doc.get('offers', []):
@@ -1526,7 +1540,7 @@ def _build(srv, sport):
             # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
             # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the actionable index and rechecks
             # as "retry" (never shown as "No forecast" while its forecast exists)
-            seen = ok_ in _LINKED.get(sport, ())
+            seen = False if boot_doc is not None else (ok_ in _LINKED.get(sport, ()))
             special = short_sets(sport, research.get('identity'))
             bench = expansion_context.substitute(o, research, now)
             schedule = _tennis_schedule_history(o, research, now)
@@ -1706,7 +1720,8 @@ def _build(srv, sport):
     eligible += len(extras)
     shown_view += len(extras)
     # remembered only while the offer is current (bounded by the board itself)
-    _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
+    if boot_doc is None:
+        _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
                  'error': None if v.get('ok') else 'Source unavailable'} for k, v in (doc.get('sources') or {}).items() if isinstance(v, dict)}
     body = json.dumps({'sport': sport, 'records': records, 'feeds': feeds,
@@ -1738,6 +1753,10 @@ def _build(srv, sport):
     deadline = _quote_deadline(extras + kept_offers + [o for o in doc.get('offers', []) if isinstance(o, dict)
                                and (o.get('platform'), o.get('offer_id')) in current], clocks)
     deadline = min(deadline, sample_due, prev['price_due'] if kept_offers or quote_only and extras else float('inf'))
+    if boot_doc is not None:
+        if not records or now >= deadline:
+            return None, None
+        return body, {'saved_at': saved_at, 'until': deadline}
     import publication_watch
     gap = publication_watch.advance(prev, records, now)
     if sport == "soccer" and ladder.enabled():
@@ -1761,6 +1780,12 @@ def _build(srv, sport):
                     'research_at': doc.get('research_at')}
     _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
+    if not quote_only and records:
+        try:
+            import boot_boards
+            boot_boards.save_expansion(sport, doc, now)
+        except Exception:
+            pass
     return 200, body
 
 
