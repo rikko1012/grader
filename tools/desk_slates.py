@@ -13,6 +13,7 @@ import re
 import sys
 
 import workspace_desk_slates as feed
+from tools import desk_fixture_slate as fixtures
 
 
 class Refused(Exception):
@@ -86,6 +87,18 @@ def _fan(raw, args, root, stamp):
             raise ValueError
         writer.writerow(row)
     raw = output.getvalue().encode()
+    if args.fixture_slate:
+        data, when = _input(args.fixture_slate, ".json", 1_000_000, root)
+        slate, _ = feed.fanduel.import_csv(output.getvalue(), args.sport, start=meta["start"])
+        try:
+            snapshot = json.loads(data.decode("utf-8-sig"), object_pairs_hook=feed._unique)
+            now = feed.time.time()
+            if not 0 <= now - when/1e9 < fixtures.MAX_AGE:
+                raise ValueError
+            meta["games"], observed = fixtures.resolve(slate, snapshot, args.start, now)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            raise Refused("Use a fresh Sports slate matching every FanDuel game and lock, or supply verified --games.") from None
+        stamp = min(stamp, when, observed)
     meta["sha256"] = hashlib.sha256(raw).hexdigest()
     return [raw, json.dumps(meta, sort_keys=True, separators=(",", ":")).encode()], stamp
 
@@ -107,6 +120,11 @@ def _candidate(args, root):
     until = int(1000 * min(lock, stamp/1e9 + feed._MAX_AGE))
     summary = dict(candidate=_revision(args.sport, args.site, parts), start=slate["start"],
                    until=until, games=len(slate["games"]), players=len(doc["players"]), format=slate["format"])
+    if args.site == "fanduel":
+        if args.fixture_slate:
+            summary["fixture_games"] = {game["id"]: game["start"] for game in slate["games"]}
+        if warning := fixtures.warning(slate):
+            summary["warnings"] = [warning]
     return parts, stamp, summary
 
 
@@ -192,6 +210,8 @@ def _apply(files, proofs, work, until):
 def run(args):
     if args.sport not in feed.desk.DFS_SPORTS or args.site not in feed._LIMIT:
         raise ValueError
+    if args.fixture_slate and (args.site != "fanduel" or not args.csv or not args.start or args.games):
+        raise Refused("Use --fixture-slate with a FanDuel --csv and confirmed --start, without --games.")
     root = feed._root()
     directory = root[0]
     web = Path(__file__).resolve().parents[1] / "web"
@@ -226,6 +246,9 @@ def run(args):
     try:
         for i, data in enumerate(parts):
             _stage(work / str(i), data, stamp)
+        # A withdrawal or fixture expiry during staging still vetoes this publication.
+        if args.fixture_slate and _candidate(args, directory) != (parts, stamp, summary):
+            raise Refused("Fixture inputs changed. Preview again.")
         if (feed._root() != root or _current(args, files) != (current, proofs)
                 or parts and int(feed.time.time()*1000) >= summary["until"]):
             raise Refused("Publication changed or expired. Preview again.")
@@ -244,6 +267,8 @@ def main(argv=None):
     parser.add_argument("site", choices=tuple(feed._LIMIT))
     for name in ("csv", "start", "games", "expect"):
         parser.add_argument("--"+name)
+    parser.add_argument("--fixture-slate", metavar="PATH",
+                        help="Resolve a local NBA or NFL Sports slate.json against the confirmed FanDuel --start")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--dry-run", action="store_true", help="Preview only (the default for CSV inputs)")
     actions.add_argument("--publish", metavar="CANDIDATE")
