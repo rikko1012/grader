@@ -481,7 +481,7 @@ def test_v3_lean_only_sports_row_reads_its_stake(tmp_path):
     js = (ROOT / "web" / "v3" / "board.js").read_text(encoding="utf-8")
     lean_only = re.search(r"  function leanOnly\(r\) \{.*?\n  \}", js, re.S).group(0)
     stake_of = re.search(r"  function stakeOf\(r, tr\) \{.*?\n  \}", js, re.S).group(0)
-    src = lean_only + "\n" + stake_of + """
+    src = "const window = {};\n" + lean_only + "\n" + stake_of + """
 const r = u => ({scout: {side: 'over', grade: null, hold: {short: 'No grade yet'}, units: u}});
 console.log(JSON.stringify([stakeOf(r(0.5)), stakeOf(r(null)), stakeOf({scout: {side: 'under', grade: 'A', units: 1}}),
   stakeOf({scout: {side: null, units: null}}), stakeOf(Object.assign(r(0.5), {extra: true}))]));"""

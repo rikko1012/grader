@@ -80,7 +80,7 @@ const cases = {
   },
   a_push_is_named_beside_the_chance() {
     const page = (line, scout, note) => { const s = Object.assign({side: 'under', units: 0}, scout);
-      return strip(load(HUB, ['decisionHtml', 'fullStop'], {num, esc, pct, sideWord, H: {histSide: 'under', detailState: 'ready'}, R: {me: {}}, window: {}, displayStake: x => x, visibleSiblings: () => [], myBooks: x => x,
+      return strip(load(HUB, ['decisionHtml', 'fullStop'], {SZ: {on: () => false, read: () => null, of: () => null, words: t => t}, num, esc, pct, sideWord, H: {histSide: 'under', detailState: 'ready'}, R: {me: {}}, window: {}, displayStake: x => x, visibleSiblings: () => [], myBooks: x => x,
         C: {onSlip: () => false, printedChanceOf: (r, sd) => r.scout['p_' + sd], chanceNote: () => note || null, oneSided: () => '', started: () => false, PLATFORMS: {}, buildable: () => false},
         contractLife: () => null, offFact: () => null, notOffered: () => false, unavailableReason: () => null, gradeChip: () => 'D'})
         .decisionHtml({sport: 'nfl', scout: s, market: {line_type: 'standard'}, offer: {line, platform: 'app', platform_label: 'App', over: {offered: true}, under: {offered: true}}})); };
@@ -91,7 +91,7 @@ const cases = {
     assert.doesNotMatch(page(1, {p_over: .465, p_under: .535}, 'excluding pushes'), /is a push/);
   },
   why_no_pick_is_said_in_the_head() {
-    const page = s => strip(load(HUB, ['decisionHtml', 'fullStop'], {num, esc, pct, sideWord, H: {histSide: 'over', detailState: 'ready'}, R: {me: {}}, window: {}, displayStake: x => x, visibleSiblings: () => [], myBooks: x => x,
+    const page = s => strip(load(HUB, ['decisionHtml', 'fullStop'], {SZ: {on: () => false, read: () => null, of: () => null, words: t => t}, num, esc, pct, sideWord, H: {histSide: 'over', detailState: 'ready'}, R: {me: {}}, window: {}, displayStake: x => x, visibleSiblings: () => [], myBooks: x => x,
       C: {onSlip: () => false, printedChanceOf: () => null, chanceNote: () => null, oneSided: () => '', started: () => false, PLATFORMS: {}}, contractLife: () => null, offFact: () => null, notOffered: () => false})
       .decisionHtml({sport: 'soccer', research_only: true, scout: s, market: {line_type: 'standard'}, offer: {line: 68.5, platform: 'app', platform_label: 'App', over: {offered: true}, under: {offered: true}}}));
     const held = {ap: 'usual', side: null, hold: {code: 'no_side', reason: 'The model used none of this player’s past games'}};
