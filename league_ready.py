@@ -66,6 +66,13 @@ def follow_pub_on(sport="nhl"):
             and os.environ.get("SCOUT_NHL_FOLLOW_PUB_0101", "1").strip().lower() not in ("0", "false", "off", "no"))
 
 
+def restart_boards_on():
+    """G8 (SCOUT_RESTART_BOARDS_0101, default on; "0" = prior behavior): during a sports service
+    restart/outage, keep serving the last prepared board strictly inside its existing deadlines
+    while the warmer retries in the background instead of stalling readers into 503."""
+    return on() and os.environ.get("SCOUT_RESTART_BOARDS_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def _pub_changed(e, snap):
     """True when `snap` carries a newer NHL publication than prepared answer `e`."""
     if not e or not snap or snap.get("body") is None or snap.get("at", 0) < e["snap_at"]:
@@ -262,11 +269,60 @@ def _overtaken(srv, sport, before, stop=None):
     return got
 
 
+def _still_valid_on_outage(sport, e, now, *, fresh_only=True):
+    """True when `e` was already rebuilt/verified during an outage past BOARD_S (and within FRESH_S
+    when `fresh_only=True`) and is still backed by the exact unchanged snapshot inside every existing
+    deadline (no clock extended, no new publication missed, no hold/switch/source changed).
+    NHL keeps its own 110 s limit; quote-only expansion fallbacks keep their own recovery path."""
+    if (not restart_boards_on() or e is None or sport not in LEAGUES or sport == "nhl"
+            or not warm_on() or e.get("nhl_retired") or e.get("unknown_prices") or e.get("quote_only")
+            or os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() in ("0", "false", "off", "no")):
+        return False
+    if fresh_only and not (e["at"] - e["snap_at"] >= BOARD_S and 0 <= now - e["at"] < FRESH_S):
+        return False
+    try:
+        snap = _slot(sport)
+        if (not snap or snap.get("body") is None or snap["at"] < e["snap_at"]
+                or hash(snap["body"]) != e["src"]
+                or snap.get("hold_rev", 0) != e.get("hold_rev", 0)
+                or not e["at"] <= now < min(e["hard"], e["until"], _hard(sport, snap))
+                or (e.get("proof_until") is not None and now >= e["proof_until"])):
+            return False
+        if sport in ("soccer", "tennis"):
+            import workspace_expansion as we
+            policy = we.units_all.key()
+            max_age = we.OUTAGE_MAX_AGE_S if snap.get("price_due") is not None else we.KEEP_S
+            if (snap.get("quote_only") or snap.get("ua") != policy
+                    or we._refresh_required(snap, policy, now)
+                    or not 0 <= now - snap.get("at", 0) <= max_age):
+                return False
+        else:
+            import workspace_newsports as wn
+            if (sport not in wn.enabled() or snap.get("price_flags") != wn._price_flags(sport)
+                    or not snap.get("built_at") or not 0 <= now - snap["built_at"] <= wn.SNAPSHOT_MAX_AGE_S
+                    or now >= snap.get("price_due", float("inf"))):
+                return False
+            if sport == "cbb" and now >= snap.get("dfs_until", float("inf")):
+                return False
+        same, have, prices = _sources(sport, now)
+        if same != e["same"] or not e["have"] <= have:
+            return False
+        if now - e["at"] >= wr.PRICES_S and prices != e["prices"]:
+            return False
+        return _READY.get(sport) is e and _slot(sport) is snap
+    except Exception:                                               # noqa: BLE001 - fail closed to normal path
+        return False
+
+
 def _just_made(sport, e, prior, why):
     """A board made for this reader of a document that is old itself: the sports service does not answer (it starts again), or the build
     was long. The last good document is read until it is workspace_newsports.SNAPSHOT_MAX_AGE_S old (bugfix-1216). Only the age of 80 s may
     be against it; the board of this moment, holds, switches, price sources and every clock are asked again. Hockey has its own rule."""
-    if e is None or e is prior or why != "board too old" or sport == "nhl" or not league_cut.on(sport):
+    if e is None or e is prior or why != "board too old" or sport == "nhl":
+        return False
+    if sport in ("soccer", "tennis"):
+        return _still_valid_on_outage(sport, e, time.time(), fresh_only=False)
+    if not league_cut.on(sport):
         return False
     try:
         import workspace_newsports as wn
@@ -313,7 +369,7 @@ def _answer(srv, sport, make):
         if remainder:
             return remainder
         why, late = "document too old", False
-    if late:
+    if late or (why == "board too old" and _still_valid_on_outage(sport, e, now)):
         STATS["late"] += 1
         _DUE.add(sport)
         _WAKE.set()
@@ -356,6 +412,13 @@ def _answer(srv, sport, make):
                     # Recheck both a new repair and any surviving price-only copy.
                     if recovering and e is not None and _why_not(sport, e, time.time()):
                         e = None
+                    elif (restart_boards_on() and sport in ("soccer", "tennis")
+                          and e is not None and not recovering):
+                        check_now = time.time()
+                        check_why = _why_not(sport, e, check_now)
+                        if check_why and not _late_ok(sport, e, check_why, check_now) and not (
+                                check_why == "board too old" and _still_valid_on_outage(sport, e, check_now, fresh_only=False)):
+                            e = None
                 finally:
                     if e is None:                                   # those who waited hear the same, they do not all try again
                         _FAILED[sport] = time.time()
@@ -954,6 +1017,10 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                 if flight is not None:
                     flight.wait(max(0, stop - time.monotonic()))
                     flight = None
+                elif restart_boards_on() and scheduled and time.time() - seen >= BOARD_S:
+                    # Sports service is restarting/down and no shared renewal is in flight;
+                    # do not block the serial warmer thread for WAIT_NEW_S (15 s) per league.
+                    return False
                 else:
                     time.sleep(0.05)
                 with claim() as allowed:

@@ -1775,6 +1775,17 @@ def _refresh_required(snap, policy, now):
                                  (snap.get("price_due") is not None and now >= snap["price_due"]))
 
 
+OUTAGE_MAX_AGE_S = 180   # G8: match workspace_newsports.SNAPSHOT_MAX_AGE_S; still strictly capped by price_due
+
+
+def restart_boards_on():
+    """G8 (SCOUT_RESTART_BOARDS_0101, default on; "0" = prior behavior): during a sports service
+    restart/outage, keep the last verified full soccer/tennis snapshot strictly inside its own
+    existing price_due and OUTAGE_MAX_AGE_S/KEEP_S deadlines (never extends any deadline, never
+    reuses a quote-only fallback snapshot)."""
+    return os.environ.get("SCOUT_RESTART_BOARDS_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def snapshot(srv, sport):
     if sport not in SPORTS:
         return None
@@ -1800,6 +1811,17 @@ def snapshot(srv, sport):
             return None
         return current
     except Exception:
+        if restart_boards_on():
+            now = time.time()
+            policy = units_all.key()
+            current = _SNAP.get(sport)
+            max_age = OUTAGE_MAX_AGE_S if (current or {}).get("price_due") is not None else KEEP_S
+            if (current is not None and current.get("body") is not None
+                    and not current.get("quote_only")
+                    and current.get("ua") == policy
+                    and not _refresh_required(current, policy, now)
+                    and 0 <= now - current.get("at", 0) <= max_age):
+                return current
         # A failed read must not keep a once-fresh quote tradable or silently current.
         return None
 
