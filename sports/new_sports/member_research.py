@@ -571,6 +571,11 @@ def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_ca
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics[sport + "_fact_errors"] = 1
+    if nhl_prices and sport == "nhl" and len(rows) >= 400:
+        from . import nhl_pp_clock
+        probe = nhl_pp_clock.current.get()
+        if probe and "detach" in probe.marks:
+            probe.mark("seal")
     return result
 
 
@@ -584,6 +589,12 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
+    probe = None
+    if nhl_prices and sport == "nhl" and len(rows) >= 400:
+        from . import nhl_pp_clock
+        probe = nhl_pp_clock.current.get()
+        if probe:
+            probe.start()
     # Do not spend a longer cold-read allowance on optional H2H for
     # already-covered rows. Stay inside this sport's existing outer budget.
     started = time.monotonic()
@@ -827,6 +838,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             late = 2  # Separate spare-date work comes after every ordinary fixture.
         return late, "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
+    if probe:
+        probe.mark("setup")
     archived_games = None
     cfb_write_at = None
     if (large_cfb and cfb_prices and rows[0].get("_ladder_key") and hasattr(history, "cfb_fact_source")
@@ -858,6 +871,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                                split_batch=bool(metrics and metrics.get("_nhl_pp_spare_until")))
         else:
             archived_games = nhl_pp_facts.Facts(directory, history, as_of)
+    if probe:
+        probe.mark("verify")
     large_nhl = cold and len(ordered) >= 400 and os.getenv("SPORTS_NHL_SHARED_PAGES_1226", "1") == "1"
     if large_nhl:
         # Keep both books' requests on the same immutable source pages.
@@ -946,6 +961,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                      and metrics is not None and metrics.get("_nhl_pp_finish_periods"))
     short_open = time.monotonic() if nhl_prices and metrics and metrics.get("_nhl_pp_short") else None
     ready_columns = None
+    if probe:
+        read_prior = probe.wrap("box", read_prior)
+        read_split = probe.wrap("split", read_split)
+        if archived_games:
+            lookup = probe.wrap("lookup", archived_games.lookup)
     prior_games, box_reads = _nhl_readers(read_prior, 96 if split_ready else 24, reserve, len(keep))
     split_games, detail_reads = _nhl_readers(read_split, 96, reserve, len(keep))
     siblings = None
@@ -1188,6 +1208,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 pending_hockey.forward_peer(ordered, target, resolved, events, players, as_of, position_stop)
                 peer_cursor += 1
 
+    if probe:
+        probe.mark("plan")
     for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
@@ -1559,8 +1581,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                 if len(candidates) < 16:
                                     candidates.append((row, proof))
                             continue
-            current = (archived_games.lookup(row, proof, detail, warm if warm == "reserve" else warm is True)
-                       if archived_games else None)
+            current = ((lookup if probe else archived_games.lookup)(
+                row, proof, detail, warm if warm == "reserve" else warm is True) if archived_games else None)
             if mixed and current == [] and not warm and not row.get("_nhl_pp_late"):
                 # The deadline crossed inside this lookup, after the precheck.
                 if (row.get("_nhl_attempted") and time.monotonic() >= mixed.late_stop
@@ -1764,6 +1786,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 spare_period(row, record, needed)
         except (KeyError, ValueError, TypeError):
             continue
+    if probe:
+        probe.mark("rows")
     # Spend only what the full-game pass left. A companion can never
     # evict another log. Keep the existing price, lock and evidence clock.
     if staged:
@@ -1835,6 +1859,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         except nhl_pp_facts.BAD:
             if metrics is not None:
                 metrics[sport + "_fact_errors"] = 1
+    if probe:
+        probe.mark("detach")
     if large_nhl and metrics is not None:
         if board:
             metrics["nhl_board_fact_hits"] = len(board.used)

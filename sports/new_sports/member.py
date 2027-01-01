@@ -72,7 +72,7 @@ import sqlite3
 import sys
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1337,10 +1337,16 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 from . import nhl_refresh
                 if env.get(nhl_refresh.SWITCH, "1") == "1":
                     proofs = nhl_refresh.Proofs()
-            doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
-                        **({"college_proofs": college_proofs} if college_proofs is not None else {}),
-                        **({"cbb_proofs": cbb_proofs} if cbb_proofs is not None else {}),
-                        **({"nhl_proofs": proofs} if proofs is not None else {}))
+            sample = nullcontext()
+            if sport == "nhl":
+                from . import nhl_pp_clock
+                if env.get(nhl_pp_clock.SWITCH, "1") == "1":
+                    sample = nhl_pp_clock.measure()
+            with sample as pp_clock:
+                doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
+                            **({"college_proofs": college_proofs} if college_proofs is not None else {}),
+                            **({"cbb_proofs": cbb_proofs} if cbb_proofs is not None else {}),
+                            **({"nhl_proofs": proofs} if proofs is not None else {}))
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
@@ -1369,6 +1375,9 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 except Exception as exc:
                     report["cod_map_proof"]=type(exc).__name__
             del verified
+            if pp_clock is not None:
+                # Only the operator report. Zero bytes in the member snapshot.
+                counts.update(pp_clock.counts())
             report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts, "built_at": built}
             _status(root, sport, "written", rows=rows, built_at=built)
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
