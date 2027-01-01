@@ -601,6 +601,15 @@ def archive_batch_0101_on(env=None):
     so it continues draining at the saved cursor in free slots instead of sleeping 6 hours."""
     return _flag_on("SPORTS_ARCHIVE_BATCH_0101", True, env)
 
+
+ARCHIVE_TURN_S = max(3600.0, min(6 * 3600.0, _env_num("SPORTS_ARCHIVE_TURN_S", 5 * 3600.0)))
+
+
+def cpu_trim_0101_on(env=None):
+    """G5c (SPORTS_CPU_TRIM_0101, default ON; "0" = exact prior behavior): guarantees archive gets a
+    turn inside 6 h even under heavy 'held' pressure, alongside books/soccer/results CPU cuts."""
+    return _flag_on("SPORTS_CPU_TRIM_0101", True, env)
+
 BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale); see the books row in sports/RUNBOOK.md
 
 # ns-shadow-sched-1212 (live 2026-12-12 ~02:00-04:30Z, sports admin/ops): new-sports-shadow (LIGHT, prio 8, every 300 s) had
@@ -2743,7 +2752,34 @@ class Scheduler:
                 if new < old:
                     out.insert(new, out.pop(old))
                     self._due_urgent.add("settle")
+        if self._archive_turn(out, t):
+            self._due_urgent.add("archive")
+            old = out.index("archive")
+            new = old
+            while new:
+                n = out[new - 1]
+                if (self.specs[n].get("collector") or n in self.lane
+                        or n in ("books", "ingest-kalshi", "tennis-quotes", "soccer-quotes",
+                                 "new-sports-quotes", "new-sports-underdog", "new-sports-member",
+                                 "ui-snapshots-nba", "ui-snapshots-nfl", "settle")):
+                    break
+                new -= 1
+            if new < old:
+                out.insert(new, out.pop(old))
         return out
+
+    def _archive_turn(self, waiting, t):
+        """G5c: once archive has gone ARCHIVE_TURN_S (default 5 h) without a successful run and is due,
+        give it a turn ahead of non-member maintenance and past unrelated 'held' waits so it always
+        runs at least every 6 h."""
+        if not cpu_trim_0101_on() or "archive" not in waiting or "archive" in self.running:
+            return False
+        st = JOBS.get("archive") or {}
+        if not st.get("enabled"):
+            return False
+        if self._core_owed("archive", waiting, t):
+            return False
+        return t - (st.get("last_ok_at") or self.boot_t) >= ARCHIVE_TURN_S
 
     def _handoff_target(self, due, t):
         """sched-sweep-1212 (2): the first due job (queue order) that is heavy, member-facing (urgent_after_s), not
@@ -3107,6 +3143,7 @@ class Scheduler:
         report_age = self._report_age(waiting, t)       # report-turn-0101: 0 with the flag off
         report = report_age >= REPORT_TURN_S and self._report_room(t, boards_ok=True)
         report_hold = REPORT_HOLD_S[0] <= report_age < REPORT_HOLD_S[1]
+        archive_turn = self._archive_turn(waiting, t)
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
@@ -3248,7 +3285,7 @@ class Scheduler:
                 fg = self._fit_gate(name) if self._beside(spec) else None
                 self._deferred(name, fg or excl_gate or "excl_hold")
                 continue
-            may_pass = held is None or self._may_pass(name, held)
+            may_pass = held is None or self._may_pass(name, held) or (archive_turn and name == "archive")
             fg = self._fit_gate(name) if may_pass else None
             if may_pass and fg is None:
                 if spec["cls"] == EXCLUSIVE and self._kalshi_before(name, waiting, t):

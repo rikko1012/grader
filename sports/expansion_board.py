@@ -294,6 +294,12 @@ def fit(rows, limit=SNAPSHOT_BYTES):
     """Keep the board under the member size limit: when too large, leave out PrizePicks demon / goblin rows (never
     shown on the board), latest start first, until it fits; then, only if still too large, the latest starts of any
     row (never the whole sport)."""
+    if not rows:
+        return rows
+    if os.environ.get("SPORTS_CPU_TRIM_0101", "1").strip().lower() not in ("0", "false", "off", "no"):
+        # Fast single C-level encode check: avoids 2,000 Python-level json.dumps calls on the common under-limit path.
+        if len(json.dumps(rows, separators=(",", ":"))) - 1 <= limit:
+            return rows
     sizes = [len(json.dumps(r, separators=(",", ":"))) + 1 for r in rows]
     total = sum(sizes)
     if total <= limit:
@@ -775,6 +781,9 @@ def _state_fit(per):
     for e in per.values():
         if isinstance(e, dict) and not isinstance(e.get("rows") or [], list):
             e["rows"] = []                             # a damaged value: nothing to carry, never a crash
+    if os.environ.get("SPORTS_CPU_TRIM_0101", "1").strip().lower() not in ("0", "false", "off", "no"):
+        if len(json.dumps(per, separators=(",", ":"))) <= STATE_ROWS_BYTES:
+            return 0
     sizes = {sid: size(e.get("rows") or []) for sid, e in per.items() if isinstance(e, dict)}
     over, dropped = sum(sizes.values()) - STATE_ROWS_BYTES, 0
     for sid in sorted(sizes, key=lambda k: (-sizes[k], k)):
