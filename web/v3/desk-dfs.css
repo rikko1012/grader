@@ -288,3 +288,17 @@ html[data-app-feel][data-fe-fit] #v3-tool-section .pgd{--d-name:20px}
  #u-hub #v3-tool-section .pgd .pgd-header .pgd-quick .pgd-sport{max-width:76px}
  #v3-tool-section .pgd .pgd-dfs-head .pgd-sites .pgd-btn{font-size:max(12px,var(--d-label));gap:5px;padding-inline:6px}
 }
+/* Site weights share a single board snapshot. Keep the columns aligned on phones. */
+#v3-tool-section .pgd details.pgd-scores{margin:12px 0 6px;border:1px solid var(--d-line);border-radius:12px;padding:0 12px;background:var(--d-chip)}
+#v3-tool-section .pgd .pgd-scores summary{min-height:max(44px,var(--d-tap,44px));scroll-margin-top:80px;color:var(--d-a);cursor:pointer}
+#v3-tool-section .pgd .pgd-scores table{width:100%;table-layout:fixed;border-collapse:collapse;font:inherit;color:var(--d-text)}
+#v3-tool-section .pgd .pgd-scores :is(th,td){position:static;background:transparent;white-space:normal;font:inherit;letter-spacing:inherit;text-transform:none;color:inherit;border:0;border-top:1px solid var(--d-line);text-align:right;font-weight:620;padding:7px 0;overflow-wrap:anywhere}
+#v3-tool-section .pgd .pgd-scores tr th:first-child{width:37%;text-align:left;padding-right:4px;color:var(--d-muted);font-weight:500}
+#v3-tool-section .pgd .pgd-scores thead th{font-size:max(12px,var(--d-label))}
+#v3-tool-section .pgd .pgd-scores :is(thead,tfoot) tr>:nth-child(2){color:var(--d-a)}
+#v3-tool-section .pgd .pgd-scores :is(thead,tfoot) tr>:nth-child(3){color:color-mix(in srgb,var(--vt-u) 84%,var(--d-text))}
+#v3-tool-section .pgd .pgd-scores tbody tr:first-child th{color:var(--d-text);font-weight:650}
+#v3-tool-section .pgd .pgd-scores tfoot :is(th,td){font-weight:760;font-size:max(14px,var(--d-label));padding-block:9px;color:var(--d-text)}
+#v3-tool-section .pgd .pgd-scores .pgd-unused{color:var(--d-muted);font-size:max(12px,var(--d-label));font-weight:500}
+#v3-tool-section .pgd .pgd-scores p{border-top:1px solid var(--d-line);padding:10px 0 3px;color:var(--d-text)}
+#v3-tool-section .pgd .pgd-scores small{display:block;font-size:max(12px,var(--d-label));padding-bottom:12px;line-height:1.45}

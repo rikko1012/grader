@@ -504,6 +504,10 @@ def _member_bytes(env):
     st, doc = get(env, "me")
     assert st == 200
     out["me"] = json.dumps(doc["features"], sort_keys=True, default=str)
+    # The price panel reads a ready card index without waiting. We just reset
+    # that index, so finish the normal first card read for each flag combination.
+    import card_books
+    assert card_books.index(server, "cs2")
     st, edge = wme.build(server, "cs2")
     assert st == 200
     edge.pop("as_of", None)

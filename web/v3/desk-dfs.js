@@ -58,16 +58,25 @@
       if(worker){worker.terminate();worker=null;}
       job++;building=false;
     }
-    function reset(){
+    function reset(options){
       parked=null;
       clearPracticeSheet();
-      stop();set.clear(true);proof='';autoSolve=true;autoPaused=false;attached=null;inspecting=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
+      stop();set.clear(true,options);proof='';autoSolve=true;autoPaused=false;attached=null;inspecting=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
     }
     function release(full=false){
       cancelImport();clearDates();practice=null;
       pauseCentral();manual=quickOpen=interacted=false;shared=quick=null;
       reset();market=null;marketUntil=playerCutoff=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
       if(full){slates.clear();site='draftkings';siteChosen=false;memberEpoch++;retryUntil=0;}
+    }
+    // A lost base board is not a change of member or league. Revoke the
+    // entire pool and every pending read, retaining only IDs and build settings.
+    function boardOutage(){
+      if(shared)suspend();
+      const saved=parked,source=site,wait=retryRead,attempts=misses;
+      release();
+      retryRead=wait;misses=attempts;
+      if(saved){site=source;interacted=true;holdSelections(saved);}
     }
     function cancelImport(){request++;transferring=false;}
     function chooseDoc(id){
@@ -91,19 +100,23 @@
       nextCheck=Math.max(nextCheck,retryUntil);
     }
     const identity=x=>JSON.stringify([x.revision,x.slate.site,x.slate.sport,x.slate.id,x.slate.format,x.slate.start]);
-    const constrained=()=>!!(lock.size||omit.size||accepted.size||blockedGames.size||captain);
+    const constrained=()=>!!(lock.size||omit.size||accepted.size||blockedGames.size||captain||
+      set.count()>1||!autoSolve||autoPaused);
     // The lease bounds the use of salaries, including exports. Save only
-    // selection IDs, never the old players, scores, lineup or average approvals.
+    // IDs and controls, never the old players, scores, lineup or average approvals.
     function suspend(){
       if(!shared)return;
       const saved=constrained()&&slateDeadline()>now()?{
         key:identity(shared),lock:new Set(lock),omit:new Set(omit),blocked:new Set(blockedGames),
-        captain,autoSolve,autoPaused
+        captain,autoSolve,autoPaused,options:set.config()
       }:null;
       const opened=prompt;
       shared=doc=null;renewBy=Infinity;
       reset();clearDates();practice=null;S.panelOpen=false;prompt=opened;shown=[];
-      parked=saved;prepare();
+      holdSelections(saved);prepare();
+    }
+    function holdSelections(saved){
+      parked=saved;
       if(saved)msg='Rechecking contest salaries. Your selections are saved.';
     }
     function withdraw(){
@@ -171,9 +184,9 @@
       });
     }
     function central(){
-      if(S.panel!=='dfs'||manual||transferring||!active()||!S.data||document.hidden)return;
+      if(S.panel!=='dfs'||manual||!active()||!S.data)return;
       if(!S.cfg?.slates){withdraw();pauseCentral();return;}
-      if(checking)return;
+      if(checking||transferring||document.hidden)return;
       if(now()<Math.max(retryUntil,retryRead)){nextCheck=Math.max(retryUntil,retryRead);return;}
       const ticket=++sharedTicket,league=sport(),sent=now(),epoch=memberEpoch;
       let source=site,delay=45000;
@@ -194,7 +207,7 @@
       }
       w.GraderBoard.deskGames('/api/upgrade/desk?sport='+encodeURIComponent(league)+'&desk_mode=slate&site='+(automatic?'auto':source))
         .then(result=>{
-          if(!current()||transferring)return;
+          if(!current())return;
           const t=now();
           if(shared&&renewBy<=t)suspend();
           // Admission pressure has no evidence of a withdrawal. Retry without
@@ -230,11 +243,18 @@
           if(automatic&&target==='fanduel')checkedAlternate=ticket;
           const key=identity(result);
           if(shared&&identity(shared)!==key||parked&&parked.key!==key)withdraw();
+          // An in-flight CSV may still fail. Apply withdrawals above and
+          // tighten the existing deadline, but never replace or extend
+          // a shared lineup while the member's file is being checked.
+          if(transferring){
+            if(shared&&source===target)renewBy=Math.min(renewBy,result.until);
+            return;
+          }
           if(manual||prompt&&!shared)return;
           renewBy=Math.min(result.until,sent+75000);
           if(!shared){
             const saved=parked;
-            reset();clearDates();practice=null;S.panelOpen=false;
+            reset(saved?.options);clearDates();practice=null;S.panelOpen=false;
             site=source=target;
             if(saved){
               lock=saved.lock;omit=saved.omit;blockedGames=saved.blocked;captain=saved.captain;
@@ -315,7 +335,7 @@
     function reconcile(fresh){
       if(S.panel!=='dfs'){loaded=null;return;}
       if(!doc&&loaded===null&&perSport().length){doc=perSport().slice(-1)[0][1];manual=true;}
-      prepare();
+      prepare(!fresh&&S.loading);
       if(fresh){
         const covered=S.loading&&previewBoard&&previewBoard===S.board;
         previewBoard=null;
@@ -331,7 +351,7 @@
       return {...a,pid:profile?.pid,profile,start,dfsUntil,score,points:score.points,basis:score.type,unavailable,
         text:norm([a.name,a.team,a.opponent,...a.positions].join(' '))};
     }
-    function prepare(){
+    function prepare(expiring=false){
       if(!S.data||S.panel!=='dfs')return;
       if(shared&&renewBy<=now()){suspend();return;}
       const old=byId;
@@ -372,6 +392,16 @@
         return p;
       });
       byId=new Map(players.map(x=>[x.id,x]));
+      // The odds board also tracks combined props, provider-specific event
+      // aliases and periods that cannot produce a fantasy row. Only list
+      // games represented in the current pool. Keep imported slates intact.
+      if(!doc){
+        const visible=new Set(players.filter(inPool).map(p=>p.game));
+        games=games.filter(g=>visible.has(g.id));
+        if(which&&!visible.has(which))which='';
+        if(pos&&!players.some(p=>inPool(p)&&p.positions.includes(pos)))pos='';
+        if(form!=='all'&&!players.some(p=>inPool(p)&&p.basis===form))form='all';
+      }
       quick=doc?null:w.PGDfsInstant.build(players,sport(),site,now());
       // Do not make a member open the roster to discover that a published
       // contest lacks a role. Show eligible players from that exact pool,
@@ -388,6 +418,12 @@
         }
       }
       if(prior&&prior.basis!==rosterProof(prior.ids))prior=null;
+      // The old board can expire while its replacement is in flight.
+      // Pause before ordinary availability pruning forgets a locked ID.
+      if(expiring&&shared&&Array.from(lock).some(id=>!ready(find(id)))){
+        sharedTicket++;checking=false;nextCheck=Infinity;previewBoard=null;
+        suspend();return;
+      }
       const oldLocks=lock.size;
       for(const id of lock)if(!ready(find(id)))lock.delete(id);
       if(captain&&!ready(find(captain)))captain='';
@@ -538,7 +574,17 @@
         msg=[400,413,415,422,429].includes(err.status)&&typeof err.doc?.error==='string'&&err.doc.error?err.doc.error:
           err.status===429?'Salary imports are busy. Try again in a moment.':
           'Check the selected sport and site. Use the original CSV with its player list.';
-      }finally{if(req===request){transferring=false;if(valid()){draw();schedule();C.next();}}}
+      }finally{
+        if(req===request){
+          transferring=false;
+          if(valid()){
+            // The renewal timer can fire during a file read. Resume a
+            // missed check without bypassing a delay or a manual import.
+            if(!manual&&!checking&&nextCheck===Infinity)central();
+            draw();schedule();C.next();
+          }
+        }
+      }
     }
     function inputs(pool,layout=rules){
       return {...layout,...set.config(),players:pool.filter(ready).map(p=>({id:p.id,team:p.team,game:p.game,positions:p.positions,
@@ -709,8 +755,9 @@
         '<div>'+mini('Projected',num(eligibleCount,0),'is-accent')+(rules?mini('Salary cap',money(rules.cap)):mini('Games',num(games.length,0)))+'</div></div>'+
         instantBlock()+dateReview()+(msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
     }
+    function inPool(p){return !!doc||p.basis!=='none';}
     function poolFilters(){
-      const positions=[...new Set(players.flatMap(p=>p.positions))].filter(Boolean).sort();
+      const positions=[...new Set(players.filter(inPool).flatMap(p=>p.positions))].filter(Boolean).sort();
       const gOpts=[['','All games'],...games.map(g=>[g.id,g.label])];
       return '<div class="pgd-pool-filter">'+search('find',q,'Find a player or team')+select('position',[['','All positions'],...positions.map(k=>[k,k])],pos,'Position')+
         select('gameOnly',gOpts,which,'Matchup')+select('basis',[['all','All sources'],['projection','Projected stats'],['partial','Partial'],...(doc?[['average','CSV averages'],['eligible','Eligible only'],['locked','Locked'],['omitted','Excluded']]:[])],form,'Fantasy source')+
@@ -733,7 +780,7 @@
     }
     function poolRows(){
       const words=norm(q).split(/\s+/);
-      const pool=players.filter(p=>(doc||p.basis!=='none')&&(!pos||p.positions.includes(pos))&&
+      const pool=players.filter(p=>inPool(p)&&(!pos||p.positions.includes(pos))&&
         (!which||p.game===which)&&words.every(k=>p.text.includes(k))&&
         (form==='all'||form===p.basis||form==='eligible'&&ready(p)||form==='locked'&&lock.has(p.id)||form==='omitted'&&omit.has(p.id)));
       const order=p=>p.unavailable?5:p.basis==='projection'?0:avgAccepted(p)?1:p.basis==='partial'?2:p.basis==='average'?3:4;
@@ -744,6 +791,7 @@
         return order(a)-order(b)||(sortBy==='value'?(score(b)/b.salary-score(a)/a.salary):score(b)-score(a))||byName(a,b);
       });
       shown=pool.slice(0,limit);
+      if(!inspecting&&chosen&&!pool.some(p=>p.id===chosen))chosen='';
       if(!doc&&!pool.length&&players.length&&players.every(p=>p.basis==='none'))return empty('More stats needed','These players have lines, but too few full-game stats to calculate fantasy points.',button('import','Import salaries','','','pgd-soft'));
       if(!pool.length)return empty(players.length?'No players match':'No current stat projections',players.length?'Try another position or change your filters.':'Import contest salaries for player research or choose another sport.',button(players.length?'clear':'import',players.length?'Reset filters':'Import salaries','','','pgd-soft'));
       if(!chosen||!find(chosen))chosen=pool[0].id;
@@ -811,7 +859,41 @@
         (fp().format==='showdown'?toggle('captain','1.5× '+rules.slots[0].name,captain===p.id,'',p.id,'pgd-soft'):'')+
         button('omit','Exclude','Exclude this player',p.id)+'</div>':'';
       const bonus=p.score.rangeKind==='components'?'<p class="pgd-note">If all components reach their individual low or high numbers together, the total spans '+pts(p.score.low)+' to '+pts(p.score.high)+' points. This is a scenario range.</p>':'';
-      return top+pin+accept+formula+marketRead(p)+bonus+(doc&&rules?button('lineup','See lineup '+icon('go',15),'See lineup','','pgd-full pgd-soft'):'');
+      return top+pin+accept+scoringPair(p)+formula+marketRead(p)+bonus+(doc&&rules?button('lineup','See lineup '+icon('go',15),'See lineup','','pgd-full pgd-soft'):'');
+    }
+    // One board snapshot and one player. A contest average, captain slot or
+    // salary is specific to its file and never follows a player to another site.
+    function scoringPair(p){
+      const at=now();
+      if(doc||!p?.profile?.stats||p.basis!=='projection'||!p.score.coverage?.core||
+          p.unavailable||p.ambiguous||!active()||S.loading||S.panel!=='dfs'||loaded!==S.data||
+          !(p.start>at&&p.dfsUntil>at&&S.data?.expires>at))return '';
+      const scores=sides.map(id=>id===site?p.score:Score.score(sport(),id,p,p.profile.stats));
+      if(scores.some(s=>s.type!=='projection'||!s.coverage?.core||!finite(s.points)))return '';
+      const [dk,fd]=scores.map(s=>new Map(s.parts.map(t=>[t.stat,t])));
+      // The scorer retains four decimals. Use the two displayed amounts for
+      // the explanation so subtracting the visible numbers always works.
+      const cents=part=>!part?0:Math.sign(part.points)*Math.floor((Math.round(Math.abs(part.points)*1e4)+50)/100);
+      const rows=Array.from(new Set([...dk.keys(),...fd.keys()]),key=>{
+        const a=dk.get(key),b=fd.get(key);
+        return {a,b,label:(a||b).label,diff:cents(a)-cents(b)};
+      }).sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff));
+      const top=rows[0];
+      if(!top)return '';
+      const deduction=(top.a?.points??0)<0||(top.b?.points??0)<0;
+      const scoringSite=(top.diff>0)!==deduction?brands.draftkings:brands.fanduel;
+      const amount=pts(Math.abs(top.diff)/100,top.diff%100?2:0)+(top.a&&top.b?' more':'')+(Math.abs(top.diff)===100?' point':' points');
+      const summary=!top.diff?'The available stats score alike on both sites.':
+        '<b>'+e(top.label)+'</b> · '+scoringSite+(deduction?' deducts ':' adds ')+amount+'.';
+      const cell=part=>part?'<td>'+pts(part.points,2)+'</td>':'<td class="pgd-unused">N/A</td>';
+      return '<details class="pgd-why pgd-scores"><summary>Compare scoring '+icon('down',15)+'</summary>'+
+        '<table aria-label="Fantasy points by site"><thead><tr><th scope="col">Stat</th>'+
+        '<th scope="col">Draft<wbr>Kings</th><th scope="col">Fan<wbr>Duel</th></tr></thead><tbody>'+
+        rows.map(r=>'<tr><th scope="row">'+e(r.label)+'</th>'+cell(r.a)+cell(r.b)+'</tr>').join('')+
+        '</tbody><tfoot><tr><th scope="row">Total</th>'+scores.map(s=>'<td>'+pts(s.points,2)+'</td>').join('')+
+        '</tr></tfoot></table><p>'+summary+'</p><small>Base points from the same projections.'+
+        (rows.some(r=>!r.a||!r.b)?' N/A means the stat adds no separate points on that site.':'')+
+        '</small></details>';
     }
     // Compare only builds made from still-current inputs. A manually omitted
     // player can still be compared, but an unavailable, changed or withdrawn
@@ -927,6 +1009,7 @@
       else if(k==='basis')form=v;
       else if(k==='order')sortBy=v;
       else return;
+      if(k!=='order')inspecting=false;
       limit=30;draw();
     }
     function currentResult(){
@@ -1055,6 +1138,6 @@
       draw();
     }
     function resume(){if(shared&&now()>=renewBy)suspend();if(!checking&&nextCheck===Infinity)central();schedule();C.next();}
-    return {view,custom,activate,reconcile,release,expire,resume,expiry:()=>S.panel==='dfs'?Math.min(until,playerCutoff,marketUntil,renewBy,nextCheck):Infinity,field:fieldAction,act};
+    return {view,custom,activate,reconcile,release,boardOutage,expire,resume,expiry:()=>S.panel==='dfs'?Math.min(until,playerCutoff,marketUntil,renewBy,nextCheck):Infinity,field:fieldAction,act};
   };
 })(window);

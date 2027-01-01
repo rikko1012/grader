@@ -71,27 +71,25 @@ def _root():
 
 
 def _unavailable(error):
-    # A sharing or lock violation can map to EACCES on Windows. An open
-    # writer is not evidence that the file was removed or access revoked.
-    if getattr(error, "winerror", None) in (32, 33):
-        return False
-    return (isinstance(error, (FileNotFoundError, PermissionError,
-                               NotADirectoryError, IsADirectoryError))
+    # Access failures (including Windows sharing violations) do not prove
+    # withdrawal. Defer without issuing any salary data or renewed deadline.
+    return (isinstance(error, (FileNotFoundError, NotADirectoryError, IsADirectoryError))
             or getattr(error, "errno", None) in (
-                errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.EACCES,
-                errno.EPERM, errno.ELOOP, errno.ENAMETOOLONG))
+                errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ELOOP, errno.ENAMETOOLONG))
 
 
 def configured():
+    directory = os.environ.get("SCOUT_DFS_SLATE_DIR")
     try:
         _root()
-        return True
     except ValueError:
         return False
     except (OSError, MemoryError) as error:
         # This flag only enables a checked read. Turning it off also clears
         # existing lineups, so let the reader prove availability or defer.
-        return not _unavailable(error)
+        if _unavailable(error):
+            return False
+    return bool(directory and directory == os.environ.get("SCOUT_DFS_SLATE_DIR"))
 
 
 def _fingerprint(info):
@@ -305,16 +303,24 @@ _INVALID = (ValueError, TypeError, OverflowError, RecursionError, csv.Error,
             ZoneInfoNotFoundError, StopIteration)
 
 
+def _defer(directory):
+    # An operator disabling or replacing the root overrides a failed read.
+    if directory != os.environ.get("SCOUT_DFS_SLATE_DIR"):
+        return {"available": False}
+    return {"pending": True, "retryAfter": 3}
+
+
 def read(sport, site, now, *, encoded=False):
     """Distinguish a deferred read from a confirmed withdrawal. Time in seconds."""
+    directory = os.environ.get("SCOUT_DFS_SLATE_DIR")
     if (type(sport) is not str or sport not in desk.DFS_SPORTS or type(site) is not str or site not in _LIMIT
             or type(now) not in (float, int) or not 0 < now < 1e11 or not math.isfinite(now)
-            or not os.environ.get("SCOUT_DFS_SLATE_DIR")):
+            or not directory):
         return {"available": False}
     try:
         result = _take(sport, site, now)
         if result is _BUSY:
-            return {"pending": True, "retryAfter": 3}
+            return _defer(directory)
         if result is not None and result.valid(now):
             if encoded:
                 return result.wire
@@ -324,7 +330,7 @@ def read(sport, site, now, *, encoded=False):
                 return data
     except (OSError, MemoryError) as error:
         if not _unavailable(error):
-            return {"pending": True, "retryAfter": 3}
+            return _defer(directory)
     except _INVALID:
         # Do not disclose paths, raw values or parser diagnostics.
         pass

@@ -7,9 +7,10 @@
   const label=(title,input)=>'<div class="pgd-set-label"><span>'+e(title)+'</span>'+input+'</div>';
   w.PGDfsSet=function(C){
     let count=1, minUnique=1, maxExposure=100, current=0, result=null, items=[];
-    function clear(full=false){
+    function clear(full=false,options={}){
       C.forget();items=[];result=null;current=0;
-      if(full){count=1;minUnique=1;maxExposure=100;}
+      // Only an exact contest renewal supplies this controller's prior config.
+      if(full){count=options.count??1;minUnique=options.minUnique??1;maxExposure=options.maxExposure??100;}
     }
     function config(){return count>1?{count,minUnique,maxExposure}:{count};}
     function validate(input){return !!(result&&items[current]&&w.verifyDfsPortfolio(input,result));}
