@@ -1347,7 +1347,7 @@
   const ZERO_HELD = ["hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability", "uncalibrated", "unavailable", "side_unavailable", "shadow", "hltv_retry", "pb"];
   const priceZero = (r) => {
     const s = r?.scout, z = s?.sizing;
-    if (R.me?.features?.ab_letters !== true || !isObj(z) || !PRICE_ZERO.includes(s.no_stake) || z.reason !== s.no_stake || z.side !== s.side
+    if (R.me?.features?.ab_letters !== true || !isObj(z) || !PRICE_ZERO.includes(s.no_stake) || z.version !== "value-1" || z.reason !== s.no_stake || z.side !== s.side
         || s.ap || s.pe === false || ZERO_HELD.some((k) => s[k]) || s.offer_fact?.actionable === false || typeof s.stake_reason !== "string") return false;
     const text = s.stake_reason.replace(/Stake 0U\.$/, "").trim();
     return s.no_stake === "model_hold" ? text === "The model allocated 0U to this line."
@@ -1358,7 +1358,8 @@
     if (R.me?.features?.ab_letters !== true) return autoBlocked(r);
     if (!priceZero(r)) return adviceBlocked(r);
     const o = r.offer || {};
-    if (started(r) || o.closed || o.suspended || o.locked || o.promotional || (o.expires_at != null && !(serverNow() < Date.parse(o.expires_at)))) return true;
+    if (started(r) || o.closed || o.suspended || o.locked || o.promotional || (o.expires_at != null && !(serverNow() < Date.parse(o.expires_at)))
+        || (r.scout.stake_until != null && !(serverNow() < r.scout.stake_until * 1000))) return true;
     /* every other rule, asked as if the price check had not spoken */
     return adviceBlocked({ ...r, scout: { ...r.scout, no_stake: null, sizing: null, stake_basis: null, stake_until: null, units: r.scout.units > 0 ? r.scout.units : 0.5 } });
   };

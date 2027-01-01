@@ -47,7 +47,8 @@ def test_the_page_takes_exactly_what_the_server_takes(monkeypatch, sport):
 def test_a_letter_alone_opens_no_closed_or_started_line():
     past = "2030-01-01T09:00:00Z"
     bad = [row(PASS[0], start=past), *(row(PASS[0], offer={k: True}) for k in ("closed", "suspended", "locked", "promotional")),
-           row(PASS[0], offer={"expires_at": past})]
+           row(PASS[0], offer={"expires_at": past}), row(dict(PASS[0], stake_basis="board", stake_until=NOW / 1000 - 1)),
+           row(dict(PASS[0], sizing=dict(PASS[0]["sizing"], version="other")))]
     assert [x[1] for x in run(bad)] == [False] * len(bad)
 
 
