@@ -164,6 +164,29 @@ def answer(srv, sport, make):
     return got
 
 
+def _finish_first_nhl(srv, run, stop):
+    """Join the active first snapshot only within the existing 13 second limit."""
+    import board_nowait
+    if (os.environ.get("SCOUT_NHL_FIRST_JOIN_0101") == "0"
+            or not getattr(run, "primary", None) or run.primary[0] != id(srv)
+            or getattr(run, "stage", None) not in ("snapshot", "grades", "comparison", "tail", "publication")):
+        return None
+    left = board_nowait.time_left(min(league_cut.MORE_S, stop - time.monotonic()))
+    if left <= 0:
+        return None
+    # The page can be published just before the worker signals completion.
+    run.wait(left)
+    current, snap = _READY.get("nhl"), _slot("nhl")
+    if not current or current.get("unknown_prices") or not snap or not snap.get("price_due"):
+        return None
+    stamp = _nhl_stamp(snap)
+    if (current["src"] == stamp[3] and not _why_not("nhl", current, time.time())
+            and _nhl_matches(current, stamp) and not current.get("nhl_retired")
+            and time.time() < current.get("comparisons_end", float("inf"))):
+        return current
+    return None
+
+
 def _instead(srv, sport, make, before, pending, t0):
     """What a reader gets in place of "board_starting", or None."""
     import board_handoff
@@ -183,6 +206,8 @@ def _instead(srv, sport, make, before, pending, t0):
     # Nothing of it can be sent. The page waits 15 s: so does its reader, nearly, for the board that is being made.
     stop = t0 + board_handoff.FIRST_WAIT_S + league_cut.MORE_S
     if before is None:
+        if sport == "nhl" and _READY.get(sport) is None:
+            return _finish_first_nhl(srv, _RUNS.get(sport), stop)
         # A start: the first board was made and a hold, a switch or a price source changed under it (they arrive one after the other in the
         # first minute). The next one is made at once, not two seconds later when the page asks again.
         left = stop - time.monotonic()
