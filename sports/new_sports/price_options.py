@@ -718,6 +718,7 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 from time import process_time
                 cpu_end = process_time() + 2.75
                 primary_boxes = nhl_handoff.get(directory / "history.db")
+                primary_split = nhl_handoff.get(directory / "splits" / "history.db")
 
                 def finish_boxes(inputs, history):
                     # All ordinary offers and pinned periods have priority.
@@ -729,9 +730,17 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                                     "history_size_deferred", "history_read_errors", "split_read_errors"))
                                 and time.monotonic() < nhl_finish and process_time() < cpu_end
                                 and nhl_goalie_room and nhl_goalie_room()):
+                            stop = min(nhl_finish, time.monotonic() + nhl_pp_relay.SECONDS)
                             columns.extend(nhl_pp_relay.batch(
                                 inputs, history, directory / "history.db", primary_boxes, refs, bare, columns,
-                                at, member._iso(now), nhl_finish, time.monotonic, _full_receipt, cpu_end))
+                                at, member._iso(now), stop, time.monotonic, _full_receipt, cpu_end))
+                            if (primary_split and time.monotonic() < stop and process_time() < cpu_end
+                                    and os.getenv("SPORTS_NHL_PP_PAIRS_0101", "1") == "1"):
+                                from . import nhl_pp_pairs
+                                columns.extend(nhl_pp_pairs.batch(
+                                    inputs, history, directory / "history.db", primary_boxes, primary_split,
+                                    refs, bare, columns, at, member._iso(now), stop, time.monotonic,
+                                    _full_receipt, cpu_end))
                     except nhl_pp_facts.BAD:
                         pass
                 metrics["_nhl_pp_relay"] = finish_boxes

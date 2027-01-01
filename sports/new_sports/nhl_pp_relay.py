@@ -60,7 +60,8 @@ def batch(inputs, history, path, primary, refs, rows, previous, seen, checked, s
         return []
     # bind_nhl consumes the primary map. Its packed page references (not a
     # copy) remain usable only through a matching, still-open wide window.
-    if not primary or not primary[0] or primary[1] != checked:
+    if (not primary or not primary[0] or primary[1] != checked
+            or not reader.box or reader.box.stamp != wire.digest(primary[0])):
         return []
     facts = history.nhl_fact_source(path, checked)
     if not facts or facts[0] != primary[0] or not facts[2]():
@@ -100,7 +101,8 @@ def batch(inputs, history, path, primary, refs, rows, previous, seen, checked, s
         try:
             o = row["offer"]
             if (o["event_id"] in locked or not wire.valid(o) or now >= wire.ts(o["start"])
-                    or entry[0] != wire.pack(o) or row["_ladder_key"] != wire.digest([entry[0], entry[1][1]])):
+                    or entry[0] != wire.pack(o) or row["_ladder_key"] != wire.digest([entry[0], entry[1][1]])
+                    or not wire.public(entry[1], o, now, min(before + wire.LIFE, wire.ts(o["start"])))):
                 continue
             proof = identity.resolve(o, events, players, now=checked, memo=memo)
             if late():
@@ -111,11 +113,13 @@ def batch(inputs, history, path, primary, refs, rows, previous, seen, checked, s
             if player != last_pid:
                 if player not in resident:
                     continue
+                if player in primary[2] and not 0 < len(primary[2][player]) <= 40:
+                    continue
                 page = (store._unpack(primary[2][player]) if player in primary[2]
                         else history.warm_nhl(path, player, as_of=checked))
                 if late():
                     break
-                boxes = page if page and _skater(page, player, now, before) else None
+                boxes = page if page and len(page) <= 40 and _skater(page, player, now, before) else None
                 last_pid = player
             if not boxes or late():
                 continue
