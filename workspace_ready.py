@@ -894,6 +894,11 @@ def keep(srv, sport, body, snap, listing, src):
                 if _why_not(srv, sport, e, time.time()):
                     raise Superseded()
                 read.check(read.snap, listing, base or assembled, assembled, time.time())
+            try:
+                import boot_boards
+                boot_boards.mark_live(sport)
+            except Exception:
+                pass
             _READY[sport] = e
     try:                                                # board-instant 1222: the small first page is cut from these same bytes
         import board_first
@@ -903,11 +908,6 @@ def keep(srv, sport, body, snap, listing, src):
         STATS["errors"] += 1
     import board_handoff
     board_handoff.drop(sport)
-    try:
-        import boot_boards
-        boot_boards.mark_live(sport)
-    except Exception:
-        pass
     return e
 
 

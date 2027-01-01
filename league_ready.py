@@ -846,14 +846,14 @@ def _keep(srv, sport, body, snap, src, checked=None):
     if checked is not None and not checked(e):
         return None
     with _GUARD:
+        try:
+            import boot_boards
+            boot_boards.mark_live(sport)
+        except Exception:
+            pass
         _READY[sport] = e
     import board_handoff
     board_handoff.drop(sport)                                       # this process has its own answer now
-    try:
-        import boot_boards
-        boot_boards.mark_live(sport)
-    except Exception:
-        pass
     _first_page(srv, sport, body, snap, src, hard)
     _DUE.discard(sport)
     _trim()
