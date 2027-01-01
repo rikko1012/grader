@@ -148,7 +148,7 @@ def test_the_row_tag_is_the_cards_tag_markup_text():
     """one source: the row's tag and the card's tag both print r.player.role, escaped, with the card's .h-role look"""
     js = open("web/upgrade-hub.js", encoding="utf-8").read()
     assert "const rowRole = r => cardRole(r)?`<em class=\"h-role h-row-role\">${esc(cardRole(r))}</em>`:'';" in js
-    assert "const cardRole = r => {const t=String(r.player.role||'').trim();return /^player$/i.test(t)?'':t;};" in js
+    assert "const cardRole = r => {const t=String(globalThis.scoutCardPosition?.(r) ?? r.player.role ?? '').trim();return /^player$/i.test(t)?'':t;};" in js
     assert "<small>${rowRole(r)}<span class=\"h-vs\">" in js
     assert "${cardRole(r)?`<i class=\"h-role\">${esc(cardRole(r))}</i>`:''}" in js
 

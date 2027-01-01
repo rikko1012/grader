@@ -585,6 +585,29 @@ STATUS_LABELS = {"scheduled": "Scheduled", "in_progress": "Live", "final": "Fina
                  "cancelled": "Cancelled", "delayed": "Delayed", "suspended": "Suspended"}
 
 
+def _espn_repeat(e, meta, as_of):
+    """Only a later sighting on this scheduled ESPN revision. The mutable clock may postdate an as-of read."""
+    seen = meta.get("last_seen_at")
+    if (not seen or seen == e.observed_at or e.league not in LEAGUES or e.start_source != "espn"
+            or e.status != "scheduled" or e.reschedules or e.event_id != meta.get("source_key")
+            or e.known_at != e.observed_at or e.known_at != meta.get("known_at")):
+        return None
+    match = re.fullmatch(e.league + r":espn:([1-9][0-9]{0,11})", e.event_id or "")
+    if not match or e.source_ids != (SourceId("espn", match[1]),):
+        return None
+    try:
+        clocks = (e.observed_at, seen, as_of, e.start_utc)
+        if not all(isinstance(t, str) and t and utc(t) == t for t in clocks):
+            return None
+        first, repeat, cutoff, start = map(parse_utc, clocks)
+        # Current scoreboards may be cached for 300s. Never clamp a future repeat to the cutoff.
+        if first < repeat <= cutoff < start and (cutoff - repeat).total_seconds() < 25 * 60:
+            return seen
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
 def _locked(e, now):
     """A game whose lines are closed to new picks: started (by its ESPN start) or no longer scheduled."""
     return bool(e.start_utc <= now or (e.status or "scheduled") not in ("scheduled",))
@@ -1335,6 +1358,9 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
                                    "players": len({r["player_id"] for r in rows}), "by_platform": dict(plat)},
                       "game_lines": glines.get(eid),
                       "injuries": inj})
+        repeat = _espn_repeat(e, meta, now)
+        if repeat is not None:
+            slate[-1]["last_seen_at"] = repeat
         if ctx_check is not None and eid in ev_times:
             blk = _cc_event(eid)
             if blk:

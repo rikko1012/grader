@@ -17,6 +17,22 @@ Replace `CANDIDATE` and `CURRENT` with the exact values from the preview. A vaca
 
 For FanDuel NBA or NFL, repeat the same process with `fanduel` and either `--start` for the confirmed ISO first lock or `--games` for an exact schedule. The schedule is a JSON object like `{"MIN@DEN":"2031-01-02T01:00:00Z","IND@BOS":"2031-01-02T03:30:00Z"}`. Include every matchup and its timezone. If supplying both, the first lock must agree. The publisher strips unused columns, binds the manifest to the published bytes and never invents later game times.
 
+## Resolve FanDuel game times from a Sports snapshot
+
+Use a trusted local copy of the league's current Sports `ui-snap-1` file at `snapshots/<league>/slate.json`. The tool makes no network requests. Confirm the official first lock in FanDuel and include its time zone. For example, preview an NBA slate with this command.
+
+```sh
+python -m tools.desk_slates nba fanduel --csv /private/incoming/players.csv --start 2031-01-02T01:00:00Z --fixture-slate /private/incoming/slate.json
+```
+
+Check every time in `fixture_games` against the contest before repeating the command with `--publish CANDIDATE --expect CURRENT`. FanDuel's Players List has no game dates. The first lock must match the earliest game exactly. Use either `--fixture-slate` or `--games`.
+
+Every matchup must map to one scheduled ESPN event with the same away and home teams. The tool rejects missing, repeated, reversed, rescheduled or locked matchups. NBA games must share the first lock’s Eastern date and start less than 24 hours after it. NFL Classic allows that date and the next six Eastern dates, with each start less than 168 hours after lock.
+
+The snapshot must be under 30 minutes old and each matched ESPN sighting must be under 25 minutes old. The publisher reserves five minutes for the scoreboard cache. An unchanged game can use a later `last_seen_at` on the same revision, up to the snapshot cutoff. Older snapshots without this field use `observed_at`. Copying or rebuilding the file cannot renew a sighting. The oldest sighting, adjusted for the cache, limits publication lifetime. If validation fails, use a verified `--games` schedule. Only the normal salary list and time manifest are published.
+
+**Entry export warnings** appear under `warnings` in the publisher’s JSON. A first lock alone can leave CSV Edit unable to verify the opening game. Later NFL dates may also need member confirmation. A manual schedule spanning 24 hours or more for NBA, or 168 hours or more for NFL Classic, can be published but cannot be exported through CSV Edit. Members need their own matching CSV Edit file to prepare contest entries.
+
 ## Check or withdraw
 
 ```sh

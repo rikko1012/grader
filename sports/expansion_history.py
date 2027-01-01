@@ -877,6 +877,26 @@ def resolve(offer, matches, links=None):
     return next(iter(answer.values())) if len(answer) == 1 else None
 
 
+def opponent_team(offer, match, player_id):
+    """ESPN's id of the team a soccer line's player meets in the match resolve() found, or None. The card matches team facts
+    by this id, never by the app's own short team name. The match's player list and the app's team have to agree."""
+    try:
+        sides = [p['id'] for p in match['participants']]
+        if (match.get('competition') is None or COMPETITIONS.get(match['competition'], (None,))[0] != 'soccer'
+                or len(set(sides)) != 2 or len(sides) != 2
+                or not all(re.fullmatch(r'soccer:team:espn:[1-9][0-9]{0,19}', v) for v in sides)):
+            return None
+        own = {p.get('team_id') for p in match.get('players') or [] if p.get('id') == player_id}
+        found = _team_sets(offer)
+        if found:
+            names = [participant_names(p, offer, match) for p in match['participants']]
+            if _pair(found[0], names):
+                own |= {side for side, said in zip(sides, names) if found[1] & said}
+        return next(v for v in sides if v not in own) if len(own) == 1 and own < set(sides) else None
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+        return None
+
+
 LOWER_LEVELS = {'atp_challenger': 'atp', 'wta125': 'wta'}     # 365Scores lower-level store -> its ESPN tour store
 
 

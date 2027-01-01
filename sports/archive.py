@@ -788,12 +788,20 @@ ROOM_SCAN_ROWS = 250000                   # rows read per scan batch
 ROOM_HOLD_BATCHES = 4                     # a league's rest below one part waits at most this many batches (it holds the resume key)
 ROOM_PRESET = 3                           # lzma level: a fifth of level 6's time and a third of its memory, ~14 B a row larger
 ROOM_CACHE_KB = 65536                     # one part's changed pages (~45 MB) stay in memory; level 3 frees more than this adds
+DISK_ROOM_WAL_PAGES = 25000               # ~100 MB WAL during pass (vs 4 MB default); closing TRUNCATE checkpoints at end
 WARM_THREADS = int(os.environ.get("SPORTS_ARCHIVE_WARM_THREADS", "4"))   # 0 = no read-ahead
 WARM_MAX_S = 15.0                         # a read-ahead slower than this is given up; the part goes on without it
 
 
 def room_on():
     return os.environ.get("SPORTS_CANONICAL_ROOM_1222", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def disk_room_0101_on():
+    """disk-room-0101 (SPORTS_DISK_ROOM_0101, default ON; "0" = exact prior behavior): unsticks multi-league cursor
+    pinning in _drain_room, pre-builds arch_segs min/max_rev without UPDATE inside BEGIN IMMEDIATE, avoids per-part
+    4 MB WAL autocheckpoints, skips started Polymarket games and skips duplicate quarantine INSERT OR IGNORE writes."""
+    return os.environ.get("SPORTS_DISK_ROOM_0101", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 CACHE_KB = int(os.environ.get("SPORTS_ARCHIVE_CACHE_KB", "32768"))   # pass connection page cache: index pages reused across deletes (measured 64 MB: -38 % reads, +79 MB)
@@ -1065,6 +1073,8 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
         raise RuntimeError(f"archive {name} re-read after the rename does not match; nothing removed")
     size = final.stat().st_size
     dims = {}
+    fast_idx = disk_room_0101_on()
+    plan2 = _prep_index2(con, rows, dims) if fast_idx else None
     t_move = time.monotonic()
     con.execute("BEGIN IMMEDIATE")
     t_lock = time.monotonic()
@@ -1078,7 +1088,10 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
                            max(r["rid"] for r in rows), now_s, VERSION))
         fid = cur.lastrowid
         _step("manifest", final=final)
-        _write_index2(con, rows, fid, dims)
+        if plan2 is not None:
+            _write_index2_fast(con, plan2, fid, dims)
+        else:
+            _write_index2(con, rows, fid, dims)
         cur = con.execute(sql["delete"])
         if cur.rowcount != len(rows):
             raise RuntimeError(f"delete of {name} touched {cur.rowcount} rows, expected {len(rows)}")
@@ -1098,6 +1111,68 @@ def _epoch(ts):
         return int(datetime.strptime(str(ts), TS).replace(tzinfo=timezone.utc).timestamp())
     except (TypeError, ValueError):
         return None
+
+
+def _prep_index2(con, rows, dims):
+    """Pre-compute arch-2 segments (with exact min_rev/max_rev), revision tuples, texts and existing dim IDs before
+    BEGIN IMMEDIATE, eliminating per-segment UPDATE arch_segs and redundant dim lookups inside the write lock."""
+    segs, texts = [], []
+    seg_key, cur_revs, cur_min, cur_max = None, None, None, None
+    need_dims = set()
+    for i, r in enumerate(rows):
+        dimv = tuple(r[c] for c in ("kind", "source", "league", "event_id", "player_id", "stat", "platform"))
+        for v in dimv:
+            if v is not None:
+                need_dims.add(v)
+        key = (r["source"], r["source_key"], dimv)
+        rev = r["revision"]
+        if key != seg_key:
+            if cur_revs is not None:
+                segs.append((seg_key[1], seg_key[2], cur_min, cur_max, cur_revs))
+            seg_key, cur_revs, cur_min, cur_max = key, [], rev, rev
+        else:
+            if rev < cur_min:
+                cur_min = rev
+            if rev > cur_max:
+                cur_max = rev
+        h10 = str(r["content_hash"]).split("~", 1)[0][:10]
+        try:
+            hv = int(h10, 16) if len(h10) == 10 else None
+        except ValueError:
+            hv = None
+        rebuilt = f"{r['kind']}:{r['source']}:{r['source_key']}:r{rev}:{h10}"
+        ep = _epoch(r["known_at"])
+        ok_id = hv is not None and rebuilt == r["record_id"]
+        ok_t = ep is not None and datetime.fromtimestamp(ep, timezone.utc).strftime(TS) == r["known_at"]
+        cur_revs.append((r["rid"], rev, hv if hv is not None else 0, ep if ep is not None else 0,
+                         (r["late"] if "late" in r.keys() else 0) or 0, i))
+        if not (ok_id and ok_t):
+            texts.append((r["rid"], None if ok_id else r["record_id"], None if ok_t else r["known_at"]))
+    if cur_revs is not None:
+        segs.append((seg_key[1], seg_key[2], cur_min, cur_max, cur_revs))
+    vals = list(need_dims)
+    for j in range(0, len(vals), 400):
+        chunk = vals[j:j + 400]
+        for row in con.execute(f"SELECT v, id FROM archive_dims WHERE v IN ({','.join('?' * len(chunk))})", chunk):
+            dims[row[0]] = row[1]
+    return segs, texts
+
+
+def _write_index2_fast(con, plan2, fid, dims):
+    segs, texts = plan2
+    revs = []
+    for source_key, dimv, min_rev, max_rev, seg_revs in segs:
+        cur = con.execute("INSERT INTO arch_segs (kind, source, source_key, league, event_id, player_id, stat, "
+                          "platform, file, min_rev, max_rev) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (_dim(con, dims, dimv[0]), _dim(con, dims, dimv[1]), source_key,
+                           _dim(con, dims, dimv[2]), _dim(con, dims, dimv[3]), _dim(con, dims, dimv[4]),
+                           _dim(con, dims, dimv[5]), _dim(con, dims, dimv[6]), fid, min_rev, max_rev))
+        seg_id = cur.lastrowid
+        for rid, rev, hv, ep, late, ln in seg_revs:
+            revs.append((rid, seg_id, rev, hv, ep, late, ln))
+    con.executemany("INSERT INTO arch_revs (rid, seg, revision, h, known, late, ln) VALUES (?,?,?,?,?,?,?)", revs)
+    if texts:
+        con.executemany("INSERT INTO arch_text (rid, record_id, known_at) VALUES (?,?,?)", texts)
 
 
 def _write_index2(con, rows, fid, dims):
@@ -1229,8 +1304,14 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
     con = con or store.connect()
     con.isolation_level = None
     room = room_on()
+    disk0101 = room and disk_room_0101_on()
+    old_wal_auto = None
     try:
         con.execute(f"PRAGMA cache_size = -{max(CACHE_KB, ROOM_CACHE_KB) if room else CACHE_KB}")
+        if disk0101:
+            row = con.execute("PRAGMA wal_autocheckpoint").fetchone()
+            old_wal_auto = int(row[0]) if row else None
+            con.execute(f"PRAGMA wal_autocheckpoint = {DISK_ROOM_WAL_PAGES}")
     except sqlite3.Error:
         pass
     out = {"at": None, "parts": [], "rows": 0, "bytes": 0, "error": None, "stages": []}
@@ -1325,6 +1406,11 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
     except Exception as e:                              # noqa: BLE001 - every row stays hot on any failure
         out["error"] = f"{type(e).__name__}: {str(e)[:300]}"
     finally:
+        if old_wal_auto is not None:
+            try:
+                con.execute(f"PRAGMA wal_autocheckpoint = {old_wal_auto}")
+            except sqlite3.Error:
+                pass
         out["took_s"] = round(time.time() - t0, 2)
         prog["stopped"] = out.get("stopped")
         prog["error"] = out["error"]
@@ -1521,6 +1607,8 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
     pending = {}                                        # league -> [(rid, day, batch)] in scan order
     marks = {}                                          # batch -> the resume key from before it
     held, emitted, batch, slowest, exhausted, wrapped = set(), set(), 0, 0.0, False, False
+    disk0101 = disk_room_0101_on()
+    parts_written, parts_total_s = 0, 0.0
     refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}
     skip = {int(k) for k, v in refused.items() if v >= REFUSE_AFTER}
     if refused:
@@ -1560,18 +1648,35 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
             stopped = "time budget"
             break
         final = exhausted or left < flush_reserve
+        cur_lg = (cursor[1] or "-") if cursor is not None else None
         ready = [lg for lg, g in pending.items() if len(g) >= PART_ROWS]
-        if not ready and pending:
+        if disk0101 and pending:
+            for lg, g in pending.items():
+                if lg in ready:
+                    continue
+                if batch - g[0][2] >= ROOM_HOLD_BATCHES or (len(pending) > 1 and lg != cur_lg):
+                    ready.append(lg)
+            if not ready and final:
+                ready = [min(pending, key=lambda k: pending[k][0][2])]
+        elif not ready and pending:
             if final:
                 ready = [max(pending, key=lambda lg: len(pending[lg]))]
             elif batch - oldest() >= ROOM_HOLD_BATCHES:
                 ready = [min(pending, key=lambda lg: pending[lg][0][2])]
         if ready:
-            lg = min(ready, key=lambda k: pending[k][0][2])
+            if disk0101:
+                lg = min(ready, key=lambda k: (pending[k][0][2],
+                                               0 if (len(pending) > 1 and k != cur_lg and len(pending[k]) < PART_ROWS) else 1,
+                                               k))
+            else:
+                lg = min(ready, key=lambda k: pending[k][0][2])
             part = pending[lg][:PART_ROWS]
             rids = [r for r, _, _ in part]
             try:
-                slowest = max(slowest, do_part(lg, max(d for _, d, _ in part), rids))
+                took = do_part(lg, max(d for _, d, _ in part), rids)
+                slowest = max(slowest, took)
+                parts_written += 1
+                parts_total_s += took
             except PayloadRejected as e:                # as in _drain: the pass ends, the refused rows are remembered
                 for r in e.rids:
                     refused[str(r)] = refused.get(str(r), 0) + 1
@@ -1595,7 +1700,12 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
             break
         batch += 1
         marks[batch] = cursor
-        b = scan(con, cutoff, cursor, deadline=deadline - slowest, emit_rows=ROOM_EMIT_ROWS, max_rows=ROOM_SCAN_ROWS,
+        emit_rows = ROOM_EMIT_ROWS
+        if disk0101 and parts_written > 0:
+            mean_s = parts_total_s / parts_written
+            fit = max(1, int(max(0.0, left - slowest) / max(mean_s, 0.1)) + 1)
+            emit_rows = min(ROOM_EMIT_ROWS, fit * PART_ROWS)
+        b = scan(con, cutoff, cursor, deadline=deadline - slowest, emit_rows=emit_rows, max_rows=ROOM_SCAN_ROWS,
                  emitted=emitted)
         prog["scan_s"] = round(prog["scan_s"] + b["seconds"], 2)
         prog["scan_batches"] += 1

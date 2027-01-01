@@ -380,20 +380,17 @@ def _tennis(c, match, league, source):
               match["event_id"], match["start"], stats, league=tour, key=pid, team_id=pid, opponent_id=ids[1-i])
 
 
-def _soccer(c, match, db, now, coverage):
+def _soccer(c, match, db, now, coverage, thin=()):
     """Use played stat rows, never a listed roster or unused bench as an appearance.
 
     Competition stores compact older stats. Directory entries from remaining
     verified players stay useful, but ranking a hot subset as a league isn't.
     """
-    from . import expansion_soccer, store
-    teams = {t["id"]: t for t in match["participants"]}
-    if len(teams) != 2 or any(not t.startswith("soccer:team:espn:") for t in teams):
+    from . import soccer_allowed, store
+    squads = soccer_allowed.squads(match)
+    if squads is None:
         return
-    players = match.get("players") or []
-    by_pid = {p["id"]: p for p in players}
-    if not by_pid or len(by_pid) != len(players) or match.get("summary_status") == "pending_box":
-        return
+    teams, by_pid = squads
     checked = match.get("summary_checked_at")
     if checked and not (0 < (seconds(checked) or 0) <= c.at):
         return
@@ -405,17 +402,14 @@ def _soccer(c, match, db, now, coverage):
     for i, (pid, stat, key, rev, data) in enumerate(rows):
         if i >= 1500:
             raise OverflowError("soccer records")
-        if pid not in by_pid or stat not in expansion_soccer.STATS.values():
+        if pid not in by_pid or stat not in soccer_allowed.LISTED:
             continue
         if key not in latest or rev > latest[key][0]:
             latest[key] = rev, pid, stat, data
     observations = {}
     for _, pid, stat, data in latest.values():
         v = store._unpack(data)
-        if (v.get("event_id") == eid and v.get("participant_id") == pid and pid.startswith("soccer:player:espn:")
-                and v.get("stat") == stat and v.get("source") == "espn" and v.get("scope") == "regulation"
-                and v.get("includes_overtime") == "no" and v.get("participation") == "played"
-                and v.get("final") is True and expansion._valid(v.get("value")) and v["value"] >= 0):
+        if soccer_allowed.counted(v, eid, pid, stat):
             observations.setdefault(pid, {})[stat] = v["value"]
     for pid, stats in observations.items():
         p = by_pid[pid]
@@ -423,13 +417,14 @@ def _soccer(c, match, db, now, coverage):
         if tid not in teams:
             continue
         oid = next(t for t in teams if t != tid)
-        c.add(pid, p["name"], teams[tid]["name"], teams[oid]["name"], "", eid, match["start"],
-              stats if coverage else {}, league=match["competition"], key=pid, team_id=tid, opponent_id=oid)
+        shown = {k: v for k, v in stats.items() if k in soccer_allowed.STATS} if coverage and oid not in thin else {}
+        c.add(pid, p["name"], teams[tid], teams[oid], "", eid, match["start"], shown, league=match["competition"], key=pid,
+              team_id=tid, opponent_id=oid)
 
 
 def _competitions(c, deadline):
     """Read only existing live files. No archive views, hydration, or migrations."""
-    from . import expansion_board, store
+    from . import expansion_board, soccer_allowed, store
     from .expansion import COMPETITIONS
     root, now = expansion_board.root(c.sport), listed.iso(c.at)
     total = 0
@@ -448,7 +443,8 @@ def _competitions(c, deadline):
         source = "365scores" if comp in ("atp_challenger", "wta125") else "espn"
         with _reader(path, deadline) as db:
             coverage = "stat" not in store.archived_kinds(db)
-            for eid, match in json.loads(schedule.read_bytes()).items():
+            matches, finals, lost = json.loads(schedule.read_bytes()), {}, 0
+            for eid, match in matches.items():
                 _check(deadline)
                 start = seconds(match.get("start"))
                 if (match.get("competition") != comp or match.get("status") != "final"
@@ -466,9 +462,26 @@ def _competitions(c, deadline):
                         or seconds(final.get("start_utc")) != start):
                     continue
                 if sport == "soccer":
-                    _soccer(c, match, db, now, coverage)
+                    finals[eid] = start
                 else:
                     _tennis(c, match, league, source)
+            if not finals:
+                continue
+            if sport == "soccer" and not coverage:
+                lost = soccer_allowed.lost(comp, finals, matches, c.at)
+            # Old rows of this store are archived: the saved sums of those matches, and live rows for the newest. Without
+            # every match the players are listed and no team is ranked.
+            none = {}, (), ()
+            saved, live, thin = (({}, finals, ()) if coverage else
+                                 none if lost else soccer_allowed.sums(comp, finals, matches, c.at) or none)
+            for eid in finals:
+                _check(deadline)
+                _soccer(c, matches[eid], db, now, eid in live, thin)
+            for eid, row in saved.items():
+                for tid, sums in row["allowed"].items():
+                    if tid in thin:
+                        continue
+                    c.allowed(comp, row["teams"][tid], tid, eid, row["start"], sums)
 
 
 def build(sport, at, deadline, zones=None, guard=None):
