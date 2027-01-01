@@ -23,6 +23,26 @@
     return finite(v.price)&&v.price>1?v.price:null;
   }
   const payment=v=>usable(v)&&finite(v.payout)&&v.payout>0?v.payout:null;
+  // Splash supplies app-implied probabilities, never tradeable prices.
+  // Keep them off pOver/pUnder, payout and all projection fields.
+  function splashSide(r,side,now){
+    const o=r?.offer,v=o?.[side];
+    if(o?.price_kind!=='chance'||!usable(v)||!(now<sideExpiry(v))||
+       v.payout!=null||v.ask!=null||!finite(v.price)||v.price<=0||v.price>=1)return null;
+    return v.price;
+  }
+  function splashProof(r,g){
+    const {offer:o,event:e,player:p,market:m,sport:s}=r;
+    const real=x=>ok(x)&&!/^(?:none|unknown|null|na|n\/a|tbd|tba|unk|0|-)$/i.test(x.trim());
+    const club=pick(p.team_abbr,p.team),opp=p.opponent;
+    return r.comparison_only===true&&e.id_kind==='canonical'&&real(e.id)&&
+      o.revision_kind==='exact'&&real(o.revision)&&real(o.offer_id)&&o.source_period===m.period&&
+      finite(parse(o.expires_at))&&real(p.id)&&real(p.key)&&real(p.name)&&(!p.id_kind||p.id_kind==='canonical')&&
+      real(club)&&real(opp)&&team(s,club)!==team(s,opp)&&p.id===g.pid&&p.name===g.name&&
+      team(s,g.team)===team(s,club)&&team(s,g.opponent)===team(s,opp)&&
+      Array.isArray(e.teams)&&e.teams.length===2&&e.teams.every(real)&&
+      [club,opp].every(t=>e.teams.some(u=>team(s,t)===team(s,u)));
+  }
   // Same probability basis as the research card. A push is reported
   // separately even by adapters that already condition on decided games.
   const decided=new Set(['soccer','tennis','dota','wnba','cbb','cfb','mlb','nhl','valorant','cod']);
@@ -153,13 +173,20 @@
       if(feed?.state!=='ok'||feed.stale)paused.add(trimBook(key));
     // Retain the newest observed standard even if it is closed. Expiring
     // it must not resurrect a different number in a same-side comparison.
-    const latest=new Map();
+    const latest=new Map(),implied=[];
+    const dfsLocks=new Map();
     let read=0,expires=Infinity,blocked=0,withoutPrice=0;
-    function add(r,extra=false) {
+    function add(r,extra=false,deferred=false) {
       if(!r||r.sport!==sport||!r.offer||!r.player||!r.event||!r.market)return;
-      read++;
       const {offer:o,player:p,event:e,market:m}=r,s=r.scout||{},line=o.line,book=trimBook(o.platform);
+      const chanceOnly=book==='splash';
+      if(chanceOnly&&!deferred){implied.push(r);return;}
+      read++;
       const start=parse(e.start_utc),player=pick(p.key,p.id);
+      // A scratched player or canceled fixture can lose its last open
+      // offer. Keep the explicit veto even then, for salary-only players.
+      if(!extra&&!chanceOnly&&!r.comparison_only&&e.id_kind==='canonical'&&ok(e.id)&&start>now)
+        rememberDfsLocks(dfsLocks,sport,e,p,start,o,book);
       if(!ok(e.id)||!finite(start)||!player||!ok(p.name)||!ok(m.stat)||!ok(m.period)||!finite(line)||!/^[a-z0-9][a-z0-9_-]{0,49}$/.test(book))return;
       const gid=id([sport,e.id,start,player,m.stat,m.period,line]);
       let g=groups.get(gid);
@@ -167,7 +194,7 @@
         g={id:gid,sport,start,lock:start,event:e.id,game:pick(e.label,e.id),name:p.name,role:pick(p.role),team:pick(p.team_abbr,p.team),opponent:pick(p.opponent),
            pid:p.id,player,stat:m.stat,label:pick(m.stat_label,m.stat),period:m.period,periodLabel:pick(m.period_label,m.period),line,offers:new Map()};
         groups.set(gid,g);
-      }else{
+      }else if(!chanceOnly){
         // A normalized display key alone is never an identity proof.
         const club=pick(p.team_abbr,p.team),opponent=pick(p.opponent);
         if((p.id&&g.pid&&p.id!==g.pid)||(club&&g.team&&team(sport,club)!==team(sport,g.team))||
@@ -190,8 +217,10 @@
       // The latest observation is authoritative even when it says closed.
       // At equal times, disagreeing sides cannot be combined across sources.
       if(prev&&prev.seen>seen)return;
-      const kind=app.has(book)?'pickem':exchanges.has(book)||o.price_kind==='ask'?'exchange':'book';
-      const a=price(o.over,kind,now),b=price(o.under,kind,now);
+      const kind=chanceOnly||app.has(book)?'pickem':exchanges.has(book)||o.price_kind==='ask'?'exchange':'book';
+      const sourceOver=chanceOnly?splashSide(r,'over',now):null,sourceUnder=chanceOnly?splashSide(r,'under',now):null;
+      const a=chanceOnly?(sourceOver==null?null:true):price(o.over,kind,now);
+      const b=chanceOnly?(sourceUnder==null?null:true):price(o.under,kind,now);
       if(kind==='pickem'&&pick(m.line_type,'standard').toLowerCase()==='standard'){
         const family=appFamily(book);
         const k=id([e.id,start,player,m.stat,m.period,family]);
@@ -200,18 +229,26 @@
         if(!last||last.at<at)latest.set(k,{at,line});
         else if(last.at===at&&last.line!==line)last.line=null;
       }
-      const until=Math.min(start,deadline(e.lock_utc,e.expires_at,o.lock_utc,o.expires_at,r.inventory_until,r.expires_at),seen+cfg.maxAgeMs,
+      const until=Math.min(start,chanceOnly?g.lock:Infinity,deadline(e.lock_utc,e.expires_at,o.lock_utc,o.expires_at,r.inventory_until,r.expires_at),seen+cfg.maxAgeMs,
         a==null||kind==='pickem'?Infinity:sideExpiry(o.over),b==null||kind==='pickem'?Infinity:sideExpiry(o.under));
       const proof=deadline(s.exchange_until,s.donor_until,s.alternate_until);
       const open=active(r)&&seen<=now&&now<until&&(!o.source_period||o.source_period===m.period)&&
-        !o.stale&&!r.stale&&!paused.has(book)&&
+        !o.stale&&!r.stale&&!paused.has(book)&&(!chanceOnly||splashProof(r,g))&&
         (a!=null||b!=null);
       if(prev&&prev.seen===seen){
+        if(chanceOnly&&(prev.sourceOver!==sourceOver||prev.sourceUnder!==sourceUnder||
+           prev.revision!==o.revision||prev.row?.offer?.offer_id!==o.offer_id)){
+          prev.open=false;return;
+        }
         if(!open||!prev.open||prev.over!==(a??(kind==='pickem'?false:null))||prev.under!==(b??(kind==='pickem'?false:null))||
            prev.variant!==pick(m.line_type,'standard').toLowerCase()||prev.multiplierOver!==payment(o.over)||prev.multiplierUnder!==payment(o.under)){
           prev.open=false; return;
         }
         prev.until=Math.min(prev.until,until);
+        if(chanceOnly){
+          if(a&&finite(sideExpiry(o.over)))prev.overUntil=Math.min(prev.overUntil??Infinity,sideExpiry(o.over));
+          if(b&&finite(sideExpiry(o.under)))prev.underUntil=Math.min(prev.underUntil??Infinity,sideExpiry(o.under));
+        }
         if(finite(prev.modelUntil)){
           prev.modelUntil=Math.min(prev.modelUntil,prev.until,proof);
           const c=chance(r);
@@ -234,6 +271,11 @@
         multiplierOver:payment(o.over),multiplierUnder:payment(o.under),revision:o.revision,held,
         moved:finite(o.moved_from)&&o.moved_from!==line?o.moved_from:null,reason:pick(s.hold?.short,s.hold?.label),
         model:pick(s.model_version),side:statusOf(s.side),grade:pick(s.grade),row:r};
+      if(chanceOnly){
+        q.sourceOver=sourceOver;q.sourceUnder=sourceUnder;
+        q.multiplierOver=q.multiplierUnder=null;
+        q.model=q.side=q.grade='';
+      }
       if(kind==='pickem'){
         if(a&&finite(sideExpiry(o.over)))q.overUntil=sideExpiry(o.over);
         if(b&&finite(sideExpiry(o.under)))q.underUntil=sideExpiry(o.under);
@@ -253,6 +295,9 @@
     for(const section of [board.exchangeRows||board.exchange_rows,board.novigRows||board.novig_rows,board.comparisonRows||board.comparison_rows])
       if(Array.isArray(section))for(const r of section)add(r,true);
     applyReceipts(groups,cfg);
+    // App-only data cannot add an identity anchor to another source, make
+    // a valid DFS profile ambiguous, or provide a join for a sportsbook.
+    for(const r of implied)add(r,true,true);
     const list=[],books=new Map(),games=new Map(),stats=new Map(),players=new Set();
     let count=0;
     for(const g of groups.values()){
@@ -282,7 +327,7 @@
       g.text=[g.name,g.game,g.label,g.team,g.opponent,g.periodLabel,...a.map(q=>q.label)].join(' ').toLowerCase();
       list.push(g);games.set(g.event,{id:g.event,label:g.game,start:g.start});stats.set(g.stat,g.label);players.add(g.player);
     }
-    return {sport,paused,groups:list,count,expires,games,books,stats,players:players.size,now,blocked,read,withoutPrice};
+    return {sport,paused,groups:list,count,expires,games,books,stats,players:players.size,now,blocked,read,withoutPrice,dfsLocks};
   }
   const equivalents={
     nba:{PHO:'PHX',BRK:'BKN',GSW:'GS',NYK:'NY',NOP:'NO',NOK:'NO',SAS:'SA',UTA:'UTAH',WSH:'WAS',CHA:'CHA'},
@@ -293,6 +338,40 @@
   const fold=s=>String(s||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/\b(jr|sr|ii|iii|iv|v)\.?$/,'').replace(/[^a-z0-9]/g,'');
   const team=(s,v)=>{const t=String(v||'').trim().toUpperCase();return equivalents[s]?.[t]||t;};
   const identity=(s,p)=>id([fold(p.name),team(s,p.team),team(s,p.opponent)]);
+  const exact=n=>String(n||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g,'');
+  const unavailable=/^(?:o|out|out for season|ir|ir-lt|injured reserve|inactive|d|doubtful|suspended|susp|sus|na|n\/a|il|dnp|pup|nfi|covid|scratched|withdrawn|unavailable|locked|cancelled|canceled|postponed|started|closed|live|final|in_progress)$/i;
+  // Only the player, game and contest can set a DFS veto. A withdrawn
+  // sportsbook price, an unsupported market or a 0U prop cannot.
+  function dfsDeadline(v){
+    if(!v)return Infinity;
+    if(v.out||v.unavailable||v.available===false||v.locked||v.withdrawn||v.inactive||v.suspended||
+       v.cancelled||v.canceled||v.started||v.live||v.closed||v.postponed||v.scratched||
+       (v.status&&unavailable.test(String(v.status).trim()))||
+       (v.injury_status&&unavailable.test(String(v.injury_status).trim())))return 0;
+    return v.lock_utc==null?Infinity:parse(v.lock_utc)||0;
+  }
+  const gameLockKey=(s,start,a,b)=>id(['game',start,...[team(s,a),team(s,b)].sort()]);
+  const playerLockKey=(s,start,p)=>id(['name',start,team(s,p.team_abbr||p.team),team(s,p.opponent),exact(p.name)]);
+  function rememberDfsLocks(map,s,e,p,start,o,book){
+    const game=dfsDeadline(e),player=dfsDeadline(p);
+    if(game>=start&&player>=start)return;
+    const save=(k,end)=>map.set(k,Math.min(end,map.get(k)??Infinity));
+    const club=pick(p.team_abbr,p.team);
+    if(game<start){
+      // The pick'em serializers can put this app's earlier close in
+      // event.lock_utc and cap its own quote at that time. Never extend
+      // that quote or approve a CSV-only fallback, but preserve a separate
+      // still-open canonical projection on the same scheduled fixture.
+      const sourceOnly=game>0&&(book==='prizepicks'||book==='underdog')&&parse(o.expires_at)<=game;
+      if(!sourceOnly)save(id([e.id,start]),game);
+      const pair=Array.isArray(e.teams)&&e.teams.length===2?e.teams:[club,p.opponent];
+      if(pair.every(ok))save(gameLockKey(s,start,...pair),game);
+    }
+    if(player<start&&ok(p.id)){
+      save(id([e.id,start,p.id]),player);
+      if(club&&ok(p.opponent)&&exact(p.name))save(playerLockKey(s,start,p),player);
+    }
+  }
   function bestStat(a,b){
     if(a.standard!==b.standard)return a.standard?-1:1;
     if(a.held!==b.held)return a.held?1:-1;
@@ -316,7 +395,6 @@
   }
   function profiles(data,forMatch=false){
     const map=new Map(),s=data.sport;
-    const exact=n=>String(n||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g,'');
     const known=t=>ok(t)&&/[a-z0-9]/i.test(t)&&!/^(?:unknown|unk|tbd|tba|none|null|na|unlisted|free agent)$/i.test(t.trim());
     for(const g of data.groups){
       if(g.sport!==data.sport||g.period!=='full_game'||!finite(g.start)||!(g.start>data.now)||
@@ -330,6 +408,7 @@
         const r=q.row,until=Math.min(g.start,q.until,q.modelUntil);
         if(q.extra||!q.open||!finite(q.mean)||!finite(q.seen)||q.seen>data.now||!finite(until)||!(data.now<until)||
           !r||r.sport!==g.sport||r.offer?.line!==g.line||r.comparison_only||r.stale||r.offer?.stale||r.scout?.stale||r.scout?.unsupported||
+           (s==='nhl'&&(r.history?.prior_only||r.scout?.prior_only||r.prior_only))||
           r.event?.id!==g.event||r.event?.id_kind!=='canonical'||parse(r.event.start_utc)!==g.start||r.player?.id!==g.pid||
           r.market?.stat!==g.stat||r.market?.period!=='full_game'||(r.offer?.source_period&&r.offer.source_period!=='full_game'))continue;
         if(r.event.teams!=null){
@@ -412,6 +491,11 @@
     for(const candidates of byIdentity.values()){
       const a=choose(candidates);
       if(!a)continue;
+      if(data.dfsLocks?.size){
+        const cutoff=Math.min(data.dfsLocks.get(id([a.event,a.start]))??Infinity,
+          ...candidates.map(c=>data.dfsLocks.get(id([a.event,a.start,c.pid]))??Infinity));
+        if(cutoff<a.start){a.dfsUntil=cutoff;a.out=!(cutoff>data.now);}
+      }
       const times=schedule.get(gameKey(a.team,a.opponent));
       if(times.get(a.event)===a.start&&Array.from(times.values()).filter(t=>t===a.start).length===1){
         if(bonusStats[s])attachBonusLines(a);
@@ -431,7 +515,6 @@
     const gameKey=(a,b)=>id([team(s,a),team(s,b)].sort());
     // Keep suffixes for the actual match. The broader folded identity above
     // is only used to detect collisions within the same team and game.
-    const exact=n=>String(n||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g,'');
     for(const p of pool){
       const key=id([p.game,identity(s,p)]);
       counts.set(key,(counts.get(key)||0)+1);
@@ -490,9 +573,23 @@
       }
       dates.sort((a,b)=>a.start-b.start||alphabet(a.id,b.id));
     }
-    return {matched,starts,dates};
+    // A missing forecast may still have an approved CSV average. Never
+    // apply it over a known lock. Use the exact fixture and suffix-preserving
+    // roster identity only when no canonical profile could be attached.
+    const limits=new Map();
+    for(const p of pool){
+      const g=games.get(p.game),stamp=starts.get(p.game),a=matched.get(p.id);
+      if(!g||!finite(stamp))continue;
+      let end=Math.min(dfsDeadline(g),dfsDeadline(p),a?.dfsUntil??Infinity);
+      if(!a&&data.dfsLocks?.size)end=Math.min(end,
+        data.dfsLocks.get(gameLockKey(s,stamp,g.home,g.away))??Infinity,
+        data.dfsLocks.get(playerLockKey(s,stamp,p))??Infinity);
+      if(end<stamp)limits.set(p.id,end);
+      if(!(end>data.now))matched.delete(p.id);
+    }
+    return {matched,starts,dates,limits};
   }
-  const api={build,profiles,match,fold,parse};
+  const api={build,profiles,match,fold,parse,dfsDeadline};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.PGDeskData=api;
 })(globalThis);

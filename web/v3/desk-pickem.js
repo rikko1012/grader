@@ -175,7 +175,107 @@
         ({losses: Number(losses), gross: value, chance: d[losses]}))};
   }
 
-  const api = {evaluate, ticket, study};
+  // A feed may prove an available side without providing a verified payout
+  // plan. Shopping and hand-entered scenarios do not call the EV path.
+  const desk = typeof module === 'object' && module.exports ? require('./desk-data.js') : null;
+  const fixed = new Set(['prizepicks','underdog','underdogfantasy','sleeper','dabble']);
+  const identity = x => (Number.isSafeInteger(x) && x > 0) ||
+    (typeof x === 'string' && validId(key(x)) && !/^(?:0|none|unk|unlisted|tba|tbd|na)$/i.test(x.trim()));
+  const active = x => x && !x.stale && !x.locked && !x.withdrawn && !x.closed && !x.suspended &&
+    !x.started && !x.live && !x.cancelled && !x.canceled && !x.unconfirmed &&
+    x.open !== false && x.open !== 0 && x.available !== false;
+  const status = x => x.status == null || /^(?:active|open|available|ok|scheduled)$/i.test(x.status);
+  const amount = x => typeof x === 'string' && /^(?:\d{1,5}(?:\.\d{1,4})?|\.\d{1,4})$/.test(x.trim()) ?
+    Number(x) : NaN;
+  function listing(g, q, side, cfg) {
+    const parse = (desk || root.PGDeskData).parse;
+    const t = cfg?.now, r = q?.row, o = r?.offer, e = r?.event, v = o?.[side], m = r?.market, p = r?.player;
+    if (!clock(t) || !clock(cfg.maxAgeMs) || !g || g.ambiguous || cfg.sport !== g.sport ||
+        !['over','under'].includes(side) || q?.kind !== 'pickem' || q[side] !== true || q.open !== true ||
+        !active(q) || !active(r) || !active(o) || !active(v) || !active(e) || !m || !p ||
+        !status(o) || !status(v) || v.offered !== true || q.ambiguousStandard || r.sport !== g.sport ||
+        !clock(q.seen) || q.seen > t || !clock(q.until) || !clock(g.start) || !clock(g.lock) ||
+        !identity(o.offer_id) || q.id !== [g.sport,o.platform,o.offer_id].join('|') ||
+        String(o.platform).split(':').pop().toLowerCase() !== q.book || !validId(key(q.book)) ||
+        o.revision !== q.revision || parse(o.seen_at) !== q.seen || !Number.isFinite(g.line) || o.line !== g.line ||
+        (r.state?.kind !== 'ok' && !(r.comparison_only === true && r.state?.kind == null)) ||
+        e.id !== g.event || parse(e.start_utc) !== g.start ||
+        !/^(?:scheduled|pregame|pre|not_started|upcoming|unstarted|fixture)$/i.test(e.status) ||
+        (p.key || p.id) !== g.player || (p.id && g.pid && p.id !== g.pid) ||
+        m.stat !== g.stat || m.period !== g.period || (o.source_period != null && o.source_period !== g.period) ||
+        key(m.line_type || 'standard') !== q.variant) return null;
+    const value = side === 'over' ? q.multiplierOver : q.multiplierUnder;
+    if ((v.payout ?? null) !== (value ?? null) || (value != null && !(Number.isFinite(value) && value > 0))) return null;
+    let until = Math.min(q.until, g.lock, g.start, q.seen + cfg.maxAgeMs);
+    for (const ts of [e.lock_utc,e.expires_at,r.lock_utc,r.expires_at,r.inventory_until,o.lock_utc,
+      o.expires_at,v.lock_utc,v.expires_at,q[side + 'Until']]) {
+      if (ts != null) until = Math.min(until, parse(ts));
+    }
+    if (!(until > t)) return null;
+    if(q.book==='splash'){
+      const source=side==='over'?q.sourceOver:q.sourceUnder;
+      if(o.price_kind!=='chance'||!r.comparison_only||!q.extra||!q.held||value!=null||
+          v.price!==source||!Number.isFinite(source)||source<=0||source>=1||v.ask!=null||
+          o.revision_kind!=='exact'||e.id_kind!=='canonical'||p.id!==g.pid||
+          o.source_period!==g.period||o.expires_at==null)return null;
+      return {until,canStudy:false,modifier:null,implied:source};
+    }
+    const verified = identity(g.player) && identity(g.event) && identity(g.pid) && p.id === g.pid &&
+      (!p.id_kind || p.id_kind === 'canonical') && e.id_kind === 'canonical' && identity(q.revision) &&
+      (o.revision_kind == null || o.revision_kind === 'exact') && !r.multi_player && !m.multi_player &&
+      !o.multi_player && !m.is_combo && !r.is_combo && !/[+/]|\bvs\.?\s/i.test(p.name);
+    // A pooled payout, implied probability or Dabble display number is not a
+    // multiplier. A fixed-return worksheet always needs the complete return.
+    const canStudy = !!verified && fixed.has(q.book) && !['pooled','chance','ask'].includes(o.price_kind);
+    const modifier = q.book !== 'dabble' && (o.price_kind === 'multiplier' || q.book === 'underdog' ||
+      q.book === 'underdogfantasy' || q.book === 'prizepicks') ? value ?? null : null;
+    return {until, canStudy, modifier};
+  }
+
+  // Entered returns apply to an entire chosen set. Explicitly supply zero
+  // for unpaid Flex outcomes. Never extract terms from the individual legs.
+  function scenario(legs, cfg, mode, returns) {
+    if (!Array.isArray(legs) || legs.length < 2 || legs.length > 8 ||
+        !['straight','flex'].includes(mode) || !Array.isArray(returns)) return null;
+    const n = legs.length, flex = mode === 'flex', book = legs[0]?.q?.book;
+    const events = new Set(), players = new Set(), aliases = new Set(), chances = [];
+    let until = Infinity;
+    for (const leg of legs) {
+      const {g,q,side} = leg || {}, proof = listing(g,q,side,cfg);
+      if (!proof?.canStudy || q.book !== book || events.has(g.event) || players.has(g.pid) ||
+          aliases.has(g.player)) return null;
+      events.add(g.event);
+      players.add(g.pid);
+      aliases.add(g.player);
+      until = Math.min(until, proof.until);
+      // A comparison-only quote does not inherit a nearby provider's model,
+      // even if the other provider lists this athlete on the very same line.
+      if (!q.extra && !q.row.comparison_only && q.modelUntil > cfg.now) {
+        const item = evaluate(q, side, null, 'model', cfg);
+        if (probability(item?.chance)) {
+          chances.push(item.chance);
+          until = Math.min(until, item.until);
+        }
+      }
+    }
+    if (returns.length !== (flex ? n + 1 : 1)) return null;
+    const tiers = Array.from(returns, amount);
+    if (!gross(tiers[0]) || (book === 'sleeper' && tiers[0] > 100) ||
+        tiers.some((x,i) => !Number.isFinite(x) || x < 0 || (i > 0 && x > tiers[i - 1])) ||
+        (flex && (tiers[1] <= 0 || tiers[n] !== 0))) return null;
+    // Equal per-pick chance where the entered schedule returns the original
+    // amount, conditional on independent decisions. No player edge or stake.
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 48; i++) {
+      const p = (lo + hi) / 2;
+      if (expected(distribution(new Array(n).fill(p)), tiers) < 1) lo = p;
+      else hi = p;
+    }
+    const outcomes = chances.length === n ? distribution(chances) : null;
+    return {until, threshold: (lo + hi) / 2, tiers, outcomes, conditional: true};
+  }
+
+  const api = {evaluate, ticket, study, listing, scenario};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.PGEntry = api;
 })(typeof window === 'undefined' ? null : window);

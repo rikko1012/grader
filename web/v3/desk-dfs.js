@@ -15,7 +15,6 @@
   function compact(g){return g.away+' @ '+g.home;}
   const norm=s=>String(s||'').toLowerCase().trim();
   const playerKey=r=>[r.event,r.id].join('|');
-  const matchStatus=r=>!!r?.out||/^(o|out|injured reserve|ir|inactive|doubtful|suspended|susp|na|il|d|pup)$/i.test(r?.status||'');
   // A quoted CSV cell alone does not prevent spreadsheet formula execution.
   // Never treat text as numbers. Only values computed by the scorer are numeric.
   function csvCell(value){
@@ -32,7 +31,14 @@
     const slates=new Map();
     let site='draftkings',doc=null,rules=null,until=Infinity,players=[],byId=new Map(),lock=new Set(),omit=new Set(),captain='',accepted=new Set();
     let chosen='',sortBy='points',pos='',q='',which='',transferring=false,prompt=false,fdTime='',msg='',limit=30,shown=[];
-    let proof='',autoSolve=false,market=null,marketUntil=Infinity,practice=null;
+    let proof='',autoSolve=true,market=null,marketUntil=Infinity,practice=null,quick=null;
+    let playerCutoff=Infinity;
+    let shared=null,sharedTicket=0,checkedAlternate=-1,interacted=false,renewBy=Infinity,nextCheck=Infinity;
+    let previewBoard=null,retryUntil=0,memberEpoch=0;
+    let parked=null,retryRead=0,misses=0;
+    let siteChosen=false,manual=false,checking=false,attached=null,autoPaused=false,quickOpen=false,inspecting=false;
+    let practiceSheet=null,practiceRevision=0,practiceBusy=false,practiceError='';
+    function clearPracticeSheet(){practiceSheet=null;practiceBusy=false;practiceError='';practiceRevision++;}
     let dates=[],datesOpen=false,dateRevision=0;
     const approvals=new Set();
     function clearDates(){dates=[];datesOpen=false;dateRevision++;approvals.clear();}
@@ -41,39 +47,242 @@
     const sport=()=>S.sport,formatted=t=>when(t,S.settings.zone);
     const find=id=>byId.get(id);
     const clean=()=>{limit=30;pos=which=q='';form='all';sortBy='points';};
+    const handoff=w.PGDfsHandoff({site:()=>site,sport,brand,player:find,draw,
+      allowed:()=>S.panel==='dfs'&&!!lineup&&rules&&!rules.custom&&slateOpen()&&active(),
+      pending:()=>S.loading||building||transferring,
+      items:()=>set.items(),current:currentResult,download,
+      context:()=>({slate:fp(),players:doc.players,starts:new Map(games.map(g=>[g.id,g.start])),rules,now:now()})});
+    const set=w.PGDfsSet({basis:rosterProof,player:find,slots:()=>rules?.slots?.length||0,locked:()=>lock.size,
+      forget:handoff.reset,dirty,draw,change:next=>{lineup=next;}});
     function stop(){
       if(worker){worker.terminate();worker=null;}
       job++;building=false;
     }
     function reset(){
-      stop();proof='';autoSolve=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
+      parked=null;
+      clearPracticeSheet();
+      stop();set.clear(true);proof='';autoSolve=true;autoPaused=false;attached=null;inspecting=false;chosen='';lineup=prior=null;blockedGames.clear();lock.clear();accepted.clear();omit.clear();captain='';msg='';roster=prompt=false;clean();
     }
     function release(full=false){
       cancelImport();clearDates();practice=null;
-      reset();market=null;marketUntil=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
-      if(full){slates.clear();site='draftkings';}
+      pauseCentral();manual=quickOpen=interacted=false;shared=quick=null;
+      reset();market=null;marketUntil=playerCutoff=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
+      if(full){slates.clear();site='draftkings';siteChosen=false;memberEpoch++;retryUntil=0;}
     }
     function cancelImport(){request++;transferring=false;}
     function chooseDoc(id){
+      manual=true;pauseCentral();shared=null;
       reset();clearDates();practice=null;doc=slates.get(id)||null;
       if(doc&&(doc.slate.site!==site||doc.slate.sport!==sport()))doc=null;
-      prompt=!doc;loaded=null;prepare();
+      prompt=!doc;loaded=null;prepare();schedule();
     }
     function perSport(){return Array.from(slates.entries()).filter(([,v])=>v.slate.sport===sport()&&v.slate.site===site);}
+    function pauseCentral(){
+      parked=null;retryRead=misses=0;
+      sharedTicket++;checking=false;renewBy=nextCheck=Infinity;previewBoard=null;
+    }
+    const jitter=ms=>ms+Math.floor(Math.random()*Math.min(3000,ms/5));
+    // The desk rate limit applies to the member across sites and leagues.
+    // It must survive a tab change or a proof expiring without renewing that proof.
+    function respectLimit(err,epoch){
+      if(epoch!==memberEpoch||err?.status!==429)return;
+      const wait=Math.max(60000,Number.isFinite(err.retryAt)?err.retryAt-Date.now():0);
+      retryUntil=Math.max(retryUntil,now()+jitter(wait));
+      nextCheck=Math.max(nextCheck,retryUntil);
+    }
+    const identity=x=>JSON.stringify([x.revision,x.slate.site,x.slate.sport,x.slate.id,x.slate.format,x.slate.start]);
+    const constrained=()=>!!(lock.size||omit.size||accepted.size||blockedGames.size||captain);
+    // The lease bounds the use of salaries, including exports. Save only
+    // selection IDs, never the old players, scores, lineup or average approvals.
+    function suspend(){
+      if(!shared)return;
+      const saved=constrained()&&slateDeadline()>now()?{
+        key:identity(shared),lock:new Set(lock),omit:new Set(omit),blocked:new Set(blockedGames),
+        captain,autoSolve,autoPaused
+      }:null;
+      const opened=prompt;
+      shared=doc=null;renewBy=Infinity;
+      reset();clearDates();practice=null;S.panelOpen=false;prompt=opened;shown=[];
+      parked=saved;prepare();
+      if(saved)msg='Rechecking contest salaries. Your selections are saved.';
+    }
+    function withdraw(){
+      if(!shared&&!parked)return;
+      const paused=!!parked||constrained();
+      shared=null;renewBy=Infinity;
+      if(paused)manual=true;
+      const opened=prompt;
+      reset();clearDates();practice=null;doc=null;S.panelOpen=false;prompt=opened;
+      prepare();
+      if(paused)msg='The contest changed. Your previous lineup was cleared. Showing current projections.';
+    }
+    function issuedPublication(result,league,sent,t){
+      return !!(result?.available===true&&result.slate?.id&&Number.isSafeInteger(result.now)&&Number.isSafeInteger(result.until)&&
+        result.now<=t+4000&&result.now>=sent-8000&&result.until>result.now&&result.until<=D.parse(result.slate?.start)&&
+        sent+75000>t&&sides.includes(result.slate?.site)&&result.slate.sport===league&&
+        Array.isArray(result.players)&&result.players.length&&/^[a-f0-9]{32}$/.test(result.revision)&&Rules.forSlate(result.slate));
+    }
+    function currentPublication(result,league,sent,t){
+      return issuedPublication(result,league,sent,t)&&result.until>t;
+    }
+    // A file passing the import checks need not support a complete lineup.
+    // Try the other source once per renewal, with no UI switch until its
+    // roster, rules, times and cap have all been checked on this board.
+    function tryAlternate(withdrawn=false){
+      const ticket=sharedTicket,league=sport(),board=S.data,original=shared,sent=now();
+      const usable=()=>ticket===sharedTicket&&shared===original&&doc===original&&
+        (withdrawn?!original:!!original&&slateOpen())&&
+        !interacted&&!siteChosen&&!manual&&!slates.size&&!transferring&&!prompt&&!inspecting&&!S.panelOpen&&
+        S.panel==='dfs'&&S.data===board&&loaded===board&&S.cfg?.slates&&board?.expires>now()&&
+        sport()===league&&active()&&!document.hidden&&!S.loading&&
+        autoSolve&&!autoPaused&&!building&&!lineup&&!prior&&!lock.size&&!omit.size&&!accepted.size&&!blockedGames.size&&!captain&&set.count()===1;
+      if(sent<Math.max(retryUntil,retryRead)||checkedAlternate===ticket||!['nba','nfl'].includes(league)||!usable())return;
+      checkedAlternate=ticket;
+      const target=site==='draftkings'?'fanduel':'draftkings',epoch=memberEpoch;
+      w.GraderBoard.deskGames('/api/upgrade/desk?sport='+league+'&desk_mode=slate&site='+target).then(result=>{
+        const fresh=()=>usable()&&result?.slate?.site===target&&currentPublication(result,league,sent,now())&&
+          D.dfsDeadline(result.slate)>now();
+        if(!fresh())return;
+        const layout=Rules.forSlate(result.slate),match=D.match(board,result.players,result.slate,new Set());
+        const at=now();
+        const pool=result.players.map(a=>projection(a,match.matched.get(a.id),match.starts.get(a.game),
+          match.limits?.get(a.id),target,at)).filter(ready);
+        if(pool.length<layout.slots.length||gaps(pool,layout).length)return;
+        stop();
+        const seq=++job,input={...inputs(pool,layout),seq,maxMs:1900};
+        launch(input,resultSet=>{
+          if(seq!==job)return;
+          stop();
+          if(!fresh()||pool.some(p=>!ready(p))||!w.verifyDfsPortfolio(input,resultSet))return;
+          pauseCentral();reset();clearDates();practice=null;
+          site=target;doc=shared=result;
+          renewBy=Math.min(result.until,sent+75000);nextCheck=now()+45000;
+          prepare();
+          const eligibleNow=eligible();
+          if(w.verifyDfsPortfolio(inputs(eligibleNow),resultSet)){
+            proof=signature(eligibleNow);lineup=set.install(resultSet);roster=true;
+          }else schedule();
+          draw();C.next();
+        });
+      }).catch(err=>{
+        respectLimit(err,epoch);
+        if(ticket===sharedTicket&&active()&&[401,403,409].includes(err?.status))C.deny();
+        // A missing optional file cannot withdraw the primary source.
+      });
+    }
+    function central(){
+      if(S.panel!=='dfs'||manual||transferring||!active()||!S.data||document.hidden)return;
+      if(!S.cfg?.slates){withdraw();pauseCentral();return;}
+      if(checking)return;
+      if(now()<Math.max(retryUntil,retryRead)){nextCheck=Math.max(retryUntil,retryRead);return;}
+      const ticket=++sharedTicket,league=sport(),sent=now(),epoch=memberEpoch;
+      let source=site,delay=45000;
+      const automatic=!siteChosen&&!shared&&!parked&&!prompt&&!slates.size&&['nba','nfl'].includes(league);
+      const sameView=()=>ticket===sharedTicket&&active()&&S.panel==='dfs'&&sport()===league&&site===source;
+      const current=()=>sameView()&&!manual;
+      function defer(minimum=0){
+        const backoff=Math.min(30000,3000*2**Math.min(misses++,4));
+        delay=jitter(Math.max(backoff,minimum));
+        retryRead=now()+delay;
+      }
+      checking=true;nextCheck=Infinity;
+      // A preview and the completed receipt share the identical board. Only
+      // the preview leaves loading set after the synchronous install returns.
+      if(S.loading&&S.board&&S.cfg.receipts?.pending){
+        const board=S.board;
+        queueMicrotask(()=>{if(current()&&S.loading&&S.board===board)previewBoard=board;});
+      }
+      w.GraderBoard.deskGames('/api/upgrade/desk?sport='+encodeURIComponent(league)+'&desk_mode=slate&site='+(automatic?'auto':source))
+        .then(result=>{
+          if(!current()||transferring)return;
+          const t=now();
+          if(shared&&renewBy<=t)suspend();
+          // Admission pressure has no evidence of a withdrawal. Retry without
+          // extending the current proof or resetting locks and exclusions.
+          if(result?.pending===true){
+            return defer((Number.isSafeInteger(result.retryAfter)?result.retryAfter:3)*1000);
+          }
+          const target=result?.slate?.site;
+          if(result?.available===false&&!result.error&&!result.slate&&!result.players){
+            misses=retryRead=0;
+            if(!shared&&!parked)return;
+            // A publication disappeared. Clear every old export first, then
+            // check the other site now instead of missing a whole renewal.
+            const untouched=!interacted&&!siteChosen&&!prompt&&!inspecting&&!S.panelOpen;
+            withdraw();
+            if(untouched)tryAlternate(true);
+            return;
+          }
+          if(!issuedPublication(result,league,sent,t)||
+             source!==target&&(!automatic||siteChosen||slates.size||inspecting||S.panelOpen))return defer();
+          // A valid response can cross an earlier lock in transit. Its
+          // deadline still supersedes the old export on this exact site.
+          if(result.until<=t){
+            if(source===target&&(shared||parked)){
+              if((shared?identity(shared):parked.key)!==identity(result))withdraw();
+              else suspend();
+            }
+            return defer();
+          }
+          misses=retryRead=0;
+          // Initial auto already tried DraftKings when FanDuel came back.
+          // Later renewals read only one site, so either one may need a fallback.
+          if(automatic&&target==='fanduel')checkedAlternate=ticket;
+          const key=identity(result);
+          if(shared&&identity(shared)!==key||parked&&parked.key!==key)withdraw();
+          if(manual||prompt&&!shared)return;
+          renewBy=Math.min(result.until,sent+75000);
+          if(!shared){
+            const saved=parked;
+            reset();clearDates();practice=null;S.panelOpen=false;
+            site=source=target;
+            if(saved){
+              lock=saved.lock;omit=saved.omit;blockedGames=saved.blocked;captain=saved.captain;
+              autoSolve=saved.autoSolve;autoPaused=saved.autoPaused;
+            }
+            const locked=lock.size;
+            doc=shared=result;prepare();
+            if(lock.size!==locked){
+              autoPaused=true;msg='A locked player is unavailable. Check the new pool before rebuilding.';
+            }
+          }
+          schedule();
+        }).catch(err=>{
+          respectLimit(err,epoch);
+          if(!current())return;
+          if([401,403,409].includes(err?.status))return C.deny();
+          if(err?.status===429){delay=0;return;}
+          defer(Math.max(5000,Number.isFinite(err?.retryAt)?err.retryAt-Date.now():0));
+        }).finally(()=>{
+          // A withdrawn lineup with member locks pauses automation. The
+          // original view still needs to clear its previous export controls.
+          if(!sameView())return;
+          if(shared&&renewBy<=now())suspend();
+          checking=false;nextCheck=manual?Infinity:Math.max(retryUntil,now()+delay);
+          draw();C.next();
+        });
+    }
     function activate(){
-      if(S.panel!=='dfs'){stop();if(transferring)cancelImport();return;}
-      if(!doc&&loaded==null&&perSport().length)doc=perSport().slice(-1)[0][1];
+      if(S.panel!=='dfs'){stop();handoff.reset();attached=null;clearPracticeSheet();if(transferring)cancelImport();
+        if(shared){doc=shared=null;reset();loaded=null;}pauseCentral();return;}
+      if(!doc&&loaded==null&&perSport().length){doc=perSport().slice(-1)[0][1];manual=true;}
       if(loaded!==S.data)prepare();
+      central();schedule();
     }
     function expire(t){
+      if(renewBy<=t){suspend();if(!manual)nextCheck=t;}
+      if(nextCheck<=t){nextCheck=Infinity;central();}
       if(marketUntil<=t)marketUntil=Infinity;
+      if(playerCutoff<=t){playerCutoff=Infinity;if(until>t)prepare();}
       if(until<=t){
-        stop();proof='';autoSolve=false;lineup=prior=null;lock.clear();omit.clear();accepted.clear();captain='';until=Infinity;
-        clearDates();
+        clearPracticeSheet();
+        stop();set.clear(true);proof='';autoSolve=false;lineup=prior=null;lock.clear();omit.clear();accepted.clear();captain='';until=Infinity;
+        clearDates();attached=null;
         if(doc)msg='This contest has locked. Choose a later salary file.';
       }
     }
-    const slateOpen=()=>!!doc&&D.parse(fp().start)>now();
+    const slateDeadline=()=>Math.min(D.parse(fp().start)||0,D.dfsDeadline(fp()));
+    const slateOpen=()=>!!doc&&slateDeadline()>now()&&(!shared||now()<renewBy);
     function hasAverage(p){return !!(p&&['average','partial'].includes(p.basis)&&finite(p.score.average));}
     function avgAccepted(p){return hasAverage(p)&&accepted.has(p.id);}
     function inputPoints(p){return avgAccepted(p)?p.score.average:p.points;}
@@ -89,10 +298,10 @@
     }
     function approvable(p){
       return !!(available()&&hasAverage(p)&&!p.unavailable&&!blockedGames.has(p.game)&&!omit.has(p.id)&&
-        p.start>now()&&active()&&loaded===S.data&&S.data.expires>now()&&!S.loading&&!transferring);
+        p.start>now()&&p.dfsUntil>now()&&active()&&loaded===S.data&&S.data.expires>now()&&!S.loading&&!transferring);
     }
     function ready(a){
-      return !!(a&&!a.unavailable&&a.start>now()&&!blockedGames.has(a.game)&&!omit.has(a.id)&&
+      return !!(a&&!a.unavailable&&a.start>now()&&a.dfsUntil>now()&&!blockedGames.has(a.game)&&!omit.has(a.id)&&
         ((a.basis==='projection'&&a.score.coverage?.core)||avgAccepted(a))&&finite(inputPoints(a)));
     }
     function objective(a){
@@ -102,20 +311,36 @@
     }
     // An unselected substitute can change the optimum just as a starter can.
     // Ignore clock-only refreshes so they cannot starve the solver.
-    const signature=pool=>JSON.stringify([fp()?.id,site,captain,[...lock].sort(),pool.map(objective).sort()]);
+    const signature=pool=>JSON.stringify([fp()?.id,site,captain,set.config(),[...lock].sort(),pool.map(objective).sort()]);
     function reconcile(fresh){
       if(S.panel!=='dfs'){loaded=null;return;}
-      if(!doc&&loaded===null&&perSport().length)doc=perSport().slice(-1)[0][1];
+      if(!doc&&loaded===null&&perSport().length){doc=perSport().slice(-1)[0][1];manual=true;}
       prepare();
+      if(fresh){
+        const covered=S.loading&&previewBoard&&previewBoard===S.board;
+        previewBoard=null;
+        if(!covered)central();
+      }
+      schedule();
+    }
+    // Score the primary and the optional alternate with the same inputs and deadlines.
+    function projection(a,profile,start,limit,target,at){
+      const score=Score.score(sport(),target,a,profile?.stats||{});
+      const dfsUntil=Math.min(D.dfsDeadline(a),profile?.dfsUntil??Infinity,limit??Infinity);
+      const unavailable=!!profile?.out||!(dfsUntil>at);
+      return {...a,pid:profile?.pid,profile,start,dfsUntil,score,points:score.points,basis:score.type,unavailable,
+        text:norm([a.name,a.team,a.opponent,...a.positions].join(' '))};
     }
     function prepare(){
       if(!S.data||S.panel!=='dfs')return;
+      if(shared&&renewBy<=now()){suspend();return;}
       const old=byId;
       loaded=S.data;
       market=w.PGDfsMarket?.build(S.data,S.cfg);marketUntil=Infinity;
       rules=doc?(Rules.forSlate(fp())||practice):null;
-      until=doc?(D.parse(fp().start)||0):Infinity;
-      let profiles,rosters;
+      until=doc?slateDeadline():Infinity;
+      playerCutoff=Infinity;
+      let profiles,rosters,limits;
       if(doc){
         const match=D.match(S.data,doc.players,fp(),approvals);
         const current=match.dates||[];
@@ -128,6 +353,7 @@
         approvals.clear();
         for(const g of dates)if(g.confirmed)approvals.add(g.proof);
         profiles=match.matched;
+        limits=match.limits;
         games=fp().games.map(g=>({...g,label:compact(g),start:match.starts.get(g.id)}));
         rosters=doc.players;
       }else{
@@ -137,38 +363,73 @@
         rosters=source.filter(p=>Object.keys(p.stats).length).map(p=>({...p,id:playerKey(p),game:p.event,positions:full(sport(),p)}));
       }
       const starts=new Map(games.map(g=>[g.id,g.start]));
+      if(practiceSheet&&practiceSheet.times!==practiceTimes())clearPracticeSheet();
+      const at=now();
       players=rosters.map(a=>{
-        const profile=profiles.get(a.id);
-        const stats=profile?.stats||{},score=Score.score(sport(),site,a,stats);
-        const start=starts.get(a.game);
-        const unavailable=matchStatus(a)||!!profile?.out;
-        const p={...a,pid:profile?.pid,profile,start,score,points:score.points,basis:score.type,unavailable,
-          text:norm([a.name,a.team,a.opponent,...a.positions].join(' '))};
+        const p=projection(a,profiles.get(a.id),starts.get(a.game),limits?.get(a.id),site,at);
+        if(!p.unavailable)playerCutoff=Math.min(playerCutoff,p.dfsUntil);
         if(accepted.has(p.id)&&(!hasAverage(p)||p.unavailable||!old.has(p.id)||objective(old.get(p.id))!==objective(p)))accepted.delete(p.id);
         return p;
       });
       byId=new Map(players.map(x=>[x.id,x]));
+      quick=doc?null:w.PGDfsInstant.build(players,sport(),site,now());
+      // Do not make a member open the roster to discover that a published
+      // contest lacks a role. Show eligible players from that exact pool,
+      // without a lineup total, CSV averages or an invalid export.
+      if(shared&&rules&&slateOpen()){
+        const pool=eligible(),missing=gaps(pool);
+        if(missing.length){
+          quick=w.PGDfsInstant.build(pool,sport(),site,at,true);
+          const roles={DST:'a team defense',C:'a center',G:sport()==='nhl'?'a goalie':'a guard',F:'a forward',
+            W:'a wing',D:'a defenseman',PG:'a point guard',SG:'a shooting guard',SF:'a small forward',PF:'a power forward',
+            QB:'a quarterback',RB:'a running back',WR:'a receiver',TE:'a tight end',UTIL:'utility players',
+            FLEX:'flex players',SFLX:'a superflex player',CPT:'a captain',MVP:'an MVP'};
+          quick.missing=missing.length>2?'more eligible players':missing.map(name=>roles[name]||name).join(' and ');
+        }
+      }
       if(prior&&prior.basis!==rosterProof(prior.ids))prior=null;
       const oldLocks=lock.size;
       for(const id of lock)if(!ready(find(id)))lock.delete(id);
       if(captain&&!ready(find(captain)))captain='';
       if((lineup||building)&&proof!==signature(eligible())){
         const lostLock=oldLocks!==lock.size;
-        stop();proof='';lineup=prior=null;
+        stop();set.clear();proof='';lineup=prior=null;
         msg='Player inputs changed. Rebuild to use the current numbers.';
         // Never silently undo a user constraint to force a new solution.
-        if(autoSolve&&!lostLock&&slateOpen()&&active()&&!document.hidden){
-          const ticket=job;
-          queueMicrotask(()=>{if(ticket===job&&autoSolve&&S.panel==='dfs'&&active()&&!document.hidden)run(true);});
-        }
+        if(lostLock){autoPaused=true;msg='A locked player is unavailable. Check the new pool before rebuilding.';}
+        else schedule();
       }
       if(!find(chosen))chosen='';
       if(doc&&!slateOpen())expire(now());
     }
+    const practiceTimes=()=>JSON.stringify(games.map(g=>[g.id,g.start]));
+    const canPrefill=()=>active()&&S.panel==='dfs'&&site==='fanduel'&&!!doc&&!rules&&
+      !transferring&&!S.loading&&loaded===S.data&&S.data?.expires>now()&&slateOpen()&&w.PGDfsCustom?.allowed(fp());
+    async function practiceFile(file){
+      if(!file||!canPrefill())return;
+      clearPracticeSheet();practiceBusy=true;msg='';
+      const turn=practiceRevision,source=doc,times=practiceTimes();
+      const valid=()=>turn===practiceRevision&&source===doc&&canPrefill()&&practiceTimes()===times;
+      draw();
+      try{
+        const text=await w.PGDfsCSV.read(file);
+        if(!valid())return;
+        const {contests,slots}=w.PGDfsFDEntries.inspectPractice({text,slate:fp(),players:doc.players,
+          starts:new Map(games.map(g=>[g.id,g.start])),now:now()});
+        if(valid())practiceSheet={contests,slots,times,selected:contests.length===1?contests[0]:''};
+      }catch(err){
+        if(valid())practiceError=err.message||'Check your FanDuel CSV Edit file.';
+      }finally{
+        if(turn===practiceRevision){practiceBusy=false;draw();}
+      }
+    }
     function custom(values){
       if(!doc||!slateOpen()||Rules.forSlate(fp()))return;
+      if(practiceBusy||practice||transferring)return;
       try{
-        const config=w.PGDfsCustom.forSlate(fp(),values);
+        if(practiceSheet&&(!canPrefill()||practiceSheet.times!==practiceTimes()||
+            !practiceSheet.contests.includes(practiceSheet.selected)))throw Error('Choose a contest and check the current slate.');
+        const config=w.PGDfsCustom.forSlate(fp(),values,practiceSheet);
         reset();practice=config;prepare();roster=true;
       }catch(err){
         msg=err.message||'Review the practice roster settings.';
@@ -180,48 +441,84 @@
       if(practice)return '<div class="pgd-line pgd-practice"><b>Practice · '+practice.slots.length+' slots</b>'+
         button('practice-clear','Clear practice rules','','','pgd-text')+'</div>';
       if(rules)return '';
-      const form=w.PGDfsCustom?.form(fp());
-      return form?'<details class="pgd-why" data-slate="'+e(fp().id)+'"><summary>Set your own practice rules '+icon('down')+'</summary>'+form+'</details>':'';
+      const form=w.PGDfsCustom?.form(fp(),practiceSheet);
+      if(!form)return '';
+      let controls='';
+      if(w.PGDfsFDEntries?.inspectPractice){
+        const sheet=practiceSheet;
+        const choose=sheet?select('practice-contest',[['','Choose contest'],...sheet.contests.map(id=>[id,'Contest '+id])],
+          sheet.selected,'Practice contest'):'';
+        controls='<div class="pgd-handoff">'+(sheet?
+          '<div class="pgd-upload-row">'+choose+button('practice-manual','Clear template','','','pgd-text')+'</div>'+
+          '<p class="pgd-note">Only roster slots were copied. Check the cap and team limits for this contest.</p>':
+          '<label class="pgd-btn pgd-upload">'+icon('upload')+(practiceBusy?'Reading slots…':'Import roster slots')+
+          '<input type="file" data-field="practice-file" accept=".csv,text/csv" aria-label="Import roster slots from CSV Edit" '+
+          (practiceBusy||!canPrefill()?'disabled':'')+'></label>'+
+          '<p class="pgd-note">Use a matching FanDuel CSV Edit file or enter the slots below. The file stays in this tab.</p>')+
+          (practiceError?'<p role="alert" class="pgd-warn">'+e(practiceError)+'</p>':'')+'</div>';
+      }
+      // The desk restores in-progress form values across redraws. Never
+      // restore a different file's cap, roster or contest confirmation.
+      return '<details class="pgd-why" data-slate="'+e(fp().id)+'|'+practiceRevision+'"><summary>Set your own practice rules '+
+        icon('down')+'</summary>'+controls+(practiceBusy||practiceSheet&&!practiceSheet.selected?'':form)+'</details>';
     }
     function eligible(){
-      return players.filter(ready);
+      return available()?players.filter(ready):[];
     }
-    function gaps(pool){
-      if(!rules)return [];
+    function gaps(pool,layout=rules){
+      if(!layout)return [];
       const missing=new Set(),represented=new Set(pool.map(p=>p.team));
       const positions=slot=>slot.positions;
-      for(const slot of rules.slots){
+      for(const slot of layout.slots){
         const list=positions(slot);
-        const needed=rules.slots.filter(x=>x.name===slot.name).length;
+        const needed=layout.slots.filter(x=>x.name===slot.name).length;
         if(pool.filter(a=>!list.length||a.positions.some(p=>list.includes(p))).length<needed)missing.add(slot.name);
       }
-      if(rules.minGames>new Set(pool.map(p=>p.game)).size)missing.add('another game');
-      if(rules.minTeams>represented.size)missing.add('another team');
-      if(rules.minSkaterTeams>new Set(pool.filter(p=>!p.positions.includes('G')).map(p=>p.team)).size)missing.add('more skater teams');
+      if(layout.minGames>new Set(pool.map(p=>p.game)).size)missing.add('another game');
+      if(layout.minTeams>represented.size)missing.add('another team');
+      if(layout.minSkaterTeams>new Set(pool.filter(p=>!p.positions.includes('G')).map(p=>p.team)).size)missing.add('more skater teams');
       return [...missing];
     }
     function help(pool){
       const missing=gaps(pool);
       return missing.length?'Missing eligible players for '+missing.join(', ')+'.':'';
     }
+    function schedule(){
+      if(autoPaused||!autoSolve||building||lineup||!available()||!active()||document.hidden)return;
+      const ticket=job;
+      queueMicrotask(()=>{
+        if(ticket!==job||!autoSolve||autoPaused||S.panel!=='dfs'||document.hidden||!active()||
+            building||lineup||S.loading||transferring||loaded!==S.data||!(S.data?.expires>now())||
+            !available())return;
+        if(help(eligible())){tryAlternate();return;}
+        run(true);
+      });
+    }
     function dirty(){
-      stop();if(lineup)prior=lineup;
+      autoPaused=true;
+      stop();set.clear();if(lineup)prior=lineup;
       lineup=null;msg='';
     }
     async function upload(file){
       if(!file||transferring)return;
-      const sportId=sport(),target=site,req=++request,limit=target==='draftkings'?524288:1000000;
-      const start=target==='fanduel'?Date.parse(fdTime):null;
-      if(target==='fanduel'&&!(start>now())){msg='Choose the FanDuel slate lock in your device time before importing.';draw();return;}
-      if(!/\.csv$/i.test(file.name)||!file.size||file.size>limit){msg='Choose a salary CSV under '+(target==='draftkings'?'512 KB':'1 MB')+'.';draw();return;}
+      const sportId=sport(),target=site,req=++request;
+      if(!/\.csv$/i.test(file.name)||!file.size||file.size>2097152){msg='Choose a contest CSV up to 2 MB.';draw();return;}
       transferring=true;msg='';draw();
       const valid=()=>req===request&&active()&&S.panel==='dfs'&&sportId===sport()&&target===site;
       try{
-        const csv=await file.text();
+        const raw=await w.PGDfsCSV.read(file);
         if(!valid())return;
-        if(csv.includes('\ufffd')||!csv.includes(',')||csv.includes('\u0000'))throw Error('encoding');
+        const {csv,entries}=w.PGDfsImport.read(raw,target);
         const body={csv,site:target};
-        if(start)body.start=new Date(start).toISOString();
+        if(target==='fanduel'){
+          const first=w.PGDfsFDEntries.startTime(csv,S.data,now());
+          const chosen=fdTime?Date.parse(fdTime):null;
+          const start=chosen===null?first:Math.min(chosen,first??Infinity);
+          if(!Number.isFinite(start)||start<=now()){
+            msg='Enter the first lock in device time. The board could not confirm every game start.';return;
+          }
+          body.start=new Date(start).toISOString();
+        }
         const value=await w.GraderBoard.deskRules(sportId,body);
         if(!valid())return;
         if(value.slate?.sport!==sportId||value.slate?.site!==target||!(D.parse(value.slate.start)>now())||!Array.isArray(value.players)||!value.players.length)throw Error('slate');
@@ -229,62 +526,83 @@
         slates.delete(key);
         if(slates.size>=5)slates.delete(slates.keys().next().value);
         slates.set(key,value);
-        chooseDoc(key);prompt=false;
+        chooseDoc(key);prompt=false;fdTime='';
+        if(entries&&rules)attached={raw,doc};
         if(!rules)msg=w.PGDfsCustom?.form(fp())?'Salaries imported. Use your contest rules to build a practice lineup.':'Salaries imported. Player research is available for this format.';
         notify('Imported '+value.players.length+' players from '+brand()+'.');
       }catch(err){
         if(!valid())return;
         // A rejected upload did not invalidate the existing slate. Do not
         // blame the salary file or silently re-send it on capacity limits.
+        if([401,403,409].includes(err.status))return C.deny();
         msg=[400,413,415,422,429].includes(err.status)&&typeof err.doc?.error==='string'&&err.doc.error?err.doc.error:
           err.status===429?'Salary imports are busy. Try again in a moment.':
-          err.message==='encoding'?'Choose a UTF-8 salary CSV.':'Check the sport, contest file and start time, then try again.';
-      }finally{if(req===request){transferring=false;if(valid())draw();}}
+          'Check the selected sport and site. Use the original CSV with its player list.';
+      }finally{if(req===request){transferring=false;if(valid()){draw();schedule();C.next();}}}
+    }
+    function inputs(pool,layout=rules){
+      return {...layout,...set.config(),players:pool.filter(ready).map(p=>({id:p.id,team:p.team,game:p.game,positions:p.positions,
+        salary:p.salary,captain_salary:p.captain_salary,points:inputPoints(p)})),captain:captain||undefined,lock:Array.from(lock)};
     }
     function run(automatic=false){
       if(!available()||building||!slateOpen()||!(S.data?.expires>now())){msg='Choose an upcoming supported contest first.';draw();return;}
+      autoPaused=false;
       const pool=eligible();msg=help(pool);
       if(msg){draw();return;}
       stop();
       proof=signature(pool);
       const seq=++job;
-      const jobInput={seq,...rules,players:pool.map(p=>({id:p.id,team:p.team,game:p.game,positions:p.positions,salary:p.salary,captain_salary:p.captain_salary,points:inputPoints(p)})),
-        captain:captain||undefined,lock:Array.from(lock),maxMs:1900};
+      const jobInput={seq,...inputs(pool),maxMs:1900};
+      handoff.reset();
       const finish=result=>{
         if(!active()||job!==seq||S.panel!=='dfs')return;
         stop();
         if(!(until>now())||!(S.data?.expires>now())||!slateOpen()||proof!==signature(eligible())){
-          msg='Inputs changed during the build. Check current lines and try again.';lineup=null;
-        }else if(!result.ok)msg=result.error||'No eligible lineup fits the current cap and locks.';
-        else if(result.ids?.length!==rules.slots.length||new Set(result.ids).size!==rules.slots.length||result.ids.some(id=>!ready(find(id)))||
+          msg='Inputs changed during the build. Check current lines and try again.';lineup=null;set.clear();
+        }else if(!result.ok){
+          msg=result.error||'No eligible lineup fits the current cap and locks.';
+          if(automatic)tryAlternate();
+        }
+        else if(!w.verifyDfsPortfolio(jobInput,result)||result.ids?.length!==rules.slots.length||new Set(result.ids).size!==rules.slots.length||result.ids.some(id=>!ready(find(id)))||
             result.salary>rules.cap||!finite(result.points)||!finite(result.salary))msg='A lineup slot changed. Rebuild to check the cap again.';
         else{
           if(lineup)prior=lineup;
-          lineup={...result,basis:rosterProof(result.ids)};msg='';
-          if(automatic)notify('Lineup updated with the latest player projections.');
-          else{
+          lineup=set.install(result);msg='';
+          if(attached?.doc===doc&&!rules.custom){
+            const raw=attached.raw;attached=null;
+            handoff.prepare(raw);roster=true;
+          }
+          if(automatic){
+            if(!inspecting&&!S.panelOpen)roster=true;
+            // The in-page roster is the confirmation. A toast would cover
+            // the Lineup and Review buttons on phones during every refresh.
+          }else{
             roster=true;
             if(document.querySelector('.pgd-dfs-layout')?.clientWidth<900&&!S.panelOpen)C.showDrawer('lineup','');
           }
         }
         draw();
       };
-      const fallback=()=>{if(seq!==job)return;setTimeout(()=>{if(job===seq)finish(w.solveDfsLineup({...jobInput,maxMs:100}));},0);};
       building=true;msg='';draw();
+      launch(jobInput,finish);
+    }
+    function launch(jobInput,finish){
+      const seq=jobInput.seq;
+      const fallback=()=>{if(seq!==job)return;setTimeout(()=>{if(job===seq)finish(w.solveDfsPortfolio({...jobInput,maxMs:100}));},0);};
       try{
-        worker=new Worker('/v3/dfs-solver.js');
+        worker=new Worker(w.ScoutV3?.tools?.deskAsset?.('dfs-solver.js')||'/v3/dfs-solver.js');
         worker.onmessage=ev=>{if(ev.data?.seq===seq)finish(ev.data);};
         worker.onerror=ev=>{ev.preventDefault();if(job===seq){worker?.terminate();worker=null;fallback();}};
         worker.postMessage(jobInput);
-        setTimeout(()=>{if(job===seq&&building)finish({error:'The builder timed out. Try again with a smaller player pool.'});},4300);
+        setTimeout(()=>{if(job===seq)finish({error:'The builder timed out. Try again with a smaller player pool.'});},4300);
       }catch{fallback();}
     }
     function importForm(){
       return '<section class="pgd-card pgd-import"><div class="pgd-line"><h3>Import '+e(brand())+' salaries</h3>'+button('import',icon('close'),'Close import','','pgd-icon')+'</div>'+
-        '<p class="pgd-note">'+(site==='draftkings'?'Choose the contest’s DKSalaries.csv for Classic or Showdown. Keep both Captain and utility rows.':'Choose the Players List CSV for a contest. Enter the first game lock in device time. Exact game starts are matched to the board.')+'</p>'+
-        '<div class="pgd-upload-row">'+(site==='fanduel'?field('First lock · device time',input('fdTime',fdTime,'First lock in device time','type="datetime-local"')):'')+
+        '<p class="pgd-note">'+(site==='draftkings'?'Use DKSalaries.csv or an Edit Entries CSV with the complete player list. A lineup builds as soon as the roster fits.':'Use a Players List or CSV Edit file. Game times come from the board. Enter an earlier contest lock if it applies.')+'</p>'+
+        '<div class="pgd-upload-row">'+(site==='fanduel'?field('First lock override · device time',input('fdTime',fdTime,'First lock in device time','type="datetime-local"')):'')+
         '<label class="pgd-btn pgd-upload">'+icon('upload')+(transferring?'Reading salaries…':'Choose CSV')+'<input data-field="file" type="file" accept=".csv,text/csv" aria-label="Choose salary CSV" '+(transferring?'disabled':'')+'></label></div>'+
-        '<p class="pgd-note">Salary list only. Prop Grader reads the file once without saving it on the server. Your last five slates stay in this tab until you remove them or close it.</p></section>';
+        '<p class="pgd-note">Only player and salary fields go to Prop Grader. Your entry details stay in this tab. Nothing is submitted to the contest.</p></section>';
     }
     function dateReview(){
       if(!dates.length||!slateOpen())return '';
@@ -323,7 +641,7 @@
         if(select)approvals.add(d.proof);
         else approvals.delete(d.proof);
       }
-      stop();proof='';lineup=prior=null;msg='';autoSolve=false;dateRevision++;
+      stop();set.clear();proof='';lineup=prior=null;msg='';autoSolve=false;dateRevision++;
       if(!single)datesOpen=false;
       prepare();draw();
       // Each confirmation invalidates the previous button keys. Keep the
@@ -339,22 +657,54 @@
         if(!(overview||anchor).contains(node))anchor.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
       }
     }
+    // A research lineup exists on the very first board render. Positions
+    // come from the sport, never from a different site's contest file.
+    const roleGap=()=>!!(shared&&quick?.missing&&!lineup&&!building&&slateOpen()&&
+      autoSolve&&!autoPaused&&!lock.size&&!omit.size&&!accepted.size&&!blockedGames.size&&!captain);
+    function instantBlock(){
+      if(!(S.data.expires>now()))return '';
+      const priced=!!(doc&&rules&&!rules.custom&&lineup&&!building&&slateOpen()&&
+        lineup.ids.every(id=>ready(find(id))&&!avgAccepted(find(id))));
+      const gap=roleGap();
+      if(!priced&&!gap&&(doc||!quick?.rows?.length))return '';
+      const rows=priced?lineup.ids.map((id,i)=>({id,slot:rules.slots[i].name,multiplier:rules.slots[i].multiplier||1})):quick.rows;
+      const full=priced||quick.kind==='lineup',count=rows.length;
+      const names=full?{nfl:'Projected offense',nhl:'Projected skaters'}:{};
+      const title=gap&&!count?'Waiting for projections':priced?(set.count()>1?'Selected lineup':'Projected lineup'):names[sport()]||(full?'Projection lineup':'Projected leaders');
+      const total=full?'<span class="pgq-total"><strong>'+pts(priced?lineup.points:quick.total)+'</strong> pts</span>':'';
+      const subtitle=gap?(count?'Needs '+e(quick.missing)+' · Auto-build on':'Auto-build starts as soon as all positions are covered.'):priced?money(lineup.salary)+' used · '+money(rules.cap-lineup.salary)+' left':full?'By role · No salary cap':'By projected fantasy points';
+      const cards=rows.map((r,i)=>{
+        const p=find(r.id);
+        if(!ready(p))return '';
+        const value=pts(p.points*(r.multiplier||1));
+        return button('instant','<span class="pgq-role">'+e(r.slot)+'</span>'+face(sport(),p,32)+
+          '<span class="pgq-identity"><strong>'+e(p.name)+'</strong><small>'+e(p.team)+' vs '+e(p.opponent)+'</small></span>'+
+          '<b>'+value+'</b>',p.name+', '+r.slot+', '+value+' projected points. Open breakdown',p.id,
+          'pgq-player'+(chosen===p.id?' is-picked':''),chosen===p.id?'aria-pressed="true"':'aria-pressed="false"');
+      }).join('');
+      return '<section class="pgq'+(quickOpen?' is-open':'')+'"'+(gap?' data-gap="true"':'')+' aria-label="Automatic fantasy projections">'+
+        '<div class="pgq-title"><div><h3>'+title+'</h3><p>'+subtitle+'</p></div>'+total+'</div>'+
+        '<div class="pgq-grid">'+cards+'</div>'+
+        (count>3?button('quick-more',(quickOpen?'Show fewer':'View all '+count+' players')+icon('down',14),'','','pgq-expand','aria-expanded="'+quickOpen+'"'):'')+
+        '</section>';
+    }
     function top(){
       const current=perSport(),type=fp()?.format;
+      if(shared)current.unshift(['active',shared]);
       const slatesList=[['','Board projections'],...current.map(([k,a])=>{
         const label=a.slate.format==='showdown'?compact(a.slate.games[0]):'Classic · '+a.slate.games.length+' games';
         const time=formatted(D.parse(a.slate.start));
-        return [k,current.length===1&&a.slate.format==='classic'?'Lock · '+time:label+' · '+time];
+        return [k,a===shared?'Auto · '+time:current.length===1&&a.slate.format==='classic'?'Lock · '+time:label+' · '+time];
       })];
       const siteTabs='<div class="pgd-seg pgd-sites" role="group" aria-label="Scoring site">'+sides.map(k=>toggle('site',logo(k,brands[k])+brands[k],site===k,brands[k],k)).join('')+'</div>';
       const eligibleCount=players.filter(p=>p.basis==='projection'&&!p.unavailable).length;
       const head='<div class="pgd-controls pgd-dfs-head'+(doc?' pgd-imported':'')+'">'+siteTabs+(current.length?select('slate',slatesList,current.find(([,v])=>doc===v)?.[0]||'','Contest','pgd-contest'):'')+
-        button('import',icon('upload')+(doc?'<span>Import salaries</span>':'Import salaries'),'Import salary CSV','','pgd-soft')+(doc?button('forget',icon('close'),'Remove this slate','','pgd-icon'):'')+'</div>';
+        button('import',icon('upload')+'<span>Use contest CSV</span>','Import salary CSV','','pgd-soft','aria-expanded="'+prompt+'"')+(doc?button('forget',icon('close'),'Remove this slate','','pgd-icon'):'')+'</div>';
       return head+(prompt?importForm():'')+
-        '<div class="pgd-dfs-overview'+(doc?' is-slate':'')+'"><div><h2>'+e(sportLabel(sport()))+' '+e(doc?(type==='showdown'?'single game':'Classic'):'fantasy points')+'</h2><p>'+
+        '<div class="pgd-dfs-overview'+(doc?' is-slate':quick?.rows.length?' pgq-intro':'')+'"><div><h2>'+e(sportLabel(sport()))+' '+e(doc?(type==='showdown'?'single game':'Classic'):'fantasy points')+'</h2><p>'+
         (doc?e(formatted(D.parse(fp().start)))+' · '+games.length+' game'+(games.length===1?'':'s')+' · '+num(players.length,0)+' players':'Full-game projections scored with '+e(brand())+' rules')+'</p></div>'+
         '<div>'+mini('Projected',num(eligibleCount,0),'is-accent')+(rules?mini('Salary cap',money(rules.cap)):mini('Games',num(games.length,0)))+'</div></div>'+
-        dateReview()+(msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
+        instantBlock()+dateReview()+(msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+practiceForm();
     }
     function poolFilters(){
       const positions=[...new Set(players.flatMap(p=>p.positions))].filter(Boolean).sort();
@@ -365,9 +715,11 @@
     }
 
     function status(p){
-      if(p.unavailable)return 'Out';
+      const t=now();
+      if(p.start&&p.start<=t)return 'Locked game';
+      if(p.locked||(p.dfsUntil>0&&p.dfsUntil<=t)||(doc&&(fp().locked||slateDeadline()<=t)))return 'Locked';
+      if(p.unavailable)return 'Unavailable';
       if(doc&&!p.start)return 'Check game time';
-      if(p.start&&p.start<=now())return 'Locked game';
       if(blockedGames.has(p.game))return 'Game excluded';
       if(avgAccepted(p))return p.basis==='partial'?'CSV avg '+coverage(p):'Using CSV avg';
       if(p.basis==='partial'||p.basis==='projection')return used(p);
@@ -514,14 +866,14 @@
       const first=mode?'<span>Captain scores 1.5×</span>':'';
       const controls='<div class="pgd-line"><b>'+pool.length+' eligible</b><span>'+lock.size+' locked · '+omit.size+' excluded</span></div>'+
         (lock.size?'<div class="pgd-locks">'+[...lock].map(id=>button('lock',e(find(id)?.name)+(id===captain?' 1.5×':'')+icon('close',13),'Unlock '+find(id)?.name,id,'pgd-soft')).join('')+'</div>':'')+
-        (warning?'<p class="pgd-warn">'+e(warning)+'</p>':'')+first+
-        button('solve',building?'Building…':lineup?'Rebuild lineup':'Build lineup','Build lineup','','pgd-primary pgd-full',building||!slateOpen()?'disabled':'')+
+        (warning?'<p class="pgd-warn">'+e(warning)+'</p>':'')+first+set.controls()+
+        button('solve',building?'Building…':set.caption(lineup),set.count()===1?'Build lineup':set.caption(lineup),'','pgd-primary pgd-full',building||!slateOpen()||roleGap()?'disabled':'')+
         (slateOpen()?'<div class="pgd-auto">'+toggle('auto-solve',icon(autoSolve?'check':'refresh',15)+'Rebuild when projections change',autoSolve,'Rebuild when projections change','','pgd-full')+
-          (autoSolve?'<p class="pgd-note">Applies after your first build while this tab is open. Board checks follow Desk settings.</p>':'')+'</div>':'')+
+          (autoSolve?'<p class="pgd-note">Updates automatically while this tab is open. A lost player lock stops the rebuild.</p>':'')+'</div>':'')+
         '<div class="pgd-line'+(lineup?' pgd-locks':'')+'">'+button('reset-lineup',lineup?'Clear':'Clear choices','Clear choices','','pgd-text')+
         (lineup?button('copy',icon('copy',15)+'Copy','Copy lineup','','pgd-soft')+
           button('save-csv','Save CSV','Save CSV for research','','pgd-soft'):'')+'</div>';
-      return header+(S.panelOpen&&msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+controls+old+(lineup?'<p class="pgd-note">'+(lineup.optimal?'Highest eligible total under current inputs.':'Best total found before the time limit.')+(projections?' Includes '+projections+' approved CSV average'+(projections===1?'':'s')+'.':'')+'</p>':'')+slots+
+      return header+(S.panelOpen&&msg?'<p role="status" class="pgd-warn">'+e(msg)+'</p>':'')+controls+set.summary()+old+handoff.view()+(lineup?'<p class="pgd-note">'+(set.count()>1?'Each lineup accounts for earlier selections.':lineup.optimal?'Highest eligible total under current inputs.':'Best total found before the time limit.')+(projections?' Includes '+projections+' approved CSV average'+(projections===1?'':'s')+'.':'')+'</p>':'')+slots+
         '<p class="pgd-note">Core totals omit uncovered stats. Partial scores are excluded. Approved CSV averages replace the whole player score. Check starters before lock. This builder does not submit entries.</p>';
     }
     function eventSelection(){
@@ -535,7 +887,7 @@
     function view(){
       if(loaded!==S.data)prepare();
       marketUntil=Infinity;
-      const rows=poolRows(),p=find(chosen);
+      const rows=poolRows(),p=find(chosen),gap=roleGap();
       const menu=doc&&rules?'<div class="pgd-dfs-tools">'+tabs('right-pane',[['profile','Breakdown'],['lineup','Lineup']],roster?'lineup':'profile','View')+
         button('lineup',icon('dfs')+(lineup?'Lineup · '+pts(lineup.points):'Lineup · '+lock.size+' locked'),'View lineup','','pgd-show-lineup pgd-soft')+'</div>':'';
       const layout='<section class="pgd-results">'+eventSelection()+poolFilters()+rows+'</section>';
@@ -543,13 +895,24 @@
       const details='<aside class="pgd-card pgd-focus" data-scroll="dfs">'+(S.panelOpen?'<div class="pgd-sheet-top"><strong>'+e(roster?'Lineup':'Player detail')+'</strong>'+button('hide',icon('close'),'Close details','','pgd-icon')+'</div>':menu)+right+'</aside>';
       return top()+'<div class="pgd-dfs-layout pgd-main">'+layout+
         (S.panelOpen?'<div class="pgd-overlay" role="dialog" aria-modal="true" aria-label="Fantasy research"><button type="button" class="pgd-backdrop" data-desk="hide" aria-label="Dismiss" tabindex="-1"></button>'+details+'</div>':details)+
-        (doc&&rules?'<div class="pgd-floating">'+button('lineup',icon('dfs')+'Lineup'+(lineup?' · '+pts(lineup.points):' · '+lock.size+' locked'),'Open your lineup','','pgd-soft')+
-          button('solve',building?'Building…':lineup?'Rebuild':'Build lineup','','','pgd-primary',building||!slateOpen()?'disabled':'')+'</div>':'')+'</div>';
+        (doc&&rules?'<div class="pgd-floating">'+button('lineup',icon('dfs')+(gap?'View roster':lineup?'Review lineup':'Lineup · '+lock.size+' locked'),'Open your lineup','',lineup||gap?'pgd-primary':'pgd-soft')+
+          (gap?'':button('solve',building?'Building…':set.caption(lineup,true),'','',lineup?'pgd-soft':'pgd-primary',building||!slateOpen()?'disabled':''))+'</div>':'')+'</div>';
     }
 
     function fieldAction(k,v,el){
+      interacted=true;
+      if(set.field(k,v)||handoff.field(k,v,el))return;
+      if(k==='practice-file')return practiceFile(el.files?.[0]);
+      if(k==='practice-contest'&&practiceSheet){
+        practiceSheet.selected=practiceSheet.contests.includes(v)?v:'';
+        practiceRevision++;msg='';draw();return;
+      }
       if(k==='file')return upload(el.files?.[0]);
-      if(k==='slate'){cancelImport();chooseDoc(v);}
+      if(k==='slate'){
+        cancelImport();
+        if(v==='active'&&shared)return;
+        chooseDoc(v);
+      }
       else if(k==='fdTime'){
         if(transferring&&fdTime!==v){cancelImport();fdTime=v;draw();}
         else fdTime=v;
@@ -568,26 +931,32 @@
          S.loading||building||transferring||proof!==signature(eligible())||
          lineup.ids.length!==rules.slots.length||!lineup.ids.every(id=>ready(find(id))))return false;
       // The check of a large salary pool itself takes time.
+      if(!set.validate(inputs(eligible())))return false;
       const t=now();
-      return t<until&&t<S.data.expires;
+      return t<until&&t<playerCutoff&&t<renewBy&&t<S.data.expires;
     }
-    function saveCsv(){
+    function saveCsv(all=false){
       if(!currentResult()){notify('Check the current lineup before saving.');return;}
       const rows=[['Slot','Player','Provider ID','Team','Position','Salary','Projected fantasy points',
         'Basis','Player source','Site','Sport','Purpose']];
-      for(const [i,id] of lineup.ids.entries()){
+      if(all)rows[0].unshift('Lineup');
+      for(const [n,entry] of (all?set.items():[lineup]).entries())for(const [i,id] of entry.ids.entries()){
         const p=find(id),slot=rules.slots[i],special=i===0&&fp().format==='showdown';
         const basis=avgAccepted(p)?'Approved CSV average':used(p)+' stats';
         const sources=avgAccepted(p)?brand():[...new Set(p.score.parts.map(a=>a.source))].join(' / ');
-        rows.push([slot.name,p.name,special?p.captain_id:p.id,p.team,label(p),
+        rows.push([...(all?[n+1]:[]),slot.name,p.name,special?p.captain_id:p.id,p.team,label(p),
           special?p.captain_salary:p.salary,inputPoints(p)*(slot.multiplier||1),basis,sources,brand(),
           sportLabel(sport()),rules.custom?'Custom practice':'Research']);
       }
       try{
         const body='\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
-        const name='prop-grader-'+sport()+'-'+site+'-'+(rules.custom?'practice':'research')+'.csv';
+        const name='prop-grader-'+sport()+'-'+site+'-'+(rules.custom?'practice':'research')+(all?'-set':'')+'.csv';
+        download(name,body);
+      }catch{notify('CSV saving is unavailable here. Try Copy instead.');}
+    }
+    function download(name,body){
         const data=new Blob([body],{type:'text/csv;charset=utf-8'});
-        if(!(now()<Math.min(until,S.data.expires))){notify('Lineup expired. Check the latest inputs.');return;}
+        if(!currentResult())throw Error('Lineup expired. Check the latest inputs.');
         if(document.documentElement.hasAttribute('data-pg-iphone')){
           // Some iPhone WebViews cannot share CSV via Web Share. The native
           // download delegate accepts local text/csv blobs on the same tap.
@@ -609,7 +978,6 @@
         const url=URL.createObjectURL(data);
         try{a.href=url;a.download=name;a.hidden=true;document.body.appendChild(a);a.click();}
         finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
-      }catch{notify('CSV saving is unavailable here. Try Copy instead.');}
     }
     function copy(){
       if(!currentResult()){notify('Check the current lineup before copying.');return;}
@@ -621,31 +989,43 @@
       catch{notify('Clipboard access is unavailable.');}
     }
     function act(k,key,el){
-      if(k==='site'&&sides.includes(key)&&key!==site){release();site=key;activate();}
+      interacted=true;
+      if(handoff.act(k))return;
+      if(k==='site'&&sides.includes(key)){
+        siteChosen=true;
+        if(key!==site){release();site=key;activate();}
+      }
       else if(k==='practice-clear'&&doc){reset();practice=null;prepare();}
+      else if(k==='practice-manual'&&doc){clearPracticeSheet();msg='';}
       else if(k==='forget'&&doc){cancelImport();const item=perSport().find(([,v])=>v===doc);if(item)slates.delete(item[0]);chooseDoc('');}
-      else if(k==='import'){if(prompt)cancelImport();prompt=!prompt;msg='';}
+      else if(k==='import'){if(prompt)cancelImport();prompt=!prompt;msg='';if(!prompt)central();}
       else if(k==='kickoffs'||k==='kickoff'||k==='kickoffs-all')return reviewDate(k,key);
       else if(k==='clear')clean();
       else if(k==='more-players')limit+=30;
       else if(k==='solve')return run();
-      else if(k==='auto-solve'&&available())autoSolve=!autoSolve;
+      else if(k==='auto-solve'&&available()){autoSolve=!autoSolve;if(autoSolve){autoPaused=false;schedule();}}
       else if(k==='copy')return copy();
       else if(k==='save-csv')return saveCsv();
+      else if(k==='save-set')return saveCsv(true);
       else if(k==='reset-lineup'){reset();roster=true;}
       else if(k==='game'){
         if(!games.some(g=>g.id===key&&g.start>now()))return;
         dirty();if(blockedGames.has(key))blockedGames.delete(key);
         else{blockedGames.add(key);for(const id of lock)if(find(id)?.game===key){lock.delete(id);if(captain===id)captain='';}}
         roster=true;
-      }else if(k==='right-pane'){roster=key==='lineup';}
-      else if(k==='athlete'||k==='slot'||k==='lineup'){
+      }else if(k==='right-pane'){roster=key==='lineup';inspecting=!roster;}
+      else if(k==='quick-more'){quickOpen=!quickOpen;}
+      else if(k==='athlete'||k==='slot'||k==='instant'||k==='lineup'){
         if(k!=='lineup'){
-          const p=k==='slot'?find(key):shown[Number(key)];
-          if(!p)return;chosen=p.id;roster=false;
-        }else roster=true;
+          const p=k==='athlete'?shown[Number(key)]:find(key);
+          if(k==='instant'&&(!(doc&&!roleGap()?lineup?.ids?.includes(key)&&slateOpen():quick?.rows.some(r=>r.id===key))||
+              !ready(p)||!(S.data.expires>now())))return;
+          if(!p)return;chosen=p.id;roster=false;inspecting=true;
+        }else{roster=true;inspecting=false;}
         if(document.querySelector('.pgd-dfs-layout')?.clientWidth<900&&!S.panelOpen)return C.showDrawer(k,key);
-        draw();const box=document.querySelector('.pgd-focus');if(box)box.scrollTop=0;return;
+        draw();const box=document.querySelector('.pgd-focus');if(box)box.scrollTop=0;
+        if(k==='instant'&&box)box.scrollIntoView({block:'nearest',behavior:'instant'});
+        return;
       }else if(['lock','omit','captain','approve'].includes(k)){
         const p=find(key);if(!p||!doc||!slateOpen())return;
         if(k==='approve'){
@@ -671,6 +1051,7 @@
       }else return;
       draw();
     }
-    return {view,custom,activate,reconcile,release,expire,expiry:()=>S.panel==='dfs'?Math.min(until,marketUntil):Infinity,field:fieldAction,act};
+    function resume(){if(shared&&now()>=renewBy)suspend();if(!checking&&nextCheck===Infinity)central();schedule();C.next();}
+    return {view,custom,activate,reconcile,release,expire,resume,expiry:()=>S.panel==='dfs'?Math.min(until,playerCutoff,marketUntil,renewBy,nextCheck):Infinity,field:fieldAction,act};
   };
 })(window);

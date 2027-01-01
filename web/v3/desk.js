@@ -20,10 +20,13 @@
   const active=()=>!!root?.isConnected&&sec&&!sec.hidden&&root===sec.firstElementChild&&!S.closing;
   function now(){return anchorTime?Math.max(Date.now()+delta,anchorTime+(performance.now()-anchorWall)):Date.now();}
   const url=(p,s)=>'/#/tools?v3='+(p==='dfs'?'dfs':'markets&panel='+p)+'&lg='+encodeURIComponent(s);
-  const ctx={S,now,active,draw,navigate,refresh,notify,loadGames,gameCheck,checkGames,
+  const ctx={S,now,active,draw,navigate,refresh,notify,next,loadGames,gameCheck,checkGames,
     openURL(href,replace=false){T.open(href,replace);},showCard,showDrawer,hideDrawer,fragment,changePanel,
+    deny(){stop();M.release(true);F.release(true);S.retry=4;S.error='Access could not be confirmed. Check your sign-in and retry.';draw();},
     patch(changed){Object.assign(S,changed);draw();}};
-  const M=w.PGDeskMarkets(ctx),F=w.PGDeskDFS(ctx);
+  const M=w.PGDeskMarkets(ctx),F=w.PGDeskDFS(ctx),L=w.PGDeskLive(ctx);
+  const inPlay=()=>S.panel==='live';
+  const allowedPanel=p=>p==='live'||labels.includes(p);
   function notify(message){
     S.notice=message;
     const box=root?.querySelector('.pgd-alert');
@@ -37,7 +40,7 @@
   }
   function changePanel(id){if(labels.includes(id))navigate(id,S.sport);}
   function navigate(p,s,replace=false){
-    if(!labels.includes(p)||!S.sports.includes(s))return;
+    if(!allowedPanel(p)||!S.sports.includes(s))return;
     const selected=p==='dfs'&&!dfsSports.includes(s)?dfsSports.find(x=>S.sports.includes(x)):s;
     if(selected)T.open(url(p,selected),replace);
   }
@@ -67,7 +70,7 @@
       button('refresh',icon('refresh',18),'Refresh '+sportLabel(S.sport)+' prices','','pgd-icon'+(S.loading?' is-spinning':''),S.loading?'disabled':'')+
       toggle('settings',icon('gear',18),S.pop==='settings','Desk settings','','pgd-icon')+'</div></header>'+
       '<nav class="pgd-nav" aria-label="Market Desk">'+labels.filter(k=>k!=='dfs'||S.sports.some(s=>dfsSports.includes(s))).map(p=>
-      '<a href="'+e(url(p,p==='dfs'&&!dfsSports.includes(S.sport)?dfsSports.find(s=>S.sports.includes(s)):S.sport))+'" data-tab="'+p+'"'+(p===S.panel?' aria-current="page"':'')+'>'+icon(p,16)+e(names[p])+'</a>').join('')+'</nav>';
+      '<a href="'+e(url(p,p==='dfs'&&!dfsSports.includes(S.sport)?dfsSports.find(s=>S.sports.includes(s)):S.sport))+'" data-tab="'+p+'"'+(p===S.panel||(p==='odds'&&inPlay())?' aria-current="page"':'')+'>'+icon(p,16)+e(names[p])+'</a>').join('')+'</nav>';
   }
   function sources(){
     if(!S.data)return '';
@@ -139,12 +142,13 @@
     if(S.cfg)S.cfg.now=t;
     const has=!!S.data;
     let content;
-    if(has)content=(S.panel==='dfs'?F:M).view();
+    if(inPlay())content=L.view();
+    else if(has)content=(S.panel==='dfs'?F:M).view();
     else if(S.error)content=empty('Board unavailable',S.error,button('refresh','Try again','','','pgd-primary'));
     else content='<section class="pgd-loading" role="status"><span>Checking '+e(sportLabel(S.sport))+' lines…</span>'+('<i></i>'.repeat(5))+'</section>';
     // WebKit drops the scroll position synchronously when a long view is replaced.
     const host=root.closest('#hub-center'),hostY=host?.scrollTop;
-    const html=nav()+(S.pop==='settings'?options():'')+(has&&S.error?'<p class="pgd-warn" role="status">'+e(S.error)+'</p>':'')+
+    const html=nav()+L.nav()+(S.pop==='settings'?options():'')+(has&&S.error?'<p class="pgd-warn" role="status">'+e(S.error)+'</p>':'')+
       '<div class="pgd-alert" role="status">'+e(S.notice)+'</div>'+content;
     const kept=keepSearch(old,html);
     if(!kept)root.innerHTML=html;
@@ -181,18 +185,20 @@
     clearTimeout(timer);
     if(!active()||d.hidden)return;
     const t=now(),auto=S.nextRefresh>0&&!S.loading?S.nextRefresh:Infinity;
-    const until=Math.min(S.data?.expires??Infinity,F.expiry(),M.expiry(),S.gameUntil??Infinity,auto);
+    const until=inPlay()?L.expiry():Math.min(S.data?.expires??Infinity,F.expiry(),M.expiry(),S.gameUntil??Infinity,auto,emptyPriceCheck(t));
     if(Number.isFinite(until))timer=setTimeout(tick,Math.max(80,Math.min(until-t+5,60000)));
   }
   function tick(){
     if(!active()||d.hidden)return;
     const t=now();
+    if(inPlay()){L.tick(t);next();return;}
     if(S.data&&Math.min(S.data.expires,S.gameUntil||Infinity,F.expiry(),M.expiry())<=t){
       if(S.data.expires<=t)install(S.board,S.cfg,t,false);
       if(S.gameUntil<=t)readGames(t);
       M.expire(t);F.expire(t);draw();
     }
     if(S.nextRefresh>0&&S.nextRefresh<=t&&!S.loading)refresh(true);
+    else if(emptyPriceCheck(t)<=t){emptyAt=Infinity;checkGames();}
     else next();
   }
   function install(board,cfg,t,fresh){
@@ -215,9 +221,16 @@
     S.gameUntil=end;
   }
   let gameSeq=0;
-  // A cold directory has no saved prices. One explicit check shares the
-  // player card's member-bound queue, receipt and per-league cooldown.
-  // A route change or account change can discard a queued request.
+  // A persistent, visible Games view may ask the same queue used by a
+  // player card for one missing receipt. Wait through quick tab changes,
+  // obey manual mode and retain the shared two-minute cooldown.
+  let emptyAt=Infinity;
+  function emptyPriceCheck(t){
+    if(S.settings.refresh==='0'||S.panel!=='odds'||!S.data?.games?.size||d.hidden||S.pop||
+       S.panelOpen||gameCheck()!==0)return emptyAt=Infinity;
+    if(!Number.isFinite(emptyAt))emptyAt=t+4000;
+    return emptyAt;
+  }
   const checkAgain=new Map();
   let checking=0;
   function gameCheck(){
@@ -236,7 +249,7 @@
     const seq=++gameSeq,s=S.sport,shared=w.ScoutV3.teamPrices;
     const wanted=()=>seq===gameSeq&&active()&&!d.hidden&&M.wantsGames()&&S.sport===s&&
       !shared.paused()&&B.sports().includes(s);
-    checking=seq;checkAgain.set(s,now()+120000);
+    emptyAt=Infinity;checking=seq;checkAgain.set(s,now()+120000);
     S.gameStatus='loading';draw();
     try{
       const doc=await shared.read(s,wanted);
@@ -278,9 +291,37 @@
       if(seq===gameSeq&&active()){draw();next();}
     }
   }
+  function syncClock(stamp,sent,wallSent){
+    const wall=Date.now(),elapsed=Math.max(performance.now()-sent,wall-wallSent);
+    const estimate=stamp+elapsed,site=w.scoutNow?.();
+    // Before its first valid Date header, scoutNow can be device time.
+    // Require agreement with the signed-in clock, never rewind it.
+    const t=Math.max(anchorTime?now():0,estimate,Number.isFinite(site)&&Math.abs(site-estimate)<=2000?site:0);
+    anchorTime=t;delta=t-wall;anchorWall=performance.now();
+    return t;
+  }
+  async function liveCheck(){
+    const seq=++sequence, query=L.token();
+    S.loading=true;draw();next();
+    const sent=performance.now(),wallSent=Date.now();
+    try{
+      const body=await B.deskGames('/api/upgrade/desk'+query);
+      if(!active()||seq!==sequence||!inPlay()||query!==L.token())return;
+      if(!Number.isSafeInteger(body?.now)||body.now<1||body.sport!==S.sport)throw Error('No clock');
+      L.install(body,syncClock(body.now,sent,wallSent));
+    }catch(err){
+      if(!active()||seq!==sequence||!inPlay())return;
+      if([401,403,409].includes(err.status)){M.release(true);F.release(true);L.release();}
+      L.failedRead(err);
+    }finally{
+      if(active()&&seq===sequence&&inPlay()){S.loading=false;draw();next();}
+    }
+  }
   async function refresh(force=false){
     if(!active()||S.loading||!S.sport)return;
+    if(inPlay())return liveCheck();
     const seq=++sequence,s=S.sport;S.loading=true;
+    let retryWait=0,previewTimer;
     draw();
     try{
       // Start before either request. A slow board or delayed settings reply
@@ -290,6 +331,20 @@
       if(!active()||seq!==sequence)return;
       if(cfg.sport!==s||!Number.isFinite(cfg.now)||!(board.recs instanceof Map))throw Error('Board');
       if(['nba','nfl'].includes(s)&&!M.wantsGames()){
+        // On an initial slow sportsbook response, the authenticated board
+        // already contains the pick'em and player research. Display it while
+        // the receipt queue runs. Never publish a quote move from a
+        // provisional generation or discard a previous good generation here.
+        if(!S.data&&(S.panel==='dfs'||S.panel==='pickem'))previewTimer=setTimeout(()=>{
+          if(!active()||seq!==sequence||S.data||!S.loading||d.hidden||
+              !['dfs','pickem'].includes(S.panel))return;
+          const early={...cfg,receipts:{pending:true}};
+          const t=syncClock(cfg.now,sent,wallSent);
+          try{
+            install(board,early,t,true);
+            draw();next();
+          }catch{ /* A complete receipt is still underway. */ }
+        },230);
         try{
           const data=await B.deskGames('/api/upgrade/desk-prices?sport='+s);
           cfg.receipts=data?.v===1&&data.sport===s?data:{pending:true};
@@ -299,19 +354,22 @@
         }
         if(!active()||seq!==sequence)return;
       }
-      const wall=Date.now(),elapsed=Math.max(performance.now()-sent,wall-wallSent);
-      const estimate=cfg.now+elapsed,site=w.scoutNow?.();
-      // Before its first valid Date header, scoutNow can be device time.
-      // Require agreement with the signed-in settings clock, never rewind it.
-      const t=Math.max(anchorTime?now():0,estimate,Number.isFinite(site)&&Math.abs(site-estimate)<=2000?site:0);
-      anchorTime=t;delta=t-wall;anchorWall=performance.now();
+      const t=syncClock(cfg.now,sent,wallSent);
       S.error='';S.retry=0;
       install(board,cfg,t,true);
       if(M.wantsGames())loadGames();
     }catch(err){
       if(!active()||seq!==sequence)return;
-      S.retry=(S.retry||0)+1;
-      S.error='The board is still loading. Please try again shortly.';
+      S.retry=Math.min(12,(S.retry||0)+1);
+      // A transient outage is not a reason to strand an open screen. Stop
+      // at a minute between visible retries, and never retry auth or a
+      // permanent unsupported route. HTTP 429 gets at least one minute.
+      const transient=!err.status||[408,425,429].includes(err.status)||err.status>=500;
+      if(transient&&(S.retry<=3||settings.refresh!=='0')){
+        retryWait=err.status===429?60000:Math.min(60000,2000*2**(S.retry-1));
+        if(S.retry>1)retryWait+=Math.round(Math.random()*700);
+      }
+      S.error=retryWait?'Rechecking the board automatically.':'The board is unavailable. Check again shortly.';
       if([401,403,409].includes(err.status)){
         // The shell alone decides whether the member changed or signed out.
         // A route-specific denial must clear all private state but be recoverable.
@@ -322,10 +380,13 @@
         S.error='Access could not be confirmed. Check your sign-in and retry.';
         S.retry=4;return;
       }
-      if(S.data){S.error='Refresh failed. Recheck the board before comparing prices.';S.data=null;S.board=null;S.games=S.gameRaw=null;S.gameUntil=Infinity;S.gameStatus='';gameSeq++;abort?.abort();watch.clear();S.changes=null;M.release();F.release(false);}
+      if(S.data){S.error=retryWait?'Prices cleared. Rechecking automatically.':'Refresh failed. Recheck the board before comparing prices.';S.data=null;S.board=null;S.games=S.gameRaw=null;S.gameUntil=Infinity;S.gameStatus='';gameSeq++;abort?.abort();watch.clear();S.changes=null;M.release();F.release(false);}
     }finally{
+      clearTimeout(previewTimer);
       if(seq===sequence&&active()){
-        S.loading=false;S.nextRefresh=S.error&&S.retry>3?0:S.error?now()+2000*S.retry:settings.refresh!=='0'?now()+Number(settings.refresh)*1000:0;draw();next();
+        S.loading=false;
+        S.nextRefresh=S.error?(retryWait?now()+retryWait:0):settings.refresh!=='0'?now()+Number(settings.refresh)*1000:0;
+        draw();next();
       }
     }
   }
@@ -334,9 +395,11 @@
     if(!active()||!el||!root.contains(el)||el.disabled)return;
     if(S.notice){S.notice='';clearTimeout(noticeTimer);const n=root.querySelector('.pgd-alert');if(n)n.textContent='';}
     const k=el.dataset.desk,key=el.dataset.key;
+    if(k==='timing'&&['live','odds'].includes(key))return navigate(key,S.sport);
     if(k==='refresh')return refresh(true);
     if(k==='hide')return hideDrawer();
     if(k==='settings'){S.pop=S.pop==='settings'?'':'settings';S.panelOpen=false;draw();return;}
+    if(inPlay()){L.act(k,key);next();return;}
     if(S.data){
       const t=now();S.cfg.now=t;
       if(Math.min(S.data.expires,F.expiry(),M.expiry(),S.gameUntil??Infinity)<=t){
@@ -355,11 +418,13 @@
       if(k==='refresh')S.nextRefresh=el.value!=='0'?now()+Number(el.value)*1000:0;
       draw();next();return;
     }
+    if(inPlay()){L.field(k,el.value);next();return;}
     if(S.data){(S.panel==='dfs'?F:M).field(k,el.value,el);next();}
   }
   function input(ev){
+    if(active()&&inPlay()&&ev.target.dataset.field==='live-find')return change(ev);
     if(!active()||!ev.target.dataset.field||!S.data)return;
-    if(ev.target.dataset.field==='gross'&&S.panel==='pickem')return change(ev);
+    if(S.panel==='pickem'&&/^(?:gross|tier[0-8])$/.test(ev.target.dataset.field))return change(ev);
     if(ev.target.dataset.field==='fdTime'&&S.panel==='dfs')return F.field('fdTime',ev.target.value,ev.target);
     if(ev.target.type!=='search')return;
     (S.panel==='dfs'?F:M).field(ev.target.dataset.field,ev.target.value,ev.target);
@@ -376,10 +441,10 @@
     }
   }
   function stop(){
-    sequence++;gameSeq++;abort?.abort();clearTimeout(timer);clearTimeout(noticeTimer);watch.clear();
+    emptyAt=Infinity;sequence++;gameSeq++;abort?.abort();clearTimeout(timer);clearTimeout(noticeTimer);watch.clear();
     S.board=S.data=S.games=S.gameRaw=S.cfg=null;S.loading=false;S.pop=S.error=S.gameStatus=S.notice='';
     S.gameUntil=Infinity;S.retry=0;S.panelOpen=false;S.nextRefresh=0;S.changes=null;beforeDrawer=null;
-    M.release();F.release(false);lastRoute='';
+    M.release();F.release(false);L.release();lastRoute='';
   }
   function leave(){
     if(!root)return;
@@ -388,7 +453,7 @@
   function end(){S.closing=true;leave();F.release(true);M.release(true);}
   function open(target,q){
     if(S.closing)return;
-    const p=q.get('v3')==='dfs'?'dfs':labels.includes(q.get('panel'))?q.get('panel'):'odds';
+    const p=q.get('v3')==='dfs'?'dfs':allowedPanel(q.get('panel'))?q.get('panel'):'odds';
     const allowed=B.sports(),sports=Object.keys(U.sportNames).filter(k=>allowed.includes(k));
     const list=p==='dfs'?sports.filter(s=>dfsSports.includes(s)):sports;
     const league=B.deskSport?.();
@@ -412,7 +477,7 @@
       });
       root.addEventListener('click',click);root.addEventListener('change',change);root.addEventListener('input',input);root.addEventListener('keydown',keyboard);
     }
-    const reset=S.sport!==sport||!S.data;
+    const reset=S.sport!==sport||!S.data||p==='live'||inPlay();
     if(reset)stop();
     S.sports=sports;S.sport=sport;S.panel=p;lastRoute=mark;S.pop='';S.panelOpen=false;
     M.route(route);
@@ -426,7 +491,12 @@
   T.markets=T.dfs=open;T.leaveDesk=leave;
   d.addEventListener('scout:session-ended',end);
   d.addEventListener('scout:account-changed',end);
-  d.addEventListener('visibilitychange',()=>{if(active()){if(d.hidden)clearTimeout(timer);else tick();}});
+  d.addEventListener('visibilitychange',()=>{
+    if(!active())return;
+    if(d.hidden){emptyAt=Infinity;clearTimeout(timer);return;}
+    tick();
+    if(S.panel==='dfs'&&S.data&&!S.loading)F.resume();
+  });
   w.addEventListener('pagehide',ev=>{if(root)leave();if(!ev.persisted)F.release(true);});
   w.addEventListener('pageshow',ev=>{if(ev.persisted&&!S.closing)T.sync();});
 })(window,document);

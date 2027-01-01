@@ -1,4 +1,11 @@
 /* League, contest and player scoring on the same canvas as the markets. */
+/* The three desk panels share this type size. The fitted iPhone shell
+   draws at 75%, so 20 layout pixels keep names at 15 displayed pixels. */
+#v3-tool-section .pgd{--d-name:max(15px,var(--d-label))}
+html[data-app-feel][data-fe-fit] #v3-tool-section .pgd{--d-name:20px}
+#v3-tool-section .pgd :is(.pgd-pool-data .pgd-person b,.pgd-slot strong,.pgd-build-diff li strong){font-size:var(--d-name)}
+#v3-tool-section .pgd .pgd-dfs-layout .pgd-focus>.pgd-person b{font-size:max(17px,var(--d-name))}
+#u-hub #v3-tool-section .pgd .pgd-locks .pgd-btn{font-size:var(--d-name);max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #v3-tool-section .pgd .pgd-dfs-head>.pgd-btn.pgd-soft{margin-left:auto}
 #v3-tool-section .pgd .pgd-dfs-head .pgd-contest{flex:1;max-width:330px}
 #v3-tool-section .pgd .pgd-dfs-head :is(.pg-book-logo,.pgd-logo-alt){width:19px;height:19px}
@@ -176,3 +183,108 @@
 #v3-tool-section .pgd .pgd-build-diff li>span:first-child{flex:1;overflow-wrap:anywhere;min-width:0}
 #v3-tool-section .pgd .pgd-build-diff li>span:last-child{text-align:end;white-space:nowrap}
 #v3-tool-section .pgd .pgd-build-diff small{display:block;margin-top:2px;font-size:max(12px,var(--d-label));color:var(--d-muted)}
+
+/* A lineup set and the local edit sheet share the original roster drawer. */
+#v3-tool-section .pgd :is(.pgd-set-header,.pgd-file-meta,.pgd-entry-pages){
+  display:flex;align-items:center;justify-content:space-between;gap:9px;font-size:max(13px,var(--d-label));line-height:1.32
+}
+#v3-tool-section .pgd .pgd-set-header{margin-top:13px}
+#v3-tool-section .pgd .pgd-set-header .pgd-select{max-width:64%}
+#v3-tool-section .pgd .pgd-set-split{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:9px}
+#v3-tool-section .pgd .pgd-set-label{display:grid;gap:4px;color:var(--d-muted);font-size:max(12px,var(--d-label))}
+#v3-tool-section .pgd :is(.pgd-set-label,.pgd-assignments) .pgd-select,
+#v3-tool-section .pgd .pgd-file-select{width:100%}
+#v3-tool-section .pgd :is(.pgd-set-overview,.pgd-handoff){padding:13px;margin:14px 0;border-radius:13px;border:1px solid var(--d-outline);
+  background:linear-gradient(150deg,var(--d-chip),var(--d-s) 75%);overflow-wrap:anywhere}
+#v3-tool-section .pgd .pgd-set-overview .pgd-set-header{margin-top:0}
+#v3-tool-section .pgd .pgd-set-overview .pgd-why{margin-bottom:0}
+#v3-tool-section .pgd .pgd-bar-list{max-height:276px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#v3-tool-section .pgd .pgd-btn.pgd-set-bar{display:grid;width:100%;grid-template-columns:minmax(0,1.8fr) minmax(32px,1fr) auto;
+  gap:9px;align-items:center;padding:9px 0;min-height:44px;border:0;border-bottom:1px solid var(--d-line);background:none;
+  text-align:left;border-radius:0;white-space:normal;overflow-wrap:anywhere}
+#v3-tool-section .pgd .pgd-set-bar .pgd-track i{background:var(--d-muted)}
+#v3-tool-section .pgd .pgd-set-bar.here .pgd-track i{background:var(--d-a)}
+#v3-tool-section .pgd .pgd-set-bar.here b{color:var(--d-a)}
+#v3-tool-section .pgd .pgd-set-bar b{min-width:39px;text-align:right}
+#v3-tool-section .pgd .pgd-btn.pgd-file-action,
+#v3-tool-section .pgd .pgd-btn.pgd-file-consent{margin-top:11px;width:100%;white-space:normal;min-height:44px;padding-inline:8px}
+#v3-tool-section .pgd .pgd-btn.pgd-file-consent{align-items:flex-start;justify-content:flex-start;padding-block:10px;text-align:left;line-height:1.4}
+#v3-tool-section .pgd .pgd-btn.pgd-file-consent svg{flex-shrink:0;margin:2px}
+#v3-tool-section .pgd .pgd-entry-summary{padding:10px 0 3px;font-size:max(13px,var(--d-label))}
+#v3-tool-section .pgd :is(.pgd-entry-summary,.pgd-entry-row,.pgd-preview-file,.pgd-set-bar) small{
+  display:block;color:var(--d-muted);font-weight:500;font-size:max(12px,var(--d-label));line-height:1.4;margin-top:3px}
+#v3-tool-section .pgd .pgd-entry-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(114px,44%);
+  gap:6px;align-items:center;font-size:max(12px,var(--d-label));padding:10px 0;border-block-start:1px solid var(--d-line)}
+#v3-tool-section .pgd .pgd-entry-row select{padding-inline-start:7px;font-size:max(12px,var(--d-label))}
+#v3-tool-section .pgd .pgd-entry-pages .pgd-btn{width:auto;margin:0}
+#v3-tool-section .pgd .pgd-preview-file{padding:0;margin:7px 0 0;max-height:255px;overflow:auto;list-style:none}
+#v3-tool-section .pgd .pgd-preview-file li{padding:9px 1px;font-size:max(13px,var(--d-label));border-top:1px solid var(--d-line)}
+@container market (max-width:360px){
+  #v3-tool-section .pgd :is(.pgd-set-overview,.pgd-handoff){padding:10px}
+  #v3-tool-section .pgd .pgd-entry-row{grid-template-columns:1fr}
+  #v3-tool-section .pgd .pgd-entry-row small{display:inline-block;margin-left:4px}
+}
+
+/* Position leaders use the same breakdown as the full player pool. */
+#v3-tool-section .pgd .pgq{margin:-4px 0 16px;overflow:hidden;border:1px solid var(--d-line);border-radius:var(--d-r);
+ background:linear-gradient(130deg,var(--d-chip),transparent 65%),var(--d-s)}
+#v3-tool-section .pgd .pgq-title{padding:15px 17px 13px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#v3-tool-section .pgd .pgq-title h3{font-size:17px;font-weight:730;margin:0;line-height:1.23;letter-spacing:-.03em}
+#v3-tool-section .pgd .pgq-title p{color:var(--d-muted);font-size:max(12px,var(--d-label));margin:3px 0 0;line-height:1.32}
+#v3-tool-section .pgd .pgq-total{display:inline-flex;align-items:baseline;gap:4px;font-size:max(12px,var(--d-label));color:var(--d-muted)}
+#v3-tool-section .pgd .pgq-total strong{font-size:24px;color:var(--d-a);letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+#v3-tool-section .pgd .pgq-grid{display:grid;gap:1px;background:var(--d-line);border-top:1px solid var(--d-line);grid-template-columns:repeat(4,minmax(0,1fr))}
+/* Reserve three ems for roster codes (CPT, UTIL, SFLX). A multi-position
+   leader may use extra room, without displacing the score or wrapping a code. */
+#v3-tool-section .pgd button.pgq-player{display:grid;grid-template-columns:minmax(max(33px,calc(3 * var(--d-label))),max-content) 32px minmax(0,1fr) max-content;gap:8px;padding:10px 12px;
+ align-items:center;background:var(--d-s);text-align:left;border:0;border-radius:0;color:var(--d-text);min-height:56px;
+ white-space:normal;width:100%;box-shadow:none;min-width:0}
+#v3-tool-section .pgd .pgq-player:is(:hover,:focus-visible,.is-picked){background:var(--d-blue)}
+#v3-tool-section .pgd button.pgq-player:focus-visible{outline-offset:-3px;outline:2px solid var(--d-a)}
+#v3-tool-section .pgd .pgq-role{font-size:max(11px,var(--d-label));max-width:7em;letter-spacing:.02em;color:var(--d-a);font-weight:700;text-align:center;line-height:1.15;overflow-wrap:anywhere}
+#v3-tool-section .pgd .pgq-identity{min-width:0;display:grid;gap:3px;line-height:1.14}
+#v3-tool-section .pgd .pgq-identity :is(strong,small){white-space:normal;overflow-wrap:anywhere}
+#v3-tool-section .pgd .pgq-identity strong{font-size:var(--d-name);font-weight:670;letter-spacing:-.02em;line-height:1.24}
+#v3-tool-section .pgd .pgq-identity small{font-size:max(11px,var(--d-label));font-weight:500;color:var(--d-muted)}
+#v3-tool-section .pgd .pgq-player b{font-size:15px;font-weight:730;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#v3-tool-section .pgd button.pgq-expand{display:none}
+@container (max-width:1190px){#v3-tool-section .pgd .pgq-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:670px){
+ #v3-tool-section .pgd .pgq-grid{grid-template-columns:minmax(0,1fr)}
+ #v3-tool-section .pgd .pgq-title{padding:12px 13px;gap:8px}
+ #v3-tool-section .pgd .pgq-title h3{font-size:16px}
+ #v3-tool-section .pgd .pgq-total strong{font-size:20px}
+ #v3-tool-section .pgd .pgq:not(.is-open) .pgq-player:nth-child(n+4){display:none}
+ #v3-tool-section .pgd button.pgq-expand{display:flex;gap:5px;background:transparent;color:var(--d-a);font-size:max(12px,var(--d-label));width:100%;border:0;min-height:42px;border-top:1px solid var(--d-line);border-radius:0}
+ #v3-tool-section .pgd .pgq.is-open .pgq-expand svg{transform:rotate(180deg)}
+}
+
+
+#v3-tool-section .pgd .pgd-dfs-overview.pgq-intro{
+  margin:8px 0 14px;border:0;box-shadow:none;background:none;gap:8px;padding:0;flex-wrap:wrap}
+#v3-tool-section .pgd .pgq-intro h2{font-size:16px;letter-spacing:-.02em}
+#v3-tool-section .pgd .pgq-intro p{font-size:max(12px,var(--d-label));margin-top:1px}
+#v3-tool-section .pgd .pgq-intro>div:nth-child(2){align-items:center;gap:13px}
+#v3-tool-section .pgd .pgq-intro .pgd-mini{flex-direction:row-reverse;align-items:center;gap:4px}
+#v3-tool-section .pgd .pgq-intro .pgd-mini strong{font-size:max(14px,var(--d-label));font-weight:670}
+#v3-tool-section .pgd .pgq-intro .pgd-mini small{font-size:max(11.5px,var(--d-label))}
+#v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported)>.pgd-btn.pgd-soft{background:transparent;border-color:var(--d-line);color:var(--d-muted)}
+#v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported)>.pgd-btn.pgd-soft:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--d-blue);color:var(--d-a)}
+@container market (max-width:670px){
+ #v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported){display:flex;align-items:center;gap:8px}
+ #v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported) .pgd-sites{flex:1 1 auto;width:auto;margin:0}
+ #v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported)>.pgd-btn.pgd-soft{flex:none;width:var(--d-tap,44px);min-width:var(--d-tap,44px);height:var(--d-tap,44px);padding:0}
+ #v3-tool-section .pgd .pgd-dfs-head:not(.pgd-imported)>.pgd-btn.pgd-soft span{display:none}
+ #v3-tool-section .pgd .pgq-intro p{display:none}
+ #v3-tool-section .pgd .pgq-intro h2{font-size:max(14px,var(--d-label))}
+ #v3-tool-section .pgd .pgq-intro .pgd-mini strong{font-size:max(13px,var(--d-label))}
+ #v3-tool-section .pgd .pgq-intro>div:nth-child(2){gap:8px}
+}
+@container market (max-width:370px){
+ /* Match the hub heading's priority. Reserve the selector, gaps and both full touch targets. */
+ #u-hub #v3-tool-section .pgd .pgd-header .pgd-title h1{font-size:clamp(17px,calc((100cqi - 96px - 2 * var(--d-tap,44px)) / 5.8),23px)!important;white-space:nowrap}
+ #u-hub #v3-tool-section .pgd .pgd-header .pgd-quick{gap:4px}
+ #u-hub #v3-tool-section .pgd .pgd-header .pgd-quick .pgd-icon{min-width:var(--d-tap,44px);width:var(--d-tap,44px);padding-inline:0}
+ #u-hub #v3-tool-section .pgd .pgd-header .pgd-quick .pgd-sport{max-width:76px}
+ #v3-tool-section .pgd .pgd-dfs-head .pgd-sites .pgd-btn{font-size:max(12px,var(--d-label));gap:5px;padding-inline:6px}
+}

@@ -112,8 +112,16 @@ def test_new_best_center_invalidates_before_copy_or_auto_rebuild(env, monkeypatc
                 assert res.value.status == 200
                 p.locator(".pgd-header [data-desk=refresh]:enabled").wait_for()
 
-            solve()
+            # Zero setup is now the default, including a first solution.
             winner(105)
+            auto = p.locator("[data-desk=auto-solve]")
+            assert auto.get_attribute("aria-pressed") == "true"
+            # Members can still pause rebuilds. A stale result must
+            # disappear even when the solver is deliberately paused.
+            if not auto.is_visible():
+                p.locator(".pgd-floating [data-desk=lineup]").click()
+            auto.click()
+            assert auto.get_attribute("aria-pressed") == "false"
             refresh()
             winner(105)
             contender(34)

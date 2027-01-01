@@ -1,7 +1,8 @@
 """Market Desk. Session-checked sport rules and one-shot salary imports.
 
-Price data stays on the regular member board path. Never read an external
-location, persist a roster, return a raw upload, or allocate a stake here.
+Pregame prices stay on the regular member board path. In-play prices and
+operator salary slates have independent readers. Never persist a member's
+upload, return raw files, or allocate stakes here.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ _IMPORTS = threading.BoundedSemaphore(6)
 def settings(sport):
     from gradecore import book_rules as br, fair, market_tools, payouts
     import workspace_markets as markets
+    import workspace_desk_slates
 
     books = {}
     for book in sorted(set(br.FAMILY) | {b for b, league in br.SETTLEMENT if league == sport}):
@@ -47,6 +49,7 @@ def settings(sport):
                           "be": row["break_even"], "version": row.get("version"),
                           "source": row.get("source"), "read": row.get("read_at")})
     return {"sport": sport, "books": books, "plans": plans,
+            "slates": sport in DFS_SPORTS and workspace_desk_slates.configured(),
             "arbMs": market_tools.ARB_MAX_AGE_S * 1000, "fairMs": markets.CONSENSUS_MAX_AGE_S * 1000,
             "maxVig": fair.MAX_WIDTH, "maxAgeMs": market_tools.EV_STALE_S * 1000,
             "now": int(time.time() * 1000)}
@@ -59,6 +62,24 @@ def get_desk(h, srv, q, member, scratch, who):
         return h.send(404, {"error": "sport_unavailable"}, headers=HEADERS)
     if not srv.studio_rate_ok(member, bucket=_READS, limit=READS_PER_MINUTE):
         return h.send(429, {"error": "Refresh the desk in a minute."}, headers={**HEADERS, "Retry-After": "60"})
+    if q.get("desk_mode") == "slate":
+        import workspace_desk_slates
+        if sport not in DFS_SPORTS or q.get("site") not in ("draftkings", "fanduel", "auto"):
+            return h.send(400, {"error": "unsupported_slate"}, headers=HEADERS)
+        # Default to a supported slate without making the member check both sites.
+        # An explicit site is always authoritative, including after withdrawal.
+        site = q["site"]
+        automatic = site == "auto"
+        result = workspace_desk_slates.read(sport, "draftkings" if automatic else site, time.time(), encoded=True)
+        if automatic and sport in ("nba", "nfl") and isinstance(result, dict) and result.get("available") is False:
+            result = workspace_desk_slates.read(sport, "fanduel", time.time(), encoded=True)
+        if isinstance(result, dict) and result.get("pending"):
+            return h.send(202, result, headers={**HEADERS, "Retry-After": str(result["retryAfter"])})
+        return h.send(200, result, headers=HEADERS)
+    if q.get("desk_mode") == "live":
+        import workspace_desk_live
+        code, payload = workspace_desk_live.read(sport, q)
+        return h.send(code, payload, headers=HEADERS)
     return h.send(200, settings(sport), headers=HEADERS)
 
 
