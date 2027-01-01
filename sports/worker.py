@@ -446,8 +446,13 @@ def build_resolver(con, lg, observed_at, out):
     prev = _stored_events(con, league)
     batch = adapters.Batch()
     for d in range(-1, WINDOW_DAYS.get(league, 2) + 1):
-        body = espn.scoreboard_raw(lg, today + timedelta(days=d))
-        batch.extend(adapters.espn_events(body, lg, now_utc(), prev))
+        day = today + timedelta(days=d)
+        body = espn.scoreboard_raw(lg, day)
+        at = now_utc()
+        # Across UTC midnight this page can fall into the 6h historical cache, outside the active 300s bound.
+        if day < parse_utc(at).date() - timedelta(days=1):
+            continue
+        batch.extend(adapters.espn_events(body, lg, at, prev))
     res = store.put_many(con, batch.records)
     store.quarantine_many(con, batch.quarantine, league, now_utc())
     out["espn_events"] = {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
@@ -1612,14 +1617,28 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
     return out
 
 
+def _stored_early(gdb, lg, espn_id, raw):
+    """The stored final cannot be read as a finished box and this body can."""
+    from . import listed_newest
+    if not listed_newest.grades_on():
+        return False
+    game = gdb.one("SELECT box_source, ended_at, state FROM sports_game_games WHERE league = ? AND event_id = ?", (lg["key"], espn_id))
+    comp = ((raw.get("header") or {}).get("competitions") or [{}])[0]
+    ended = (raw.get("meta") or {}).get("lastPlayWallClock")
+    return bool(game) and comp.get("boxscoreSource") == "full" and bool(ended) and not (
+        game["box_source"] == "full" and game["ended_at"] and game["state"] == "post")
+
+
 def _game_store_final(lg, espn_id, raw):
     """Store a final game in sports/games from the settlement's own ESPN body (first read only; never breaks
-    settlement). NFL play roles need one extra core-plays request per game - unique data, fetched once."""
+    settlement). NFL play roles need one extra core-plays request per game - unique data, fetched once.
+    SCOUT_LISTED_NEWEST_GRADES_1231=1 (off): a game stored before its box was whole is stored again from the first whole body.
+    listed_research leaves such a game out, so without this it stays out of every list row for good."""
     try:
         from .games import collect, store as game_store
         gdb = game_store.connect()
         try:
-            if not game_store.has_game(gdb, lg["key"], espn_id):
+            if not game_store.has_game(gdb, lg["key"], espn_id) or _stored_early(gdb, lg, espn_id, raw):
                 collect.ingest_body(gdb, lg, espn_id, raw)
         finally:
             gdb.close()

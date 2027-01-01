@@ -125,9 +125,9 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     total = sum(sizes.values())
     if total <= limit:
         return players
-    # Supplementary Challenger scores cannot displace another player log.
+    # Supplementary Challenger scores and logs linked by name cannot displace another player log.
     extra = {k for k, p in players.items() if isinstance(p.get("athlete_log"), dict)
-             and p["athlete_log"].get("competition") == "atp_challenger"}
+             and (p["athlete_log"].get("competition") == "atp_challenger" or p["athlete_log"].get("name_link"))}
     if extra:
         return fit({k: ({a:b for a,b in p.items() if a != "athlete_log"} if k in extra else p)
                     for k, p in players.items()}, starts, limit=limit, priority=priority)
@@ -561,12 +561,15 @@ def history_point_for(offer, entry):
     return history_point.estimate(samples, identity['event_id'], before=entry.get('checked_at'))
 
 
-def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
-    """An athlete's prior tour results only. Never make an unlisted draw a fixture."""
+def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None, link=None):
+    """An athlete's prior tour results only. Never make an unlisted draw a fixture.
+    link: the receipt of tennis_name_links for a player without a reviewed or confirmed id."""
     from offer_contracts import tennis_player_log
     from . import expansion_history as history, expansion_ingest as ingest, expansion_stats
     from .contracts import parse_utc
-    player = tennis_player_log.athlete(offer)
+    player = tennis_player_log.named(offer, link) if link else tennis_player_log.athlete(offer)
+    if link and not player:
+        return
     evidence = registry.proofs(offer) if registry and not player else ()
     if not player and (len(evidence) < 2 or offer.get("player_id") in tennis_player_log._PLAYERS):
         return
@@ -646,6 +649,8 @@ def _tennis_player_log(offer, checked, catalogs, ramps, now, registry=None):
         block["first_sets"] = first_sets
     if proof:
         block["proof"] = proof
+    if link:
+        block["name_link"] = link
     if tennis_player_log.games(offer, block, when.timestamp()):
         if offer.get("stat") == "games_played":
             from offer_contracts import tennis_score_log
@@ -943,11 +948,15 @@ def _publish(sport, budget_s=20, results_at=None):
     except (OSError, ValueError):
         matches = []
     draw_links = None
+    name_pairs = []
     if sport == 'tennis':
         from . import tennis_draw_links
         # A dynamic log needs a fresh conflict check even on a budget-limited pass.
+        named_logs = {k: v["athlete_log"] for k, v in previous.items()
+                      if isinstance(v.get("athlete_log"), dict) and v["athlete_log"].get("name_link")}
         previous = {k: ({n: x for n, x in v.items() if n != "athlete_log"}
                         if isinstance(v.get("athlete_log"), dict) and (v["athlete_log"].get("proof")
+                            or v["athlete_log"].get("name_link")
                             or v["athlete_log"].get("competition") == "atp_challenger") else v)
                     for k, v in previous.items()}
         members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
@@ -1427,6 +1436,15 @@ def _publish(sport, budget_s=20, results_at=None):
                 if k not in players:
                     players[k] = dict(identity=None, games=[], scope=unique[k]["scope"], checked_at=now_utc())
                 players[k]["draw_withdrawn"] = True
+    if sport == 'soccer':
+        fixtures = {m.get('event_id'): m for m in matches if isinstance(m, dict)}
+        for k, entry in players.items():
+            identity = entry.get('identity')
+            rival = (history.opponent_team(unique[k], fixtures.get(identity.get('event_id')), identity.get('player_id'))
+                     if identity and k in unique else None)
+            # Read for every line of the pass, the carried ones too. An unproved team takes an earlier answer away.
+            if rival != entry.get('opponent_id'):
+                players[k] = {**{n: v for n, v in entry.items() if n != 'opponent_id'}, **({'opponent_id': rival} if rival else {})}
     # Keep these keys out of event, grading, calibration and lineup inputs.
     front_records = {k: players.pop(k) for k in front if k in players}
     for k, entry in front_records.items():
@@ -1444,7 +1462,7 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == "tennis" and active_keys and draw_left > 0 and time.monotonic() < deadline:
         # After the normal research pass: a confirmed pregame join is evidence
         # for a later card only. This cannot resolve today's draw or feed a model.
-        from . import tennis_research_links
+        from . import tennis_name_links, tennis_research_links
         until = min(deadline, time.monotonic() + draw_left)
         try:
             registry = tennis_research_links.Registry(root, parse_utc(now_utc()).timestamp(), until)
@@ -1467,6 +1485,13 @@ def _publish(sport, budget_s=20, results_at=None):
                     continue
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             pass  # a damaged optional player index must not block research publication
+        else:
+            try:
+                name_pairs = tennis_name_links.fill(
+                    current, board["offers"], players, protected, registry, named_logs, checked, catalogs, ramps, now_utc, until,
+                    lambda offer, link: _tennis_player_log(offer, checked, catalogs, ramps, now_utc(), link=link))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+                pass  # optional too: these lines stay without past results
     if sport == 'tennis':
         finished_logs = _finish_tennis_logs(deferred_logs, players, members, protected, checked, catalogs, ramps, deadline)
         _finish_tennis_breaks(unique, players, members, protected, checked, deadline, ramps)
@@ -1515,6 +1540,9 @@ def _publish(sport, budget_s=20, results_at=None):
     if draw:
         out["schedule_history"] = sum(bool(players[k].get("schedule_history")) for k in live)
     if sport == 'tennis':
+        if name_pairs:
+            # For the check by hand: app player id, the name both sides print, ESPN id.
+            out.update(name_links=len(name_pairs), name_pairs=name_pairs[:40])
         out['member_athlete_logs'] = _athlete_log_count(live, members, players, parse_utc(now_utc()).timestamp())
         if deferred_logs:
             out.update(athlete_logs_deferred=len(deferred_logs), athlete_logs_completed=finished_logs)

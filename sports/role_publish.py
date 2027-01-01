@@ -35,6 +35,15 @@ def _build(sport, seconds):
         return role_league.build(root, sport, seconds=seconds)
     if sport in ("soccer", "tennis"):
         from . import role_court
+        if sport == "soccer":
+            # A small share of the turn for what teams allowed (research index); nearly nothing once its archive is read.
+            from . import soccer_allowed
+            began = time.monotonic()
+            try:
+                soccer_allowed.update(min(6, seconds / 4))
+            except Exception:
+                pass  # an extra for another file: role averages never wait for it
+            seconds -= time.monotonic() - began
         return role_court.build(sport, seconds=seconds)
     path = root / sport / "history.db"
     if not path.is_file():
@@ -113,6 +122,10 @@ def run(seconds=42):
                     interval = 900
             except (OSError, ValueError):
                 pass
+            if sp == "soccer":
+                from . import soccer_allowed
+                if soccer_allowed.pending():
+                    interval = 900
         if file.exists() and 0 <= time.time() - file.stat().st_mtime < interval:
             continue
         _write(cursor, str((i + 1) % len(SPORTS)).encode())
