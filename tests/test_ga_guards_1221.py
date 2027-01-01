@@ -356,10 +356,14 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                      "_recommendation_scout",                  # a withdrawn or unpriced item can only be removed
                      "_gen_publication", "_gen_batch",          # Recheck the same grade revision at slip publication and on subsequent reads.
                      "_board_mark",                            # gen-2: the number of the graded board a pool was built from
+                     "_lag_note", "_lag_pool",                 # ab-lag-0101: that same number, kept beside the last finished pool (bounded below)
                      "_one_and_own"}, users                    # one-1: the leg check's two chances of one line; it picks and letters nothing
     # A private regrade can only answer a detail, research or Genie request.
     # The separate card_ready.prepare caller uses the background path.
     functions = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
+    for name in ("_lag_note", "_lag_pool"):             # the last finished pool reads the number of the board's grades and nothing else
+        assert {n.attr for n in ast.walk(functions[name]) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                and n.value.id == "grade_every"} == {"mark"}, name
     assert {n.attr for n in ast.walk(functions["_assemble_ready_board"])
             if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
             and n.value.id == "grade_every"} == {"board_body", "tail_body"}

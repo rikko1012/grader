@@ -1,6 +1,7 @@
 """SCOUT_AB_LETTERS_0101: Auto-build builds from the letters the board shows (owner, Dec 31 2026: "something broke auto build fix it and
 make sure it works for all sports"). With the offered-price switches on as live (SCOUT_PRICE_GUARD, SCOUT_SELECTION_PRICE, SCOUT_GRADE_VALUE)
 every sport's pool was empty or near it. Real routes over HTTP: made slip -> recheck -> Track -> receipt; exactly "0" = the rule before."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -145,7 +146,8 @@ def test_a_board_stake_over_a_model_0u_builds_checks_and_tracks_at_the_boards_st
     for l, r in zip(legs, shown):
         assert chk["legs"][l["id"]]["current"]["shown"]["units"] == r["scout"]["units"]          # never a stake the board does not print
     st, got = track(gen, legs, "prizepicks", "power")
-    assert st == 200, got
+    if st != 200:                                                     # the whole refusal, not pytest's short form of it
+        pytest.fail(f"Track {st}: " + json.dumps([said(got.get("legs") or {}, shown), got.get("entries"), got.get("error")], default=str)[:6000])
     kept = {x["id"]: x for x in mine(gen)["receipts"]}
     for rc, r in zip(got["receipts"], shown):
         assert (kept[rc["id"]]["grade"], kept[rc["id"]]["units"]) == (r["scout"]["grade"], r["scout"]["units"])   # the stake the board prints, 0U included

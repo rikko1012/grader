@@ -92,6 +92,7 @@ def test_only_a_leg_the_generator_made_follows_the_letters_rule_at_the_final_che
     monkeypatch.setenv(SWITCH, "0")
     assert not call(generated=True)["ok"] and not call()["ok"]
     monkeypatch.setenv("SCOUT_SELECTION_PRICE", "0")                      # no price rules at all: nothing for the switch to set aside
+    monkeypatch.setenv("SCOUT_PRICE_GUARD", "0")
     for switch in ("1", "0"):
         monkeypatch.setenv(SWITCH, switch)
         assert call(generated=True)["ok"] and call()["ok"]
