@@ -58,9 +58,13 @@ def on():
 
 
 def reset():
+    global _KEPT
     with _LOCK:
         for d in (_NOTED, _KEPT, _RUNS, _RETRIES, _WAITING_FOR):
             d.clear()
+        # A prior load's 110 s timer owns the previous mapping. It must
+        # never expire a later generation after a reset in the same process.
+        _KEPT = {}
         _DONE.clear()
         del FIRST[:]
         STATS.update(saved=None, loaded=None, sent=0, asked_again=0, refused={})
@@ -121,8 +125,50 @@ def note(sport, body, snap, now=None):
         cur = sq.CACHE.get(sport)
         priced = b'"comparison_rows":' in body[-sq.MAX_BYTES:]
         ends = [x for x in (snap.get("exchange_due"), snap.get("price_due"), snap.get("open_until"), cur[6] if cur and priced else None) if x]
-        _NOTED[sport] = (id(body), len(body), snap.get("at") or 0, min([x for x in ends if x > now], default=None), now,
-                         not (priced and cur is None), snap.get("history_until"))
+        known, proof, basis = not (priced and cur is None), snap.get("history_until"), None
+        if sport == "nhl":
+            import grade_every
+            import league_ready
+            # This legacy path also has to prove the exact prices, not just
+            # whichever supplemental publication is current at shutdown.
+            priced = priced or b'"novig_rows":' in body[-sq.MAX_BYTES:]
+            exact = cur and cur[5] is grade_every.origin(sport, body)
+            retry, proof = grade_every.cache_limits(sport, body, cur[0] if exact else None, proof)
+            if exact:
+                ends.append(cur[6])
+            ends.extend((league_ready._hard(sport, snap), retry))
+            basis = league_ready._nhl_stamp(snap) if snap.get("body") is not None else None
+            known = bool(basis and snap.get("built_at") and (not priced or exact) and min(ends) > now)
+        _NOTED[sport] = (id(body), len(body), snap.get("at") or 0, min((x for x in ends if x > now), default=None), now,
+                         known, proof, basis)
+
+
+def _hockey_current(owner, basis, now, short=None):
+    """Shutdown only. A new hold or retired publication wins even if the old bytes are still in either cache."""
+    import league_ready as lr
+    try:
+        snap = lr._slot("nhl")
+        if not snap or snap.get("body") is None or snap["at"] > now:
+            return False
+        if short is not None:
+            # The source answer can be retired while this exact cut still
+            # holds. Its own publication and deadline govern the surviving rows.
+            return (lr.league_cut.current("nhl", owner, now) is short
+                    and lr._READY.get("nhl") is owner and owner.get("cut") is short
+                    and lr._slot("nhl") is snap and short["pub"] == snap.get("pub"))
+        # A 304 can advance only the receipt time. Retain the original
+        # age and deadlines; never adopt a replacement's extra lifetime.
+        if owner is not None:
+            if (owner.get("unknown_prices") or lr._why_not("nhl", owner, now)
+                    or owner["src"] != hash(snap["body"])
+                    or (owner.get("comparison_snap") and owner["comparison_snap"] != lr._nhl_clock(snap))
+                    or min(owner["until"], owner["hard"]) > lr._hard("nhl", snap)):
+                return False
+        elif not basis or snap["at"] < basis[1] or (basis[0], snap["at"], *basis[2:]) != lr._nhl_stamp(snap):
+            return False
+        return lr._READY.get("nhl") is owner and lr._slot("nhl") is snap and not (owner and owner.get("nhl_retired"))
+    except Exception:  # noqa: BLE001 - a failed final check skips only this league
+        return False
 
 
 def _answers(srv, now):
@@ -161,21 +207,26 @@ def _answers(srv, now):
             gone.add(sport)
             if cut and cut["br"]:
                 out.append((sport, {"body": None, "br": cut["br"], "etag": cut["etag"], "at": cut["from"], "snap_at": e["snap_at"],
+                                    "owner": e, "short": cut,
                                     **dict.fromkeys(("until", "proof_until"), cut["until"] if cut["until"] < 1e12 else None)}))
         elif e.get("br") and sport in league_ready.LEAGUES and now < e["hard"]:
+            if sport == "nhl" and not _hockey_current(e, None, now):
+                continue
             until = min(e["until"], e["hard"])
             out.append((sport, {"body": None, "br": e["br"], "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"],
-                                "until": until if until < 1e12 else None, "proof_until": e.get("proof_until")}))
-    for sport, (oid, size, snap_at, until, _, known, proof) in list(_NOTED.items()):
+                                "until": until if until < 1e12 else None, "proof_until": e.get("proof_until"), "owner": e}))
+    for sport, (oid, size, snap_at, until, _, known, proof, basis) in list(_NOTED.items()):
         hit = getattr(srv, "_RESULTS", {}).get(("!br", ("ws_board", sport)))
         if sport in gone or any(s == sport for s, _ in out):
             continue
         if not hit or not known or not hit[2] or not isinstance(hit[1], tuple):
             continue
         body, etag = hit[1]
+        if sport == "nhl" and (until is None or now >= until or not _hockey_current(None, basis, now)):
+            continue
         if id(body) == oid and len(body) == size:        # the entry holds that object, so its address cannot be another one's
             out.append((sport, {"body": body, "br": hit[2], "etag": etag, "at": min(hit[0], now),
-                                "snap_at": snap_at, "until": until, "proof_until": proof}))
+                                "snap_at": snap_at, "until": until, "proof_until": proof, "basis": basis}))
     return out
 
 
@@ -189,7 +240,8 @@ def _asked(now):
 def save(srv, folder, now=None):
     """Write the answers this process holds. One file, replaced in one step. -> what was written."""
     import workspace_ready as wr
-    now = time.time() if now is None else now
+    live_clock = now is None
+    now = time.time() if live_clock else now
     done, parts, total = [], [], 0
     if not on():
         return done
@@ -206,6 +258,11 @@ def save(srv, folder, now=None):
             row = {"sport": sport, "etag": e["etag"], "at": e["at"], "snap_at": e["snap_at"], "until": e["until"],
                    "proof_until": e.get("proof_until"), "lock": first_lock(body, e["at"]), "state": state_of(sport), "size": len(body),
                    "bytes": len(e["br"]), "sha": hashlib.sha256(e["br"]).hexdigest(), **({"odd": e["odd"]} if "odd" in e else {})}
+            # Decompression and state_of() can race the last publication.
+            if sport == "nhl":
+                checked = time.time() if live_clock else now
+                if not _hockey_current(e.get("owner"), e.get("basis"), checked, e.get("short")):
+                    continue
         except Exception:                                # noqa: BLE001 - this one is not carried over
             continue
         done.append(row)
@@ -296,7 +353,7 @@ def _refuse(why):
     STATS["refused"][why] = STATS["refused"].get(why, 0) + 1
 
 
-def _why_not(sport, e, now):
+def _ended(sport, e, now):
     import workspace_ready as wr
     grace = wr.GRACE_S if os.environ.get("SCOUT_BOARD_GRACE", "1").strip().lower() not in ("0", "false", "off", "no") else 0
     if not 0 <= now - e["snap_at"] < wr.BOARD_S:
@@ -305,12 +362,23 @@ def _why_not(sport, e, now):
         return "a game started"
     if e.get("proof_until") is not None and now >= e["proof_until"]:
         return "research expired"
-    if e["until"] is not None and now >= e["until"] + grace:
+    # The NHL cutoff includes exact comparison and service deadlines. No
+    # grace for a byte-identical restart copy containing those prices.
+    if e["until"] is not None and now >= e["until"] + (0 if sport == "nhl" else grace):
         return "a price ended"
+    return None
+
+
+def _why_not(sport, e, now):
+    reason = _ended(sport, e, now)
+    if reason:
+        return reason
     if now - e.get("same_at", 0) >= 1:                    # 700 readers in a second: one look at the switches and holds
         if e["state"] != state_of(sport):
             return "switch or hold changed"
         e["same_at"] = now
+        if sport == "nhl":
+            return _ended(sport, e, max(now, time.time()))  # state_of() can span the final instant of a quote
     return None
 
 
@@ -380,6 +448,12 @@ def first(sport, now=None, srv=None):
         if e["body"] is None and not e.get("damaged"):
             return None                                  # it took too long: this reader waits for the first own board
         why = "damaged" if e["body"] is None else None
+    if sport == "nhl" and not why:
+        # The cold reader can wait on startup, state checks or another
+        # reader's unpack. A replacement or expiry also invalidates a 304.
+        why = _why_not(sport, e, max(now, time.time()))
+        if _KEPT.get(sport) is not e:
+            return None
     if why:
         if _KEPT.pop(sport, None) is not None:
             _refuse(why)

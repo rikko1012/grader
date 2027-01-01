@@ -811,28 +811,31 @@ def test_the_price_rows_of_a_game_leave_when_its_lines_disagree(evening, monkeyp
 
 
 @pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
-@pytest.mark.parametrize("what", ["same", "withdrawn", "short board", "hold", "off"])
+@pytest.mark.parametrize("what", ["same", "withdrawn", "short board", "hold", "off", "same off"])
 def test_a_retired_board_is_not_handed_to_the_next_process(evening, monkeypatch, tmp_path, what):
     e = evening
     for p in range(12, 24):                                  # large enough to travel compressed
         e.lines["underdog", p, "points"] = {}
     opened(e)
     gone = e.id("prizepicks", 1, "points")
-    if what == "off":
+    if what in ("off", "same off"):
         monkeypatch.setenv("SCOUT_LEAGUE_CUT_1231", "0")
     if what == "hold":
         self_audit._STATE.update(gen=2, holds={e.sport: {gone: {}}})
-    elif what != "same":
+    elif what not in ("same", "same off"):
         e.lines.pop(("prizepicks", 1, "points"))
         e.publish()
     if what == "short board":
         slow(e)
         assert e.read()[1]["partial"] == 1
     saved = bh.save(server, tmp_path)
-    assert [r["sport"] for r in saved] == ([e.sport] if what in ("same", "short board", "off") else [])     # off = as before cut-1231
+    # Disabling short copies still carries an unchanged answer. NHL also
+    # checks the original publication independently on the legacy path.
+    whole = what in ("same", "same off") or (what == "off" and e.sport != "nhl")
+    assert [r["sport"] for r in saved] == ([e.sport] if whole or what == "short board" else [])
     bh.load(tmp_path)
     got = bh.first(e.sport)
-    if what in ("same", "off"):
+    if whole:
         assert gone in set(map(key, json.loads(got["body"])["records"]))
     elif what == "short board":
         doc = json.loads(got["body"])
