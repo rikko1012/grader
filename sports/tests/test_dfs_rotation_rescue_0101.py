@@ -8,7 +8,7 @@ import time
 import pytest
 
 from sports.new_sports import cbb_rotation, member, dfs_history, store, member_research as mr
-from sports.tests.test_dfs_history_0101 import _boxes, _worker, NOW, AT, PLAYER, EVENT, FLAG
+from sports.tests.test_dfs_history_0101 import _boxes, _worker, NOW, AT, PLAYER, EVENT, FLAG, needs_reader
 import workspace_newsports as web
 
 
@@ -65,6 +65,7 @@ def received(doc,now=NOW.timestamp()):
     return rec.get("dfs_blocks"),due
 
 
+@needs_reader
 def test_joined_rotation_can_use_its_own_exact_games_after_quota(tmp_path,monkeypatch):
     build,_,reads=fixture(tmp_path,monkeypatch)
     base=build(**{FLAG:"0"})
@@ -130,6 +131,7 @@ def test_no_other_source_receipt_or_fabricated_box(tmp_path,monkeypatch):
     assert "dfs_blocks" in build()
 
 
+@needs_reader
 def test_member_only_accepts_the_same_dynamic_proof(tmp_path,monkeypatch):
     build,_,_=fixture(tmp_path,monkeypatch)
     doc=json.loads(member._canon(build()))

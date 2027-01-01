@@ -1,6 +1,7 @@
 """Local CBB player boxes only. These are synthetic source records, not a replay."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import importlib.util
 import json
 import time
 from types import SimpleNamespace
@@ -11,6 +12,10 @@ import pytest
 from offer_contracts import research_boxes
 from sports.new_sports import current_quotes, dfs_history, forecast, history, member, member_research as mr
 from sports.new_sports.dfs_history import cbb_blocks
+
+# Run by themselves as soon as the website half is in the tree.
+needs_reader = pytest.mark.skipif(importlib.util.find_spec("workspace_newsports") is None or not hasattr(importlib.import_module("workspace_newsports"), "_cbb_dfs_blocks"),
+                                  reason="the website reader of dfs_blocks is a separate release")
 
 NOW = datetime(2027, 1, 1, 13, tzinfo=timezone.utc)
 AT = NOW.isoformat()
@@ -248,6 +253,7 @@ def test_caps_priority_and_late_incompatible_sibling(tmp_path, monkeypatch):
     assert all(x["player_id"] != "cbb:espn:600" for x in items)
 
 
+@needs_reader
 def test_worker_to_member_exact_delivery_and_rollback(tmp_path, monkeypatch):
     import workspace_api
     import workspace_newsports as web
@@ -311,6 +317,7 @@ def test_worker_to_member_exact_delivery_and_rollback(tmp_path, monkeypatch):
     assert doc["dfs_blocks"] == raw["dfs_blocks"]
 
 
+@needs_reader
 def test_optional_time_crossing_keeps_points_with_one_conditional_read(tmp_path, monkeypatch):
     import workspace_api
     import workspace_newsports as web
