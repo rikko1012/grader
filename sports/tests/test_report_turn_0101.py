@@ -124,13 +124,15 @@ REPORT = sched.REPORT_JOB
 
 @pytest.fixture
 def moment(tmp_path, monkeypatch):
-    """settle, settle-post and history are due, as on most live ticks; model-report ended well `age` seconds ago."""
+    """history is due, as on most live ticks; model-report ended `age` seconds ago."""
     monkeypatch.setattr(sched, "_service_draining", lambda: False)
     monkeypatch.setattr(sched, "cpu_s", lambda pid: None)
     clock = [sim.T0]
 
-    def build(age, on="1", running=(MEMBER,), board_age=300., member_due_in=60., due=("settle", "settle-post", "history")):
+    def build(age, on="1", running=(MEMBER,), board_age=300., collector_age=300., member_due_in=60.,
+              due=("history",), report_overdue=None, yield_aging="1"):
         monkeypatch.setenv(FLAG, on)
+        monkeypatch.setenv("SPORTS_SCHED_YIELD_AGING", yield_aging)
         s = sched.Scheduler(jobs=sched.default_jobs(), now=lambda: clock[0], runs_path=tmp_path / "runs.json")
         for n, st in sched.JOBS.items():
             st["next_start"] = clock[0] + 9e5
@@ -138,8 +140,10 @@ def moment(tmp_path, monkeypatch):
             st["last_ok_at"] = clock[0] - 300
         for n in due:
             sched.JOBS[n]["next_start"] = clock[0] - 30
-        sched.JOBS[REPORT].update(next_start=clock[0] - age + 3600, last_ok_at=clock[0] - age)
+        ov = (age - 3600) if report_overdue is None else report_overdue
+        sched.JOBS[REPORT].update(next_start=clock[0] - ov, last_ok_at=clock[0] - age)
         sched.JOBS["ui-snapshots-nba"]["last_ok_at"] = clock[0] - board_age
+        sched.JOBS["ingest-nba"]["last_ok_at"] = clock[0] - collector_age
         sched.JOBS[MEMBER]["next_start"] = clock[0] + member_due_in
         for n in running:
             s.running[n] = (sim.FakeChild(clock, 1e6), clock[0] - 30)
@@ -152,14 +156,17 @@ def moment(tmp_path, monkeypatch):
 
 
 def test_from_its_turn_on_it_no_longer_gives_way(moment):
-    assert not moment(sched.REPORT_TURN_S - 10)         # before that: as on live
+    assert not moment(sched.REPORT_TURN_S - 10)         # before that: yields to history as on live
     assert moment(sched.REPORT_TURN_S + 10)
     assert not moment(12700., on="0")                   # live 2027-01-01 05:53Z: still waiting, 12,792 s old
+    assert not moment(sched.REPORT_TURN_S + 10, yield_aging="0")  # SPORTS_SCHED_YIELD_AGING=0 disables report_turn
 
 
-def test_it_never_takes_a_board_past_its_limit(moment):
+def test_it_never_takes_a_board_or_collector_past_its_limit(moment):
     assert not moment(9000., board_age=1800. - 307.8 - 2 * 123.4 + 1)
     assert moment(9000., board_age=1800. - 307.8 - 2 * 123.4 - 1)
+    assert not moment(9000., collector_age=1350. - 307.8 - 2 * 219.6 + 1)
+    assert moment(9000., collector_age=1350. - 307.8 - 2 * 219.6 - 1)
     assert not moment(9000., running=(MEMBER, "settle-post"))              # the same store lock
     assert not moment(9000., running=(MEMBER, "ui-snapshots-nba"))         # 640 + 180 + 450 > 1,200
 
@@ -174,15 +181,21 @@ def test_it_never_starts_just_before_the_hockey_boards_turn(moment, due_in):
 @pytest.mark.parametrize("job", ["results-ledger", "history", "player-context"])
 def test_maintenance_waits_for_it_for_a_bounded_time_only(moment, job):
     first, last = sched.REPORT_HOLD_S
-    started = lambda age, **kw: (moment(age, running=("settle-post",), due=(job,), **kw), job in moment.running)[1]  # noqa: E731
+    started = lambda age, **kw: (moment(age, running=("settle-post",), due=(job,), report_overdue=30., **kw),
+                                 job in moment.running)[1]  # noqa: E731
     assert started(first - 10) and not started(first + 10) and not started(last - 10) and started(last + 10)
     assert started(first + 10, on="0")
+    # Collector near limit also releases report_hold so maintenance / boards are never held on stale collectors
+    assert started(first + 10, collector_age=1350. - 307.8 - 2 * 219.6 + 1)
 
 
 def test_no_board_price_reader_or_settle_waits_for_it(moment):
     for job in ("settle", "ui-snapshots-nfl", "ingest-nba", "books", "new-sports-shadow"):
         moment(sched.REPORT_HOLD_S[0] + 10, running=(), due=(job,))
         assert job in moment.running, job
+    # settle wins ahead of model-report when not starved (no _report_turn queue jump ahead of settle)
+    assert not moment(sched.REPORT_HOLD_S[0] + 10, running=(MEMBER,), due=("settle",), report_overdue=30.)
+    assert "settle" in moment.running
     assert sched.REPORT_HOLD_S[1] - sched.REPORT_HOLD_S[0] <= 3000
     assert not sched.REPORT_AFTER & {MEMBER, "settle", "model-forward", "sheets", "prebuilt", "soccer-quotes", "tennis-quotes"}
 
