@@ -131,3 +131,48 @@ def test_archive_gets_guaranteed_turn_inside_6h_even_under_held_pressure(tmp_pat
             monkeypatch.setattr(sched, "spawn", lambda spec: sim.FakeChild(clock, 50))
             s.tick()
             assert ("archive" in s.running) is expect_started
+
+
+def test_books_resolver_holds_one_espn_page_at_a_time(tmp_path, monkeypatch):
+    """Live 2027-01-01 18:36Z: every team's roster page in memory at once took the books job over its 108 MB cap."""
+    import weakref
+    from sports import espn
+
+    class Page(dict):                       # a dict that can be watched
+        __hash__ = object.__hash__
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setenv("SPORTS_CPU_TRIM_0101", "1")
+    now = datetime.now(timezone.utc)
+    start = (now + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    clubs = [{"id": str(i), "abbr": f"T{i}", "name": f"Team {i}"} for i in range(1, 17)]
+    alive, most = weakref.WeakSet(), [0]
+
+    def page(doc):
+        p = Page(doc)
+        alive.add(p)
+        most[0] = max(most[0], len(alive))
+        return p
+
+    def side(i, where):
+        return {"homeAway": where, "team": {"id": str(i), "abbreviation": f"T{i}", "displayName": f"Team {i}"}}
+
+    def games(lg, day):
+        return page({"events": [{"id": f"77{i}", "date": start, "competitions": [{
+            "date": start, "status": {"type": {"name": "STATUS_SCHEDULED", "completed": False}},
+            "competitors": [side(i, "home"), side(i + 1, "away")]}]} for i in range(1, 17, 2)]
+            if day == now.date() else []})
+
+    monkeypatch.setattr(worker, "_espn_teams", lambda lg: clubs)
+    monkeypatch.setattr(espn, "scoreboard_raw", games)
+    monkeypatch.setattr(worker, "_espn_roster", lambda lg, tid: page({"athletes": [{"items": [
+        {"id": f"{tid}01", "displayName": f"Player {tid}", "position": {"abbreviation": "QB"}}]}]}))
+    con = store.connect()
+    try:
+        for again in (False, True):
+            out = {}
+            worker.build_resolver(con, config.league("nfl"), worker.now_utc(), out, books_fast=True)
+            assert bool(out["espn_events"].get("cached")) is again and out["espn_rosters"]["teams"] == 16
+            assert most[0] <= 2, most
+    finally:
+        con.close()

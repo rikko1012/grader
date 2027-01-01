@@ -500,9 +500,19 @@ def _resolver_cache_save(league, sig, all_events, roster_entries, teams_n):
         pass
 
 
+def _page_mark(body):
+    """Fingerprint of one ESPN page. Pages are read, marked and dropped one by one: holding them all took the books job
+    over its 108 MB cap (live 2027-01-01 18:36Z, three kills)."""
+    import hashlib
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _resolver_sig(league, today, keep, rid, raw_teams, board_marks, roster_marks):
+    return _page_mark([league, str(today), keep, rid, raw_teams, board_marks, sorted(roster_marks.items())])
+
+
 def build_resolver(con, lg, observed_at, out, *, books_fast=False):
     """ESPN teams + events (window) + rosters -> Resolver. Stores events / teams / players / memberships."""
-    import hashlib
     from . import espn
     league = lg["key"]
     trim = cpu_trim_0101_on()
@@ -511,61 +521,57 @@ def build_resolver(con, lg, observed_at, out, *, books_fast=False):
     teams = identity.Teams(league, raw_teams)
     today = datetime.now(timezone.utc).date()
     keep = _roster_keep_on()                            # audit-1215 #15 (SPORTS_AUDIT1215_ROSTER, default off)
-    scoreboards = []
-    for d in range(-1, WINDOW_DAYS.get(league, 2) + 1):
-        day = today + timedelta(days=d)
-        body = espn.scoreboard_raw(lg, day)
-        at = now_utc()
-        # Across UTC midnight this page can fall into the 6h historical cache, outside the active 300s bound.
-        if day < parse_utc(at).date() - timedelta(days=1):
-            continue
-        scoreboards.append((day, body, at))
-    if trim and books_fast:
-        # Collect team_ids directly from scoreboard bodies to verify exact input hash before touching canonical.db.
-        sb_tids = set()
-        for _day, body, _at in scoreboards:
+
+    def pages():
+        for d in range(-1, WINDOW_DAYS.get(league, 2) + 1):
+            day = today + timedelta(days=d)
+            body = espn.scoreboard_raw(lg, day)
+            at = now_utc()
+            # Across UTC midnight this page can fall into the 6h historical cache, outside the active 300s bound.
+            if day < parse_utc(at).date() - timedelta(days=1):
+                continue
+            yield day, body, at
+
+    fast = trim and books_fast
+    if fast:
+        # The same inputs as the last build? Answered from the pages alone, before canonical.db is touched.
+        tids, board_marks, roster_marks = set(), [], {}
+        for day, body, _at in pages():
+            board_marks.append([str(day), _page_mark(body)])
             for ev in (body.get("events") or []) if isinstance(body, dict) else ():
                 for comp in ev.get("competitions") or ():
                     for c in comp.get("competitors") or ():
                         tid_num = (c.get("team") or {}).get("id")
                         if tid_num:
-                            sb_tids.add(identity.team_id(league, str(tid_num)))
-        fast_tids = sorted(sb_tids)
-        roster_bodies = {}
-        roster_ok = True
-        for tid in fast_tids:
-            espn_tid = tid.split(":")[-1]
+                            tids.add(identity.team_id(league, str(tid_num)))
+        body = None
+        for tid in sorted(tids):
             try:
-                rb_body = _espn_roster(lg, espn_tid)
-                if keep and getattr(rb_body, "held", None):
-                    roster_ok = False
-                    break
-                roster_bodies[tid] = rb_body
+                body = _espn_roster(lg, tid.split(":")[-1])
             except (net.HttpError, ValueError):
-                roster_ok = False
+                roster_marks = None
                 break
-        max_rid = _espn_max_rid(con, league) if roster_ok else None
-        if roster_ok and max_rid is not None:
-            sig_h = hashlib.sha256()
-            sig_h.update(json.dumps(
-                [league, str(today), keep, max_rid, raw_teams,
-                 [(str(d), b) for d, b, _ in scoreboards],
-                 [(tid, roster_bodies[tid]) for tid in fast_tids]],
-                sort_keys=True, default=str, separators=(",", ":")).encode("utf-8"))
-            sig = sig_h.hexdigest()
-            cached = _resolver_cache_load(league, sig)
+            if keep and getattr(body, "held", None):
+                roster_marks = None
+                break
+            roster_marks[tid] = _page_mark(body)
+        body = None
+        max_rid = _espn_max_rid(con, league) if roster_marks is not None else None
+        if max_rid is not None:
+            cached = _resolver_cache_load(league, _resolver_sig(league, today, keep, max_rid, raw_teams, board_marks,
+                                                                roster_marks))
             if cached is not None:
                 c_events, c_rosters, c_teams_n = cached
                 out["espn_events"] = {"inserted": 0, "duplicate": len(c_events), "revision": 0, "invalid": 0, "cached": True}
                 out["espn_rosters"] = {"teams": c_teams_n, "inserted": 0, "duplicate": 0, "revision": 0, "cached": True}
                 return adapters.Resolver(league, teams, c_events, c_rosters)
-        else:
-            sig = None
-    else:
-        roster_bodies, sig = {}, None
+    board_marks = []                                    # of the pages this build really uses; a team on a page without
+    roster_marks = dict((roster_marks or {}) if fast else {})     # a usable game keeps its first mark
     prev = _stored_events(con, league)
     batch = adapters.Batch()
-    for _day, body, at in scoreboards:
+    for day, body, at in pages():
+        if fast:
+            board_marks.append([str(day), _page_mark(body)])
         batch.extend(adapters.espn_events(body, lg, at, prev))
     res = store.put_many(con, batch.records)
     store.quarantine_many(con, batch.quarantine, league, now_utc())
@@ -582,9 +588,11 @@ def build_resolver(con, lg, observed_at, out, *, books_fast=False):
     for tid in team_ids:
         espn_tid = tid.split(":")[-1]
         try:
-            body = roster_bodies[tid] if tid in roster_bodies else _espn_roster(lg, espn_tid)
+            body = _espn_roster(lg, espn_tid)
             if keep and getattr(body, "held", None):
                 raise body.held
+            if fast:
+                roster_marks[tid] = _page_mark(body)
         except (net.HttpError, ValueError) as e:
             if not keep and not isinstance(e, net.HttpError):
                 raise
@@ -617,16 +625,11 @@ def build_resolver(con, lg, observed_at, out, *, books_fast=False):
         all_events = list(prev.values())
     else:
         all_events = list(_stored_events(con, league).values())
-    if trim and books_fast and not failed:
-        # Recompute sig with post-write max_rid so subsequent books runs hit immediately!
+    if fast and not failed:
+        # Marked with the store as it is after this build's own writes, so the next run with the same pages hits.
         post_rid = _espn_max_rid(con, league)
-        if post_rid is not None and all(tid in roster_bodies for tid in team_ids):
-            sig_h = hashlib.sha256()
-            sig_h.update(json.dumps(
-                [league, str(today), keep, post_rid, raw_teams,
-                 [(str(d), b) for d, b, _ in scoreboards],
-                 [(tid, roster_bodies[tid]) for tid in sorted(roster_bodies)]],
-                sort_keys=True, default=str, separators=(",", ":")).encode("utf-8"))
+        if post_rid is not None and all(tid in roster_marks for tid in team_ids):
+            sig = _resolver_sig(league, today, keep, post_rid, raw_teams, board_marks, roster_marks)
             roster_entries = {}
             # Extract directly from rosters.by_team via rb.records players (preserves exact names)
             pnames = {rec.player_id: rec.name for rec in rb.records if rec.KIND == "player" and getattr(rec, "name", None)}
@@ -638,7 +641,7 @@ def build_resolver(con, lg, observed_at, out, *, books_fast=False):
                             entries.append([pid, pnames[pid]])
                 if entries:
                     roster_entries[tid_k] = entries
-            _resolver_cache_save(league, sig_h.hexdigest(), all_events, roster_entries, len(team_ids))
+            _resolver_cache_save(league, sig, all_events, roster_entries, len(team_ids))
     return adapters.Resolver(league, teams, all_events, rosters)
 
 
