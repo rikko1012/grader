@@ -110,13 +110,15 @@ def test_repeated_short_turns_retain_every_verified_split(scorers, monkeypatch, 
 def test_real_plan_clock_expiry_keeps_current_pin_and_does_not_renew_age(source, monkeypatch):  # noqa: F811
     baseline = run(source)[0]
     store.coverage(source, "unrelated", later(1), 1)
+    # Add one unrelated skater row so plan() executes its delta SQL check and hits the clock cutoff.
+    store.append(source, [game("nhl:nhl:99999", 0)])
     now = time.monotonic
     skew, queries = [], []
     monkeypatch.setenv(SWITCH, "1")
     monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: now() + sum(skew)))
 
     def expire(q):
-        if "GROUP BY player" in q:
+        if "GROUP BY player" in q or "WHERE rowid >" in q:
             skew.append(.2)
         elif "MAX(rowid)" in q:
             queries.append(q)

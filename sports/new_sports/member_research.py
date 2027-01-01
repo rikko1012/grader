@@ -2122,16 +2122,38 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     info["expires_at"] = lock
     if siblings and siblings.attempted:
         position_candidates = [item for item in position_candidates if id(item[0]) not in siblings.attempted]
-    if (position_candidates and time.monotonic() < position_stop - .1
+    # G8b (SPORTS_NHL_RESTART_0101): when the read loop finished at form_deadline, give already-computed
+    # in-memory position comparisons their own <=150 ms wall slice (bounded by the existing 80 ms
+    # pending_hockey.remaining cap, zero SQLite disk I/O) instead of dropping them to 0.
+    # Never extend forward_peers past position_stop.
+    pos_finish_stop, pos_margin = position_stop, .1
+    sib_finish_stop, sib_margin = pending_end, .1
+    if (sport == "nhl" and not nhl_prices and pending_hockey is not None
+            and pending_hockey.remaining > 0 and process_time() - cpu_start < 10.9 and room > 512
+            and os.getenv("SPORTS_NHL_RESTART_0101", "1").strip().lower() not in ("0", "false", "off", "no")):
+        if siblings and siblings.ready:
+            seen_pos = {id(item[0]) for item in position_candidates} | siblings.attempted
+            for saved in siblings.ready.values():
+                if len(position_candidates) >= 16:
+                    break
+                if id(saved[0]) not in seen_pos:
+                    position_candidates.append((saved[0], saved[1]))
+                    seen_pos.add(id(saved[0]))
+        own_pos = time.monotonic() + min(0.15, pending_hockey.remaining + 0.05)
+        if own_pos > pos_finish_stop:
+            pos_finish_stop, pos_margin = own_pos, .01
+        if own_pos > sib_finish_stop:
+            sib_finish_stop, sib_margin = own_pos, .01
+    if (position_candidates and time.monotonic() < pos_finish_stop - pos_margin
             and process_time() - cpu_start < 10.9 and room > 512):
         from . import nhl_position
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, warm_history,
-                           path, split_db, as_of, position_stop, siblings)
+                           path, split_db, as_of, pos_finish_stop, siblings)
     if peer_cursor < len(unlinked_forwards):
         forward_peers()
-    if (siblings and siblings.separate and time.monotonic() < pending_end - .1
+    if (siblings and siblings.separate and time.monotonic() < sib_finish_stop - sib_margin
             and process_time() - cpu_start < 10.9 and room > 512):
-        siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, pending_end)
+        siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, sib_finish_stop)
     if skaters is not None:
         room = skaters.put(room, metrics, rows)
     for ours in boards:
