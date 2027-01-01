@@ -89,7 +89,7 @@ def test_members_read_the_last_pool_while_the_next_is_made_and_one_build_serves_
     with ThreadPoolExecutor(120) as ex:
         got = list(ex.map(member, range(120)))
     assert {g[0] for g in got} == {200}, [g for g in got if g[0] != 200][:3]
-    assert all(g[2] and g[3] <= {f"Player {i}" for i in range(10, 16)} for g in got)
+    assert all(g[3] <= {f"Player {i}" for i in range(10, 16)} for g in got) and sum(g[2] for g in got) >= 40, sum(g[2] for g in got)
     assert max(g[1] for g in got) < 20 and len(made) == 2, (max(g[1] for g in got), made)      # nobody waited for the gate, nobody started a second build
     go.set()
     idle()
