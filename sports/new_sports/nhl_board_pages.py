@@ -39,6 +39,7 @@ class Pages:
     """At most one compressed file per active history DB, no second reader."""
 
     padded = False
+    full_prime = False
 
     def __init__(self, history, path, at, view, origin):
         self.history, self.path, self.at = history, path, at
@@ -373,6 +374,25 @@ class Slate:
 
     def prime(self, path, players, deadline):
         """Leave the two ordinary bulk reads their original snapshot, size and deadline."""
+        self._submit(path, self._plan(path, players, deadline), deadline)
+
+    def prime_pair(self, boxes, splits):
+        """Skip a scorer batch only when both files cover their whole roster."""
+        # Shrinking a 96+ player roster can collapse its interruptible
+        # groups into one query. Skipping one file can also shift a paid
+        # group past the reorder turn on the other. Preserve both rosters
+        # and deadlines unless every page in both batches is on hand.
+        first = self._plan(*boxes, whole=True)
+        second = self._plan(*splits, whole=True)
+        for path, players, deadline in (boxes, splits):
+            roster = []
+            if first or second:
+                roster = list(dict.fromkeys(players))
+                if path in self.files:
+                    self.files[path].full_prime = True
+            self._submit(path, roster, deadline)
+
+    def _plan(self, path, players, deadline, *, whole=False):
         roster = list(dict.fromkeys(players))
         start = time.monotonic()
         stop = min(self.end, deadline, start + min(PLAN_SECONDS, self.left))
@@ -392,7 +412,7 @@ class Slate:
                         todo = [pid for pid in current if pid not in active.ready]
                         # Preserve the ordinary overflow and price handoff
                         # paths when a short, mixed cold group remains.
-                        if todo and len(todo) < 24:
+                        if not whole and todo and len(todo) < 24:
                             todo.extend([pid for pid in current if pid in active.ready][:24-len(todo)])
                             active.ready.difference_update(todo)
                             active.padded = True
@@ -403,6 +423,9 @@ class Slate:
                 self._failed(exc)
             finally:
                 self.left -= time.monotonic() - start
+        return roster
+
+    def _submit(self, path, roster, deadline):
         if roster:
             if (self.share and hasattr(self.history, "nhl_board_marks")
                     and os.getenv("SPORTS_NHL_BOARD_MARKS_1229", "1") == "1"):
@@ -568,7 +591,7 @@ class Slate:
             if metrics is not None:
                 if not pages.source.stamp:
                     metrics[f"nhl_board_{kind}_unstamped"] = 1
-                if pages.ready:
+                if pages.ready and not pages.full_prime:
                     metrics[f"nhl_board_{kind}_prime_skipped"] = len(pages.ready)
                 if pages.batched:
                     metrics[f"nhl_board_{kind}_batch_marks"] = pages.batched

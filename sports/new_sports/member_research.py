@@ -146,6 +146,29 @@ def _period_batch(ordered):
                and not (r.get("link") or {}).get("player_id") for r in ordered) >= 24
 
 
+def _scorer_batch(ordered):
+    """Recognize a shared read workload, never approve a history join."""
+    if not 400 <= len(ordered) < 1000:
+        return False
+    skaters, games = set(), set()
+    for row in ordered:
+        if "forecast" in row or row.get("price_ladder_only"):
+            continue
+        o = row["offer"]
+        if (o.get("platform") != "underdog" or o.get("scope") != "full_game"
+                or o.get("stat") != "first_goal_scorer" or o.get("variant") != "standard"):
+            continue
+        link = row.get("link") or {}
+        player, event = link.get("player_id"), link.get("event_id")
+        if (isinstance(player, str) and nhl_period.OFFICIAL.fullmatch(player)
+                and isinstance(event, str) and nhl_period.OFFICIAL.fullmatch(event)):
+            skaters.add(player)
+            games.add(event)
+            if len(skaters) >= 24 and len(games) >= 2:
+                return True
+    return False
+
+
 def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False, padded=None, recovered=None):
     """Schedule groups with every required page already on hand.
 
@@ -931,7 +954,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     check_primed = (hockey_rows >= 24 and split_ready and room >= len(ordered) * 2048
                     and hasattr(history, "primed_nhl") and os.getenv("SPORTS_NHL_PRIMED_FIRST_1228", "1") == "1")
     progress_scale = 2
-    middle_pages = False
+    middle_pages = scorer_pages = False
     if large_nhl and form_deadline is not None and not nhl_prices:
         # A mixed slate can still require hundreds of independent cold
         # reads. Only let it finish while making measurable progress. Keep
@@ -952,8 +975,16 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                      and os.getenv("SPORTS_NHL_MID_PAGES_0101", "1") == "1"
                      and os.getenv("SPORTS_NHL_PERIOD_HINTS_1227", "1") == "1"
                      and os.getenv("SPORTS_NHL_UD_PRIMED_1230", "1") == "1")
-        middle_pages = (middle_enabled and (hockey_rows >= 200 or mid_pages) and len(ordered) < 1000 and split_ready
-                        and os.getenv("SPORTS_NHL_MIDDLE_PAGES_1230", "1") == "1" and _period_batch(ordered))
+        # Linked period skaters do not count toward _period_batch. An
+        # overlapping scorer market still needs the same boxes and splits.
+        # Share those pages inside the existing budgets and validate each use.
+        can_share = (middle_enabled and (hockey_rows >= 200 or mid_pages) and len(ordered) < 1000 and split_ready
+                     and os.getenv("SPORTS_NHL_MIDDLE_PAGES_1230", "1") == "1")
+        period_pages = can_share and _period_batch(ordered)
+        scorer_pages = (can_share and not period_pages and middle and check_primed
+                        and os.getenv("SPORTS_NHL_UD_SCORER_PAGES_0101", "1") == "1"
+                        and _scorer_batch(ordered))
+        middle_pages = period_pages or scorer_pages
         if middle or (len(ordered) >= 1000 and hockey_rows >= 400):
             # Finish only a productive pass waiting on I/O. Keep the same
             # hard job, per-sport, CPU, memory and optional H2H budgets.
@@ -1039,10 +1070,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if end - now >= 1:
             # Reserve time for matching, reading uncovered ids, building logs and H2H.
             try:
-                prime = slate.prime if slate else lambda db, ids, until: history.prime_nhl(db, ids, as_of, until)
-                prime(path, primary, min(usual_end,now + (usual_end - now) * .40))
-                if secondary:
-                    prime(split_db, secondary, now + (usual_end - now) * .75)
+                boxes_due = min(usual_end, now + (usual_end - now) * .40)
+                splits_due = now + (usual_end - now) * .75
+                if scorer_pages and slate and secondary:
+                    slate.prime_pair((path, primary, boxes_due), (split_db, secondary, splits_due))
+                else:
+                    prime = slate.prime if slate else lambda db, ids, until: history.prime_nhl(db, ids, as_of, until)
+                    prime(path, primary, boxes_due)
+                    if secondary:
+                        prime(split_db, secondary, splits_due)
             except (sqlite3.Error, ValueError, OSError):
                 pass
     if large_nhl and metrics is not None:
@@ -1197,9 +1233,19 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     slate.interrupted = {path: recovered[0], split_db: recovered[1]}
                 padded = ((slate, path, split_db) if boxes and slate and os.getenv("SPORTS_NHL_STANDARD_PINS_1230", "1") == "1"
                           and any(p and p.padded for p in slate.files.values()) else None)
-                tail = _nhl_primed_first(ordered[offset:hockey_rows], as_of, boxes, details,
-                                         period_hints if boxes else None, late=offset * 3 >= hockey_rows,
-                                         padded=padded, recovered=recovered)
+                tail = ordered[offset:hockey_rows]
+                late = offset * 3 >= hockey_rows
+                if scorer_pages and slate and not late:
+                    # Preserve the rotation the original bulk reads earned.
+                    # A partial set of cached scorer pages must not introduce
+                    # a new disk turn ahead of skaters at the deadline.
+                    primed = history.primed_nhl(path, as_of)
+                    if primed:
+                        tail = _nhl_primed_first(tail, as_of, primed, history.primed_nhl(split_db, as_of),
+                                                 period_hints, recovered=recovered)
+                    late = True
+                tail = _nhl_primed_first(tail, as_of, boxes, details, period_hints if boxes else None,
+                                         late=late, padded=padded, recovered=recovered)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
