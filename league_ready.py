@@ -40,7 +40,7 @@ MAX_BYTES = 60 * 1024 * 1024
 UNKNOWN_S = 2.0                     # rows whose end is not known here (their build ran beside this one): again after this long
 WAIT_NEW_S = 15.0
 FAIL_S = 2.0
-_READY, _ASKED, _FAILED, _LATER, _DUE = {}, {}, {}, {}, set()      # _FAILED: when a reader's build failed; _LATER: the worker's pause
+_READY, _ASKED, _ASKED_GAP, _FAILED, _LATER, _DUE = {}, {}, {}, {}, {}, set()      # _FAILED: when a reader's build failed; _LATER: the worker's pause
 WAITED = {}                         # why a reader had to wait for a board -> how often (admin page)
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
@@ -58,9 +58,30 @@ def warm_on():
     return on() and os.environ.get("SCOUT_LEAGUES_READY_WARM", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def follow_pub_on(sport="nhl"):
+    """G1 (SCOUT_NHL_FOLLOW_PUB_0101, default on; "0" = age-only behavior of before):
+    remake the prepared hockey board at once when a newer sports publication exists,
+    triggered by the existing SNAP_TTL (20 s) shared read while somebody is reading."""
+    return (sport == "nhl" and on()
+            and os.environ.get("SCOUT_NHL_FOLLOW_PUB_0101", "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
+def _pub_changed(e, snap):
+    """True when `snap` carries a newer NHL publication than prepared answer `e`."""
+    if not e or not snap or snap.get("body") is None or snap.get("at", 0) < e["snap_at"]:
+        return False
+    if snap.get("hold_rev", 0) != e.get("hold_rev", 0) or hash(snap["body"]) != e["src"]:
+        return True
+    if snap.get("built_at") is not None and e.get("built_at") is not None and snap["built_at"] != e["built_at"]:
+        return True
+    if snap.get("etag") and e.get("pub_etag") and snap["etag"] != e["pub_etag"]:
+        return True
+    return False
+
+
 def reset():
     with _GUARD:
-        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE, WAITED):
+        for d in (_READY, _ASKED, _ASKED_GAP, _FAILED, _LATER, _DUE, WAITED):
             d.clear()
         _USED[0] = 0.0
         _WAKE.clear()
@@ -278,6 +299,9 @@ def withdrawn(sport, e, now):
 def _answer(srv, sport, make):
     now = time.time()
     used(now)
+    prev_asked = _ASKED.get(sport)
+    if prev_asked is not None and now > prev_asked:
+        _ASKED_GAP[sport] = now - prev_asked
     _ASKED[sport] = now
     e = _READY.get(sport)
     empty = e is None
@@ -349,7 +373,12 @@ def _answer(srv, sport, make):
                     raise board_handoff.NotYet(again)
         return e
     STATS["served"] += 1
-    if now - e["at"] >= _limits(sport)[1] and sport not in _DUE and warm_on():
+    if follow_pub_on(sport):
+        import workspace_newsports as wn
+        if warm_on() and sport not in _DUE and (_new_hockey_read(sport, e, now) or now - e["snap_at"] >= wn.SNAP_TTL):
+            _DUE.add(sport)
+            _WAKE.set()
+    elif now - e["at"] >= _limits(sport)[1] and sport not in _DUE and warm_on():
         _DUE.add(sport)
         _WAKE.set()
     return e
@@ -727,6 +756,8 @@ def _keep(srv, sport, body, snap, src, checked=None):
          "proof_until": proof_until, **league_cut.made(sport, snap, retry, proof_until, price_rows_until)}
     if sport == "nhl":
         e.update(comparisons_end=comparisons_end, unknown_prices=unknown_prices)
+        if follow_pub_on(sport):
+            e.update(built_at=snap.get("built_at"), pub_etag=snap.get("etag"))
         if (comparison_snap and snap.get("price_due") and base
                 and base.endswith(b"}") and body.startswith(memoryview(base)[:-1])
                 and body[len(base)-1:len(base)+1] == b',"'):
@@ -932,6 +963,10 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)
+            if follow_pub_on(sport):
+                latest_snap = _slot(sport)
+                if latest_snap and latest_snap.get("body") is not None and latest_snap.get("at", 0) > snap["at"]:
+                    snap = latest_snap
             # A member can finish newer hockey research while this warmer waits
             # for ONE. Never stamp the earlier snapshot onto that answer.
             older = sport == "nhl" and e is not None and snap["at"] < e["snap_at"]
@@ -941,6 +976,7 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                 STATS["unchanged"] += 1
             elif (not older and e and not e.get("nhl_retired") and now < e["until"] - wr.LEAD_S
                   and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
+                  and (not follow_pub_on(sport) or not _pub_changed(e, snap))
                   and e["src"] == hash(snap["body"]) and _sources(sport, now) == (e["same"], e["have"], e["prices"])):
                 # An unchanged upstream body does not renew the price behind its grade.
                 hard = min(_hard(sport, snap), e.get("comparisons_end", float("inf")))
@@ -979,10 +1015,18 @@ def _open(sport):
 def hockey_published(snap):
     """Wake the existing serial warmer. Never fetch, grade or wait on the publisher."""
     current = _READY.get("nhl")
-    if (current is not None and warm_on() and os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1"
-            and snap.get("body") is not None and snap.get("at", 0) >= current["snap_at"]
-            and snap.get("hold_rev", 0) != current.get("hold_rev", 0)
-            and time.time() - _ASKED.get("nhl", 0) < ASKED_S):
+    if current is None or not warm_on() or snap.get("body") is None:
+        return
+    if time.time() - _ASKED.get("nhl", 0) >= ASKED_S:
+        return
+    if follow_pub_on("nhl"):
+        if _pub_changed(current, snap):
+            _DUE.add("nhl")
+            _WAKE.set()
+        return
+    if (os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1"
+            and snap.get("at", 0) >= current["snap_at"]
+            and snap.get("hold_rev", 0) != current.get("hold_rev", 0)):
         _WAKE.set()
 
 
@@ -992,6 +1036,8 @@ def _new_hockey_read(sport, e, now):
     if sport != "nhl" or not e or now - _ASKED.get(sport, 0) >= ASKED_S:
         return False
     snap = _slot(sport)
+    if follow_pub_on(sport):
+        return bool(snap and snap.get("body") is not None and e["snap_at"] <= snap["at"] <= now and _pub_changed(e, snap))
     return bool(snap and snap.get("body") is not None and e["snap_at"] <= snap["at"] <= now
                 and snap.get("hold_rev", 0) != e.get("hold_rev", 0))
 
@@ -1002,10 +1048,14 @@ def _next(sport, now):
     if e is None or sport in _DUE:
         return now
     if _new_hockey_read(sport, e, now):
-        return e["at"] + wr.LEAST_S
+        return now if follow_pub_on(sport) else e["at"] + wr.LEAST_S
     # An unchanged compressed body may have acquired a shorter service deadline.
     # It cannot be offered past either clock, even in the usual grace period.
     end = min(e["until"], e["hard"])
+    if follow_pub_on(sport):
+        import workspace_newsports as wn
+        if _ASKED_GAP.get(sport, float("inf")) <= wn.SNAP_TTL and now - _ASKED.get(sport, 0) <= wn.SNAP_TTL:
+            return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + wn.SNAP_TTL, end - wr.LEAD_S))
     return max(e["at"] + wr.LEAST_S, min(e["snap_at"] + _limits(sport)[2], end - wr.LEAD_S))
 
 
@@ -1029,11 +1079,12 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
         # board behind the whole background queue. Keep the usual spacing,
         # one turn per sport, active reader priority and pressure checks.
         if (done and "nhl" not in done and todo[0] != "nhl" and _WAKE.is_set()
-                and warm_on() and os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1"):
+                and warm_on() and (follow_pub_on("nhl") or os.getenv("SCOUT_NHL_WAKE_1231", "1") == "1")):
             tick = time.time()
             current = _READY.get("nhl")
+            earliest = _LATER.get("nhl", 0) if follow_pub_on("nhl") else max(_LATER.get("nhl", 0), current["at"] + wr.LEAST_S if current else 0)
             if (_new_hockey_read("nhl", current, tick) and _open("nhl")
-                    and tick >= max(_LATER.get("nhl", 0), current["at"] + wr.LEAST_S)
+                    and tick >= earliest
                     and priority(todo[0], tick) != (False, False)):
                 if "nhl" in todo:
                     todo.remove("nhl")

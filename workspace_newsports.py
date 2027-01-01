@@ -1374,9 +1374,15 @@ def _publish_snapshot(sport, publication):
     previous = _SNAP.get(sport)
     league_cut.note(sport, previous, publication)       # what changed, line by line (cut-1231)
     _SNAP[sport] = publication
-    if sport == "nhl" and previous and previous.get("hold_rev", 0) != publication.get("hold_rev", 0):
+    if sport == "nhl" and previous:
         import league_ready
-        league_ready.hockey_published(publication)
+        changed = previous.get("hold_rev", 0) != publication.get("hold_rev", 0)
+        if not changed and league_ready.follow_pub_on("nhl"):
+            changed = (previous.get("built_at") != publication.get("built_at")
+                       or previous.get("etag") != publication.get("etag")
+                       or previous.get("body") is not publication.get("body"))
+        if changed:
+            league_ready.hockey_published(publication)
 
 
 def _history_end(index):
