@@ -17,9 +17,16 @@ from . import member as m
 
 
 NAME = ".nhl-standard-games-v1.bin"
+MARKS_NAME = ".nhl-standard-games-marks-v1.bin"
 SWITCH = "SCOUT_NHL_HISTORY_1228"
 CARRY_SWITCH = "SPORTS_NHL_DEFERRED_CARRY_0101"
+MARK_SWITCH = "SPORTS_NHL_CARRY_MARK_0101"
 LIMIT = 3 * 1024 * 1024
+MARK_LIMIT = 64 * 1024
+MAX_NEW_ROWS = 20_000
+CARRY_BUDGET_S = 2.0
+CARRY_CPU_S = 0.35
+UNSTAMPED = "9999-12-31T23:59:59+00:00"
 LIFE = 20 * 60   # since the worker read, never since a price change
 BAD = (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, OverflowError, RecursionError)
 IDS = ("event_id", "player_id")
@@ -35,6 +42,128 @@ def carry_enabled(env=None):
             and src.get(SWITCH, "1") == "1"
             and src.get("SCOUT_QUOTE_HISTORY", "1") != "0"
             and src.get("SCOUT_RESEARCH_1220", "1") != "0")
+
+
+def mark_enabled(env=None):
+    src = os.environ if env is None else env
+    return (src.get(MARK_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and os.getenv(MARK_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and carry_enabled(env))
+
+
+def _valid_store_mark(mk):
+    return (isinstance(mk, dict)
+            and type(mk.get("obs_max_rowid")) is int and mk["obs_max_rowid"] >= 0
+            and type(mk.get("corr_max_rowid")) is int and mk["corr_max_rowid"] >= 0
+            and (mk.get("corr_at") is None or isinstance(mk.get("corr_at"), str))
+            and type(mk.get("imp_max_rowid")) is int and mk["imp_max_rowid"] >= 0
+            and type(mk.get("unstamped")) is bool)
+
+
+def _read_store_mark(db_path, cutoff_iso):
+    """Capture append-only high-water marks for one store in O(log N) page reads."""
+    if not db_path.is_file():
+        return None
+    con = None
+    try:
+        from . import source_archive, store
+        con = source_archive.ra._ro(db_path)
+        con.execute("PRAGMA busy_timeout=100")
+        con.execute("BEGIN")
+        tables, indexes = set(), set()
+        for name, kind in con.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'index')"):
+            (tables if kind == "table" else indexes).add(name)
+        if "observations" not in tables:
+            return None
+        row = con.execute("SELECT rowid, observed FROM observations ORDER BY rowid DESC LIMIT 1").fetchone()
+        if row is None:
+            obs_max = 0
+        else:
+            if store._instant(row[1]) > cutoff_iso:
+                return None
+            obs_max = int(row[0])
+        if "import_availability_corrections" in tables:
+            crow = con.execute(
+                "SELECT rowid, corrected_at FROM import_availability_corrections ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            corr_max, corr_at = (int(crow[0]), str(crow[1])) if crow else (0, None)
+        else:
+            corr_max, corr_at = 0, None
+        if "import_availability" in tables:
+            irow = con.execute(
+                "SELECT rowid, imported_at FROM import_availability ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if irow:
+                imp_max = int(irow[0])
+                unstamped = (irow[1] == UNSTAMPED or store._instant(irow[1]) > cutoff_iso)
+            else:
+                imp_max, unstamped = 0, False
+            if not unstamped:
+                if "import_availability_unstamped" in indexes:
+                    unstamped = con.execute(
+                        f"SELECT 1 FROM import_availability INDEXED BY import_availability_unstamped "
+                        f"WHERE imported_at='{UNSTAMPED}' LIMIT 1"
+                    ).fetchone() is not None
+                else:
+                    unstamped = con.execute(
+                        f"SELECT 1 FROM (SELECT imported_at FROM import_availability ORDER BY rowid DESC LIMIT 64) "
+                        f"WHERE imported_at='{UNSTAMPED}' LIMIT 1"
+                    ).fetchone() is not None
+        else:
+            imp_max, unstamped = 0, False
+        return {
+            "obs_max_rowid": obs_max,
+            "corr_max_rowid": corr_max,
+            "corr_at": corr_at,
+            "imp_max_rowid": imp_max,
+            "unstamped": bool(unstamped),
+        }
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        return None
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+
+def capture_build_mark(directory, as_of):
+    """Capture high-water marks for history.db and splits/history.db before the first read."""
+    try:
+        from . import store
+        cutoff_iso = store._instant(as_of)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    box = _read_store_mark(directory / "history.db", cutoff_iso)
+    split = _read_store_mark(directory / "splits" / "history.db", cutoff_iso)
+    if box is None and split is None:
+        return None
+    return {"box": box, "split": split}
+
+
+def load_marks(directory):
+    """Read saved build marks next to .nhl-standard-games-v1.bin. Never raises."""
+    try:
+        with (directory / MARKS_NAME).open("rb") as f:
+            checksum, raw = f.read(32), f.read(MARK_LIMIT)
+        if len(raw) + 32 > MARK_LIMIT or checksum != hashlib.sha256(raw).digest():
+            return {}
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list) or len(parsed) != 2 or parsed[0] != 1 or not isinstance(parsed[1], dict):
+            return {}
+        out = {}
+        for ts, entry in parsed[1].items():
+            if not isinstance(ts, str) or not isinstance(entry, dict):
+                continue
+            wire.ts(ts)
+            box = entry.get("box")
+            split = entry.get("split")
+            if (box is None or _valid_store_mark(box)) and (split is None or _valid_store_mark(split)):
+                out[ts] = {"box": box, "split": split}
+        return out
+    except BAD:
+        return {}
 
 
 def load_saved(directory):
@@ -154,7 +283,16 @@ class Proofs:
         self.links = {}
         self.board_source = self.board = None
         self.carry_context = None
+        self.mark_enabled = None
+        self.build_mark = None
         self.repricing = None
+
+    def mark_on(self):
+        return bool(self.mark_enabled) if self.mark_enabled is not None else mark_enabled()
+
+    def capture_mark(self, directory, as_of):
+        if self.build_mark is None and self.mark_on():
+            self.build_mark = capture_build_mark(directory, as_of)
 
     def observe_carried(self, row, proof, orig_read_at, orig_stop, orig_log, linked):
         try:
@@ -282,6 +420,25 @@ class Proofs:
             except BAD:
                 continue
         _publish(directory / NAME, m._canon([doc["built_at"], records]).encode())
+        if self.mark_on():
+            try:
+                used_reads = {rec[7] if len(rec) == 8 else doc["built_at"] for rec in records.values()}
+                existing = load_marks(directory)
+                if self.build_mark is not None:
+                    existing[doc["built_at"]] = self.build_mark
+                if self.board and self.board.used:
+                    prev_iso = datetime.fromtimestamp(self.board.previous, timezone.utc).isoformat()
+                    if prev_iso in used_reads and prev_iso not in existing:
+                        for k, v in list(existing.items()):
+                            if abs(wire.ts(k) - self.board.previous) < 1e-4:
+                                existing[prev_iso] = v
+                                break
+                kept_marks = {ts: existing[ts] for ts in sorted(used_reads) if ts in existing}
+                encoded_marks = m._canon([1, kept_marks]).encode()
+                if len(encoded_marks) + 32 <= MARK_LIMIT:
+                    _publish(directory / MARKS_NAME, encoded_marks)
+            except BAD:
+                pass
         if self.board:
             self.board.save(directory, doc, records)
         if self.repricing is not None:
@@ -451,8 +608,146 @@ def _valid_saved_log(log, o, orig_read_ts):
     return True
 
 
+def _check_store_marks(history, db_path, store_kind, pids_by_read, marks, deadline, cpu_deadline, cpu_clock):
+    """Per-read-time append-only delta check: asks only for rowid > saved mark.
+
+    Returns (confirmed, reasons) where confirmed[read_at] is the subset of
+    pids_by_read[read_at] with no newer rows, and reasons[read_at] records why
+    a wholly rejected read_at was refused (no_mark, new_rows, timed_out, db_error).
+    Already-confirmed read times are preserved when time or CPU runs out.
+    """
+    confirmed, reasons = {}, {}
+    pending = {}
+    for read_at, pids in pids_by_read.items():
+        if not pids:
+            continue
+        entry = marks.get(read_at)
+        mk = entry.get(store_kind) if isinstance(entry, dict) else None
+        if not _valid_store_mark(mk):
+            reasons[read_at] = "no_mark"
+        elif mk["unstamped"]:
+            reasons[read_at] = "no_mark"
+        else:
+            pending[read_at] = (mk, set(pids))
+    if not pending:
+        return confirmed, reasons
+    if time.monotonic() >= deadline or cpu_clock() >= cpu_deadline:
+        for read_at in pending:
+            reasons[read_at] = "timed_out"
+        return confirmed, reasons
+    if not db_path.is_file():
+        for read_at in pending:
+            reasons[read_at] = "db_error"
+        return confirmed, reasons
+    con = None
+    close_con = False
+    try:
+        rate_snap = getattr(history, "rate_snapshot", None)
+        if callable(rate_snap):
+            cand = rate_snap(db_path)
+            if cand is not None and cand.in_transaction:
+                con = cand
+        if con is None:
+            from . import source_archive
+            con = source_archive.ra._ro(db_path)
+            close_con = True
+            con.execute("PRAGMA busy_timeout=100")
+            con.execute("BEGIN")
+        con.set_progress_handler(lambda: int(time.monotonic() >= deadline or cpu_clock() >= cpu_deadline), 512)
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "observations" not in tables:
+                for read_at in pending:
+                    reasons[read_at] = "db_error"
+                return confirmed, reasons
+            now_obs_max = int(con.execute("SELECT COALESCE(MAX(rowid), 0) FROM observations").fetchone()[0])
+            if "import_availability_corrections" in tables:
+                crow = con.execute(
+                    "SELECT rowid, corrected_at FROM import_availability_corrections ORDER BY rowid DESC LIMIT 1"
+                ).fetchone()
+                now_corr = (int(crow[0]), str(crow[1])) if crow else (0, None)
+            else:
+                now_corr = (0, None)
+            if "import_availability" in tables:
+                now_imp_max = int(con.execute("SELECT COALESCE(MAX(rowid), 0) FROM import_availability").fetchone()[0])
+            else:
+                now_imp_max = 0
+            ordered_reads = sorted(
+                pending,
+                key=lambda ra: (abs(now_obs_max - pending[ra][0]["obs_max_rowid"]), ra),
+            )
+            for idx, read_at in enumerate(ordered_reads):
+                mk, pids = pending[read_at]
+                if time.monotonic() >= deadline or cpu_clock() >= cpu_deadline:
+                    for rem in ordered_reads[idx:]:
+                        reasons[rem] = "timed_out"
+                    break
+                if (now_obs_max < mk["obs_max_rowid"]
+                        or now_corr != (mk["corr_max_rowid"], mk["corr_at"])
+                        or now_imp_max < mk["imp_max_rowid"]):
+                    reasons[read_at] = "new_rows"
+                    continue
+                obs_delta = now_obs_max - mk["obs_max_rowid"]
+                imp_delta = now_imp_max - mk["imp_max_rowid"]
+                if obs_delta > MAX_NEW_ROWS or imp_delta > MAX_NEW_ROWS:
+                    reasons[read_at] = "new_rows"
+                    continue
+                dirty = set()
+                try:
+                    if obs_delta > 0:
+                        dirty.update(
+                            r[0] for r in con.execute(
+                                "SELECT DISTINCT player FROM observations WHERE rowid > ?",
+                                (mk["obs_max_rowid"],),
+                            ).fetchall()
+                        )
+                    if imp_delta > 0:
+                        dirty.update(
+                            r[0] for r in con.execute(
+                                "SELECT DISTINCT o.player FROM import_availability i "
+                                "JOIN observations o ON o.revision = i.revision WHERE i.rowid > ?",
+                                (mk["imp_max_rowid"],),
+                            ).fetchall()
+                        )
+                    confirmed[read_at] = pids - dirty
+                except sqlite3.OperationalError as exc:
+                    code = (getattr(exc, "sqlite_errorcode", 0) or 0) & 255
+                    if (code == sqlite3.SQLITE_INTERRUPT or "interrupt" in str(exc).lower()
+                            or time.monotonic() >= deadline or cpu_clock() >= cpu_deadline):
+                        for rem in ordered_reads[idx:]:
+                            reasons[rem] = "timed_out"
+                    else:
+                        for rem in ordered_reads[idx:]:
+                            reasons[rem] = "db_error"
+                    break
+        finally:
+            con.set_progress_handler(None, 0)
+        return confirmed, reasons
+    except sqlite3.OperationalError as exc:
+        code = (getattr(exc, "sqlite_errorcode", 0) or 0) & 255
+        why = ("timed_out" if (code == sqlite3.SQLITE_INTERRUPT or "interrupt" in str(exc).lower()
+                               or time.monotonic() >= deadline or cpu_clock() >= cpu_deadline)
+               else "db_error")
+        for read_at in pending:
+            if read_at not in confirmed and read_at not in reasons:
+                reasons[read_at] = why
+        return confirmed, reasons
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        for read_at in pending:
+            if read_at not in confirmed and read_at not in reasons:
+                reasons[read_at] = "db_error"
+        return confirmed, reasons
+    finally:
+        if close_con and con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+
 def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo, history, path,
-                   split_db, split_ready, proofs, locks, failed_pids, *, board=None, deadline=None):
+                   split_db, split_ready, proofs, locks, failed_pids, *, board=None, deadline=None,
+                   form_deadline=None, cpu_left=None, cpu_clock=None, stats=None):
     """Carry verified saved histories for rows deferred ONLY for time.
 
     Never carries grade, chance, stake, price, odds, or projection; never extends
@@ -470,6 +765,26 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
             return 0, room
         source_at, ud_feed = proofs.board_source
         feeds = {wire.UD: ud_feed} if isinstance(ud_feed, dict) else {}
+    mark_on = proofs.mark_on()
+    t_start = time.monotonic()
+    cpu_fn = cpu_clock or time.process_time
+    cpu_start = cpu_fn() if mark_on else 0.0
+    cpu_budget = (CARRY_CPU_S if cpu_left is None else min(CARRY_CPU_S, max(0.0, cpu_left))) if mark_on else 0.0
+    cpu_deadline = cpu_start + cpu_budget
+
+    def record_stats(n_candidates, refused):
+        if mark_on and stats is not None:
+            stats["nhl_carry_candidates"] = n_candidates
+            stats["nhl_carry_ms"] = max(0, int(1000 * (time.monotonic() - t_start)))
+            for src_key, stat_key in (
+                ("new_rows", "nhl_carry_new_rows"),
+                ("no_mark", "nhl_carry_no_mark"),
+                ("timed_out", "nhl_carry_timed_out"),
+                ("db_error", "nhl_carry_db_error"),
+            ):
+                if refused[src_key]:
+                    stats[stat_key] = refused[src_key]
+
     try:
         at = wire.ts(as_of)
         evaluated = m._instant(as_of)
@@ -479,16 +794,43 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
         return 0, room
     checked, saved = load_saved(directory)
     if not checked or not saved:
+        record_stats(0, {"new_rows": 0, "no_mark": 0, "timed_out": 0, "db_error": 0})
         return 0, room
-    stop_clock = deadline if deadline is not None else (time.monotonic() + 0.35)
+    if deadline is not None:
+        stop_clock = deadline
+    elif mark_on:
+        stop_clock = t_start + CARRY_BUDGET_S
+        if form_deadline is not None:
+            stop_clock = min(stop_clock, form_deadline)
+    else:
+        stop_clock = t_start + 0.35
     from offer_contracts import nhl_market
     from . import identity, nhl_position, splits, store
     from .settle import identity_problem
 
+    def _saved_candidate_left(rows_slice):
+        return sum(
+            1 for r in rows_slice
+            if (r.get("row_id") in saved and "forecast" not in r and "research_log" not in r
+                and not r.get("price_ladder_only") and not r.get("source_lock") and not r.get("inferred_roster")
+                and (board is None or r.get("row_id") not in board.used))
+        )
+
+    refused = {"new_rows": 0, "no_mark": 0, "timed_out": 0, "db_error": 0}
+    if mark_on and (time.monotonic() >= stop_clock or cpu_budget <= 0.0 or cpu_fn() >= cpu_deadline):
+        left = _saved_candidate_left(deferred_rows)
+        refused["timed_out"] = left
+        record_stats(left, refused)
+        return 0, room
+
     candidates = []
     box_reads, split_reads = {}, {}
-    for row in deferred_rows:
-        if time.monotonic() >= stop_clock:
+    box_by_read, split_by_read = {}, {}
+    prep_timed_out = 0
+    for idx, row in enumerate(deferred_rows):
+        if time.monotonic() >= stop_clock or (mark_on and cpu_fn() >= cpu_deadline):
+            if mark_on:
+                prep_timed_out = _saved_candidate_left(deferred_rows[idx:])
             break
         try:
             rid = row.get("row_id")
@@ -548,28 +890,104 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
             oldest = min(wire.ts(facts[k]) for k in ("event_observed_at", "player_observed_at"))
             if not 0 <= at - oldest < m.SOURCE_MAX_AGE_S or stop > oldest + m.SOURCE_MAX_AGE_S:
                 continue
-            orig_iso = store._instant(orig_read_at)
-            box_reads[pid] = min(box_reads.get(pid, orig_iso), orig_iso)
-            if needs_split:
-                split_reads[pid] = min(split_reads.get(pid, orig_iso), orig_iso)
+            if mark_on:
+                box_by_read.setdefault(orig_read_at, set()).add(pid)
+                if needs_split:
+                    split_by_read.setdefault(orig_read_at, set()).add(pid)
+            else:
+                orig_iso = store._instant(orig_read_at)
+                box_reads[pid] = min(box_reads.get(pid, orig_iso), orig_iso)
+                if needs_split:
+                    split_reads[pid] = min(split_reads.get(pid, orig_iso), orig_iso)
             candidates.append((row, proof, orig_read_at, stop, log, linked, needs_split))
         except BAD:
             continue
-    if not candidates or time.monotonic() >= stop_clock:
+    if not mark_on:
+        if not candidates or time.monotonic() >= stop_clock:
+            return 0, room
+        cutoff_iso = store._instant(as_of)
+        fresh_box = _check_db_fresh(history, path, box_reads, cutoff_iso, stop_clock)
+        if not fresh_box:
+            return 0, room
+        fresh_split = (_check_db_fresh(history, split_db, split_reads, cutoff_iso, stop_clock)
+                       if split_reads and time.monotonic() < stop_clock else set())
+        carried = 0
+        for row, proof, orig_read_at, stop, log, linked, needs_split in candidates:
+            if room < 200 or time.monotonic() >= stop_clock:
+                break
+            try:
+                pid = log["player_id"]
+                if pid not in fresh_box or (needs_split and pid not in fresh_split):
+                    continue
+                o = row["offer"]
+                if any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS):
+                    continue
+                carried_log = dict(log, history_at=orig_read_at)
+                add_link = {k: log[k] for k in linked} if linked and not row.get("link") else None
+                if add_link and not all(row.get("link", {}).get(k, add_link[k]) == add_link[k] for k in add_link):
+                    continue
+                if o["stat"] == nhl_market.STAT:
+                    probe_row = dict(row, research_log=carried_log, **({"link": add_link} if add_link else {}))
+                    if not nhl_market.checked(probe_row):
+                        continue
+                needed = len(m._canon(carried_log).encode()) + 40
+                if add_link:
+                    needed += len(m._canon(add_link).encode()) + 12
+                if needed > room:
+                    continue
+                row["research_log"] = carried_log
+                if add_link:
+                    row["link"] = add_link
+                proofs.observe_carried(row, proof, orig_read_at, stop, log, [k for k in IDS if k in row.get("link", {})])
+                room -= needed
+                carried += 1
+            except BAD:
+                continue
+        return carried, room
+
+    total_candidates = len(candidates) + prep_timed_out
+    refused["timed_out"] += prep_timed_out
+    if not candidates:
+        record_stats(total_candidates, refused)
         return 0, room
-    cutoff_iso = store._instant(as_of)
-    fresh_box = _check_db_fresh(history, path, box_reads, cutoff_iso, stop_clock)
-    if not fresh_box:
-        return 0, room
-    fresh_split = (_check_db_fresh(history, split_db, split_reads, cutoff_iso, stop_clock)
-                   if split_reads and time.monotonic() < stop_clock else set())
+    now_mono = time.monotonic()
+    db_deadline = (stop_clock - 0.04) if (stop_clock - now_mono) > 0.08 else stop_clock
+    marks = load_marks(directory)
+    confirmed_box, reasons_box = _check_store_marks(
+        history, path, "box", box_by_read, marks, db_deadline, cpu_deadline, cpu_fn,
+    )
+    split_needed = {
+        ra: pids & confirmed_box[ra]
+        for ra, pids in split_by_read.items()
+        if ra in confirmed_box and (pids & confirmed_box[ra])
+    }
+    if split_needed:
+        confirmed_split, reasons_split = _check_store_marks(
+            history, split_db, "split", split_needed, marks, db_deadline, cpu_deadline, cpu_fn,
+        )
+    else:
+        confirmed_split, reasons_split = {}, {}
     carried = 0
-    for row, proof, orig_read_at, stop, log, linked, needs_split in candidates:
-        if room < 200 or time.monotonic() >= stop_clock:
-            break
+    for idx, (row, proof, orig_read_at, stop, log, linked, needs_split) in enumerate(candidates):
         try:
             pid = log["player_id"]
-            if pid not in fresh_box or (needs_split and pid not in fresh_split):
+            if orig_read_at not in confirmed_box:
+                refused[reasons_box.get(orig_read_at, "no_mark")] += 1
+                continue
+            if pid not in confirmed_box[orig_read_at]:
+                refused["new_rows"] += 1
+                continue
+            if needs_split:
+                if orig_read_at not in confirmed_split:
+                    refused[reasons_split.get(orig_read_at, "no_mark")] += 1
+                    continue
+                if pid not in confirmed_split[orig_read_at]:
+                    refused["new_rows"] += 1
+                    continue
+            if time.monotonic() >= stop_clock or cpu_fn() >= cpu_deadline:
+                refused["timed_out"] += 1
+                continue
+            if room < 200:
                 continue
             o = row["offer"]
             if any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS):
@@ -595,6 +1013,7 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
             carried += 1
         except BAD:
             continue
+    record_stats(total_candidates, refused)
     return carried, room
 
 
