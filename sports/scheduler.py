@@ -1475,8 +1475,9 @@ class Scheduler:
                 st["next_start"] = min(st["next_start"], t)
                 st["member_resume"] = sport
                 self._member_boot_until = t + 90.0
-            elif st.get("member_tie_until") or self._member_receipt(t, 0, st["every_s"]):
-                self._member_boot_until = t + 90.0
+            elif (st.get("member_tie_until")
+                  or (self._member_receipt(t, 0, st["every_s"]) and st["next_start"] <= t + 30.0)):
+                self._member_boot_until = max(t, st["next_start"]) + 60.0
             return
         sport = self._member_receipt(t, st["every_s"], 900, boot=st)
         if sport:
@@ -1484,7 +1485,7 @@ class Scheduler:
             st["member_resume"] = sport
             if self.member_boot_first:
                 self._member_boot_until = t + 90.0
-        elif self.member_boot_first and (st.get("member_tie_until") or self._member_receipt(t, 0, st["every_s"])):
+        elif self.member_boot_first and st.get("member_tie_until"):
             self._member_boot_until = t + 90.0
 
     def _member_boot_reserve(self, name, t):
@@ -1500,7 +1501,9 @@ class Scheduler:
         if not st.get("enabled") or st.get("starts") or st.get("failures_in_a_row"):
             return False
         ns = st.get("next_start")
-        if ns is not None and ns <= t and self.specs[name]["cls"] != LIGHT:
+        if ns is None or ns > t + 30.0:
+            return False
+        if ns <= t and self.specs[name]["cls"] != LIGHT:
             return True
         return self.reserved() + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget
 
@@ -2531,13 +2534,13 @@ class Scheduler:
                 return False
         return True
 
-    def _report_room(self, t):
+    def _report_room(self, t, *, boards_ok=False):
         """May model-report start now? Each NBA / NFL board build and pick'em collector, were it to wait for
         the whole run, would still publish inside its age limit; and the hockey / college board job is running,
         so that this start never comes just before its turn and the memory for its next turn stays free."""
         if (JOBS.get("new-sports-member") or {}).get("enabled") and "new-sports-member" not in self.running:
             return False
-        if not self._report_boards_ok(t):
+        if not boards_ok and not self._report_boards_ok(t):
             return False
         return self.reserved() + self.specs[REPORT_JOB]["cap_mb"] <= self.budget
 
@@ -2546,14 +2549,17 @@ class Scheduler:
         (0 = not due, flag off, yield_aging off, or a board/collector would exceed its limit)."""
         if not self.report_turn or REPORT_JOB not in due:
             return 0.0
+        age = t - (JOBS[REPORT_JOB].get("last_ok_at") or self.boot_t)
+        if age < min(REPORT_TURN_S, REPORT_HOLD_S[0]):
+            return 0.0
         if not self._report_boards_ok(t):
             return 0.0
-        return t - (JOBS[REPORT_JOB].get("last_ok_at") or self.boot_t)
+        return age
 
     def _report_turn(self, due, t):
         """report-turn-0101: is it model-report's turn? Then it no longer yields to settle / settle-post /
         history while keeping its normal queue order (never jumps ahead of boards, collectors or settlement)."""
-        return self._report_age(due, t) >= REPORT_TURN_S and self._report_room(t)
+        return self._report_age(due, t) >= REPORT_TURN_S and self._report_room(t, boards_ok=True)
 
     def _yield_blocked(self, name, waiting, t=None):
         """`name` gives way to a due job in its yields_to (settle-post -> settle: they share the model-daily lock).
@@ -2947,6 +2953,7 @@ class Scheduler:
             self._borrowed_quote = None
             JOBS[name]["lane"] = False
         if name == "new-sports-member":
+            self._member_boot_until = 0.
             self._track_member_window(rc)
         spec, st = self.specs[name], JOBS[name]
         if spec["cls"] == EXCLUSIVE and ran > 0:
@@ -3062,8 +3069,9 @@ class Scheduler:
         settlement = self._settlement_turn(waiting, t)
         if settlement:
             due.sort(key=lambda n: n not in ("settle", "settle-post"))
-        report = self._report_turn(due, t)              # report-turn-0101: both False with the flag off
-        report_hold = REPORT_HOLD_S[0] <= self._report_age(due, t) < REPORT_HOLD_S[1]
+        report_age = self._report_age(waiting, t)       # report-turn-0101: 0 with the flag off
+        report = report_age >= REPORT_TURN_S and self._report_room(t, boards_ok=True)
+        report_hold = REPORT_HOLD_S[0] <= report_age < REPORT_HOLD_S[1]
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)

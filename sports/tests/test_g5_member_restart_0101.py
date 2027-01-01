@@ -514,14 +514,20 @@ def test_wall_cutoff_carries_pending_ud_sog_points_goals_assists_and_pr_sog_fact
             "SPORTS_NHL_PP_FACTS_1227": "0", "SPORTS_NHL_PENDING_CARRY_0101": pending_carry,
             "SPORTS_NHL_PP_STANDARD_HISTORY_0101": "1",
         }
+        from sports.new_sports import nhl_pending as npend
         if wall_cutoff:
             # Immediate wall-time cutoff inside member_research._attach (end = started + 7.0/11.0),
             # while member.build retains its normal outer budget_s so publish_hockey() still runs!
+            # Patch BOTH mr.time AND nhl_pending.time so the deadline does not depend on host uptime!
             ticks = iter([1000.0, 1000.0, 1000.0, 1050.0, 1050.0])
-            monkeypatch.setattr(mr, "time", SimpleNamespace(monotonic=lambda: next(ticks, 1050.0)))
+            fake_time = SimpleNamespace(monotonic=lambda: next(ticks, 1050.0))
+            monkeypatch.setattr(mr, "time", fake_time)
+            monkeypatch.setattr(npend, "time", fake_time)
             monkeypatch.setattr(mr, "process_time", lambda: 0.0)
         else:
-            monkeypatch.setattr(mr, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+            fake_time = SimpleNamespace(monotonic=lambda: 1000.0)
+            monkeypatch.setattr(mr, "time", fake_time)
+            monkeypatch.setattr(npend, "time", fake_time)
             monkeypatch.setattr(mr, "process_time", lambda: 0.0)
         monkeypatch.setenv("SPORTS_NHL_PENDING_CARRY_0101", pending_carry)
         rep = member.run(root, now=now_dt, env=env, sports=["nhl"], budget_s=60.0)
