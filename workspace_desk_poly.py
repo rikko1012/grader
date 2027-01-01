@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import re
+import sys
 import time
 
 import background_turn
@@ -38,6 +39,8 @@ DISCOVERY_S = 32
 MAX_MARKETS = 88
 MAX_PAGES = 24
 _LISTING_PAGES = 12
+_COMPACT_PAGES = 16
+_COMPACT_BYTES = 128 * 1024
 _GAMES = collections.OrderedDict()
 _LIMITS = {}
 _SENDS = collections.deque(maxlen=210)
@@ -741,10 +744,46 @@ def _snapshot(events,groups,sport,t,size,prior=None,*,after=None):
                   tuple(ids),tuple(fixtures),signature,tuple(stamps),prior.after if prior else after)
 
 
+def _listing_bytes(value):
+    """Conservative charge for the bounded tree of normalized listings.
+
+    Count every reference to shared data. An unknown shape gets no extra
+    slots. This measures retained objects, not the size of a response.
+    """
+    charge = sys.getsizeof(value)
+    if type(value) in (dict, collections.OrderedDict):
+        return charge + sum(_listing_bytes(k) + _listing_bytes(v) for k, v in value.items())
+    if type(value) in (tuple, list, set, frozenset):
+        return charge + sum(_listing_bytes(v) for v in value)
+    if type(value) in (str, int, float, bool, type(None)):
+        return charge
+    return _COMPACT_BYTES + 1
+
+
+def _within_listing_limit(key):
+    """Only use the small overflow for competing sports with active pagination."""
+    if len(_GAMES) <= _LISTING_PAGES:
+        return True
+    if len(_GAMES) > _COMPACT_PAGES:
+        return False
+    # Prefer an empty prior listing over allocating more space. Keep
+    # scheduling independent of retention, including every retry clock.
+    if any(k != key and not v[1][0] for k, v in _GAMES.items()):
+        return False
+    if not any(k[1] and v[1][0] for k, v in _GAMES.items()):
+        return False
+    if sum(len(q) for _, (groups, _), _ in _GAMES.values() for _, q in groups) > MAX_MARKETS:
+        return False
+    try:
+        return _listing_bytes(_GAMES) <= _COMPACT_BYTES
+    except (TypeError, RecursionError, OverflowError):
+        return False
+
+
 def _store(key,t,data,identities=None):
     _GAMES[key]=(t,data,identities)
     _GAMES.move_to_end(key)
-    while (len(_GAMES)>_LISTING_PAGES or (len(_GAMES)>1 and
+    while (not _within_listing_limit(key) or (len(_GAMES)>1 and
             sum(len(q) for _,(groups,_),_ in _GAMES.values() for _,q in groups)>3500)):
         victim=next((k for k,(_,v,_) in _GAMES.items() if k!=key and not v[0]),None)
         if victim is None:

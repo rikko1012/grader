@@ -39,12 +39,18 @@ def test_shared_paged_and_grouped(clock, n):
     source=reader(tape,clock)
     targets = [(s,0) for s in poly.SUPPORTED] + [("cbb",10),("cbb",20)]
     retry,until,shown = Counter(),Counter(),Counter()
+    peak_pages=0
     for second in range(7200):
         clock.t=T+second
         for key in targets:
             if second>=retry[key]:
                 row=source.read((*key,0))
                 assert row["state"]!="failed"
+                if len(poly._GAMES)>peak_pages:
+                    peak_pages=len(poly._GAMES)
+                    if peak_pages>12:
+                        assert peak_pages<=16 and poly._listing_bytes(poly._GAMES)<=128*1024
+                        assert sum(len(q) for _,(groups,_),_ in poly._GAMES.values() for _,q in groups)<=88
                 retry[key] = max(second+1,(row["retry"]+999)//1000-T)
                 until[key]=0
                 for game in row["games"]:
@@ -75,4 +81,10 @@ def test_shared_paged_and_grouped(clock, n):
         assert min(shown[s, 0] for s in tape.active) >= 7200*.95
         assert min(shown[key] for key in targets if key[1]) >= 7200*.25
         assert min(len(tape.listed[key]) for key in targets if key[1]) >= 20
-    assert len(poly._GAMES)<=12 and len(source.recent)<=16
+    assert len(source.recent)<=16
+    if n==14:
+        assert min(shown[s, 0] for s in tape.active) >= 7200*.89
+        assert min(shown[key] for key in targets if key[1]) >= 7200*.11
+        assert len(poly._GAMES)<=16
+    else:
+        assert len(poly._GAMES)<=12
