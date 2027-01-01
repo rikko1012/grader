@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -122,3 +123,73 @@ def test_the_switch_brings_the_waiting_read_back(log, monkeypatch):
     monkeypatch.setenv("SCOUT_PRICES_READY", "0")
     log.go.set()
     assert R.prices() == WANT and not log.file.exists()
+
+
+@pytest.fixture
+def similar(log, monkeypatch):
+    """One proven player line, independent of whether the team price reader has finished."""
+    import research_api as api
+    import research_focus as focus
+    import workspace_api as wa
+    from tests.test_matchup_board_pair_1231 import GAME, PICK
+
+    monkeypatch.setenv("SCOUT_PRICES_READY", "1")
+    monkeypatch.setattr(api, "on", lambda: True)
+    monkeypatch.setattr(wa, "_sport_q", lambda *a: "cs2")
+    monkeypatch.setattr(focus, "_anchor_source", lambda *a: (PICK, {}, None))
+    monkeypatch.setattr(focus, "_tag", lambda *a: {"player": "other"})
+    monkeypatch.setattr(R, "opponent_rows", lambda _: {"series": [GAME]})
+    monkeypatch.setattr(focus, "_picks", lambda *a, **kw: [PICK])
+    monkeypatch.setattr(R, "time", SimpleNamespace(time=time.time, monotonic=time.monotonic,
+                        sleep=lambda _: pytest.fail("Similar waited for the price scan")))
+    kept = []
+
+    def shared(key, fn, ttl, wait):
+        response = fn()
+        kept.append(response[2] if len(response) == 3 else ttl)
+        return response[:2]
+
+    srv = SimpleNamespace(shared=shared, studio_rate_ok=lambda *a, **k: True)
+    h = SimpleNamespace(send=lambda status, body, **k: (status, body))
+    q = dict(sport="cs2", book="underdog", tab="similar", id="xx", revision="1")
+
+    def read():
+        status, body = focus.get_focus(h, srv, q, "test", None, None)
+        assert status == 200
+        data = json.loads(body)["data"]
+        row, = data["rows"]
+        assert (row["value"], row["line"], row["projection"]) == (8, 12.5, 11.9)
+        return data, kept[-1]
+
+    return read
+
+
+@pytest.mark.parametrize("rows, expected", [
+    ([("hltv:123", "A Team", "B Team", .615)], .615),
+    (ROWS, None),  # the completed archive contains only other matches
+    ([], None),
+])
+def test_similar_only_retries_an_unfinished_price_read(similar, log, monkeypatch, rows, expected):
+    log.file.write_text(json.dumps(dict(model=moneyline.MODEL_VERSION, rows=[[123, "A Team", "B Team", .91]])))
+    wait = R._load_prices
+    monkeypatch.setattr(R, "_load_prices", lambda: wait() and rows)
+    partial, ttl = similar()
+    assert ttl == 1 and partial["archive_pending"] and partial["rows"][0]["win_p"] is None
+    assert similar() == (partial, 1)
+    log.go.set()
+    settle()
+    complete, ttl = similar()
+    assert len(log.reads) == 1 and ttl == 40 and "archive_pending" not in complete
+    assert complete["rows"] == [dict(partial["rows"][0], win_p=expected)]
+
+
+def test_similar_failed_price_read_and_verified_empty_override(similar, log, monkeypatch):
+    def unavailable():
+        raise OSError("temporarily unavailable")
+
+    monkeypatch.setattr(R, "_load_prices", unavailable)
+    partial, ttl = similar()
+    settle()
+    assert ttl == 1 and partial.pop("archive_pending") is True
+    monkeypatch.setattr(R, "prices", lambda: {})
+    assert similar() == (partial, 40)

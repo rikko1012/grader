@@ -22,6 +22,7 @@ import math
 import os
 import threading
 import time
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 
 import research_cache as cache
@@ -436,6 +437,22 @@ def pre_match_prices(rows, parse):
     return out
 
 
+class PendingPrices(dict):
+    """No verified snapshot yet. A completed search with no prices returns a plain dict."""
+
+
+_PEER_PRICES = ContextVar("cs2_peer_prices", default=False)
+
+
+def peer_prices():
+    """Similar can refresh a partial result, so skip the normal first-read wait on this request only."""
+    token = _PEER_PRICES.set(True)
+    try:
+        return prices()
+    finally:
+        _PEER_PRICES.reset(token)
+
+
 def prices():
     """{hltv match id (int): (team_a, team_b, prob_a)} - the last pre-match market chance logged per match. {} when none."""
     def read():
@@ -467,13 +484,18 @@ def prices():
                 threading.Thread(target=_prices_behind, args=(key, read), name="research-prices", daemon=True).start()
             except BaseException:                      # no thread to be had: the next reader tries again
                 _PRICES_BG[0] = False
+        if _PEER_PRICES.get():
+            # The reader may already have finished, including a valid empty result.
+            if kept is None:
+                kept = cache.peek(key)
+            return PendingPrices() if kept is None else kept
         until = time.time() + cache.WAIT               # no copy anywhere (the first start): as long as a second reader always waited
         while kept is None and time.time() < until and _PRICES_BG[0]:
             time.sleep(.02)
             kept = cache.peek(key)
         return kept or {}
     except (cache.Unavailable, cache.Busy):
-        return {}
+        return PendingPrices() if _PEER_PRICES.get() else {}
 
 
 _PRICES_LOCK, _PRICES_BG = threading.Lock(), [False]
