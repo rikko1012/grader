@@ -175,7 +175,7 @@ def test_collector_keeps_normal_bounded_requests_and_no_new_scoring_stat(box, tm
         def now(cls, tz=None):
             return datetime.fromisoformat(AT)
 
-    monkeypatch.delenv("SPORTS_NHL_GOALIE_HISTORY_0101", raising=False)
+    monkeypatch.setenv("SPORTS_NHL_GOALIE_HISTORY_0101", "1")
     monkeypatch.setattr(collect, "datetime", Clock)
     if fallback:
         for g, flag in zip(goalies(box), (False, True)):
@@ -253,12 +253,12 @@ def test_goalie_history_rollback_matches_original_rows_and_preserves_prior_revis
         for g, flag in zip(goalies(box), (False, True)):
             g["starter"] = flag
 
-    monkeypatch.delenv(switch, raising=False)
+    monkeypatch.setenv(switch, "1")
     first = refresh()
     assert first["new_rows"] > 0
     original = store.history(db, "nhl", pid, as_of=AT)[0]
     assert original["context"]["goalie_history"]["decision"] == "L"
-    monkeypatch.setenv(switch, "0")
+    monkeypatch.delenv(switch, raising=False)           # the default: nothing reads the field yet, so nothing stored is rewritten
     # Shutting off the writer cannot erase or retimestamp an earlier observation.
     assert store.history(db, "nhl", pid)[0] == original
     Clock.stamp = LATER
