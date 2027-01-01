@@ -6828,9 +6828,9 @@ export function mount(C) {
         research?'<span>Research only <b>0U for this entry</b></span>':'',
         modified?'<span>Pick multipliers apply. Check the final payout in Underdog.</span>':!hidePayout&&s.payout&&num(s.payout.multiple)?`<span>${s.decision?.kind==='research'?'Base payout':'All-hit payout'}${atGen} <b>${esc(s.payout.multiple)}×</b></span>`:'',
         !research&&!modified&&!anyWh&&s.ev&&num(s.ev.ev)?`<span>Expected return${atGen} <b>${pct(s.ev.ev)}</b></span>`:''].filter(Boolean).join('');
-      /* the printed chances multiplied can sit well above the all-hit chance: the slip says why beside the number, not only under About this batch */
+      /* the printed chances multiplied can sit well above the all-hit chance: the first slip says why beside the number, not only under About this batch */
       const times=s.legs.reduce((x,l)=>num(l.shown_p)?x*l.shown_p:NaN,1);
-      const careful=!anyWh&&num(s.all_hit)&&times-s.all_hit>=.03?'<p class="h-batch-why h-allhit-why">The all-hit chance is more cautious than the picks multiplied together: it weighs settled results and counts a push as no win.</p>':'';
+      const careful=i===0&&!anyWh&&num(s.all_hit)&&times-s.all_hit>=.03?'<p class="h-batch-why h-allhit-why">All-hit chance also weighs settled results, so it sits below the picks multiplied.</p>':'';
       const why=closed?`<small class="h-batch-closed" id="hub-batch-reason-${i}">${ss.state==='historical'?'Every game in this slip has started.':'A game in this slip has started.'} It cannot be opened. Generate a fresh batch for current lines.</small>`:'';
       const dis=closed?` disabled aria-describedby="hub-batch-reason-${i}"`:'';
       const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);

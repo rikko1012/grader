@@ -27,7 +27,7 @@ def made_and_tracked(p, fx, sports, name):
     assert "slips generated and rechecked" in said and not said.startswith("0 "), said
     assert not p.locator(".h-batch-state").inner_text().startswith("Needs"), p.locator(".h-batch-state").inner_text()
     assert p.locator("#hub-generated [data-hub=use-generated]").count() > 0
-    for card in p.locator("#hub-generated .h-generated-card").all():       # a slip total well under its picks multiplied says why, and only then
+    for card in p.locator("#hub-generated .h-generated-card").all()[:1]:       # a slip total well under its picks multiplied says why, and only then
         text = card.inner_text()
         hit = re.search(r"All-hit chance\s+([\d.]+)%", text)
         legs = [float(x) for x in re.findall(r"(?m)^([\d.]+)%$", text.split("All-hit chance")[1])][-2:] if hit else []
