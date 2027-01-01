@@ -1612,14 +1612,28 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
     return out
 
 
+def _stored_early(gdb, lg, espn_id, raw):
+    """The stored final cannot be read as a finished box and this body can."""
+    from . import listed_newest
+    if not listed_newest.grades_on():
+        return False
+    game = gdb.one("SELECT box_source, ended_at, state FROM sports_game_games WHERE league = ? AND event_id = ?", (lg["key"], espn_id))
+    comp = ((raw.get("header") or {}).get("competitions") or [{}])[0]
+    ended = (raw.get("meta") or {}).get("lastPlayWallClock")
+    return bool(game) and comp.get("boxscoreSource") == "full" and bool(ended) and not (
+        game["box_source"] == "full" and game["ended_at"] and game["state"] == "post")
+
+
 def _game_store_final(lg, espn_id, raw):
     """Store a final game in sports/games from the settlement's own ESPN body (first read only; never breaks
-    settlement). NFL play roles need one extra core-plays request per game - unique data, fetched once."""
+    settlement). NFL play roles need one extra core-plays request per game - unique data, fetched once.
+    SCOUT_LISTED_NEWEST_GRADES_1231=1 (off): a game stored before its box was whole is stored again from the first whole body.
+    listed_research leaves such a game out, so without this it stays out of every list row for good."""
     try:
         from .games import collect, store as game_store
         gdb = game_store.connect()
         try:
-            if not game_store.has_game(gdb, lg["key"], espn_id):
+            if not game_store.has_game(gdb, lg["key"], espn_id) or _stored_early(gdb, lg, espn_id, raw):
                 collect.ingest_body(gdb, lg, espn_id, raw)
         finally:
             gdb.close()

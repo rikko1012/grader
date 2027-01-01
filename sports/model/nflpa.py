@@ -33,6 +33,15 @@ def on(league, stat=None, model="sm-1"):
             and os.environ.get("SPORTS_NFL_PA1", "1").strip().lower() not in ("0", "false", "no", "off"))
 
 
+def order_on():
+    """SPORTS service: SCOUT_LINE_ORDER_1231=1 (off until the owner decides: it moves printed chances). A line BETWEEN two main lines is
+    scaled like the main lines themselves, v x its own log-odds. Tied to the nearest main line it kept its whole raw step from there, so
+    next to the other main line Under 50.5 could print less than Under 49.5. Scaled, the corrected chances follow the raw ones: Over never
+    rises and Under never falls as the line goes up, and at each main line both rules give the same number. Outside the main lines
+    nothing changes."""
+    return os.environ.get("SCOUT_LINE_ORDER_1231", "0").strip() == "1"
+
+
 def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
@@ -74,7 +83,7 @@ def adjust(stat, po, pu, pp, mu, line, main, ref):
     if not main:
         why = "not-a-main-line"
         near = min(ref, key=lambda r: (abs(r[0] - a), r[0])) if ref else None
-        if near:
+        if near and not (order_on() and min(r[0] for r in ref) < a < max(r[0] for r in ref)):
             a, lg = near[0], lg - (1 - v) * near[1]
         else:
             lg *= v
