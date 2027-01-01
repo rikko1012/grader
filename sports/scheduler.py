@@ -422,6 +422,24 @@ KALSHI_TURN_RUN_MAX_S = 120.0
 CORE_FIRST_MAX_S = 1800.0
 
 
+# report-turn-0101 (SPORTS_REPORT_TURN_0101, DEFAULT ON; "0" = every start exactly as before). Live 2027-01-01 05:53Z:
+# model-report, last finished 02:20Z, was deferred by 'yield' on every tick: settle, settle-post or history is nearly always
+# due, or falls due within its own ~300 s run, so the yield never aged out and the service's 10,800 s alarm rang. From
+# REPORT_TURN_S after its last success it no longer yields and stands ahead of the jobs it yielded to, whenever
+# _report_room says that no board job would be late because of it.
+REPORT_JOB = "model-report"
+REPORT_TURN_S = 6600.0
+# Its 450 MB seldom fit beside the rest, so between these two ages no run of REPORT_AFTER starts before it (one that runs
+# goes on). Only work no member waits for: never a board, a collector, a price reader, settle, model-forward or
+# new-sports-shadow (the hockey / college board drops a forecast that job has not confirmed in time).
+REPORT_HOLD_S = (7200.0, 10200.0)
+REPORT_AFTER = frozenset(("settle-post", "history", "results-public", "results-ledger", "mapping-audit", "player-context",
+                          "archive"))
+REPORT_BOARDS = {"ui-snapshots-nba": 1800.0, "ui-snapshots-nfl": 1800.0}    # board build -> its age limit, seconds
+# Replayed for 48 h and NOT shipped (the boards' longest ages grew): a turn from 6,000 s with a 1,200 s board limit; never
+# when model-forward falls due during the run (the report then runs right behind it and the builds wait for both).
+
+
 def lock_handoff_on(env=None):
     """SPORTS_SCHED_LOCK_HANDOFF (sched-sweep-1212, default ON): "0" / "off" = no hand-off (the scheduler as before)."""
     return _flag_on("SPORTS_SCHED_LOCK_HANDOFF", True, env)
@@ -1266,6 +1284,7 @@ def cadence_every(cadence, now_ts, snap_root=None):
 
 # ---------------------------------------------------------------------------------------------------- scheduler
 class Scheduler:
+    report_turn = False         # report-turn-0101 (set in __init__)
     lane = frozenset()          # r9-1204: the collector-lane jobs (set in __init__; empty = lane off)
     lane_on = False
     _member_until = 0.0  # No active reservation before startup, including capacity-only schedulers.
@@ -1290,6 +1309,7 @@ class Scheduler:
         self.starve_s = _env_num("SPORTS_JOB_STARVE_S", 3600.0)
         # sched-1204 (module docstring "Starvation fixes"): each behind its own flag, read when the Scheduler is built
         self.yield_aging = yield_aging_on()
+        self.report_turn = _flag_on("SPORTS_REPORT_TURN_0101", True)
         self.yield_max_s = _env_num("SPORTS_JOB_YIELD_MAX_S", 600.0)
         self.triggers = triggers or TRIGGERS
         self._hold_pass = {}                            # sched-launch-1210: job -> exclusive wait it passed (hold_max_s)
@@ -2376,6 +2396,41 @@ class Scheduler:
         ns = JOBS[name]["next_start"]
         return 0.0 if ns is None else max(0.0, t - ns)
 
+    def _report_room(self, t):
+        """May model-report start now? Each NBA / NFL board build, were it to wait for the whole run, would still publish
+        inside its age limit; and the hockey / college board job is running, so that this start never comes just before
+        its turn and the memory for its next turn stays free."""
+        if (JOBS.get("new-sports-member") or {}).get("enabled") and "new-sports-member" not in self.running:
+            return False
+        run = max(JOBS[REPORT_JOB].get("recent_ran_s") or [self.specs[REPORT_JOB]["timeout_s"]])
+        for n, limit in REPORT_BOARDS.items():
+            st = JOBS.get(n) or {}
+            if n not in self.specs or not st.get("enabled") or n in self.running:
+                continue
+            own = max(st.get("recent_ran_s") or [self.specs[n].get("timeout_s") or 0])
+            if t - (st.get("last_ok_at") or self.boot_t) + run + 2 * own > limit:
+                return False                            # (its rows are as old as the start of its last good run)
+        return self.reserved() + self.specs[REPORT_JOB]["cap_mb"] <= self.budget
+
+    def _report_age(self, due, t):
+        """Seconds since model-report's last success while it is due (0 = not due, or the flag is off)."""
+        if not self.report_turn or REPORT_JOB not in due:
+            return 0.0
+        return t - (JOBS[REPORT_JOB].get("last_ok_at") or self.boot_t)
+
+    def _report_turn(self, due, t):
+        """report-turn-0101: is it model-report's turn? Then it goes (in `due`, in place) before the first job it yields to
+        or shares a lock with; the jobs ahead of those, the board builds among them, keep their places."""
+        if not self._report_age(due, t) >= REPORT_TURN_S or not self._report_room(t):
+            return False
+        spec = self.specs[REPORT_JOB]
+        mine = set(spec["locks"])
+        due.remove(REPORT_JOB)
+        at = next((i for i, n in enumerate(due) if n in spec["yields_to"] or mine & set(self.specs[n].get("locks") or ())),
+                  len(due))
+        due.insert(at, REPORT_JOB)
+        return True
+
     def _yield_blocked(self, name, waiting, t=None):
         """`name` gives way to a due job in its yields_to (settle-post -> settle: they share the model-daily lock).
         sched-1204 yield aging (SPORTS_SCHED_YIELD_AGING, default on): not to a due job that has itself waited
@@ -2876,6 +2931,8 @@ class Scheduler:
         settlement = self._settlement_turn(waiting, t)
         if settlement:
             due.sort(key=lambda n: n not in ("settle", "settle-post"))
+        report = self._report_turn(due, t)              # report-turn-0101: both False with the flag off
+        report_hold = REPORT_HOLD_S[0] <= self._report_age(due, t) < REPORT_HOLD_S[1]
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
@@ -2918,7 +2975,8 @@ class Scheduler:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "stopping")
                 continue
-            if self._yield_blocked(name, waiting, t):
+            if (name in REPORT_AFTER and report_hold and REPORT_JOB not in self.running) or (
+                    not (report and name == REPORT_JOB) and self._yield_blocked(name, waiting, t)):
                 # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due (an aged
                 # yield, SPORTS_SCHED_YIELD_AGING, never expires into a due / soon-due member-facing job either: settle
                 # on Standard, where it has urgent_after_s)
