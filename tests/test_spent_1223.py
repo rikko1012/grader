@@ -219,3 +219,19 @@ def test_a_part_that_cannot_be_compared_leaves_the_rows_as_they_are(monkeypatch)
 def test_the_server_runs_the_sweeper():
     from pathlib import Path
     assert 'name="spent-copies"' in Path(__file__).resolve().parents[1].joinpath("server.py").read_text(encoding="utf-8")
+
+
+def test_the_board_behind_an_earlier_pool_leaves_with_that_pool(kept, monkeypatch):
+    """mem-0101: a soccer board of 146 MB stayed up to 15 minutes after its pool had left, and nothing could read it."""
+    hit, board = (b"pool",), {"body": b"old", "index": {}}
+    monkeypatch.setattr(workspace_api, "_LAG", {"soccer": {"snap": board, "hit": hit, "mark": None, "new_at": None}})
+    monkeypatch.setitem(workspace_api._SLIP_POOL, "soccer", hit)
+    srv = types.SimpleNamespace(_RESULTS={})
+    spent.sweep(srv, 1000.0)
+    spent.sweep(srv, 1000.0 + spent.HOLD_S + 1)
+    assert "soccer" in workspace_api._LAG                          # its pool is in memory: members still read from it
+    workspace_api._SLIP_POOL.pop("soccer")
+    spent.sweep(srv, 2000.0)
+    assert "soccer" in workspace_api._LAG                          # never at once: a pool may be changing hands
+    spent.sweep(srv, 2000.0 + spent.HOLD_S + 1)
+    assert "soccer" not in workspace_api._LAG

@@ -132,6 +132,9 @@ def _refused(srv, now):
             s = _snap(sport)
             if s is not None and not api._pool_matches(c, s, sport):
                 yield "slip pool", api._SLIP_POOL, sport, c
+        for sport, c in _items(getattr(api, "_LAG", None)):      # the board an earlier pool came from: every reader asks for that very pool first
+            if c["hit"] is not api._SLIP_POOL.get(sport):
+                yield "last pool", api._LAG, sport, c
     ev = _mod("workspace_ev")
     if ev is not None:
         for name, store, at in (("ev legs", ev._LEGS, 1), ("ev prices", ev._FAIR, 0)):
