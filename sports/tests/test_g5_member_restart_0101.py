@@ -185,15 +185,19 @@ def test_cpu_priority_gives_builders_nice_5_and_heavy_background_bg_nice(monkeyp
         jobs = sched.default_jobs()
         for name in ("new-sports-member", "ui-snapshots-nba", "ui-snapshots-nfl",
                      "new-sports-quotes", "new-sports-underdog", "soccer-quotes",
-                     "tennis-quotes", "books", "picks-ingest", "slips-ingest"):
+                     "tennis-quotes", "books", "picks-ingest", "slips-ingest",
+                     "ingest-nba", "ingest-nfl", "ingest-kalshi", "archive"):
             assert sched.child_nice(jobs[name]) == 5, name
-        for name in ("archive-verify", "archive", "results-public", "results-ledger",
+        for name in ("archive-verify", "results-public", "results-ledger",
                      "grades-daily", "model-report", "model-forward", "history",
                      "prebuilt", "sheets", "player-context", "mapping-audit",
                      "new-sports-shadow"):
             assert sched.child_nice(jobs[name]) == sched.BG_NICE == 10, name
-        for name in ("settle", "settle-post", "ingest-nba", "ingest-nfl", "ingest-kalshi",
-                     "picks-settle", "slips-settle", "new-sports-import", "new-sports-history"):
+        for name in ("settle", "settle-post", "picks-settle", "slips-settle", "new-sports-import", "new-sports-history"):
+            assert sched.child_nice(jobs[name]) == 10, name
+
+        monkeypatch.setenv("SPORTS_NICE_HOLD_0101", "0")
+        for name in ("ingest-nba", "ingest-nfl", "ingest-kalshi", "archive"):
             assert sched.child_nice(jobs[name]) == 10, name
 
         # Rollback flag=0 restores nice 10 for every single job
