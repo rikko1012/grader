@@ -24,6 +24,7 @@ READS = 3                  # price reads without a slot at one time, over all sp
 SMALL_MB = 32              # a price read, or a join: each proven under this with the largest saved board and a 4.8 MB price file
 BOARD_MB = 440             # the largest board turn: this much must stay free beside ours
 HOLD_S = 900               # server.shared's own longest wait for somebody else's build
+READ_MAX_S = 60.0          # upper bound waiting on a hung provider read (never hold a slot or 32 MB forever)
 _PERMITS = threading.BoundedSemaphore(READS)
 _LOCK = threading.Lock()
 _READS = {}                # sport -> its running or just finished read
@@ -120,8 +121,7 @@ def prices_for(srv, sport):
         read = _READS.get(sport)
         if not read or read.declined or (read.done.is_set() and time.monotonic() - read.ended >= srv.FAIL_KEEP):
             return None
-    read.done.wait()
-    if read.failed:
+    if not read.done.wait(READ_MAX_S) or read.failed:
         raise RuntimeError("team prices unavailable")
     return None if read.declined else read.result
 
@@ -212,9 +212,17 @@ class Job:
             if state != "ready" or not self._matches():
                 return False
             self.prices = prices_in_memory(self.srv, self.sport)
-            if self.prices is None and (self.read is None or self.read.done.is_set()):
-                self.read = _start(self.srv, self.sport)
-                return self.read is not None
+            if self.prices is None:
+                if self.read is not None and not self.read.declined and not self.read.done.is_set():
+                    return True
+                with _LOCK:
+                    existing = _READS.get(self.sport)
+                    if existing and not existing.declined and (
+                            not existing.done.is_set() or time.monotonic() - existing.ended < self.srv.FAIL_KEEP):
+                        self.read = existing
+                        return True
+                self.permit = _PERMITS.acquire(False)
+                return self.permit
             return True
         except Exception:                    # noqa: BLE001
             return False
@@ -236,10 +244,12 @@ class Job:
                 if snap and team_odds.events_of(self.sport, snap, self.record):
                     prices = self.prices or prices_in_memory(self.srv, self.sport)
                     if prices is None:
-                        if self.read is None:
+                        if self.read is None or (self.read.done.is_set() and time.monotonic() - self.read.ended >= self.srv.FAIL_KEEP):
                             permit, self.permit = self.permit, False
                             self.read = _start(self.srv, self.sport, permit)
-                        if self.read is None or not self.read.done.wait(max(0., end - time.monotonic())) or self.read.failed:
+                        wait_s = min(READ_MAX_S, max(0., end - time.monotonic()))
+                        if (self.read is None or not self.read.done.wait(wait_s)
+                                or self.read.failed or self.read.declined or self.read.result is None):
                             return UNAVAILABLE
                         prices = self.read.result
                 return 200, team_odds.encode(team_odds.payload(self.srv, self.sport, snap, self.record, prices=prices))

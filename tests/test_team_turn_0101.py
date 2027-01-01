@@ -480,3 +480,43 @@ def test_one_record_per_match_is_read_with_the_same_result(site, monkeypatch, sp
     monkeypatch.setattr(team, "index_record", lambda x: reads.append(1) or real(x))
     after = team.board_events(snap, team.index_record)
     assert list(after.items()) == list(before.items()) and len(after) == 4 and len(reads) < 30
+
+
+def test_declined_or_none_read_in_finish_never_runs_unguarded_load(site, monkeypatch):
+    """Audit Bug A: if read.begun.wait(1) timed out before optional_turn declined the read,
+    Job.finish() must return UNAVAILABLE rather than calling team_odds.payload(..., prices=None)
+    synchronously without a permit or heavy slot."""
+    snap = site.board("nhl")
+    job = team_turn.Job(server, "nhl", lambda: snap, team.index_record)
+    declined = team_turn._Read()
+    declined.declined = True
+    declined.ended = time.monotonic()
+    declined.begun.set()
+    declined.done.set()
+    job.read = declined
+    monkeypatch.setattr(team, "poly_read", lambda *a, **k: pytest.fail("unguarded synchronous read"))
+    assert job.finish() == team_turn.UNAVAILABLE
+
+
+def test_hung_price_read_is_bounded_by_read_max_s(site, monkeypatch):
+    """Audit Bug B: a hung provider read must not hold a heavy slot forever in prices_for()
+    or hold 32 MB + _INFLIGHT for 900 s in Job.finish()."""
+    snap = site.board("nhl")
+    monkeypatch.setattr(team_turn, "READ_MAX_S", 0.15)
+    hung = team_turn._Read()
+    hung.begun.set()
+    with team_turn._LOCK:
+        team_turn._READS["nhl"] = hung
+
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="team prices unavailable"):
+        team_turn.prices_for(server, "nhl")
+    assert time.monotonic() - t0 < 1.0
+
+    job = team_turn.Job(server, "nhl", lambda: snap, team.index_record)
+    job.read = hung
+    t1 = time.monotonic()
+    assert job.finish() == team_turn.UNAVAILABLE
+    assert time.monotonic() - t1 < 1.0
+    assert not membudget._OPTIONAL_RESERVED
+    hung.done.set()
