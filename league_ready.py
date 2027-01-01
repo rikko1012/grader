@@ -675,7 +675,14 @@ def _keep(srv, sport, body, snap, src, checked=None):
             comparisons_end = until                                 # no one-second floor on an actual attached quote
     elif cur or b'"novig_rows":' in body or b'"comparison_rows":' in body:
         until = now + UNKNOWN_S
-        unknown_prices = True
+        # A contended attach can return the unmodified published NHL board
+        # while the comparison cache still belongs to a different document.
+        # Keep the prompt retry. Only the original bytes have native deadlines
+        # we can prove without that cache, including at process handoff.
+        native = (sport == "nhl" and cur and cur[0] is not body and body is rows is snap.get("body")
+                  and snap.get("pub") and snap.get("built_at") and now < (snap.get("price_due") or 0) < float("inf")
+                  and all(key not in body for key in (b'"novig_rows"', b'"comparison_rows"', b'"exchange_rows"')))
+        unknown_prices = not native
     price_rows_until = until
     import member_coverage
     base = cur[0] if cur and cur[5] is rows else None
