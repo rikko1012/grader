@@ -249,7 +249,7 @@ export function panels(X) {
   function sports(r, doc) {
     const S = doc?.sports_card;
     if (!S) return [];
-    const out = [], ln = Number(r.offer.line), stat = esc(statName(r)), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
+    const out = [], ln = Number(r.offer.line), dp = ln === 0.5 ? 2 : 1, stat = esc(statName(r)), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
     /* lw-1209: a card opened from a withheld row prints no chance - no distribution chart, no ladder - even when the doc it read
        is newer (the line moved and the moved line is unheld: same offer id) or its own record is withheld */
     const fc = S.forecast, det = r.scout?.chance_withheld || doc?.record?.scout?.chance_withheld ? null : S.detail;
@@ -266,8 +266,11 @@ export function panels(X) {
     if (fc) {
       const interval = X.forecastRange?.(r.scout, fc.interval, fc.mean)
         && X.forecastRange(doc?.record?.scout, fc.interval, fc.mean);
+      const remade = !!fc.at && !!fc.projection_at && Date.parse(fc.projection_at) !== Date.parse(fc.at);
       let h = kv([['Projected', num(fc.mean) ? `<b>${n(fc.mean, 1)}</b>` : null], ['80% range', interval ? `${esc(interval[0])}–${esc(interval[1])}${fc.median != null ? ` · median ${esc(fc.median)}` : ''}` : null],
-        ['Projected at', fc.projection_at ? esc(when(fc.projection_at)) : fc.at ? esc(when(fc.at)) : null],
+        /* the chance and the projection can be made hours apart: each time has its own name */
+        [remade ? 'Chance forecast made' : 'Forecast made', fc.at ? esc(when(fc.at)) : null],
+        ['Projection updated', remade || !fc.at && fc.projection_at ? esc(when(fc.projection_at)) : null],
         /* fc-confirm-1204: the last forward run that re-made this forecast from the same inputs (only when later) */
         ['Re-checked with the same inputs', fc.confirmed_at && Date.parse(fc.confirmed_at) > Date.parse(fc.at || '') ? esc(when(fc.confirmed_at)) : null]]);
       const bins = (det?.bins || []).filter(b => b[2] > 0.0005);
@@ -279,28 +282,33 @@ export function panels(X) {
       /* sweep-1212: the rung at this line is the board's own chance; a calibrated board chance (ladder_scope "this_line") has no
          chance at other lines to print, so only this line is listed */
       const one = det?.ladder_scope === 'this_line';
-      if ((det?.ladder || []).length) h += `<p class="h-fx-lab">${one ? 'At this line' : 'At another line'}</p>` + table(['Line', 'Over', 'Under', 'Push'], det.ladder.map(x => `<tr class="${x.line === ln ? 'is-selected' : ''}"><td>${esc(x.line)}${x.stored ? ' <small>this forecast</small>' : ''}</td><td>${pct(x.p_over)}</td><td>${pct(x.p_under)}</td><td>${pct(x.p_push)}</td></tr>`)) + note(one ? 'The chance shown on the board for this line. Each offered line’s chance is calibrated at that line, so other lines are not listed.' : 'Every line is read from this forecast’s one distribution. Other books may not offer these lines.');
+      /* the card's chance can hold more than this model (book prices, recent form): then these numbers are the model's alone */
+      const sc = r.scout || {}, rung = (det?.ladder || []).find(x => x.line === ln);
+      /* NBA: the sport's own chance, and so the rung, is already the model and the book prices together (grade_every _together says so) */
+      const mixed = sc.ap !== 'model+books' && (sc.validation?.books > 0 || (!sc.ap || sc.ap === 'model') && /^Our model and \d+ /.test(sc.validation?.detail || ''));
+      const differs = sc.ap === 'model+books' || !!rung && num(rung.p_over) && num(sc.p_over) && Math.abs(rung.p_over - sc.p_over) >= 0.0005, apart = differs && !mixed;
+      if ((det?.ladder || []).length) h += `<p class="h-fx-lab">${one ? 'At this line' : 'At another line'}</p>` + table(['Line', 'Over', 'Under', 'Push'], det.ladder.map(x => `<tr class="${x.line === ln ? 'is-selected' : ''}"><td>${esc(x.line)}${x.stored ? ' <small>this forecast</small>' : ''}</td><td>${pct(x.p_over)}</td><td>${pct(x.p_under)}</td><td>${pct(x.p_push)}</td></tr>`)) + note(apart ? 'This model’s own chance. The card’s chance at the top is a separate number.' : differs ? 'The card’s chance at the top is a separate number.' : one ? 'The chance shown on the board for this line. Each offered line’s chance is calibrated at that line, so other lines are not listed.' : 'Every line is read from this forecast’s one distribution. Other books may not offer these lines.');
       if ((fc.inputs || []).length) h += `<p class="h-fx-lab">Inputs the model used</p>` + table(['Input', 'Value'], fc.inputs.map(x => `<tr><td>${esc(x.label)}${x.definition ? `<small class="h-fx-def">${esc(x.definition)}</small>` : ''}</td><td>${x.value == null ? '–' : esc(String(x.value))}</td></tr>`));
-      const why = (fc.reasons || []).filter(c => !/^gp_band:/.test(c) && !/^gp:/.test(c)).map(c => REASONS[c] || c).filter(t => !HEDGE.test(t));
+      const why = (fc.reasons || []).filter(c => !/^gp_band:/.test(c) && !/^gp:/.test(c)).map(c => c !== 'statistical_only' || !apart && !mixed ? REASONS[c] : mixed ? 'The projection is built from the player’s own game statistics. The chance also holds book prices.' : 'Built from the player’s own game statistics.').filter(t => t && !HEDGE.test(t));
       if (why.length) h += `<p class="h-fx-lab">Why this number</p><ul class="h-fx-ul">${why.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
       if ((fc.contributions || []).length) h += table(['Computed contribution', 'Effect'], fc.contributions.map(c => `<tr><td>${esc(c.label)}</td><td>${n(c.value, 2)}</td></tr>`));
-      out.push(sec('sp-forecast', 'Grader projection', h, true));
+      out.push(sec('sp-forecast', apart ? (/books/.test(sc.ap || '') ? 'Our model before prices' : 'Our model alone') : 'Grader projection', h, true));
     }
     if (games.length) {
       const seasons = games.filter(g => g.pl), season = seasons.length ? seasons[0].s : null, sg = games.filter(g => g.s === season);
       const w = [[5, summary(games, ln, 5)], [10, summary(games, ln, 10)], [20, summary(games, ln, 20)], ['Season', summary(sg, ln, null)]].filter(([, s]) => s.n);
       const dnp = games.slice(0, 20).filter(g => !g.pl).length;
-      let h = table(['Window', 'Games', 'Mean', 'Median', 'Spread', `At ${esc(r.offer.line)}`], w.map(([k, s]) => `<tr><td>${k === 'Season' ? 'Season' : 'L' + k}</td><td>${s.n}</td><td>${n(s.mean, 1)}</td><td>${n(s.median, 1)}</td><td><span class="h-nw">sd ${n(s.sd, 1)}</span> · <span class="h-nw">${n(s.min, 0)}–${n(s.max, 0)}</span></td><td><span class="h-nw">Over ${s.over}</span> · <span class="h-nw">Under ${s.under}</span>${s.push ? ` · <span class="h-nw">Push ${s.push}</span>` : ''}</td></tr>`));
+      let h = table(['Window', 'Games', 'Mean', 'Median', 'Spread', `At ${esc(r.offer.line)}`], w.map(([k, s]) => `<tr><td>${k === 'Season' ? 'Season' : 'L' + k}</td><td>${s.n}</td><td>${n(s.mean, dp)}</td><td>${n(s.median, 1)}</td><td><span class="h-nw">sd ${n(s.sd, 1)}</span> · <span class="h-nw">${n(s.min, 0)}–${n(s.max, 0)}</span></td><td><span class="h-nw">Over ${s.over}</span> · <span class="h-nw">Under ${s.under}</span>${s.push ? ` · <span class="h-nw">Push ${s.push}</span>` : ''}</td></tr>`));
       if (dnp) h += note(`Did not play in ${dnp} of the team’s last 20 games (not counted).`);
       const sp = splits(games, ln, opp);
-      if (sp.length) h += `<p class="h-fx-lab">Splits (last ${Math.min(82, games.filter(g => g.pl).length)} games held)</p>` + table(['Split', 'Games', 'Mean', 'Median', 'Over', 'Under', 'Push'], sp.map(x => `<tr><td>${esc(x.label)}</td><td>${x.n}</td><td>${n(x.mean, 1)}</td><td>${n(x.median, 1)}</td><td>${x.over}</td><td>${x.under}</td><td>${x.push}</td></tr>`)) + note('Descriptive only: splits move the projection only after a chronological test.');
+      if (sp.length) h += `<p class="h-fx-lab">Splits (last ${Math.min(82, games.filter(g => g.pl).length)} games held)</p>` + table(['Split', 'Games', 'Mean', 'Median', 'Over', 'Under', 'Push'], sp.map(x => `<tr><td>${esc(x.label)}</td><td>${x.n}</td><td>${n(x.mean, dp)}</td><td>${n(x.median, 1)}</td><td>${x.over}</td><td>${x.under}</td><td>${x.push}</td></tr>`)) + note('Descriptive only: splits move the projection only after a chronological test.');
       out.push(sec('sp-splits', `History and splits · ${statName(r)}`, h, true));
     }
     /* matchup: opponent defence vs position (the factor engine's rows) and his own games vs tonight's opponent */
     const dv = eng.filter(x => DVP[x.key]);
     const vs = games.filter(g => g.pl && num(g.v) && opp && g.o === opp), sm = vs.length ? summary(vs, ln, null) : null, dec = sm ? sm.over + sm.under : 0;
     const mu = (dv.length ? `<p class="h-fx-lab">${esc(opp || 'Opponent')} defense vs position</p><ul class="h-fx-ul">${dv.map(x => `<li>${esc(x.label)}: <b>${x.key === 'dvp' || x.key === 'opp_pos_allowed' ? n(x.value, 2) + '× the league average allowed' : /rank/.test(x.key) ? '#' + n(x.value, 0) : n(x.value, 1) + ' per game'}</b>${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</li>`).join('')}</ul>` : '')
-      + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${dayYear(sm.from)} – ${dayYear(sm.to)}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
+      + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${dayYear(sm.from)} – ${dayYear(sm.to)}</small>`], ['Average', `${n(sm.mean, dp)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
         [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over in ${pct(sm.over / dec)} of ${dec} decided` : ''}`]]) : '');
     if (mu) out.push(sec('sp-matchup', `Matchup · ${statName(r)}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
     /* minutes / opportunity trend and the opportunity averages by window */
@@ -310,7 +318,8 @@ export function panels(X) {
       const mx = Math.max(...tr.map(g => g.p), 1);
       oh += `<div class="h-fx-spark" role="img" aria-label="${esc(S.part_label)} in the last ${tr.length} games">${tr.map(g => `<i style="height:${Math.max(4, Math.round(g.p / mx * 100))}%" title="${dayYear(g.d)}: ${esc(g.p)}"></i>`).join('')}</div>` + note(`${esc(S.part_label)}, last ${tr.length} games (oldest left). Last 3: ${n(pAvg(3), 1)} · last 10: ${n(pAvg(10), 1)}.`);
     }
-    const stats = (S.stats || []).filter(x => (x.windows || []).length);
+    /* football: a workload that is 0 in every window is not this player's job (the Role tab's own rule) */
+    const stats = (S.stats || []).filter(x => (x.windows || []).length && !(/^(nfl|cfb)$/.test(r.sport) && x.windows.every(w => w.mean === 0)));
     if (stats.length) oh += table(['Per game', ...stats[0].windows.map(w => esc(w.window))], stats.map(x => `<tr><td>${esc(x.label)}</td>${x.windows.map(w => `<td>${n(w.mean, 1)} <small>n=${esc(w.n)}</small></td>`).join('')}</tr>`));
     /* audit-cards-1210 (NBA): the minutes / role change leads this panel, and the panel is the first context panel (before the
        splits) whenever it has something to show. Values from the factor engine's own rows, weight 0. */
@@ -350,6 +359,8 @@ export function panels(X) {
     if (num(o.mult) && o.mult !== 1) return {html: `<b>${o.mult.toFixed(2)}×</b> <small>payout</small>`, mult: o.mult};
     return {html: kind === 'pickem' ? 'Standard' : 'Listed'};
   }
+  /* an exchange's bid and ask in cents; with one of them missing the other says which it is */
+  const pairCents = v => String(v).replace(/^\s*(\S*)\s*\/\s*(\S*)\s*$/, (m, b, a) => {const c = x => Number(x) >= 0 && Number(x) <= 1 ? +(Number(x) * 100).toFixed(1) + '¢' : x;return b && a ? c(b) + ' / ' + c(a) : a ? 'ask ' + c(a) : b ? 'bid ' + c(b) : m;});
   function oddsRows(r, doc, ctx) {
     const rows = [], seen = new Set(), base = p => String(p || '').split(':').pop().toLowerCase();
     const add = x => {const k = base(x.platform) + '|' + x.line + '|' + (/^standard$/i.test(x.type || '') ? '' : x.type || '');   /* the app's own row and the player file's copy of it are one line */if (seen.has(k)) return;seen.add(k);rows.push(x);};
@@ -364,14 +375,14 @@ export function panels(X) {
     }
     for (const q of doc?.sports_card?.quotes || []) {   // NBA / NFL: every book quote the player file holds for this market
       const side = s => !s || !Object.keys(s).length ? null : {offered: s.offered !== false, dec: s.price_format === 'decimal' && num(s.price) ? s.price : null,
-        bidask: s.bid != null || s.ask != null ? `${s.bid ?? '–'} / ${s.ask ?? '–'}` : null, mult: num(s.multiplier) ? s.multiplier : null};
+        bidask: s.bid != null || s.ask != null ? pairCents(`${s.bid ?? ''} / ${s.ask ?? ''}`) : null, mult: num(s.multiplier) ? s.multiplier : null};
       const v = q.variant && !['standard', 'balanced', 'main', 'ladder_rung'].includes(q.variant) ? String(q.variant).replace(/_/g, ' ') : '';
       add({platform: q.platform, label: q.label || (ctx.bookLabel ? ctx.bookLabel(q.platform) : q.platform), line: q.line, type: v, kind: q.over?.price_format === 'decimal' || q.under?.price_format === 'decimal' ? 'book' : 'pickem',
            over: side(q.over), under: side(q.under), seen: q.seen_at});
     }
     const mb = doc?.market_books;                 // sportsbooks and exchanges at this line and others
     for (const b of [...(mb?.same || []), ...(mb?.other || [])]) {
-      const one = v => v == null ? null : typeof v === 'number' ? {offered: true, dec: v} : {offered: true, bidask: String(v)};
+      const one = v => v == null ? null : typeof v === 'number' ? {offered: true, dec: v} : {offered: true, bidask: pairCents(v)};
       add({platform: b.platform, label: b.platform_label, line: b.line, type: b.kind === 'mid' ? 'exchange' : '', kind: 'book', over: one(b.over), under: one(b.under), seen: b.seen_at});
     }
     for (const [label, line, bk, o, u] of ctx.extra || []) add({platform: bk, label, line, type: '', kind: 'pickem', over: o == null ? null : {offered: true, text: o || 'Listed'}, under: u == null ? null : {offered: true, text: u || 'Listed'}, seen: null});

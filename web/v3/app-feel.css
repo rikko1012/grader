@@ -413,3 +413,19 @@ html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p
   &[data-v3tab=maps] > .v3p-tmh :is(.sc-muted,.v3p-tmh-note,td,small,.v3p-tmh-stats span,.sc-src) {font-size:15px}
   &[data-v3tab=maps] > .v3p-tmh td.sc-num small {white-space:nowrap}
 }
+
+/* small-1231: the last words under 15 px (11.25 pt on the glass) on the Results, Maps, Lines and Matchup tabs, every sport */
+html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-card > #hub-detail.v3p-l3 {
+  & > .v3p-top2 .v3s-tools + .v3p-c2__sum,& > .v3p-top2 .v3s-tools + .v3p-c2__sum b {font-size:15px}
+  & .sc-errbox :is(p,.sc-btn) {font-size:15px}
+  & .sc-errbox .sc-btn {min-height:60px}
+  & .rx-oprice button[data-split-action=odds] {font-size:15px;min-height:60px}
+  &[data-v3tab=lines] > #hub-card-body {
+    & > .h-target-open {font-size:15px;min-height:60px}
+    & .h-best-lines :is(th,td,td b,td small,li b,li span,.h-sec-head small) {font-size:15px!important}
+    & .h-best-lines .h-history-note {font-size:15px!important}
+  }
+  /* The league stays beside the sport and breaks inside its own column; the date follows. */
+  & .v3p-meta > :is(.sc-chip,.sc-muted,b) {font-size:15px}
+  & .v3p-meta > .sc-muted {max-width:calc(100% - 100px);text-wrap:balance}
+}

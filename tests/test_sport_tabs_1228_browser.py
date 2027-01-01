@@ -20,6 +20,7 @@ def slate(phone, monkeypatch):  # noqa: F811
     monkeypatch.setenv('SCOUT_MY_SPORTS', '1')
     now = time.time()
     data = {s: [line(i, now, s)] for i, s in enumerate(GAMES, 1)}
+    pace = {'lines': 0}
 
     def serve(route):
         url = urlsplit(route.request.url)
@@ -31,13 +32,18 @@ def slate(phone, monkeypatch):  # noqa: F811
             me['features']['new_sports'] = {s: s.upper() for s in ('cbb', 'cfb', 'nhl')}
             return route.fulfill(json=me)
         if key == 'sport-lines' and sport in data:
+            time.sleep(pace['lines'])  # answers go out one after another: each sport arrives this much after the one before
             return route.fulfill(json={'sport': sport, 'books': ['underdog'] if data[sport] else []})
         if key == 'board' and sport in data:
             return route.fulfill(content_type='application/json', body=board_of(data[sport], sport, board_at=stamp(now)))
         route.fallback()
 
-    def launch(sport='nhl', width=320):
+    def launch(sport='nhl', width=320, lines_every=0, before=None):
+        pace['lines'] = lines_every
+
         def setup(p):
+            if before:
+                p.add_init_script(before)
             p.route(re.compile(r'/api/upgrade/(?:me|board|sport-lines)(?:[?]|$)'), serve)
         p = phone(path='/#/board?sport=' + sport, w=width, h=844, setup=setup, wait=None)
         p.locator(ROW if data[sport] else '#hub-empty .h-empty-title').first.wait_for()
@@ -59,6 +65,11 @@ POSITION = """() => {
   return {id:on.dataset.id, left:b.left-strip.left, right:strip.right-b.right, clear, tap:on.contains(hit),
           fits:b.width>0 && b.left>=strip.left-1 && b.right<=strip.right+1 && clear && on.contains(hit)};
 }"""
+
+
+def says(p, text):
+    """the Sports button says this; its first number waits a second, so a read at once finds the plain 'Sports'"""
+    p.wait_for_function("t => document.querySelector('.rx-sport-list').textContent.trim() === t", arg=text)
 
 
 def selected(p, sport):
@@ -160,8 +171,8 @@ def test_numbers_and_the_sort_note_wait_for_the_board(slate):
     launch, _ = slate
     p = launch('nhl', 390)
     selected(p, 'nhl')
-    p.wait_for_function("n => document.querySelector('.rx-sport-list').textContent.trim() === n + ' sports'", arg=len(GAMES))
-    full = p.locator('.rx-sport-list').inner_text().strip()
+    full = f'{len(GAMES)} sports'
+    says(p, full)
     p.evaluate("""() => {
       window.said = []; window.notes = [];
       const look = () => {
@@ -178,6 +189,35 @@ def test_numbers_and_the_sort_note_wait_for_the_board(slate):
     p.wait_for_timeout(600)
     assert p.evaluate('said') == [full]
     assert p.evaluate('notes') == []
+    assert not p.errors
+
+
+# From the first frame of the page: what the Sports button says and how many sports with lines stand in the row.
+WATCH = """(() => {
+  window.said = []; window.stood = [];
+  const look = () => {
+    const b = document.querySelector('.rx-sport-list'), n = b && !b.hidden ? b.textContent.trim() : '';
+    const row = document.querySelectorAll('#hub-sports button[data-hub=sport][data-id]:not([data-id=all]):not([data-inventory]):not([hidden]):not(:disabled)').length;
+    if (n && said.at(-1) !== n) said.push(n);
+    if (row && stood.at(-1) !== row) stood.push(row);
+    requestAnimationFrame(look);
+  };
+  look();
+})()"""
+
+
+def test_button_never_says_one_sport_while_eight_arrive(slate):
+    """The same recording, the cold start: the open sport was in the row alone for a moment and the button said
+    '1 sport' until the other seven had answered. The first number waits a second; the row climbs, the button does not."""
+    launch, _ = slate
+    p = launch('nhl', 390, lines_every=.15, before=WATCH)
+    selected(p, 'nhl')
+    says(p, f'{len(GAMES)} sports')
+    p.wait_for_timeout(1200)
+    said, stood = p.evaluate('[said, stood]')
+    assert stood[0] < len(GAMES) and stood[-1] == len(GAMES), stood  # the row did climb: this is the case of the recording
+    assert '1 sport' not in said, (said, stood)
+    assert said[-1] == f'{len(GAMES)} sports' and said[0] in ('Sports', said[-1]), (said, stood)
     assert not p.errors
 
 
@@ -219,7 +259,7 @@ def test_empty_current_sport_is_listed_but_not_counted_as_having_lines(slate):
     p = launch()
     selected(p, 'nhl')
     picker = p.locator('.rx-sport-list')
-    assert picker.inner_text().strip() == '7 sports'
+    says(p, '7 sports')
     assert picker.get_attribute('aria-label') == 'Choose a sport, 7 sports with lines'
     picker.tap()
     option = p.locator(SHEET + '[data-rid=nhl]')
@@ -286,7 +326,7 @@ def test_explicit_link_waits_for_approved_sport_and_respects_a_tap(phone, monkey
     if resolution in ('empty', 'recheck filled'):
         p.locator('#hub-empty .h-empty-title').filter(has_text='No MLB lines right now').wait_for()
         selected(p, 'mlb')
-        assert p.locator('.rx-sport-list').inner_text().strip() == '2 sports'
+        says(p, '2 sports')
         assert 'sport=mlb' in p.url
     elif shared:
         p.wait_for_function("/This prop is no longer on the board. The board shows the current lines/.test(document.getElementById('u-toast')?.textContent||'')")

@@ -3,9 +3,15 @@
 Only the member's history reads this data. There is no new fixture ID, guessed
 set count, model input, regrade or price. A new athlete needs two completed
 tour matches with independent, pre-start identities from that same provider.
+
+Third way (Dec 31, sports/tennis_name_links.py): both full names of the listed
+match exist exactly once in the two tour schedules and in the same tour. Such
+a log is past results only: no form projection, chance or letter is made of
+it (workspace_expansion). SCOUT_TENNIS_NAME_LINKS=0 on either service ends it.
 """
 from datetime import datetime
 import math
+import os
 import re
 
 from . import expansion_context
@@ -33,6 +39,10 @@ _NUMBER = r"[1-9][0-9]{0,19}"
 _UD_PLAYER = r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
 _TOUR_PLAYER = re.compile(rf"(atp|wta):player:espn:{_NUMBER}")
 MAX_AGE = 180 * 86400
+# The app's player ids whose name link was found wrong by hand. Never linked by name again.
+NAME_REFUSED = frozenset()
+NAME_RULE = "name-1"
+_NAME_FIELDS = frozenset(("rule", "provider", "event", "name", "rival", "athlete", "rival_id"))
 
 
 def provider_id(value, app, *, player=False):
@@ -128,6 +138,29 @@ def athlete(o, proof=None, now=None):
         return
 
 
+def names_on():
+    return os.environ.get("SCOUT_TENNIS_NAME_LINKS", "1") != "0"
+
+
+def nameable(o):
+    """A plain singles line over the full match whose player has no reviewed link."""
+    return (names_on() and singles(o) and o["scope"] == "full_game"
+            and o["player_id"] not in _PLAYERS and o["player_id"] not in NAME_REFUSED)
+
+
+def named(o, link):
+    """The athlete of a link by name. Every word of the receipt has to be this very line's."""
+    if (not nameable(o) or not isinstance(link, dict) or link.keys() != _NAME_FIELDS
+            or not all(isinstance(v, str) for v in link.values()) or link["rule"] != NAME_RULE
+            or link["provider"] != o["player_id"] or link["event"] != o["event_id"]
+            or link["name"] != o["player"] or link["rival"] != o["opponent"]):
+        return
+    who, rival = link["athlete"], link["rival_id"]
+    if (_TOUR_PLAYER.fullmatch(who) and _TOUR_PLAYER.fullmatch(rival) and who != rival
+            and who[:3] == rival[:3] and on_tour(o, who[:3])):
+        return who
+
+
 def _stamp(s):
     dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
     if dt.tzinfo is None:
@@ -165,8 +198,9 @@ def games(o, block, now):
             from . import tennis_challenger_log
             return tennis_challenger_log.games(o, block, now)
         stamp = _stamp(block["as_of"])
-        pid = athlete(o, block.get("proof"), stamp)
-        if not pid or pid != block.get("athlete"):
+        by_name = "name_link" in block
+        pid = named(o, block["name_link"]) if by_name else athlete(o, block.get("proof"), stamp)
+        if not pid or pid != block.get("athlete") or by_name and "proof" in block:
             return []
         dynamic = o["player_id"] not in _PLAYERS
         if (not 0 <= now - stamp < 1200 or not now < _stamp(o["start"])
@@ -182,7 +216,7 @@ def games(o, block, now):
                 not dynamic or not isinstance(cards, dict) or len(cards) != len(rows)):
             return []
         seen = set()
-        evidence = {v["match"]: v for v in block["proof"]} if dynamic else {}
+        evidence = {v["match"]: v for v in block["proof"]} if dynamic and not by_name else {}
         last = stamp
         tour = pid[:3]
         for g in rows:

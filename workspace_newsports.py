@@ -664,7 +664,7 @@ def _college_projection(row, sc):
     sc.update(projection=p["mean"], projection_model=p["model"], projection_at=f["forecast_at"],
               rotation={k: p[k] for k in ("minutes", "games", "starts", "five_fouls")})
     sc["read_rev"] = f["id"] + "-" + hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:12]
-    msg = f"Minutes and scoring rates from {p['games']} games. The chance uses a separate distribution."
+    msg = f"Minutes and scoring rates from {p['games']} games. The chance is worked out separately from this projection."
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 
 
@@ -772,7 +772,7 @@ def _use_workload(row, rec, sibling=None):
         return
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
-    msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
+    msg = f"{source} across {n} games inform this total. The chance is worked out separately from this projection."
     # rr-1221: read_rev follows what the card shows, not the sealed digest. The seal binds join.evaluated_at /
     # expires_at / *_age_s, which every renewal of an unchanged quote rewrites (~20 s snapshots vs a 60 s board
     # poll), so the card refused its own board row as "offer changed". SCOUT_NS_READREV_STABLE=0 = old digest.

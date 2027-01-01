@@ -52,6 +52,16 @@ def test_a_quarter_line_keeps_both_decimals():
     assert genie.sure("how often did it go over 2.8", "Shots", 2.75, "soccer", "") is None        # another line is no question about this one
 
 
+# ---------------------------------------------------------------- a list that can miss games (truth-1231)
+
+def test_a_list_that_can_miss_games_is_not_called_the_last_results():
+    d = doc(sport="nfl", history={"tally": {"n": 9, "over": 1, "under": 8, "push": 0}, "avg": 0.1, "series": []})
+    assert "1 of the last 9 results went Over 38.5" in said(d, "how often did it hit?", topics=["history"])[0]
+    d["record"] = dict(d["record"], history_part=True)
+    text, cards = said(d, "how often did it hit?", topics=["history"])
+    assert "1 of 9 results went Over 38.5" in text and cards[0]["small"].startswith("results went Over 38.5")
+
+
 # ---------------------------------------------------------------- fewer games saved than asked for
 
 LATEST = "Only the latest {} results are counted in this answer."

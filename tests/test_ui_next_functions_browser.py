@@ -10,6 +10,7 @@ columns change the row's layout):
 Each test runs the same fixture on the design before it (UI_NEXT=0) and asserts the redesign shows the same text and builds the same
 URL. Display only: nothing here reads or changes a grade. Phone controls a test touches are at least 44px."""
 from datetime import datetime, timezone
+import re
 
 import pytest
 
@@ -692,6 +693,34 @@ def test_no_empty_game_log_message_when_the_card_has_counts(browser, live, size)
         assert "went over in 6 of the last 10" in txt, txt[:300]
         assert "no comparable game log" not in txt, txt[:600]
         assert not p.errors
+
+
+@SIZES
+def test_a_list_that_can_miss_games_is_not_called_the_last_ones(browser, live, size):
+    """truth-1231: history_part on the row (touchdowns, longest plays, quarters): the count stays, "the last" goes."""
+    def part(route):
+        resp = route.fetch()
+        if resp.status != 200:
+            return route.fulfill(response=resp)
+        d = resp.json()
+        for r in [d.get("record"), *(d.get("records") or [])]:
+            if isinstance(r, dict):
+                r["history_part"] = True
+        route.fulfill(response=resp, json=d, headers={k: v for k, v in resp.headers.items() if k.lower() not in ("content-length", "content-encoding")})
+    live.mp.setenv("UI_NEXT", "1")
+    c = context(browser, live, size)
+    try:
+        c.route(re.compile(r".*/api/upgrade/(line|board)([?].*)?$"), part)            # before the first page: the board is kept on the device
+        p = open_page(c, live, "/", size)
+        p.wait_for_selector("#hub-rows tr[data-record] .h-player", timeout=30000)
+        p.locator("#hub-rows tr.h-row", has_text="vargo").first.locator(".h-player").click()
+        p.wait_for_selector("#hub-detail .h-why", timeout=20000)
+        p.wait_for_timeout(1500)
+        txt = flat(p.locator("#hub-card-body").inner_text())
+        assert "went over in 6 of 10 at" in txt and "of the last" not in txt, txt[:900]
+        assert not p.errors
+    finally:
+        c.close()
 
 
 # --------------------------- bug 3 (owner 2026-11-12, "Not offered"): NBA / NFL lines where the app does not offer Grader's side

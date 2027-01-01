@@ -746,7 +746,7 @@ def usable(x, side):
 
 
 def rank(lines, side, now):
-    """(main lines best first, other rungs, verdict) for one side. verdict: {"kind": "only"|"same"|"better", "line", "books":
+    """(main lines best first, other rungs, verdict) for one side. verdict: {"kind": "only"|"same"|"offered"|"better"|"price", "line", "books":
     [labels at the best line], "book" the one to name, "price": {"book", "price", "price_kind"} the best comparable price there}."""
     live = [x for x in lines if now < x["_end"]]
     up = side == "under"
@@ -774,6 +774,14 @@ def rank(lines, side, now):
                       "price_kind": priced[0]["price_kind"]}
     elif kind == "price":
         v = None                                 # the only other numbers are far rungs, never compared: nothing is claimed
+    # One number everywhere, but a book that does not take this side is no "same": name the ones that do.
+    if v and kind == "same" and any(not x[side] and not x.get("reported") for x in mains):
+        have = [x for x in mains if x[side]]
+        if not have:
+            return mains, other, None
+        v.update(kind="offered", book=have[0]["book"], label=have[0]["book_label"], books=[x["book"] for x in have])
+        if any(x.get("reported") for x in mains):
+            v["unsure"] = True                   # a book whose sides are not known is there too: nobody is "only"
     return mains, other, v
 
 

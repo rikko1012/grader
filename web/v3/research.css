@@ -1173,6 +1173,7 @@ html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.rx-sport-list{
   background:color-mix(in srgb,var(--pg-left) 7%,var(--sc-s1))
 }
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.rx-sport-list[hidden]{display:none!important}
+.rx-sport-list>span[data-room]::after{content:attr(data-room);display:block;height:0;overflow:hidden;visibility:hidden;white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.rx-sport-list:is(:focus-visible,:hover,[aria-expanded=true]){
   background:color-mix(in srgb,var(--pg-left) 14%,var(--sc-s1));border-color:var(--pg-left)
 }

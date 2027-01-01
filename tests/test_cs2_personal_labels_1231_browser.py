@@ -158,8 +158,8 @@ def test_prop_grader_says_add_0u(cs2, env, width, height, ua):  # noqa: F811
     box = add.evaluate(SEEN, ".c2-ans")
     assert box["text"] == "Add 0U" and box["font"] * box["z"] >= 11 and box["inside"] and box["fits"] and (ua != APP or min(box["w"], box["h"]) * box["z"] >= 44), box
     tap(p, add)
-    sync_api.expect(add).to_have_text("On your slip")
-    sync_api.expect(add).to_have_accessible_name("On your slip")
+    sync_api.expect(add).to_have_text("On slip")
+    sync_api.expect(add).to_have_accessible_name("On slip")
     assert legs(p) == [[env.of(MIXED)["id"], "over", 32.5]] and not p.errors, p.errors
     other = env.of(SECOND, 1, "hs")
     p.evaluate("([n]) => { location.hash = '#/tools?v3=grader&p=' + n + '&l=13.5&t=hs&bk=underdog'; }", [other["nick"]])
@@ -217,7 +217,7 @@ def test_best_prices_says_add_0u_as_the_first_page(cs2, env, monkeypatch, width,
         x = env.of(MIXED, i, "hs")
         assert ev_add(p, x, side).evaluate("b=>b.outerHTML") == EV_PLAIN.format(id="cs2|underdog|" + x["id"], side=side, name=x["nick"], word=side.title(), line="13.5")
     plain = ev_add(p, env.of(MIXED, stat="hs")).evaluate(SEEN, ".ev-row")
-    assert (plain["font"], plain["w"], plain["h"]) == (0, 44, 44) if width < 720 else plain["text"] == "+ Slip", plain
+    assert (plain["font"], plain["w"], plain["h"]) == ((0, 84, 60) if ua == APP else (0, 44, 44)) if width < 720 else plain["text"] == "+ Slip", plain
     if ua == DESKTOP:
         own.click()
     else:

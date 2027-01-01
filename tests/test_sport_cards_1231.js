@@ -22,8 +22,8 @@ const cases = {
       scout: {side: 'under', projection: 1.2, p_side: .6, p_under: .6, ap: 'model'}};
     const H = {detailDoc: {h2h: {opponent: 'ZZZ', n: 1, over: 0, under: 0, push: 1, avg: 1}}};
     const env = {num, esc, H, C: {printedChanceOf: (x, s) => x.scout['p_' + s], chanceNote: () => '', tallies: () => ({})}, pct: v => (100 * v).toFixed(1) + '%',
-      sideWord: s => s === 'over' ? 'Over' : 'Under', PX: () => ({}), visibleSiblings: () => [], ctxRows: () => [], ctxVal: () => null, ctxRow: () => null, windowTally: () => null, offFact: () => null, usageOf: () => null};
-    const {whyFacts} = load(HUB, ['whyFacts', 'decidedOf', 'countOf', 'pushNote', 'f1'], env), text = () => JSON.stringify(whyFacts(r));
+      sideWord: s => s === 'over' ? 'Over' : 'Under', PX: () => ({}), visibleSiblings: () => [], ctxRows: () => [], ctxVal: () => null, ctxRow: () => null, windowTally: () => null, offFact: () => null, usageOf: () => null, dotaFP: () => false};
+    const {whyFacts} = load(HUB, ['whyFacts', 'decidedOf', 'countOf', 'pushNote', 'f1', 'resF', 'lowCount'], env), text = () => JSON.stringify(whyFacts(r));
     assert.match(text(), /Vs ZZZ: 1 past meeting, landed on the line/);
     assert.doesNotMatch(text(), /0<\/b> of|1 meetings/);
     Object.assign(H.detailDoc.h2h, {n: 2, push: 2});
@@ -87,7 +87,7 @@ const cases = {
       C: {PLATFORMS: {underdog: {}, fanduel: {kind: 'decimal'}}, lineLabel: () => 'Demon', oneSided: () => null, verdictText: () => ''}, age: () => '', PX: () => ({odds: () => ''}),
       pxCtx: () => ({}), mxDoc: () => doc, mxRow: () => edge, bestOf: () => best, visibleSiblings: () => quotes, myBooks: x => x, bestLinesHtml: r => fns.bestLinesHtml(r),
       mxWhy: () => doc.why || 'No sportsbook prices this line right now.', mxSay: () => 'edge', ptsText: () => '+1.0'};
-    const fns = load(HUB, ['bestLinesHtml', 'sportsbookId'], env), {linesHtml} = load(HUB, ['linesHtml', 'sportsbookId'], env);
+    const fns = load(HUB, ['bestLinesHtml', 'sportsbookId', 'askCents'], env), {linesHtml} = load(HUB, ['linesHtml', 'sportsbookId', 'askCents'], env);
     const all = r => { env.H.detailDoc = {market: {available: false, reason: none}}; quotes = [r]; return linesHtml(r); };
     const demon = row('prizepicks', on(), off); demon.market.line_type = 'demon';
     doc = {why: 'Market edge is measured on NBA and NFL lines.'};
@@ -263,7 +263,7 @@ const cases = {
     assert.equal(unitOf({sport: 'soccer'}, 1), 'match'); assert.equal(unitOf({sport: 'soccer'}, 4), 'matches'); assert.equal(unitOf({sport: 'nba'}, 4), 'games');
     assert.equal(unitOf({sport: 'val'}, 1), 'series'); assert.equal(unitOf({sport: 'cod'}, 4), 'series');
     const r = {scout: {chance_withheld: true, validation: {detail: "The model used none of this player's past games at this stat, so Grader shows no chance on this line"}}};
-    assert.equal(ownNone(r), true); assert.equal(ownNone({scout: {...r.scout, chance_withheld: false}}), false); assert.equal(ownNone({}), false);
+    assert.equal(ownNone(r), true); assert.equal(ownNone({scout: {...r.scout, chance_withheld: false, side: 'over', p_side: .6}}), false); assert.equal(ownNone({}), false);
     const V = {}, src = require('./sport_cards_harness').read(PLAYER), at = src.indexOf('  V.researchNote = '), fn = src.slice(at, src.indexOf('\n', at));
     new Function('V', 'ownNone', fn)(V, ownNone);
     assert.equal(V.researchNote(r, 'Results are shown. The estimate uses the last 0 games.'), 'Results are shown.');

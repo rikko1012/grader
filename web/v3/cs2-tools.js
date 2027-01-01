@@ -298,7 +298,7 @@
       fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</div>' +
       (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
       (lines.some(Boolean) ? '<ul class="c2-say">' + lines.filter(Boolean).map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
-      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On your slip' : own ? 'Add 0U' : 'Add to slip', (own ? ' data-own-0u aria-label="' + esc(own) + '"' : '') + (can && !onSlip ? '' : ' disabled'), 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
+      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On slip' : own ? 'Add 0U' : 'Add to slip', (own ? ' data-own-0u aria-label="' + esc(own) + '"' : '') + (can && !onSlip ? '' : ' disabled'), 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
   }
   function paintAnswer() {
     const el = $('#c2-out'), a = G.a, d = G.d;

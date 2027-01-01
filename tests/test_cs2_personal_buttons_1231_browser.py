@@ -139,7 +139,7 @@ def test_installed_add_labels(app, webkit, env, monkeypatch, width, height, them
         assert dock.locator(".v3p-dock-s").inner_text() == "Add"
         sync_api.expect(dock).to_have_accessible_name(re.compile(r"^Add (Over|Under) "))
     tap(p, dock)
-    sync_api.expect(dock.locator(".v3p-dock-s")).to_have_text("Added")
+    sync_api.expect(dock.locator(".v3p-dock-s")).to_have_text("On slip")
     sync_api.expect(dock).to_have_accessible_name(re.compile("On slip", re.I))
     sync_api.expect(quick).to_have_class(re.compile(r"\bis-on\b"))
     assert p.evaluate("window.GraderDistinct.legs().map(l=>l.row_id)") == [rid]

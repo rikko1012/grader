@@ -720,7 +720,7 @@ def _card(topic, doc, side, q):
         t = h.get("tally") or (rec.get("history") or {}).get("l10")
         if not t or not t.get("n") or not _num(line):
             return None
-        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"latest results went {sd} {at}" + (f". {_few(t['n'], h['few'])}" if h.get("few") else ""),
+        out = {"big": f"{(t.get('under') if side == 'under' else t.get('over')) or 0} of {t['n']}", "small": f"{'' if rec.get('history_part') else 'latest '}results went {sd} {at}" + (f". {_few(t['n'], h['few'])}" if h.get("few") else ""),
                "rows": ([["Average", _tenth(h["avg"])]] if _num(h.get("avg")) else []) + ([["Pushed", str(t["push"])]] if t.get("push") else [])}
         vals = [g.get("value") for g in (h.get("series") or [])[:t["n"]] if isinstance(g, dict)]
         if len(vals) == t["n"] and all(map(_num, vals)) and sum(v > line for v in vals) == t.get("over") and sum(v < line for v in vals) == t.get("under"):
@@ -956,7 +956,8 @@ def _say(topic, doc, side, q):
         if not t or not t.get("n"):
             return ["Past results at this line are not available."]
         hits = t.get("under") if side == "under" else t.get("over")
-        out = [f"{hits} of the last {t['n']} results went {_cap(side)} {at}" + (f"; {t['push']} pushed." if t.get("push") else ".")]
+        last = "" if rec.get("history_part") else "the last "
+        out = [f"{hits} of {last}{t['n']} results went {_cap(side)} {at}" + (f"; {t['push']} pushed." if t.get("push") else ".")]
         avg = (doc.get("history") or {}).get("avg")
         if _num(avg):
             out.append(f"The average over those results is {_tenth(avg)}.")

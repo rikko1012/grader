@@ -772,7 +772,7 @@
    // While a board or the list of sports is still arriving both numbers climb
   // ("1 sport", "3 sports", "8 sports"). Show the last complete number, or
   // none, until the answer is there. Never wait longer than eight seconds.
-  let arrivingSince=0,settleTimer=0,settledSports=null,fewerSince=0,settledApps=null;
+  let arrivingSince=0,settleTimer=0,settledSports=null,fewerSince=0,firstSince=0,settledApps=null;
   const settleLater=()=>{if(!settleTimer)settleTimer=setTimeout(()=>{settleTimer=0;paintSports();paintApps();},250);};
   function arriving(){
     if(!H.loading&&!sportsBar?.querySelector('[data-reserving]')){arrivingSince=0;return false;}
@@ -837,14 +837,21 @@
      if(!arriving()){
       // A tap on another sport takes one out of the row for a moment. A
       // smaller number counts only once it has stood for two seconds.
-      if(count<(settledSports||0)){
+      // The very first number waits a second, so the button never says
+      // "1 sport" while the other sports are on their way.
+      if(settledSports===null&&count){
+        if(!firstSince)firstSince=Date.now();
+        if(Date.now()-firstSince<1000)settleLater();
+        else settledSports=count;
+      }else if(count<(settledSports||0)){
         if(!fewerSince)fewerSince=Date.now();
         if(Date.now()-fewerSince<2000)settleLater();
         else{settledSports=count;fewerSince=0;}
-      }else{settledSports=count;fewerSince=0;}
+      }else{settledSports=count||null;fewerSince=0;}
     }
     const shown=settledSports?settledSports+(settledSports===1?' sport':' sports'):'Sports';
-    const content='<span>'+shown+'</span>'+icon('down',15);
+    // The room of the coming number is kept from the start: the row beside it does not move when it is said.
+    const content='<span'+(!settledSports&&count?' data-room="'+label+'"':'')+'>'+shown+'</span>'+icon('down',15);
      if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
       anchorSport(all);
      if(!open)return;
@@ -1747,7 +1754,7 @@
      const sp=activeSp(), st=catalogState(), c=archive();
      defenseMatches=new Map();
      const pool=(c?.defense||[]).filter(x=>D.comparable(x,c));
-     let hint=c?.at?'Per player per '+c.unit+' over 120 days · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed '+(digital.has(sp)?'maps':'games')+'.';
+     let hint=c?.at?'Per player per '+c.unit+' over 120 days'+(c.scope==='regulation'?', regulation time':'')+' · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed '+(digital.has(sp)?'maps':'games')+'.';
      const title=headerSport('Defense',hint);
      if(!pool.length)return title+empty(st==='loading'?'Loading opponent results…':'No comparable teams in this sample','Only complete samples from the same sport, competition and stat can be ranked.',st!=='loading'?button('retryIndex','Check again'):'');
      const opts=a=>[...new Set(a)].sort();
@@ -1758,7 +1765,7 @@
      if(!stats.includes(market))market=['kills','pts','points','rec_yds','sog','shots'].find(s=>stats.includes(s))||stats[0];
      const positions=opts(eligible.filter(x=>x[1]===market).map(x=>x[8]));
      if(!positions.includes(position))position=positions[0]||'';
-     const filters=subNav((leagues.length>1?sel('league',competition,leagues.map(x=>[x,x||spName(sp)]),'Competition'):'')+
+     const filters=subNav((leagues.length>1?sel('league',competition,leagues.map(x=>[x,c.labels[x]||x||spName(sp)]),'Competition'):'')+
         sel('stat',market,stats.map(x=>[x,c.labels[x]||x]),'Stat allowed')+
         (positions.length>1?sel('position',position,positions.map(x=>[x,x||'All roles']),'Role'):'')+
         sel('rank',orderDef,[['soft','Most allowed'],['tough','Least allowed'],['today','On this board first']],'Order opponent ranks'));

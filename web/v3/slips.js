@@ -280,6 +280,7 @@
           }).join('') + '</ul></div>';
         }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length === 5 ? '1 more player matches “' : (who.length - 4) + ' more players match “') + esc(raw) + '”. Type the full name.</p>' : '');
       }).join('');
+      if (window.scoutAdded) window.scoutAdded();                                 /* a line that is on the slip already says so */
     }
     box.querySelector('.sb-check__go').addEventListener('click', search);
     box.querySelector('.sb-check__clr').addEventListener('click', function () { asked++; inp.value = ''; out.innerHTML = ''; inp.focus(); });

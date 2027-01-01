@@ -126,7 +126,7 @@
      const add=el.querySelector('[data-cs=add]'), open=openLegs(s), rest=left(s);
      if(add){
        const have=open.length>0&&!rest.length, wait=rest.length>0&&rest.every(l=>l.wait),
-         text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On your slip':wait?(rest.length>1?'Lines':'Line')+' changed':'Add to my slip';
+         text=S.adding===s.id?'Adding':!open.length?'Every pick closed':have?'On slip':wait?(rest.length>1?'Lines':'Line')+' changed':'Add to my slip';
        put('[data-cs=add]>span',text);
        add.disabled=!open.length||S.adding===s.id;add.toggleAttribute('data-have',have);add.toggleAttribute('data-wait',wait);      // a tap says when they can be added
      }
@@ -530,7 +530,7 @@
        if(slip)place(group,shareButton('saved',slip));
      }
    }
-   // My slip changed or one of these pages was drawn again: the buttons there, and "On your slip" on the cards here.
+   // My slip changed or one of these pages was drawn again: the buttons there, and "On slip" on the cards here.
    const watch=new MutationObserver(()=>{decorate();if(onPage())for(const el of cards.values())sync(el,el._slip);});
    for(const id of ['hub-studio-body','hub-slip-content','hub-generated','hub-picks-body'])if($(id))watch.observe($(id),{childList:true});
    if($('hub-card'))new MutationObserver(tick).observe($('hub-card'),{attributes:true,attributeFilter:['hidden']});      // back from a player card

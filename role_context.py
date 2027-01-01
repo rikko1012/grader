@@ -94,6 +94,34 @@ def _personal(data, hist, now):
 
 
 
+def _spots(text, sport):
+    """The basic positions behind a listed one: "G" and "Shooting guards" share the shooting guard. None: not a known word."""
+    known = {"nba": _HOOPS, "wnba": _HOOPS, "cbb": _HOOPS, "nfl": _FOOTBALL, "cfb": _FOOTBALL, "nhl": _HOCKEY}.get(sport, {})
+    words = str(text or "").strip().upper()
+    words = _PLURAL.get(words, words)
+    found = [known.get(w) for w in words.split("-")]
+    return set("".join(f + " " for f in found).split()) if all(found) else None
+
+
+_PLURAL = {"POINT GUARDS": "PG", "SHOOTING GUARDS": "SG", "GUARDS": "G", "SMALL FORWARDS": "SF", "POWER FORWARDS": "PF", "FORWARDS": "F",
+           "CENTERS": "C", "GUARD-FORWARDS": "G-F", "FORWARD-CENTERS": "F-C", "QUARTERBACKS": "QB", "RUNNING BACKS": "RB",
+           "FULLBACKS": "FB", "WIDE RECEIVERS": "WR", "TIGHT ENDS": "TE", "KICKERS": "K", "PUNTERS": "P", "DEFENSIVE BACKS": "DB",
+           "DEFENSIVE ENDS": "DE", "DEFENSIVE LINEMEN": "DL", "DEFENSIVE TACKLES": "DT", "LINEBACKERS": "LB", "CORNERBACKS": "CB",
+           "SAFETIES": "S", "OUTSIDE LINEBACKERS": "OLB", "INSIDE LINEBACKERS": "ILB", "LEFT WINGS": "LW", "RIGHT WINGS": "RW",
+           "DEFENSEMEN": "D", "STARTING GOALIES": "G"}
+_HOOPS = {"PG": "PG", "SG": "SG", "G": "PG SG", "SF": "SF", "PF": "PF", "F": "SF PF", "C": "C"}
+_FOOTBALL = {"QB": "QB", "RB": "RB", "HB": "RB", "FB": "FB", "WR": "WR", "TE": "TE", "K": "K", "PK": "K", "P": "P",
+             "CB": "CB", "S": "S", "SAF": "S", "FS": "S", "SS": "S", "DB": "CB S", "DE": "DE", "DT": "DT", "NT": "DT", "DL": "DE DT",
+             "LB": "ILB OLB", "ILB": "ILB", "MLB": "ILB", "OLB": "OLB"}
+_HOCKEY = {"C": "C", "L": "LW", "LW": "LW", "R": "RW", "RW": "RW", "F": "C LW RW", "D": "D", "G": "G"}
+
+
+def _same_position(listed, group, sport):
+    """The card names one position. A comparison with another one is left out; an unknown word decides nothing."""
+    a, b = _spots(listed, sport), _spots(group, sport)
+    return not a or not b or bool(a & b)
+
+
 def _context(doc, now):
     rec = doc["record"]
     sport = rec["sport"]
@@ -137,6 +165,8 @@ def _context(doc, now):
         role = table["players"][pid]
     group = table["cohorts"][role]
     if sport == "cs2" and p.get("role") and p["role"].split(" · ")[0] != role:
+        return
+    if not _same_position(p.get("role"), group["label"], sport):
         return
     cell = group["markets"][key]
     n, games, mean = cell["players"], cell["games"], cell["avg"]

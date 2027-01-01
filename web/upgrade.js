@@ -1926,7 +1926,7 @@
         return;
       }
       if(e?.type==='click'){e.preventDefault();e.stopImmediatePropagation();}
-      box.close();stop();say(reason);
+      box.close();stop();say(typeof reason==='function'?reason():reason);
     }
     box.addEventListener('close',stop,{signal});
     box.addEventListener('click',check,{capture:true,signal});
@@ -1975,8 +1975,8 @@
     };
     /* research_only alone is no reason here: it keeps a row from Grader's own picks. addRefusal says whether the member may hold it, and the
        server's check says whether it opens. What the row itself is stopped for, in its own words; "" for a clock, a price or a moved line */
+    const said = (l, why) => `Not opened: ${l.player}. ${/[.!?]$/.test(why) ? why : why + "."} No picks were sent.`;
     function refusal() {
-      const said = (l, why) => `Not opened: ${l.player}. ${/[.!?]$/.test(why) ? why : why + "."} No picks were sent.`;
       for (const l of legs) {
         const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id)), feed = b?.feeds?.[l.book]?.state;
         if (!b || b.error || b.refreshFailed || b.early || R.me?.member !== member || !handProof(l)) continue;
@@ -1987,6 +1987,21 @@
         const why = (o.closed || o.locked || o.suspended) && "This line is locked." || r.price_ladder_only && s.stake_reason || r.view_only && s.hold?.reason ||
           !(own && s.units > 0 && stakeExpired(r, true)) && own || s.hold?.reason || s.personal_side && s.stake_reason ||
           s.letter_held && "The grade on this line is held." || s.chance_withheld && "Grader shows no chance on this line.";
+        if (why) return said(l, why);
+      }
+      return "";
+    }
+    /* small-1231: what refusal() leaves out, from the row on hand only: a line that moved, a price that ended, a line on hold. "" = not known */
+    function cause() {
+      const now = serverNow();
+      if (!member || R.me?.member !== member || SESSION.ended || SESSION.changed) return "";
+      for (const l of legs) {
+        const b = R.boards[l.sport], r = b?.recs?.get(offerKey(l.book, l.row_id));
+        if (!b || b.error || b.refreshFailed || b.early || !r || r.event.id !== l.event_id) continue;
+        const o = r.offer, over = [Date.parse(o.expires_at || ""), r.inventory_until == null ? NaN : Number(r.inventory_until) * 1000].some(t => t <= now);
+        const why = started(r) ? startWord(r)
+          : o.line !== l.line ? (b.at && b.at + 240000 + SKEW > now && !over ? `This line moved from ${l.line} to ${o.line}.` : "This line moved.")
+          : over ? "The price on this line has ended." : held(r) ? "This line is on hold." : o.revision !== l.rev ? "This offer changed." : "";
         if (why) return said(l, why);
       }
       return "";
@@ -2022,7 +2037,7 @@
     }
     /* the boards are here: a saved pick the by-hand check would stop without a reason of its row goes to the strict one, which opens it or says why. A pick of this visit stays */
     function settle() { chosen = chosen.filter(l => handPicked.has(l) || fit(l, serverNow())); }
-    return { get automated() { return !chosen.length || (chosen.length < legs.length && legs.filter(l => !chosen.includes(l)).map(l => l.id)); }, remaining, refusal, ready, settle };
+    return { get automated() { return !chosen.length || (chosen.length < legs.length && legs.filter(l => !chosen.includes(l)).map(l => l.id)); }, remaining, refusal, cause, ready, settle };
   }
   let openRun = null;
   function openGenerated(slip, stillValid) { return openChecked(slip, stillValid); }
@@ -2040,19 +2055,20 @@
       const stopped=draft?.refusal();
       if(stopped){say(stopped);return null;}
       draft?.settle();
-      if(draft&&!(draft.remaining()>0)){say(expired);return null;}
+      if(draft&&!(draft.remaining()>0)){say(draft.cause()||expired);return null;}
       try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type},draft);}
       catch(err){if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;say('The line check failed. No book was opened. Try again.');throw err;}
       if(openRun!==run||(typeof stillValid==='function'&&!stillValid()))return null;
       const e=res.entry;
-      if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const msg=res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.';say(msg);throw refusal(res,msg);}
-      if(draft&&!(draft.remaining(res.doc)>0)){say(draft.refusal()||expired);return null;}
+      if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const own=!res.text||/generated slip/.test(res.text)?draft?.cause():'';   /* a saved pick of the member's own: what ended it, not a rule for built slips */
+        const msg=own||(res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.');say(msg);throw refusal(res,msg);}
+      if(draft&&!(draft.remaining(res.doc)>0)){say(draft.refusal()||draft.cause()||expired);return null;}
       let dialog=$('u-book-open');
       if(!dialog){dialog=document.createElement('dialog');dialog.id='u-book-open';dialog.className='u-book-dialog';dialog.setAttribute('aria-label','Open checked slip');document.body.appendChild(dialog);}
       dialog.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book links">×</button></form><h2>${esc(e.open.label)}</h2><p>${slip.platform==='prizepicks'?'Your checked selections open in PrizePicks. Confirm its current lines before submitting.':'Underdog opens each market separately. Select Higher or Lower in the app; this does not prefill or place an entry.'}</p><a class="u-btn u-gold" href="${esc(e.open.url)}" target="_blank" rel="noopener noreferrer">${esc(e.open.label)}</a>${(e.open.legs||[]).map((url,i)=>safeBookLink(url,slip.platform)?`<p><a class="u-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(slip.legs[i]?.player||'Pick '+(i+1))} · ${esc(cap(slip.legs[i]?.side||''))} ${esc(slip.legs[i]?.line)}</a></p>`:'').join('')}`;
       copyableBookLinks(dialog,slip.platform);
       dialog.showModal();
-      if(draft)watchBookLine(dialog,()=>draft.remaining(res.doc),expired);
+      if(draft)watchBookLine(dialog,()=>draft.remaining(res.doc),()=>draft.refusal()||draft.cause()||expired);
       return res;
     }
     finally{if(openRun===run){openRun=null;T.openBusy=false;}}
@@ -2945,7 +2961,7 @@
   function booksHtml(rec) {
     const ln = P.doc, list = siblings(rec), same = list.filter((o) => o.offer.line === rec.offer.line), other = list.filter((o) => o.offer.line !== rec.offer.line);
     const market = ln && ln.market ? (ln.market.available ? `<p class="u-dim">Market chance from ${esc(ln.market.source)}: Over ${pct(ln.market.p_over)}, Under ${pct(ln.market.p_under)}.</p>` : `<p class="u-dim">${esc(ln.market.reason)}</p>`) : "";
-    const mb = (ln && ln.market_books) || null, price = (v) => (v == null ? "--" : esc(v));
+    const mb = (ln && ln.market_books) || null, price = (v) => (v == null ? "--" : esc(String(v).replace(/^\s*(\S*)\s*\/\s*(\S*)\s*$/, (m, b, a) => { const c = (x) => (Number(x) >= 0 && Number(x) <= 1 ? +(Number(x) * 100).toFixed(1) + "¢" : x); return b && a ? c(b) + " / " + c(a) : a ? "ask " + c(a) : b ? "bid " + c(b) : m; })));
     const mbRow = (b, showLine) => `<tr><td>${esc(b.platform_label)}${showLine ? ` <small>${esc(b.line)}</small>` : ""}</td><td>${price(b.over)}</td><td>${price(b.under)}</td><td>${b.chance != null ? pct(b.chance) : "--"}</td></tr>`;
     const mbHead = '<thead><tr><th scope="col">Book</th><th scope="col">Over</th><th scope="col">Under</th><th scope="col">Its chance</th></tr></thead>';
     const extra = mb ? mb.same.filter((b) => !same.some((o) => o.offer.platform === b.platform)) : [];
@@ -3086,7 +3102,7 @@
     const doc=P.doc, s=rec.scout, side=P.side, t=tallyOf(rec,10), list=siblings(rec), other=list.filter(r=>r.offer.platform!==rec.offer.platform);
     return `${R.me?.features?.genie ? askHtml(rec) : ""}<div class="u-genie"><span class="u-tag">Grader evidence guide</span><h3>What would you like to check?</h3><p class="u-dim">Answers use this offer's saved forecast and research data. No invented stats, web guesses or new predictions.</p>
       <details class="u-det" open><summary>What supports this pick?</summary><p>${esc(rec.player.name)} has a saved projection of ${s.projection==null?'unavailable':esc(tenth(s.projection))} for ${esc(rec.market.period_label)} ${esc(rec.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?'No probability was saved for the selected side.':`The saved chance for ${cap(side)} ${esc(rec.offer.line)}${shownBasis(rec)?', excluding pushes,':''} is ${pct(printedChanceOf(rec,side))}${shownBasis(rec)?` (push ${pct(shownBasis(rec).p_push)})`:''}.`} ${s.hold&&s.hold.reason?esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>${doc&&doc.forecast?`<p class="u-dim">Forecast ${esc(doc.forecast.id||'ID unavailable')} · model ${esc(doc.forecast.model_version||s.model_version||'unavailable')}</p>`:''}</details>
-      <details class="u-det"><summary>How often did this line hit?</summary><p>${t?`${side==='under'?t.under:t.over} of the last ${t.n} comparable results hit ${cap(side)} at today's line of ${esc(rec.offer.line)}; ${t.push||0} pushed. This is historical frequency, not a forecast.`:'Comparable past-game results are not available for this line.'}</p><button class="u-link" data-u="ptab" data-id="history">Inspect each result</button></details>
+      <details class="u-det"><summary>How often did this line hit?</summary><p>${t?`${side==='under'?t.under:t.over} of ${rec.history_part?'':'the last '}${t.n} comparable results hit ${cap(side)} at today's line of ${esc(rec.offer.line)}; ${t.push||0} pushed. This is historical frequency, not a forecast.`:'Comparable past-game results are not available for this line.'}</p><button class="u-link" data-u="ptab" data-id="history">Inspect each result</button></details>
       <details class="u-det"><summary>Is there a better line elsewhere?</summary><p>${other.length?other.slice(0,8).map(r=>`${esc(r.offer.platform_label)} lists ${esc(r.offer.line)} (${esc(r.market.line_type)}), seen ${esc(when(r.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'}</p><p class="u-dim">Different lines and payout types are not interchangeable. Compare the actual offer before adding it.</p><button class="u-link" data-u="ptab" data-id="books">Compare sources</button></details>
       <details class="u-det"><summary>What should I verify before tracking?</summary><p>Confirm ${esc(rec.market.period_label)}, the ${esc(rec.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track. ${esc(s.stake_reason||'Saved probabilities can be wrong; the performance record shows their measured accuracy.')}</p><button class="u-link" data-u="ptab" data-id="context">View saved context</button></details></div>`;
   }

@@ -376,6 +376,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     r = dict(base, market=dict(base["market"]), scout=copy.deepcopy(base["scout"]))
     if "history" in base and isinstance(base["history"], dict):
         r["history"] = dict(base["history"])
+    if not is_same:                                # truth-1231: those counts belong to the base row's own number
+        r.pop("history_newest", None)
+        r.pop("history_basis", None)
     # A different app has different entry terms, even when the threshold matches.
     r.pop("parity", None)
     m = r["market"]
@@ -1216,7 +1219,7 @@ def line_doc(srv, sport, pid, oid):
         brec = next((r for r in recs or [] if r["offer"]["platform"] == base.get("platform") and str(r["offer"].get("offer_id")) == str(base.get("offer_id"))), None)
     ser, bx = series_of(srv, sport, s, brec) if brec else (None, None)
     line, same = rec["offer"]["line"], bool((rec.get("extra") or {}).get("same_line_as"))
-    h = rec.get("history") or {}
+    h = rec.get("history_newest") or rec.get("history") or {}
     hist = dict(doc.get("history") or {}, tally=h.get("l10"))
     if h.get("avg") is not None:
         hist["avg"] = h["avg"]

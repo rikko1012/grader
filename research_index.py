@@ -319,6 +319,11 @@ def _refresh(srv, sport):
             type(doc.get("at")) not in (int, float) or not 0 <= time.time()-doc["at"] < _MAX_AGE
             or doc.get("days") != 120 or not isinstance(doc.get("defense"), list)):
         return False
+    if sport == "soccer" and isinstance(doc.get("labels"), dict):
+        # The page names a competition with these. The sports service sends its code only.
+        import expansion_leagues
+        doc["labels"].update({code: name for code in {row[9] for row in doc["defense"] if isinstance(row, list) and len(row) == 11 and isinstance(row[9], str)}
+                              if (name := expansion_leagues.label(code))})
     blob = pack(doc, max_bytes=_MAX_BYTES, deadline=deadline)
     old = _LOADED.get(sport)
     if old and old[0] > doc["at"]:
