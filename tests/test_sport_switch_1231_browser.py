@@ -24,6 +24,7 @@ TAP = """async s => { document.querySelector(`#hub-sports [data-id=${s}]`).click
 class Api:
     def __init__(self):
         self.now, self.asks, self.held, self.hold, self.no_copy, self.inventory, self.sort = time.time(), [], [], True, (), True, None
+        self.slow, self.late = False, []
         self.lines = {s: [line(i * 10 + j, self.now, s, stat=stat) for j, stat in enumerate(("points", "assists", "rebounds"))] for i, s in enumerate(SPORTS, 1)}
 
     def copy(self, s):
@@ -41,6 +42,11 @@ class Api:
         for route, s in held:
             self.board(route, s)
 
+    def answer_all(self):
+        self.slow = False
+        for route in self.late:
+            self(route)
+
     def __call__(self, route):
         url = urlsplit(route.request.url)
         key, s = url.path.rsplit("/", 1)[-1], parse_qs(url.query).get("sport", ["cs2"])[0]
@@ -57,6 +63,8 @@ class Api:
             return route.fulfill(json={"sport": s, "books": ["underdog"]}) if self.inventory else None
         if key == "board-first":
             self.asks.append(s)
+            if s == "all" and self.slow:
+                return self.late.append(route)
             return route.fulfill(json={"sport": "all", "first": {"v": 1, "until": self.now + 80}, "packs": {x: self.copy(x) for x in SPORTS if x not in self.no_copy}}
                                  if s == "all" else self.copy(s))
         if key == "board" and s in SPORTS:
@@ -119,14 +127,19 @@ def test_a_member_with_another_sort_sees_no_default_page(opened):
 def test_the_copies_that_come_after_the_tap_are_drawn(opened):
     """The tap came first and its own answer had nothing: the shared answer fills the open tab."""
     launch, api = opened
+    api.slow, api.no_copy = True, ("nba",)
     p = launch()
-    api.no_copy = ("nba",)
-    p.evaluate("document.querySelector('#hub-sports [data-id=nba]').click()")
-    p.wait_for_function("()=>!document.querySelector('#hub-rows tr[data-record]')")
+    for _ in range(40):
+        if api.late:
+            break
+        p.wait_for_timeout(100)
+    assert len(api.late) == 1 and not p.evaluate(TAP, "nba")
+    p.wait_for_timeout(500)
+    assert api.asks == ["cs2", "all", "nba"] and not p.evaluate(OPEN, "nba")
     api.no_copy = ()
-    api.release()
-    p.wait_for_function(OPEN, arg="nba")
-    assert not p.errors
+    api.answer_all()
+    p.wait_for_function(OPEN, arg="nba", timeout=3000)
+    assert api.held and not p.errors
 
 
 def test_the_markets_row_does_not_push_the_cards_down(opened):
@@ -135,6 +148,8 @@ def test_the_markets_row_does_not_push_the_cards_down(opened):
     p = launch(rows=False)
     api.release()
     p.wait_for_function(OPEN, arg="cs2")
+    p.wait_for_selector("#hub-sports [data-id=nba]")
+    p.wait_for_selector(".rx-markets-open:enabled")
     api.hold = True
     top = "()=>{const n=document.querySelector('.rx-markets-nav');return n.hidden?null:[Math.round(n.getBoundingClientRect().top),Math.round(n.getBoundingClientRect().height)]}"
     p.evaluate(TAP, "nba")
@@ -157,7 +172,7 @@ def test_a_sport_in_full_view_stays_where_it_was_tapped(opened):
     p.wait_for_timeout(500)
     at = "()=>Math.round(document.querySelector('#hub-sports [data-id=nba]').getBoundingClientRect().left)"
     box = p.evaluate("()=>{const b=document.querySelector('#hub-sports').getBoundingClientRect(),t=document.querySelector('#hub-sports [data-id=nba]').getBoundingClientRect();return [t.left-b.left,b.right-t.right]}")
-    assert box[0] >= 9 and box[1] >= 26, box
+    assert box[0] >= 9 and box[1] >= 14, box
     was = p.evaluate(at)
     p.evaluate(TAP, "nba")
     p.wait_for_function(OPEN, arg="nba")

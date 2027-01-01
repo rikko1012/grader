@@ -810,7 +810,7 @@
      if(index<0)return;
      if(stayed){
        const bar=sportsBar.getBoundingClientRect(),tab=entries[index].getBoundingClientRect();
-       if(tab.left>=bar.left+9&&tab.right<=bar.right-26)return;
+       if(tab.left>=bar.left+9&&tab.right<=bar.right-14)return;
      }
      // Show the selected sport next to its peers. Reserve room for the
      // whole label at either extreme and leave member-initiated scroll alone.
@@ -1041,9 +1041,9 @@
        marketNav.hidden=true;
        return;
      }
-     // The same row holds its place over the empty cards of a first load, so
+     // After a tap on another sport the row that was there holds its place, so
      // the cards do not land lower than their outlines.
-     const waiting=!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     const waiting=!marketNav.hidden&&!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
      if(H.shown||waiting){
        // A first-page packet has no reliable total. Keep the buttons in
        // place. The same delegated first-page handler replays a tap after
