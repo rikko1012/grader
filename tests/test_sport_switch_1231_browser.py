@@ -86,10 +86,11 @@ def until(p, ready):
 def opened(phone, monkeypatch, flags):  # noqa: F811
     for k in ("SCOUT_BOARD_FIRST", "SCOUT_SPORTS_IDLE", "SCOUT_MY_SPORTS"):
         monkeypatch.setenv(k, "1")
-    api = Api()
+    api, pages = Api(), []
 
     def launch(sport="cs2", rows=True, init=None, **kw):
         def setup(p):
+            pages.append(p)
             if init:
                 p.add_init_script(init)
             p.route(re.compile(r"/api/upgrade/(?:me|state|board|board-first|sport-lines)(?:[?]|$)"), api)
@@ -97,7 +98,9 @@ def opened(phone, monkeypatch, flags):  # noqa: F811
         if rows:
             p.wait_for_function(OPEN, arg=sport)
         return p
-    return launch, api
+    yield launch, api
+    for p in pages:                                      # nothing of this page is still being answered while the next test starts
+        p.unroute_all(behavior="ignoreErrors")
 
 
 @pytest.mark.parametrize("sort", ["none", "the usual one"])

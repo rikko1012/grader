@@ -959,6 +959,7 @@
      exps=false;
      // The next board can be empty, loading, or have only one market. Retire
      // the old shortcuts synchronously, including the directory behind them.
+     rowKept=!marketNav.hidden;
      directory=[];lastMarket='';marketNav.hidden=true;marketNav.replaceChildren();
      page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
      const {games,teams,tiers,rival,role,periods,marketPeriod,...rest}=f;
@@ -973,6 +974,7 @@
    const paneText=(id,from)=>id==='community'&&slips?'Slips members shared, with their grades':from[id];
    // Every loaded offer, not just a player's first card. A market is always the hub's
    // own sport|stat key, even when two fantasy providers use the same display name.
+   let rowKept=false;
    let directory=[], marketSearch='',marketTab='all',lastMarket='';
    // Only a display preference. Store no player, member or betting information.
    try{H.marketRates=localStorage.getItem('pg:market-rates')==='1';}catch{}
@@ -1043,7 +1045,8 @@
      }
      // After a tap on another sport the row that was there holds its place, so
      // the cards do not land lower than their outlines.
-     const waiting=!marketNav.hidden&&!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     const waiting=rowKept&&!H.shown&&H.loading&&!list.length&&(H.sport==='all'?allowed():[H.sport]).every(s=>!R.boards[s]?.at);
+     if(!waiting)rowKept=false;
      if(H.shown||waiting){
        // A first-page packet has no reliable total. Keep the buttons in
        // place. The same delegated first-page handler replays a tap after
