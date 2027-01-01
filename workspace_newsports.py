@@ -513,10 +513,10 @@ def _same_athlete(row, sport, rec):
     return pid
 
 
-def _bare_record(row, sport):
+def _bare_record(row, sport, *, verified_ids=None):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
-    o, link = row["offer"], row.get("link") or {}
+    o, link = row["offer"], verified_ids or row.get("link") or {}
     eid, pid = link.get("event_id") or o["event_id"], link.get("player_id") or o["player_id"]   # a joined row's ids where bound
     stat_label = _stat_label(o)
     reason, short = remote.no_forecast(NO_FORECAST[row["no_forecast"]], stat_label)
@@ -1523,7 +1523,7 @@ def _retire_periods(srv):
                 continue
             row = _without_period(item["row"])
             rec = (_ladder_record(row, "nhl", len(item["price_data"][1]))
-                   if row.get("price_ladder_only") else _bare_record(row, "nhl"))
+                   if row.get("price_ladder_only") else _bare_record(row, "nhl", verified_ids=item.get("_reprice_ids")))
             if "until" in item:
                 rec["offer"]["expires_at"] = item["rec"]["offer"]["expires_at"]
             index[key] = dict(item, row=row, rec=rec)
@@ -1552,7 +1552,8 @@ def _price_flags(sport):
         from offer_contracts import nhl_full
         from workspace_nhl_games import enabled
         from workspace_nhl_reverified import enabled as reverified
-        return base + (nhl_full.enabled(), nhl_full.both_enabled(), reverified(), enabled())
+        from workspace_nhl_reprice import enabled as repriced
+        return base + (nhl_full.enabled(), nhl_full.both_enabled(), repriced(), reverified(), enabled())
     if sport == "cbb":
         return base + (os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SPORTS_CBB_DFS_BOXES_0101", "1") == "1",)
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
@@ -1783,6 +1784,9 @@ def _build(srv, sport):
         _nhl_linked_games(index, now, doc, checked)
     if sport == "nhl" and price_flags[-2] and doc.get("nhl_reverified_games"):
         _nhl_linked_games(index, now, doc, checked, reverified=True)
+    if sport == "nhl" and price_flags[-3] and doc.get("nhl_repriced_ids"):
+        import workspace_nhl_reprice
+        workspace_nhl_reprice.apply(doc, checked, index, props, now, SOURCE_MAX_AGE_S, SNAPSHOT_MAX_AGE_S)
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
@@ -1928,6 +1932,8 @@ def price_state(snap, book, rid):
     if cfb_fantasy_prices.FIELD in x:
         panel = cfb_fantasy_prices.display(snap, x, now, _tab_deadline(row))
         key += ((cfb_fantasy_prices.FIELD, prices.digest(panel)),)
+    if (ids := x.get("_reprice_ids")):
+        key += (("nhl_repriced_ids", ids["event_id"], ids["player_id"]),)
     if now < row.get("period_until", 0) and not _reverified_off(x):
         if row.get("_nhl_reference"):
             key += (("position", row.get("_peer_stamp") or row["nhl_position_form"][0]),)
@@ -1956,7 +1962,8 @@ def line_doc(srv, sport, book, rid, snap=None):
     if (extra or row.get("_nhl_reference")) and "period_until" in row and (now >= row["period_until"] or _reverified_off(x)):
         # Drop only expired evidence, leaving the same still-open price.
         row = _without_period(row)
-        r = _ladder_record(row, sport, len(ladder)) if extra else _bare_record(row, sport)
+        r = (_ladder_record(row, sport, len(ladder)) if extra else
+             _bare_record(row, sport, verified_ids=x.get("_reprice_ids")))
         if "until" in x:
             r["offer"]["expires_at"] = x["rec"]["offer"]["expires_at"]
     options = {"price_ladder": ladder} if ladder else {}
