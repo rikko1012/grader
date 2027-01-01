@@ -604,16 +604,48 @@ def _shared_key(sport):
     return key
 
 
+def _edge_hard_until(sport):
+    def calc(body, now):
+        try:
+            doc = json.loads(body)
+            props = doc.get("props") if isinstance(doc, dict) else None
+        except Exception:
+            return None
+        if not isinstance(props, dict):
+            return None
+        end = now + 240.0
+        for ent in props.values():
+            if not isinstance(ent, dict):
+                continue
+            exp = ent.get("expires_at")
+            if exp is not None:
+                ts = wb._ts(exp)
+                if ts is None:
+                    return None
+                end = min(end, ts)
+        deadlines = (bp.state("dabble").get("deadlines") or {}).get(sport) or ()
+        for t in deadlines:
+            if t > now:
+                end = min(end, t)
+                break
+        if end <= now:
+            return None
+        expected_key = _shared_key(sport)
+        return (end, (lambda _now: _shared_key(sport) == expected_key))
+    return calc
+
+
 def shared(srv, sport):
     """(status, body bytes): one build per sport every TTL s for every member."""
     def compute():
         st, doc = build(srv, sport)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
     key = _shared_key(sport)
-    hit = bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+    kw = {"hard_until": _edge_hard_until(sport)} if getattr(srv, "tab_last_good_on", lambda: False)() else {}
+    hit = bp.shared_with_dabble(srv, key, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S, **kw)
     current = _shared_key(sport)
     if current != key:
-        return bp.shared_with_dabble(srv, current, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S)
+        return bp.shared_with_dabble(srv, current, compute, (sport,), ttl=TTL, wait=WAIT, stale=STALE_S, **kw)
     return hit
 
 

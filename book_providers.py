@@ -1018,12 +1018,61 @@ def shared_with_dabble(srv, key, compute, sports, **options):
                     with _DABBLE_BG_LOCK:
                         _DABBLE_BG[key] = -now
             return last[1], last[2]
+    def _fallback_dabble(cur_stamp):
+        if not stale or not getattr(srv, "tab_last_good_on", lambda: False)():
+            return None
+        last = _DABBLE_LAST.get(key)
+        now = time.time()
+        if last is None or last[1] != 200 or _dabble_hard(last[0]) != _dabble_hard(cur_stamp):
+            return None
+        # Only fall back while the cached entry still sits in srv._RESULTS (respects test clears/pops)
+        # and is strictly inside its own hard_until / Dabble deadline.
+        import smoke_ns
+        full_key = smoke_ns.shared_key(key + last[0])
+        rg = getattr(srv, "_RG", None)
+        res = getattr(srv, "_RESULTS", None)
+        if rg is not None and res is not None:
+            with rg:
+                entry = res.get(full_key)
+            if not getattr(srv, "_fallback_ok", lambda *_: False)(entry, now):
+                return None
+        else:
+            ttl_val = options.get("ttl", getattr(srv, "RESULT_TTL", 0))
+            if now >= last[3] + ttl_val + stale:
+                return None
+        with _DABBLE_BG_LOCK:
+            started = _DABBLE_BG.get(key)
+            go = started is None or (started < 0 and now + started >= DABBLE_RETRY_S)
+            if go:
+                _DABBLE_BG[key] = now
+        if go:
+            try:
+                threading.Thread(target=_dabble_refresh, args=(srv, key, built, cur_stamp, options),
+                                 name="dabble-refresh", daemon=True).start()
+            except BaseException:
+                with _DABBLE_BG_LOCK:
+                    _DABBLE_BG[key] = -now
+        return last[1], last[2]
+
     for _ in range(2):
-        result = srv.shared(key + stamp, built, **options)
+        try:
+            result = srv.shared(key + stamp, built, **options)
+        except Exception:
+            fb = _fallback_dabble(stamp)
+            if fb is not None:
+                return fb
+            raise
+        if result and result[0] == 503:
+            fb = _fallback_dabble(stamp)
+            if fb is not None:
+                return fb
         current = _dabble_key(sports)
         if stamp == current or (stale and _dabble_hard(stamp) == _dabble_hard(current)):
             return result
         stamp = current
+    fb = _fallback_dabble(stamp)
+    if fb is not None:
+        return fb
     return 503, b'{"error":"refresh_required"}'
 
 

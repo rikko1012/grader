@@ -277,20 +277,55 @@ def _current_edge_display(key, entry, now, limit):
             and 0 <= now - last[3] < ttl)
 
 
-def _store_result(key, status, body, ttl, keep, cost=None):
+_HARD_END = {}  # id(value tuple in _RESULTS) -> (hard_until_ts, still_valid_fn_or_None)
+
+
+def tab_last_good_on():
+    """G8d (SCOUT_TAB_LAST_GOOD_0101, default ON; "0" = exact prior behavior): when a tab refresh fails
+    (capacity/memory/wait-timeout/sports-slow 503), serve the last good 200 copy if still strictly
+    inside its own price/game/withdrawal time limits instead of 503."""
+    return os.environ.get("SCOUT_TAB_LAST_GOOD_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _fallback_ok(hit, now):
+    if not tab_last_good_on() or hit is None or len(hit) < 4 or hit[1] != 200:
+        return False
+    info = _HARD_END.get(id(hit))
+    if not info:
+        return False
+    end, valid = info
+    if not now < end:
+        return False
+    if valid is not None:
+        try:
+            if not valid(now):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
     """(caller holds _RG) Keep one answer; expired answers leave on insert (2026-10-13 audit: they were evicted by count only,
     so up to 20,000 old grade bodies stayed in memory) - a sweep at most every 5 s, never more than RESULTS_MAX kept."""
     now = time.time()
     if now - _SWEPT[0] > 5:
         _SWEPT[0] = now
-        for k in [k for k, v in _RESULTS.items() if len(v) > 3 and v[3] <= now]:
-            _RES_BYTES[0] -= _result_size(_RESULTS.pop(k))
+        for k in [k for k, v in _RESULTS.items() if len(v) > 3 and max(v[3], (_HARD_END.get(id(v)) or (0.0,))[0]) <= now]:
+            old_v = _RESULTS.pop(k)
+            _RES_BYTES[0] -= _result_size(old_v)
+            _HARD_END.pop(id(old_v), None)
+        if _HARD_END:
+            live_ids = {id(v) for v in _RESULTS.values()}
+            for dead in [vid for vid in _HARD_END if vid not in live_ids]:
+                _HARD_END.pop(dead, None)
     size = _result_size
     if now - _RES_BYTES[1] > 5:                       # re-count at most every 5 s (other code also removes answers)
         _RES_BYTES[0], _RES_BYTES[1] = sum(size(v) for v in _RESULTS.values()), now
     old = _RESULTS.pop(key, None)
     if old is not None:
         _RES_BYTES[0] -= size(old)
+        _HARD_END.pop(id(old), None)
     value = (now - max(0, ttl - keep), status, body, now + keep)
     incoming = size(value) if cost is None else cost
     value += (incoming,)
@@ -330,11 +365,17 @@ def _store_result(key, status, body, ttl, keep, cost=None):
             break
         else:
             victim = edge or display or sheet or victim  # calibration, ready sheet and team displays take priority
-        _RES_BYTES[0] -= size(_RESULTS.pop(victim))
+        popped = _RESULTS.pop(victim)
+        _RES_BYTES[0] -= size(popped)
+        _HARD_END.pop(id(popped), None)
     # Retain a single oversized response for single-flight waiters, as before; it
     # cannot coexist with other answers and is now visible in the byte accounting.
     _RESULTS[key] = value
     _RES_BYTES[0] += incoming
+    if hard is not None and status == 200 and tab_last_good_on():
+        end_ts, valid_fn = hard if isinstance(hard, tuple) else (hard, None)
+        if isinstance(end_ts, (int, float)) and end_ts > now + keep:
+            _HARD_END[id(value)] = (float(end_ts), valid_fn)
 
 
 FAIL_KEEP = 2.0         # a failed computation is handed to everyone asking within this many seconds - never longer
@@ -483,7 +524,7 @@ def _own_listing_source(key):
             and os.environ.get("SCOUT_LISTING_SOURCE_JOIN_1229", "1").strip().lower() not in ("0", "off", "false", "no"))
 
 
-def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
+def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None, hard_until=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
     A failure (compute raised, or a status other than 200 / 404) goes to the callers that waited for it and to callers
@@ -527,6 +568,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
                 leader = ev is None
                 if leader:
                     ev = _INFLIGHT[key] = threading.Event()
+    fallback = hit if (hard_until is not None and not background_turn.discovering() and _fallback_ok(hit, now)) else None
     if served is not None:
         # A stale board's refresh runs on another thread. Discovery cannot
         # know yet whether it will finish, fail or yield a slot to a reader.
@@ -539,7 +581,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             # would wait behind its own merge and publish one poll too late.
             if _own_listing_source(key):
                 try:
-                    fresh = _lead_quietly(key, compute, ttl, bg, stale, nested=True)
+                    fresh = _lead_quietly(key, compute, ttl, bg, stale, nested=True, hard_until=hard_until)
                     return fresh if fresh[0] in (200, 404) or time.time() >= hit[3] else served
                 finally:
                     bg = hit = served = None
@@ -547,6 +589,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             try:
                 refresh = _discover_quietly if background_turn.discovering() else _lead_quietly
                 threading.Thread(target=ctx.run, args=(refresh, key, compute, ttl, bg, stale),
+                                 kwargs={"hard_until": hard_until},
                                  name="shared-refresh", daemon=True).start()
             except BaseException:                       # rel-1210b review: no thread (e.g. "can't start new thread" under load)
                 with _RG:                               # -> give the key back, or no refresh ever starts and callers past the
@@ -556,6 +599,8 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
                 bg.set()
         return served
     if failed is not None:
+        if _fallback_ok(fallback, time.time()):
+            return fallback[1], fallback[2]
         try:
             return _cold_result(key, _raise_or_return(failed), "cached_503", fail[2])
         finally:
@@ -573,12 +618,16 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
             done = ev.wait(900 if wait is None else wait)
         if not done:
             if wait is not None:
+                if _fallback_ok(fallback, time.time()):
+                    return fallback[1], fallback[2]
                 if _large(key):
                     background_turn.cold_failure(_large_kind(key), "wait_timeouts", key=key)
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
-            return shared(original, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
+            return shared(original, compute, ttl, stale=stale, hard_until=hard_until)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
+            if _fallback_ok(fallback, time.time()):
+                return fallback[1], fallback[2]
             try:
                 return _cold_result(key, _raise_or_return(failed), "joined_503", getattr(ev, "refused", None))
             finally:
@@ -590,23 +639,29 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
         if hit and (not getattr(ev, "retry", False) or
                     (len(hit) > 3 and time.time() < min(hit[3], hit[0] + ttl))):
             return hit[1], hit[2]
-        return shared(original, compute, ttl, wait, stale)
+        return shared(original, compute, ttl, wait, stale, hard_until=hard_until)
     try:
         if _large(key) and background_turn.discovering():
-            result = _lead(key, compute, ttl, ev, stale, optional=True)
+            result = _lead(key, compute, ttl, ev, stale, optional=True, hard_until=hard_until)
             skipped = getattr(ev, "hint_skip", None)
             if result is _ADMISSION_BUSY and not hit and skipped is not None:
-                result = _retry_first_hint(key, compute, ttl, stale, skipped)
+                result = _retry_first_hint(key, compute, ttl, stale, skipped, hard_until=hard_until)
             if result is _ADMISSION_BUSY:
                 background_turn.discovered_busy()
             return result
-        result = _lead(key, compute, ttl, ev, stale)
+        result = _lead(key, compute, ttl, ev, stale, hard_until=hard_until)
+        if result[0] == 503 and _fallback_ok(fallback, time.time()):
+            return fallback[1], fallback[2]
         return _cold_result(key, result, "leader_503", getattr(ev, "refused", None))
+    except Exception:
+        if _fallback_ok(fallback, time.time()):
+            return fallback[1], fallback[2]
+        raise
     finally:
         ev = fail = None
 
 
-def _retry_first_hint(key, compute, ttl, stale, skipped):
+def _retry_first_hint(key, compute, ttl, stale, skipped, *, hard_until=None):
     # The original leader has already released its event. A member can start
     # immediately. Use their completed result, or leave their live build alone.
     room = background_turn.hint_room(key, _INFLIGHT)
@@ -623,12 +678,12 @@ def _retry_first_hint(key, compute, ttl, stale, skipped):
                 return _ADMISSION_BUSY
             ev = _INFLIGHT[key] = threading.Event()
         # One try under the original optional limits. No new waiter or retry loop.
-        return _lead(key, compute, ttl, ev, stale, optional=True)
+        return _lead(key, compute, ttl, ev, stale, optional=True, hard_until=hard_until)
     finally:
         ev = fail = None
 
 
-def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
+def _lead(key, compute, ttl, ev, stale=None, *, optional=False, hard_until=None):
     """The one computation of `key` (shared's leader, or a stale-while-revalidate refresh): store a 200 / 404 answer for ttl
     (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
@@ -643,6 +698,12 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
         keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
         if status in (200, 404):
             cost = _result_size((0, status, body, 0))     # sizing a parsed document must not hold the global cache lock
+            hard = None
+            if status == 200 and hard_until is not None and tab_last_good_on():
+                try:
+                    hard = hard_until(body, time.time())
+                except Exception:
+                    hard = None
             with _RG:
                 if (len(out) == 4 and isinstance(key, tuple) and
                         (key[:1] == ("ws_market_sheet",) or key[:2] == ("test_ns", "ws_market_sheet"))):
@@ -653,7 +714,7 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
                         failed = (503, b'{"error":"sheet_expired"}')
                         return failed
                     ttl, keep = max(ttl, keep), keep - elapsed
-                _store_result(key, status, body, ttl, keep, cost=cost)
+                _store_result(key, status, body, ttl, keep, cost=cost, hard=hard)
         else:
             if out is _ADMISSION_BUSY:
                 failed = _REFRESH_SKIPPED if optional else out
@@ -692,32 +753,32 @@ def _lead(key, compute, ttl, ev, stale=None, *, optional=False):
         failed = ev = None
 
 
-def _discover_quietly(key, compute, ttl, ev, stale):
+def _discover_quietly(key, compute, ttl, ev, stale, *, hard_until=None):
     # A new thread has its own admission state. An optional inventory
     # refresh must still leave the last slot for a foreground board.
     try:
         with background_turn.discovery():
-            _lead_quietly(key, compute, ttl, ev, stale)
+            _lead_quietly(key, compute, ttl, ev, stale, hard_until=hard_until)
     finally:
         # The failed refresh frame also points back to this caller.
         ev = None
 
 
-def _lead_quietly(key, compute, ttl, ev, stale, *, nested=False):
+def _lead_quietly(key, compute, ttl, ev, stale, *, nested=False, hard_until=None):
     """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window.
     mem-1224: the large ones take turns (background_turn.refresh); their readers already hold the last answer."""
     try:
         if nested:
-            return _lead(key, compute, ttl, ev, stale, optional=True)
+            return _lead(key, compute, ttl, ev, stale, optional=True, hard_until=hard_until)
         if _large(key):
             with background_turn.refresh() as own:
                 background_turn.LOCAL.refresh_key = key if own else None
                 try:
-                    _lead(key, compute, ttl, ev, stale, optional=True)
+                    _lead(key, compute, ttl, ev, stale, optional=True, hard_until=hard_until)
                 finally:
                     background_turn.LOCAL.refresh_key = None
         else:
-            _lead(key, compute, ttl, ev, stale)
+            _lead(key, compute, ttl, ev, stale, hard_until=hard_until)
     except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
         sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
         if nested:

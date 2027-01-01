@@ -332,6 +332,41 @@ def _more_pending(srv, sport, timeout=None):
     return queued or (index is not None and not index.is_set())
 
 
+def _more_hard_until(body, now):
+    """Strict validity ceiling of a more-props JSON body: never past any offer expires_at,
+    game start/lock, book withdrawal, or +300 s."""
+    import workspace_books as wb
+    try:
+        doc = json.loads(body)
+        recs = doc.get("records") if isinstance(doc, dict) else None
+    except Exception:
+        return None
+    if not isinstance(recs, list):
+        return None
+    end = now + 300.0
+    used = set()
+    for r in recs:
+        if not isinstance(r, dict):
+            return None
+        o = r.get("offer") or {}
+        ev = r.get("event") or {}
+        pid = o.get("platform")
+        if pid:
+            used.add(pid)
+        for field in (o.get("expires_at"), ev.get("start_utc"), ev.get("lock_utc")):
+            if field is None:
+                continue
+            ts = wb._ts(field)
+            if ts is None:
+                return None
+            end = min(end, ts)
+    if end <= now:
+        return None
+    used = tuple(sorted(used))
+    snap_w = tuple(wb.withdrawn(p) for p in used)
+    return (end, (lambda _now: tuple(wb.withdrawn(p) for p in used) == snap_w))
+
+
 def send_more(h, srv, sport):
     """GET /api/upgrade/more-props: the All board reads it after it is on screen. One shared build a minute for every member."""
     if sport is None or sport not in more_sports():
@@ -347,7 +382,8 @@ def send_more(h, srv, sport):
         return st, body
     retry_s = 0
     try:
-        reply = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120)
+        kw = {"hard_until": _more_hard_until} if getattr(srv, "tab_last_good_on", lambda: False)() else {}
+        reply = srv.shared(("ws_more_props", sport), compute, ttl=60, wait=10, stale=120, **kw)
         st, body = reply
         if reply is getattr(srv, "_ADMISSION_BUSY", None):
             if _more_pending(srv, sport):
