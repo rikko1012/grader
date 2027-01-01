@@ -37,6 +37,7 @@ STATUS_MS, PRICE_MS = 90_000, 25_000
 DISCOVERY_S = 32
 MAX_MARKETS = 88
 MAX_PAGES = 24
+_LISTING_PAGES = 12
 _GAMES = collections.OrderedDict()
 _LIMITS = {}
 _SENDS = collections.deque(maxlen=210)
@@ -188,21 +189,34 @@ class Schedule:
             goal=75*max(1,size/2)
             share=min(.5,max(0,active*(period/goal-1)/off))
             period*=1/(1-share) if key[0] in self.empty else active/(active+share*off)
-        # A paginated league must not join a first-page ID batch. Share
-        # excess batch capacity with independent first pages only. Reserve
-        # the same quota for continuations and quiet leagues. Never assume
+        # A paginated league must not join a first-page ID batch. Give
+        # independent first pages the first claim on excess batch capacity.
+        # Quiet leagues retain their discovery quota. Never assume
         # more than one renewal per complete batch per score window, or
         # stretch a donor's normal discovery beyond ten minutes to lend.
         grouped = len(self.groups)
         independent = first - off - grouped
         if (grouped and independent > 0 and first < count
-                and not target[1] and key[0] not in self.empty):
+                and key[0] not in self.empty):
             batches = len(set(self.groups.values()))
             goal = min(300, STATUS_MS / 2000 * grouped / batches)
             share = min(.5, max(0, 1 - period / goal),
                         max(0, independent * (period / 75 - 1) / grouped))
-            if key[0] in self.groups:
-                period /= 1 - share
+            # If every active page fits, use remaining slack for later
+            # pages without changing any independent first-page interval.
+            # Keep a 15s margin on grouped status checks. Only a verified
+            # empty listing can open this extra allocation. Count active
+            # pages conservatively. Wire and memory limits still apply.
+            extra = 0
+            children = count - first
+            if off and count - off <= _LISTING_PAGES:
+                safe = min(300, 75 * min(map(len, self.groups.values())) / 2)
+                spare = grouped * (min(.5, 1 - period / safe) - share)
+                extra = max(0, min(spare, children * (period / 150 - 1 / weight)))
+            if target[1]:
+                period *= children / (children + extra * weight)
+            elif key[0] in self.groups:
+                period /= 1 - share - extra / grouped
             else:
                 period *= independent / (independent + share * grouped)
         spacing=max(DISCOVERY_S,period * (weight if target[1] else 1))
@@ -705,7 +719,7 @@ def _snapshot(events,groups,sport,t,size,prior=None,*,after=None):
 def _store(key,t,data,identities=None):
     _GAMES[key]=(t,data,identities)
     _GAMES.move_to_end(key)
-    while (len(_GAMES)>12 or (len(_GAMES)>1 and
+    while (len(_GAMES)>_LISTING_PAGES or (len(_GAMES)>1 and
             sum(len(q) for _,(groups,_),_ in _GAMES.values() for _,q in groups)>3500)):
         victim=next((k for k,(_,v,_) in _GAMES.items() if k!=key and not v[0]),None)
         if victim is None:

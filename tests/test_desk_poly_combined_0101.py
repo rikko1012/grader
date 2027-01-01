@@ -33,7 +33,7 @@ class Paged(Tape):
         return rows
 
 
-@pytest.mark.parametrize("n", (14, 8, 5))
+@pytest.mark.parametrize("n", (14, 10, 9, 8, 5))
 def test_shared_paged_and_grouped(clock, n):
     tape=Paged(n)
     source=reader(tape,clock)
@@ -69,4 +69,10 @@ def test_shared_paged_and_grouped(clock, n):
     assert all(len(tape.listed[k])>=10 for k in targets if not k[1])
     assert min(b-a for a,b in zip(tape.gamma,tape.gamma[1:])) >= 2
     assert peak(tape.gamma,3600)<=210 and peak(tape.gamma+tape.books,60)<=40
+    if n in (8, 9, 10):
+        # With confirmed idle leagues, the remaining pages fit. Keep
+        # primary games first, but use spare room for longer lists.
+        assert min(shown[s, 0] for s in tape.active) >= 7200*.95
+        assert min(shown[key] for key in targets if key[1]) >= 7200*.25
+        assert min(len(tape.listed[key]) for key in targets if key[1]) >= 20
     assert len(poly._GAMES)<=12 and len(source.recent)<=16
