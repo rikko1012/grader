@@ -353,6 +353,9 @@ def attach(games,books,now):
             (at,a),(bt,b)=pair
             if (abs(at-bt)>2500 or a["bid"]+b["bid"]>1+1e-8 or a["ask"]+b["ask"]<1-1e-8):
                 continue
+            observer=_LISTING_ACCEPT.get()
+            if observer and not observer.current_book(game,market,at,bt,now):
+                continue
             price=min(at,bt)
             markets.append(dict(id=market["id"],kind=market["kind"],title=market["title"],seen=price,
                                 until=min(price+PRICE_MS,game["until"],market["expires"]),sides=[a,b],
@@ -438,6 +441,43 @@ class ReceiptOrder:
         self.accept=accept
         self.status=collections.OrderedDict()
         self.owners=collections.OrderedDict()
+        self.books=collections.OrderedDict()
+
+    def current_book(self,game,market,at,bt,now):
+        """Only the two token clocks, never a price to fall back to."""
+        key=_fingerprint((game["source"],game["id"],game["start"],market["id"],
+                          market["condition"],market["tokens"],market["labels"]))
+        while self.books and next(iter(self.books.values()))[0]<=now:
+            self.books.popitem(last=False)
+        prior=self.books.get(key)
+        if prior and (at<prior[1] or bt<prior[2]):
+            return False
+        if not prior or (at,bt)!=prior[1:]:
+            self.books[key]=(now+PRICE_MS,at,bt)
+            self.books.move_to_end(key)
+            # Even a full minute of 40 wire turns, each a full book page.
+            if len(self.books)>40*MAX_MARKETS:
+                self.books.popitem(last=False)
+        return True
+
+    def retire(self,sport,present,seen,scope=None):
+        """A complete negative listing needs no new cache or synthetic ID.
+        Keep its cutoff in the existing bounded status history. A repeat
+        absence never extends the lifetime of an already retired identity.
+        """
+        if present is None:
+            return  # Unidentified rows cannot prove absence.
+        for key in tuple(self.status):
+            league,field,value=key
+            identity=("gameId" if field=="game" else field,value)
+            if (league!=sport or identity in present or
+                    scope is not None and identity not in scope):
+                continue
+            expiry,stamp,proof=self.status[key]
+            if proof is not None:
+                expiry=seen+STATUS_MS
+                self.status.move_to_end(key)
+            self.status[key]=(expiry,max(stamp,seen),None)
 
     def check(self,events,sport,seen,groups):
         for table in (self.status,self.owners):
@@ -573,7 +613,13 @@ def _discover(sport, offset, now, get):
         games=_current(events,sport,seen)
         after=offset+len(events)
         more=after if len(events)==params["limit"] and after<=160 else None
-        return (games,more),_listing_ids(events),len(events)<params['limit']
+        identities=_listing_ids(events)
+        terminal=len(events)<params["limit"]
+        observer=_LISTING_ACCEPT.get()
+        if observer and not offset and terminal:
+            # Only a complete first page establishes absence league-wide.
+            observer.retire(sport,identities,seen)
+        return (games,more),identities,terminal
 
     try:
         discovery,identities,terminal=_receive(_EVENTS,get,now,compact,6*1024*1024,params=params)

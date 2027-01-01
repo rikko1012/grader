@@ -396,7 +396,14 @@
         S.error='Access could not be confirmed. Check your sign-in and retry.';
         S.retry=4;return;
       }
-      if(S.data){S.error=retryWait?'Prices cleared. Rechecking automatically.':'Refresh failed. Recheck the board before comparing prices.';S.data=null;S.board=null;S.games=S.gameRaw=null;S.gameUntil=Infinity;S.gameStatus='';gameSeq++;abort?.abort();watch.clear();S.changes=null;M.release();F.release(false);}
+      if(S.data){
+        S.error=retryWait?'Prices cleared. Rechecking automatically.':'Refresh failed. Recheck the board before comparing prices.';
+        S.data=S.board=S.games=S.gameRaw=S.changes=S.cfg=null;
+        S.gameUntil=Infinity;S.gameStatus='';gameSeq++;abort?.abort();watch.clear();
+        S.panelOpen=false;beforeDrawer=null;M.release();
+        if(transient&&S.panel==='dfs')F.boardOutage();
+        else F.release(false);
+      }
     }finally{
       clearTimeout(previewTimer);
       if(seq===sequence&&active()){

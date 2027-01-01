@@ -20,7 +20,9 @@ from tests.test_desk_slates_0101 import END, NO, NOW, PENDING, local, publish, r
     (OSError(errno.EMFILE, "full"), False), (OSError(errno.ENFILE, "full"), False),
     (OSError(errno.EIO, "read"), False), (OSError("unknown I/O"), False),
     (BlockingIOError(), False), (TimeoutError(), False), (MemoryError(), False),
-    (PermissionError(), True), (FileNotFoundError(), True), (NotADirectoryError(), True),
+    (PermissionError(), False), (OSError(errno.EACCES, "access"), False),
+    (OSError(errno.EPERM, "permission"), False),
+    (FileNotFoundError(), True), (NotADirectoryError(), True),
     (IsADirectoryError(), True), (OSError(errno.ELOOP, "link"), True),
     (OSError(errno.ENAMETOOLONG, "path"), True),
 ])
@@ -138,7 +140,7 @@ def test_optional_pressure_preserves_admission_and_releases_slots(tmp_path, monk
 
 @pytest.mark.parametrize("code,expected", [
     (errno.EMFILE, PENDING), (errno.EIO, PENDING),
-    (errno.ENOENT, NO), (errno.EACCES, NO),
+    (errno.ENOENT, NO), (errno.EACCES, PENDING), (errno.EPERM, PENDING),
 ])
 def test_warm_flight_reports_same_disposition_to_leader_and_waiters(tmp_path, monkeypatch, code, expected):
     path = publish(tmp_path)
@@ -175,7 +177,8 @@ def test_warm_flight_reports_same_disposition_to_leader_and_waiters(tmp_path, mo
     assert read() == NO
 
 
-def test_auto_route_returns_202_without_switching_sites_or_leaking_a_stale_payload(tmp_path, monkeypatch):
+@pytest.mark.parametrize("code", [errno.EMFILE, errno.EACCES, errno.EPERM])
+def test_auto_route_returns_202_without_switching_sites_or_leaking_a_stale_payload(tmp_path, monkeypatch, code):
     file = publish(tmp_path)
     publish(tmp_path, "fanduel")
     assert read()["available"] and read("fanduel")["available"]
@@ -188,9 +191,49 @@ def test_auto_route_returns_202_without_switching_sites_or_leaking_a_stale_paylo
     with monkeypatch.context() as m:
         def transient(*args):
             assert args[0] == file
-            raise OSError(errno.EMFILE, str(file))
+            raise OSError(code, str(file))
         m.setattr(feed, "_read_file", transient)
         assert get() == (202, PENDING, {"Cache-Control": "private, no-store", "Retry-After": "3"})
     assert json.loads(get()[1])["slate"]["site"] == "draftkings"
     file.unlink()
     assert json.loads(get()[1])["slate"]["site"] == "fanduel"
+
+
+@pytest.mark.parametrize("stage", ["proof", "wire", "decoded"])
+def test_permission_delay_never_reissues_or_extends_lease(tmp_path, monkeypatch, stage):
+    file = publish(tmp_path, "fanduel").with_suffix(".json")
+    before = read("fanduel")
+    assert before["available"]
+    original = Path.lstat
+    count = 0
+
+    def denied(path):
+        nonlocal count
+        if path == file:
+            count += 1
+            if count == {"proof": 1, "wire": 3, "decoded": 4}[stage]:
+                raise PermissionError(errno.EACCES, "read", str(path))
+        return original(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "lstat", denied)
+        assert feed.read("nba", "fanduel", NOW+50, encoded=stage != "decoded") == PENDING
+    assert read("fanduel", now=NOW+55)["until"] == before["until"]
+    assert read("fanduel", now=END) == NO
+    file.unlink()
+    assert read("fanduel") == NO
+
+
+@pytest.mark.parametrize("replacement", ["", "elsewhere"])
+def test_revoked_directory_beats_permission_retry(tmp_path, monkeypatch, replacement):
+    publish(tmp_path)
+    assert read()["available"]
+    def revoked(*args):
+        monkeypatch.setenv("SCOUT_DFS_SLATE_DIR", str(tmp_path / replacement) if replacement else "")
+        raise PermissionError(errno.EPERM, "revoked")
+    with monkeypatch.context() as m:
+        m.setattr(feed, "_read_file", revoked)
+        assert read() == NO
+    monkeypatch.setenv("SCOUT_DFS_SLATE_DIR", str(tmp_path))
+    monkeypatch.setattr(feed, "_root", revoked)
+    assert not feed.configured()

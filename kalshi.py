@@ -64,7 +64,8 @@ def now_iso():
 
 # ---------------------------------------------------------------- fetch (network)
 
-# One cooldown for every Kalshi request in this process (events + orderbooks, all worker threads). A 429 starts it -
+# One cooldown for every Kalshi request in this process (events, depth and Desk).
+# Access denial and service outages honor the venue hold as well. On 429 use
 # Retry-After when Kalshi sends it (seconds or an HTTP date), else 30 s doubling per consecutive 429, at most 10 min -
 # and no Kalshi request is sent until it ends (2026-10-18: the orderbook workers kept requesting after 429s).
 COOL = {"until": 0.0, "hits": 0, "last_retry_after": None, "last_429": None}
@@ -154,6 +155,12 @@ def _get(url, session=None, params=None):
         ra = _retry_after(r)
         delay = _record_hold(429, ra)
         raise RateLimited(f"Kalshi 429: cooling down {delay:.0f} s" + (" (Retry-After)" if ra is not None else ""), delay)
+    if r.status_code in (401, 403, 503):
+        # Preserve the HTTP error and the independent 429 streak. Propagate
+        # the hold first so live readers stop serving cached prices too.
+        ra = _retry_after(r)
+        floor = 60 if r.status_code == 503 else 300
+        _record_hold(r.status_code, ra, minimum=max(floor, ra or 0))
     r.raise_for_status()
     with _cooling:
         if COOL["until"] <= time.time():
