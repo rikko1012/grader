@@ -392,7 +392,7 @@ def _load_prices():
     try:
         since = (date.today() - timedelta(days=DAYS + 30)).isoformat()
         cur = con.execute("""SELECT match_id, team_a, team_b, prob_a, logged_ts, start FROM ml_forecasts
-                             WHERE model_version = ? AND match_id LIKE 'hltv:%' AND prob_a IS NOT NULL AND start IS NOT NULL
+                             WHERE model_version = ? AND match_id LIKE 'hltv:%' AND start IS NOT NULL
                                AND logged_ts >= ?
                              ORDER BY match_id, logged_ts""", (moneyline.MODEL_VERSION, since))
         return pre_match_prices(cur, moneyline._parse)
@@ -402,8 +402,8 @@ def _load_prices():
 
 def pre_match_prices(rows, parse):
     """[(match_id, team_a, team_b, prob_a)]: per match, the market baseline's (ml-baseline-1 only: never the shadow candidate
-    or another model's row logged at the same time) last price logged strictly before the start. The start is the earliest one
-    any of the match's rows states (a rescheduled match), compared as parsed UTC times, never as text. rows: (match_id, team_a,
+    or another model's row logged at the same time) last valid price logged strictly before the start. Even a missing quote
+    can move the start earlier. Compare parsed UTC times, never text. rows: (match_id, team_a,
     team_b, prob_a, logged_ts, start) ordered by match_id - one match is held at a time."""
     out = []
 
@@ -414,6 +414,9 @@ def pre_match_prices(rows, parse):
         start = min(starts)
         best = None
         for r in group:
+            price = rc.num(r[3])
+            if price is None or not 0 <= price <= 1:
+                continue
             at = parse(r[4])
             if at is not None and at < start and (best is None or at > best[0]):
                 best = (at, r)

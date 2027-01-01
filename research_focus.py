@@ -193,18 +193,19 @@ def _settled(p, event, scope, stat):
 def _pair_evidence(R, p, event, v, stat, start):
     """The native Maps 1-2 settler writes schedule + ordered actual_maps.
 
-    Re-prove just that format against opponent_rows (completed, non-forfeit
-    HLTV scoreboards). Never replace conflicting or incomplete per-map proof.
+    Re-prove both native formats against completed, non-forfeit HLTV
+    scoreboards. Never replace conflicting or incomplete per-map proof.
     The caller already checked public provenance, identity, scope and total.
     """
     if str(p.get("scope")) != "12" or p.get("on_board") != 1 or not p.get("actual_maps"):
         return False
+    from archive_cs2_pairs import pair_receipt
+    evidence = pair_receipt(p.get("result"), stat, event)
     try:
-        evidence = json.loads(p["result"])
         names = json.loads(p["actual_maps"])
     except (TypeError, ValueError, RecursionError, KeyError):
         return False
-    if (not isinstance(evidence, dict) or set(evidence) != {"schedule"}
+    if (evidence is None
             or not isinstance(names, list) or len(names) != 2 or not all(isinstance(n, str) for n in names)):
         return False
     s = evidence["schedule"]
@@ -231,9 +232,12 @@ def _pair_evidence(R, p, event, v, stat, start):
     if len(maps) != 2 or len(set(map(R.map_key, names))) != 2:
         return False
     for i, m in enumerate(sorted(maps, key=lambda m: m[0]), 1):
-        if (type(m[0]) is not int or m[0] != i or not m[1] or R.map_key(names[i - 1]) != m[1]
+        if (type(m[0]) is not int or m[0] != i or not m[1] or m[1] in ("unknown", "default", "tbd", "forfeit")
+                or R.map_key(names[i - 1]) != m[1]
                 or not R._final_score(m[6], m[7]) or type(m[2]) is not int or m[2] < 0
                 or (stat == "hs" and (type(m[5]) is not int or not 0 <= m[5] <= m[2] or R.verified_hs(m[2], m[5]) is None))):
+            return False
+        if "per_map" in evidence and evidence["per_map"][i - 1] != [m[2], m[5]]:
             return False
     return True
 
