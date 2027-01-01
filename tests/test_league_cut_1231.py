@@ -803,7 +803,9 @@ def test_the_price_rows_of_a_game_leave_when_its_lines_disagree(evening, monkeyp
     slow(e)
     status, doc = e.read()
     whole = e.complete()
-    assert status == 200 and doc["partial"] == 1 and "Player N9 Last9" not in priced(whole)
+    assert status == 200 and doc["partial"] == 1
+    # college basketball finds its players a second way (prop_lines_all.People), so the complete board may keep the price of player 9
+    assert ("Player N9 Last9" in priced(whole)) <= (e.sport == "cbb")
     assert "Player N2 Last2" in priced(doc) <= priced(whole)
     assert {key(r) for r in doc["records"] if r["player"]["name"] == "Player N9 Last9"} == {e.id("underdog", 9, s) for s in stats(e.sport)}
 
