@@ -21,6 +21,7 @@ const real=part(rx,' function button(action',' const text=')+part(rx,'   const m
   part(rx,'   const includeAlternates=','   function sorted(')+
   part(rx,'   let directory=', '   function marketOptions(')+part(rx,'   function selectMarket(', '   function drawBar(');
 const M=require('./web/v3/research-metrics.js'),category=M.lineTypes(rows);
+const R={boards:{}};
 const H={sport:'cs2',stat:'all',book:'all',side:'all',q:'',view:'list'};
 let page=3,list=[],updates=0,notice='',hide=[],pool=[],f={},active=false,pane='board',exps=false;
 let periodBook='',quickExpiry,priceIndex,classify,currentTime,memo;
@@ -90,8 +91,8 @@ function check(){
   assert.equal(H.q,'no matching name');H.q='';draw();
   field.options=field.options.filter(o=>o.value!=='cs2|hs');selectMarket('cs2|hs');assert(notice);assert.equal(H.stat,'all');
   for(const mode of ['games','community','players','signals','gaps','defense'])assert.equal(draw(mode),'');
-  H.shown=[rows[0]];const loading=draw();
-  assert(loading.includes('rx-market-wait')&&!loading.includes('cs2|'));H.shown=null;assert(draw());
+  H.shown=[rows[0]];R.boards.nba={early:true};assert(draw().includes('cs2|'));R.boards={cs2:{early:true}};const loading=draw();
+  assert(loading.includes('rx-market-wait')&&!loading.includes('cs2|'));H.shown=null;R.boards={};assert(draw());
   for(const s of ['all','nba','lol','nfl']){H.sport=s;assert.equal(draw(),'');selectMarket('cs2|kills');assert.equal(H.stat,'all');}
 }
 eval(real+'\n('+check.toString()+')()');
