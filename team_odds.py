@@ -141,7 +141,11 @@ def same_match(fit, a, b, x, y, gap, limit):
 def board_events(snap, record, *, selected=None):
     """{event id: ([team, team], start)} of a board snapshot: single two-team matches only (a combo of two matches has no one price)."""
     out = {}
+    import team_turn
+    known = record is index_record and team_turn.on()      # NBA / NFL keep each record as bytes, with its event's id beside it
     for x in ((snap or {}).get("index") or {}).values():
+        if known and isinstance(x["rec"], bytes) and x.get("e") in out:
+            continue                                       # one record per match is enough (12,230 were decoded for 16 matches)
         e = (record(x) or {}).get("event") or {}
         teams, eid = e.get("teams") or [], e.get("id")
         if eid and eid not in out and ":combo:" not in str(eid) and len(teams) == 2 and all(teams) and teams[0] != teams[1]:
@@ -363,9 +367,9 @@ def lol_same(a, b):
     return bool(ids(na, ca) & ids(nb, cb))
 
 
-def poly_games(sport, now):
+def poly_games(sport, now, hit=None):
     """The read as winner games. A best-of-2 can end level, so its price is not a win chance."""
-    at, rows = poly_read(sport, now)
+    at, rows = hit or poly_read(sport, now)
     events = []
     for m in rows:
         e = (m.get("events") or [{}])[0]
@@ -376,19 +380,32 @@ def poly_games(sport, now):
     return winners(events, at)
 
 
-def payload(srv, sport, snap, record, now=None):
+def price_key(sport):
+    return ("moneylines",) if sport == "cs2" else ("winner_games", sport)
+
+
+def price_body(srv, sport):
+    """(status, body) of the shared match prices of a sport that is not read from Polymarket's list."""
+    if sport == "cs2":
+        return srv.shared(("moneylines",), lambda: (200, json.dumps(srv.moneylines_payload(), default=str).encode()), ttl=srv.ML_TTL)
+    import workspace_game_books
+    return workspace_game_books.moneylines(srv, sport)
+
+
+def encode(doc):
+    return json.dumps(doc, separators=(",", ":")).encode()
+
+
+def payload(srv, sport, snap, record, now=None, *, prices=None, events=None):
+    """prices: what poly_read / price_body gave, when the caller has it already (team_turn.py); events: the board's own matches."""
     now = now or datetime.now(timezone.utc)
-    events = events_of(sport, snap, record)
+    events = events_of(sport, snap, record) if events is None else events
     if not events:
         return {"sport": sport, "events": {}}
     norm = srv._norm_team()
     if sport in POLY:
-        return {"sport": sport, "events": games(sport, events, poly_games(sport, now), fits(sport, norm), now, board_names(snap))}
-    if sport == "cs2":
-        st, body = srv.shared(("moneylines",), lambda: (200, json.dumps(srv.moneylines_payload(), default=str).encode()), ttl=srv.ML_TTL)
-    else:
-        import workspace_game_books
-        st, body = workspace_game_books.moneylines(srv, sport)
+        return {"sport": sport, "events": games(sport, events, poly_games(sport, now, prices), fits(sport, norm), now, board_names(snap))}
+    st, body = prices or price_body(srv, sport)
     if st != 200:
         raise RuntimeError("team prices unavailable")
     doc = json.loads(body)
@@ -569,9 +586,12 @@ def _published_inputs(srv, sport):
 
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
+    import team_turn
+    small = team_turn.on()
+
     def compute():
         try:
-            return 200, json.dumps(payload(srv, sport, snapshot(), record), separators=(",", ":")).encode()
+            return 200, encode(payload(srv, sport, snapshot(), record, prices=team_turn.prices_for(srv, sport) if small else None))
         except Exception:
             return 503, b'{"error":"team_odds_unavailable"}'
     if sport == "cs2":
@@ -579,6 +599,8 @@ def shared(srv, sport, snapshot, record):
     elif sport in ("soccer", "tennis", "nba", "nfl") and record is index_record:
         compute.local_games = lambda: _local_games(srv, sport)
         compute.published_inputs = lambda: _published_inputs(srv, sport)
+    if small and team_turn.own_reader(sport, record):
+        compute.small_turn = lambda: team_turn.Job(srv, sport, snapshot, record, getattr(compute, "local_cs2", None) or getattr(compute, "local_games", None))
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)
     except Exception:

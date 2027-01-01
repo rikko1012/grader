@@ -11,6 +11,7 @@ import background_turn as turns
 import membudget
 import server
 import team_odds
+import team_turn
 import workspace_api as api
 from tests import test_workspace_api as http
 from tests.test_research_account import env, get, handle  # noqa: F401
@@ -35,6 +36,7 @@ def ready(limits, monkeypatch):  # noqa: F811
     snap = {"body": board, "gen": 1, "index": {1: row}, "at": now.timestamp(), "ua": ua}
     monkeypatch.setattr(api, "_SNAP", snap)
     monkeypatch.setattr(team_odds, "_EVENTS", {})
+    team_turn.reset()
     monkeypatch.setattr(turns, "_HEAVY", threading.BoundedSemaphore(0))
     monkeypatch.setattr(turns, "COLD_WAIT_S", 0)
     monkeypatch.setattr(server, "moneylines_payload", lambda: pytest.fail("rebuilt the moneylines feed"))
@@ -118,7 +120,9 @@ def test_any_missing_or_invalid_input_still_needs_full_admission(ready, limits, 
     assert TEAM not in cache and not membudget._OPTIONAL_RESERVED
 
 
-def test_cold_price_uses_normal_guarded_loader_if_capacity_is_available(ready, monkeypatch):
+@pytest.mark.parametrize("switch,room", [("0", 210), ("1", team_turn.SMALL_MB)])       # the whole board's room, or the small turn's
+def test_cold_price_uses_normal_guarded_loader_if_capacity_is_available(ready, monkeypatch, switch, room):
+    monkeypatch.setenv("SCOUT_TEAM_TURN_0101", switch)
     _, snap, doc = ready
     server._RESULTS.pop(MONEY)
     calls = []
@@ -126,7 +130,7 @@ def test_cold_price_uses_normal_guarded_loader_if_capacity_is_available(ready, m
     monkeypatch.setattr(server, "moneylines_payload", lambda: calls.append(membudget._OPTIONAL_RESERVED) or doc)
     status, body = team_odds.shared(server, "cs2", lambda: snap, api.record_of)
     assert status == 200 and json.loads(body)["events"]["hltv:44"]["prices"] == [1.6, 2.1]
-    assert calls == [210] and not membudget._OPTIONAL_RESERVED
+    assert calls == [room] and not membudget._OPTIONAL_RESERVED
 
 
 def test_signed_in_route_uses_the_current_board_and_original_receipts(env, limits, monkeypatch):  # noqa: F811
