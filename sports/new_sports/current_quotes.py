@@ -476,7 +476,7 @@ def current(root, sport, env, now=None):
             if detached and histories and research_on and nhl_full.PASS in prior and nhl_full_witness.enabled():
                 through = {}
             key += (wire.proof_on() and 0 <= age < wire.PROOF_LIFE, detached, full_games.both_enabled(), through is not None)
-        game_file = None
+        game_file = reprice_file = None
         cbb_file = None
         college_file = None
         if sport in ("cfb", "cbb") and prior and not base and histories and research_on:
@@ -492,7 +492,10 @@ def current(root, sport, env, now=None):
             from . import nhl_refresh
             if env.get(nhl_refresh.SWITCH, "1") == "1":
                 game_file = _stamp(directory / nhl_refresh.NAME)
-                key += (game_file,)
+                from . import nhl_reprice
+                if game_file and base and nhl_reprice.enabled(env):
+                    reprice_file = _stamp(directory / nhl_reprice.NAME)
+                key += (game_file, reprice_file)
         cached = _CACHE.get(sport)
         same_input = cached and cached[0] == key and cached[1] is prior
         # On NHL only, the fourth slot is a one-time retry deadline for a
@@ -591,6 +594,9 @@ def current(root, sport, env, now=None):
                                 r, packets[r["row_id"]], base["built_at"], feed_at, now.timestamp())}
                 if matching:
                     m._append_reverified(result, matching, m.MAX_BYTES, used=used)
+        if (reprice_file and "underdog" in captures and result and result is not base
+                and result.get("counts", {}).get("awaiting_analysis")):
+            nhl_reprice.attach(directory, result, base, now, None if "nhl_reverified_games" in result else used)
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:

@@ -787,6 +787,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     pending_turn = (sport == "nhl" and pending_hockey is not None and not nhl_prices
                     and os.getenv("SPORTS_NHL_PENDING_TURN_1227", "1") == "1")
     pending_end = end
+    # A forecast at the end of a productive pass cannot spend the extra
+    # history time. Keep track of time already earned for roster checks only.
+    ids_end = end
     recalled = None
 
     def read_prior(pid):
@@ -1330,6 +1333,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         waiting = waiting or cbb_late
         if pending_turn:
             pending_end = (finish_end if finishing else wait_end) if waiting else end
+            if waiting:
+                ids_end = max(ids_end, pending_end)
         if waiting and metrics is not None:
             metrics["history_wait_rechecked"] = metrics.get("history_wait_rechecked", 0) + 1
             if finishing:
@@ -1939,4 +1944,25 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # Release held page references even when the normal reader used all of its time.
         spare = room > 512 and time.monotonic() < end and process_time() - cpu_start < 10.9
         pending_hockey.finish_stale(end if spare else 0.)
+    # Identity comes last. No new page or independent extension to either clock.
+    if sport == "nhl" and pending_hockey is not None and not nhl_prices:
+        repricing = getattr(proofs, "repricing", None)
+        # A full board has already spent its page checks. Its unused
+        # verification time can cover IDs without displacing any game log.
+        if repricing is not None and repricing.requests:
+            started_ids = time.monotonic()
+            allowance = min(board.left, slate.left) if board is not None else pending_hockey.remaining
+            if allowance >= .01 and started_ids + .01 < ids_end and process_time() - cpu_start < 10.9:
+                requested = len(repricing.requests)
+                repricing.verify(directory, events, players, as_of, memo,
+                                 min(ids_end, started_ids + min(.035, allowance)))
+                cost = time.monotonic() - started_ids
+                if board is not None:
+                    board.left -= cost
+                    slate.left -= cost
+                else:
+                    pending_hockey.remaining -= cost
+                if metrics is not None:
+                    metrics.update(nhl_price_id_checks=requested, nhl_price_id_verified=len(repricing.approved),
+                                   nhl_price_id_ms=int(1000 * cost))
     return attached

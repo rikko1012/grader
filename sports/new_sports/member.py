@@ -309,11 +309,13 @@ def _offer_ok(sport, platform, o, now, counts):
 def _receipt_cursor(con, sport, platform, offer_id):
     """Stream one bounded, indexed read. A newer refusal takes precedence over an older success.
 
+    Keep the two receipt limits as bound integers inside CAST. A bare LIMIT ?
+    can force SQLite to recompile an ordered statement on every offer.
     Most joins stop on the first row. Avoid fetching all the older, often multi-page
     game histories when we already have the answer for this quote.
     """
     return con.execute("SELECT id, payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=?"
-                       " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
+                       " ORDER BY forecast_at DESC, rowid DESC LIMIT CAST(? AS INTEGER)",
                        (sport, platform, str(offer_id), RECEIPTS_PER_OFFER))
 
 
@@ -366,7 +368,7 @@ def has_ok_receipt(con, sport, platform, offer_id):
     if con is None:
         return False
     rows = con.execute("SELECT payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND version=? AND status='ok'"
-                       " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
+                       " ORDER BY forecast_at DESC, rowid DESC LIMIT CAST(? AS INTEGER)",
                        (sport, platform, str(offer_id), forecast.VERSION, OK_RECEIPTS_READ))
     for (payload,) in rows:
         try:
@@ -738,6 +740,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     now = _instant(now) if now is not None else datetime.now(timezone.utc)
     root = Path(root)
     counts, feeds = {}, {}
+    before_logs = None
+    if sport == "nhl":
+        from . import nhl_pp_clock
+        before_logs = getattr(nhl_pp_clock.current.get(), "before", None)
     # The optional point comparison runs last, from spare board time and bytes.
     rate_rows = None
     if sport in ("cbb", "nhl") and env.get("SCOUT_MEMBER_WORKLOAD", "1") == "1":
@@ -802,6 +808,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     check_val = (sport == "valorant" and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
                  and env.get("SPORTS_VAL_RESCHEDULE_FORM", "1") == "1")
     fpath, lpath = root / forecast.DB_NAME, root / LEDGER_DB
+    if before_logs is not None:
+        before_logs.finish("inputs")
     src = source_success(root, sport)                   # raises on a sqlite error: no snapshot this pass, the last one stays
     src_age = (now.timestamp() - src) if src is not None else None
     src_ok = src_age is not None and 0 <= src_age <= SOURCE_MAX_AGE_S
@@ -821,6 +829,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         check_stale_hockey = _reverified_on(env)
         pending_hockey.observed_enabled = env.get("SPORTS_NHL_PENDING_OBSERVED_1229", "1") == "1"
         pending_hockey.game_proofs = nhl_proofs
+        if nhl_proofs is not None:
+            from . import nhl_reprice
+            if nhl_reprice.enabled(env):
+                nhl_proofs.repricing = nhl_reprice.Bindings()
         if nhl_proofs is not None and env.get("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1":
             nhl_proofs.board_source = (src, (feeds.get("underdog") or {}).copy())
         if env.get("SPORTS_NHL_POSITION_FORM_1227", "1") == "1":
@@ -839,6 +851,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         except sqlite3.Error:
             ledger = None
     try:
+        if before_logs is not None:
+            before_logs.finish("sources")
         for platform, o in offers:
             if clock() - t0 > budget_s:
                 count("not_examined_budget")
@@ -1012,6 +1026,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             con.close()
         if ledger is not None:
             ledger.close()
+    if before_logs is not None:
+        before_logs.finish("joins")
     # one game / player, one key: a provider event / player id that a joined row of this build bound to its identity proof gives
     # an unjoined row of the same provider id the same canonical id ("link"; an id bound to two canonical ids links nothing)
     links = {}
@@ -1094,6 +1110,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
+            if before_logs is not None:
+                before_logs.finish("pack")
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        free_bytes() - 128, budget_s - (clock() - t0),
                                        metrics=counts, **research_scope,
@@ -1310,7 +1328,14 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     # remaining sports, writes and the independent listed-research pass.
     form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
     order = tuple(sports or NEW_SPORTS)
+    stages = None
+    if "nhl" in order:
+        from . import nhl_pp_clock
+        if env.get(nhl_pp_clock.SWITCH, "1") == "1":
+            stages = nhl_pp_clock.Before()
     for index, sport in enumerate(order):
+        if stages is not None:
+            stages.enter(sport)
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
             continue
@@ -1338,10 +1363,9 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 if env.get(nhl_refresh.SWITCH, "1") == "1":
                     proofs = nhl_refresh.Proofs()
             sample = nullcontext()
-            if sport == "nhl":
-                from . import nhl_pp_clock
-                if env.get(nhl_pp_clock.SWITCH, "1") == "1":
-                    sample = nhl_pp_clock.measure()
+            if sport == "nhl" and stages is not None:
+                sample = nhl_pp_clock.measure(stages)
+                stages = None
             with sample as pp_clock:
                 doc = build(root, sport, now=now, env=env, form_deadline=deadline, **kw,
                             **({"college_proofs": college_proofs} if college_proofs is not None else {}),
@@ -1374,6 +1398,8 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                     cod_pregame.remember(root / sport, verified)
                 except Exception as exc:
                     report["cod_map_proof"]=type(exc).__name__
+            if pp_clock is not None and verified.get("built_at") == built:
+                counts.update(pp_clock.before.out)
             del verified
             if pp_clock is not None:
                 # Only the operator report. Zero bytes in the member snapshot.

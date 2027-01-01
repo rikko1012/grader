@@ -156,6 +156,9 @@ class Pending:
             # A receipt can veto a mismatched event or skater. Do not carry its
             # probability, games, projection, source time or validation.
             binding = rid, offer, tuple(proof[k] for k in _FIELDS)
+            repricing = getattr(self.game_proofs, "repricing", None)
+            if repricing is not None:
+                repricing.request(rid, offer, old, binding[2])
             if later:
                 self._later[proof["player_id"]].append(binding)
                 self._later_n += 1
