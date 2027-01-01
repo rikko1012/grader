@@ -930,7 +930,14 @@ def attach(doc, sources, now, max_bytes, *, directory=None, seconds=0.0, previou
         return
     try:
         started = time.monotonic()
-        deadline = started + max(0.0, min(seconds, 3.0))
+        turn = 3.0
+        if (doc["sport"] == "nhl" and directory is not None and previous is None and nhl_spare_until is not None
+                and os.getenv("SPORTS_NHL_PP_LONG_0101", "1") == "1"):
+            # nhl-long-0101: live 2027-01-01 20:03Z the pass used .47 s of processor time in its 3 s (the rest was waiting for the
+            # throttled processor) and left 217 of 1,401 quotes without their games, every time the same ones. Twice as long when
+            # the worker has the room: nine seconds stay for its publication, four of the shared form window for the other sports.
+            turn = max(turn, min(6.0, seconds - 9.0, nhl_spare_until - started - 4.0))
+        deadline = started + max(0.0, min(seconds, turn))
         # Leave at least three seconds of the caller's remaining budget for
         # closing, serializing and publishing. The sealed finish clock is
         # independent of the worker's optional disk-wait allowance.
