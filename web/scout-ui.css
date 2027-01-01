@@ -134,10 +134,10 @@ header h1,.sw .sw-word,.rail-word{font:400 26px/1 'Bebas Neue','Arial Narrow',sa
 body header,.sw .sw-top{background:#000!important}
 .scout-rail{background:#050505!important}.rail-link.on{background:#f5c8420d!important;border-color:#f5c84225!important;color:var(--accent)!important}
 @media(max-width:640px){
- body header{flex-wrap:nowrap;min-height:54px;height:54px;padding:6px 12px;gap:6px!important}
- body header h1{font-size:18px!important;white-space:nowrap}
- body header .sportsw{margin-left:auto}
- body header .sportsw a{padding:6px 8px;font-size:11.5px;min-height:36px;white-space:nowrap}
+ body.mode-board header{flex-wrap:nowrap;min-height:54px;height:54px;padding:6px 12px;gap:6px!important}
+ body.mode-board header h1{font-size:18px!important;white-space:nowrap}
+ body.mode-board header .sportsw{margin-left:auto}
+ body.mode-board header .sportsw a{padding:6px 8px;font-size:11.5px;min-height:36px;white-space:nowrap}
  body.mode-board .board-command{margin-bottom:4px}
  body.mode-board #bbar{padding:8px 10px;gap:6px;margin-bottom:6px}
  body.mode-board #bstatus{font-size:11px;line-height:1.3;margin:4px 0}
