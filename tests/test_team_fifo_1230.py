@@ -106,3 +106,28 @@ def test_out_of_room_preserves_calibration_and_sheet_first(cache, monkeypatch, s
     assert "board" in cache and cal in cache
     assert (sheet in cache) is (slots > 2)
     assert (KEY in cache) is (slots > 3)
+
+
+@pytest.mark.parametrize("switch,left", [("1", True), ("0", False)])
+@pytest.mark.parametrize("name", ["ws_team_odds", "ws_market_edge"])
+def test_the_last_good_small_answer_stays_while_it_may_stand_in_for_a_refusal(cache, monkeypatch, name, switch, left):
+    """Live Jan 1, 2027: the store was full and members got "busy" where the last good answer was still valid."""
+    import server
+    import team_odds
+    import workspace_market_edge  # noqa: F401 - its TTL is read from the loaded module
+    monkeypatch.setenv("SCOUT_TAB_KEEP_0101", switch)
+    monkeypatch.setenv("SCOUT_TAB_LAST_GOOD_0101", "1")
+    monkeypatch.setattr(server, "RESULTS_MAX_BYTES", 100_000_000)
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(server.time, "time", lambda: now[0])
+    key, body = (name, "nfl"), b'{"sport":"nfl","events":{"1":{}},"rows":{"a":1},"props":{"b":2}}'
+    with server._RG:
+        server._store_result(key, 200, body, 30, 120, hard=(now[0] + 240, None))
+        now[0] += team_odds.TTL + 15                       # no longer current, its prices still stand
+        for i in range(8):
+            server._store_result(("ws_books", "board", i), 200, b"x" * 20_000_000, 30, 120)
+    assert (key in server._RESULTS) is left
+    with server._RG:
+        now[0] += 300                                       # past its own end: nothing favours it any more
+        server._store_result(("ws_books", "board", "later"), 200, b"x" * 20_000_000, 30, 120)
+    assert key not in server._RESULTS

@@ -257,12 +257,21 @@ def _current_sheet(entry, now, room):
             and 0 <= now - entry[0] < wm.TTL)
 
 
+def _kept_end(entry):
+    """Until when this answer may still stand in for a refusal (its own price and game ends are asked again then), or 0.
+    Live 2027-01-01 23:20-23:50Z: the store was full, a large board pushed out the last good team odds and edges as soon as they were a
+    few seconds old, and members got 129 "busy" answers in half an hour. SCOUT_TAB_KEEP_0101=0: only current answers are favoured."""
+    if os.environ.get("SCOUT_TAB_KEEP_0101", "1").strip().lower() in ("0", "false", "off", "no") or not tab_last_good_on():
+        return 0.0
+    return (_HARD_END.get(id(entry)) or (0.0,))[0]
+
+
 def _current_team_display(key, entry, now, room):
-    """An eviction hint only, bounded by one small result per supported sport. Never favor the stale window."""
+    """An eviction hint only, bounded by one small result per supported sport."""
     team = sys.modules.get("team_odds")
     return (len(key) == 2 and key[1] in getattr(team, "SPORTS", ()) and len(entry) >= 4
-            and entry[1] == 200 and isinstance(entry[2], bytes) and now < entry[3]
-            and 0 <= now - entry[0] < team.TTL and _result_size(entry) <= min(64_000, RESULTS_MAX_BYTES // 1024, room)
+            and entry[1] == 200 and isinstance(entry[2], bytes) and now >= entry[0]
+            and (now < min(entry[3], entry[0] + team.TTL) or now < _kept_end(entry)) and _result_size(entry) <= min(64_000, RESULTS_MAX_BYTES // 1024, room)
             and entry[2].startswith(b'{"sport":"' + key[1].encode() + b'","events":{"'))
 
 
@@ -270,7 +279,11 @@ def _current_edge_display(key, entry, now, limit):
     """Eviction hint for exact comparison bytes also retained for the first board. No provider calls under _RG."""
     ttl = getattr(sys.modules.get("workspace_market_edge"), "TTL", 0)
     if (len(key) < 2 or len(entry) < 4 or entry[1] != 200 or not isinstance(entry[2], bytes) or _result_size(entry) > limit
-            or not 0 <= now - entry[0] < ttl or now >= entry[3] or entry[2].endswith(b'"rows":{},"props":{}}')):
+            or now < entry[0] or entry[2].endswith(b'"rows":{},"props":{}}')):
+        return False
+    if now < _kept_end(entry):
+        return True                                   # all kept sports share the caller's one allowance
+    if now - entry[0] >= ttl or now >= entry[3]:
         return False
     base = key[:3] if key[2:3] == ("epick-withdrawn",) else key[:2]
     last = getattr(sys.modules.get("book_providers"), "_DABBLE_LAST", {}).get(base)
