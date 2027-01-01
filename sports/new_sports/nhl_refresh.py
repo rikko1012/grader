@@ -330,7 +330,9 @@ def _fresh_origin(base, row, record, at, checked):
         carried_at = None
     else:
         original = row.get("link", {})
-        carried_at = read_at if len(record) == 8 else None
+        # A row proved from the saved board pages also keeps its older read time,
+        # but its own log has no history_at. Only a carried log names that time.
+        carried_at = read_at if len(record) == 8 and "history_at" in row["research_log"] else None
     return (original == {k: log[k] for k in linked}
             and _games(row, {k: log[k] for k in IDS}, at, carried_at=carried_at) == log)
 

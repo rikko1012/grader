@@ -19,7 +19,9 @@ def roster_id(sport, row, *, allow_link=False):
             or not isinstance(quote, dict) or quote.get("fresh") is not True
             or quote.get("missing_reason") in ("refresh_pending", "identity_not_bound")
             or not isinstance(log.get("games"), list) or not log["games"]
-            or any(k in log for k in ("history_at", "participants", "schedule_difference", "late_roster_at", "prior_only"))):
+            # A hockey row put off for time keeps its own verified games and their read time.
+            or (sport != "nhl" and "history_at" in log)
+            or any(k in log for k in ("participants", "schedule_difference", "late_roster_at", "prior_only"))):
         return None
     for k in ("player_id", "event_id"):
         key = log.get(k)

@@ -379,3 +379,32 @@ def test_only_an_unchanged_successfully_published_row_can_seed_the_next_worker(s
     # An intervening ordinary proof replacement also breaks continuity.
     facts._publish(root / nhl_refresh.NAME, b"[]")
     assert not facts.Board(root, at(60), proofs.board_source).saved
+
+
+def test_proved_rows_keep_their_first_read_time_and_still_return_after_a_price_change(source, monkeypatch):
+    """With put-off rows carried, a proved row records when its games were really read."""
+    monkeypatch.setenv("SPORTS_NHL_DEFERRED_CARRY_0101", "1")
+    root, _ = source
+    run(source, 0, publish=True)
+    rows, m, p = run(source, 289, publish=True)
+    assert m["nhl_board_fact_hits"] == len(p.board.used) == 400, m
+    checked, records = json.loads((root / nhl_refresh.NAME).read_bytes()[32:])
+    base = json.loads((root / member.SNAPSHOT_NAME).read_bytes())
+    original = {r["row_id"]: r for r in base["rows"] if "row_id" in r}
+    proved = [rid for rid in p.board.used if rid in records]
+    assert len(proved) == 400
+    full = 0
+    for rid in proved:
+        record = records[rid]
+        assert len(record) == 8 and wire.ts(record[7]) == NOW.timestamp()
+        assert record[2] <= NOW.timestamp() + nhl_refresh.LIFE
+        assert "history_at" not in original[rid]["research_log"]
+        if original[rid]["offer"]["scope"] != "full_game":
+            continue    # a period row never returned this way
+        full += 1
+        assert nhl_refresh._fresh_origin(base, original[rid], record, wire.ts(checked), checked)
+        # A log that names another read time never matches.
+        other = deepcopy(original[rid])
+        other["research_log"]["history_at"] = at(1)
+        assert not nhl_refresh._fresh_origin(base, other, record, wire.ts(checked), checked)
+    assert full >= 100
