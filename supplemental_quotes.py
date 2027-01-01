@@ -461,7 +461,9 @@ def attach(sport, snap, body, clock=time.time, ahead=0.0):
         if not leader:
             if stale is not None and not ahead:
                 return stale
-            ev.wait(BACK_S if ahead else WAIT_S)
+            import background_turn
+            with background_turn.wait_turn():
+                ev.wait(BACK_S if ahead else WAIT_S)
             current, now = CACHE.get(sport), clock()
             if _fresh(current, body, data, flags, now):
                 return current[5]

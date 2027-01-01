@@ -88,6 +88,9 @@ _LOCK_CLOCK = time.monotonic
 _HINT_ROOM = threading.Condition(_COUNTER_LOCK)
 _HINT_WAITING = 0
 HINT_WAIT_S = .35
+_RESUME_CV = threading.Condition(_COUNTER_LOCK)
+_RESUMING = 0
+_YIELD_COUNT = 0
 _BY_KIND = {"cold": {}, "optional": {}}
 _COLD_FAILURES = {}
 # These labels describe shared builds. A board may also be requested by another view.
@@ -169,7 +172,70 @@ def report():
         failures = {route: {sport: {cause: dict(counts) for cause, counts in reasons.items()}
                             for sport, reasons in sports.items()} for route, sports in _COLD_FAILURES.items()}
         return dict(COUNTS, cap=MAX_LEADERS, enabled=pressure_on(), by_class=detail,
-                    cold_failures=failures, waiting_capacity=_WAITING)
+                    cold_failures=failures, waiting_capacity=_WAITING, slot_yields=_YIELD_COUNT)
+
+
+def _yield_on():
+    return os.environ.get("SCOUT_RESTART_BOARDS_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def slots_busy():
+    """True when all heavy slots are occupied or another build is queued for one."""
+    with _COUNTER_LOCK:
+        return bool(_WAITING or COUNTS["running"] >= MAX_LEADERS)
+
+
+def _reacquire_slot(optional):
+    global _RESUMING
+    with _COUNTER_LOCK:
+        _RESUMING += 1
+        try:
+            while True:
+                if _HEAVY.acquire(False):
+                    if not optional or _OPTIONAL.acquire(False):
+                        COUNTS["running"] += 1
+                        COUNTS["high"] = max(COUNTS["running"], COUNTS["high"])
+                        return
+                    _HEAVY.release()
+                    if _WAITING:
+                        _wake_first()
+                _RESUME_CV.wait(RECHECK_S)
+        finally:
+            _RESUMING -= 1
+
+
+@contextmanager
+def wait_turn():
+    """Yield this thread's concurrency slot while sleeping on another flight or slow
+    sports HTTP I/O, keeping its memory reservation intact. Re-acquires before resuming
+    CPU/JSON work so peak concurrent builds stay capped at MAX_LEADERS."""
+    global _YIELD_COUNT
+    if (not pressure_on() or not _yield_on()
+            or not getattr(LOCAL, "building", False)
+            or getattr(LOCAL, "yielded", False)):
+        yield
+        return
+    optional = bool(getattr(LOCAL, "optional", False))
+    with _COUNTER_LOCK:
+        COUNTS["running"] -= 1
+        _YIELD_COUNT += 1
+        if optional:
+            _OPTIONAL.release()
+        _HEAVY.release()
+        if _WAITING:
+            _wake_first()
+        if _RESUMING:
+            _RESUME_CV.notify_all()
+        if _HINT_WAITING:
+            _HINT_ROOM.notify_all()
+    LOCAL.yielded = True
+    try:
+        yield
+    finally:
+        try:
+            _reacquire_slot(optional)
+        finally:
+            LOCAL.yielded = False
 
 
 def pressure_on():
@@ -406,6 +472,8 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
                     _HEAVY.release()
                     if admitted and _WAITING:
                         _wake_first()
+                    if _RESUMING:
+                        _RESUME_CV.notify_all()
                     if _HINT_WAITING:
                         _HINT_ROOM.notify_all()
         left = end - time.monotonic()
