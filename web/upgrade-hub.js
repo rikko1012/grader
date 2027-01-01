@@ -4358,6 +4358,19 @@ export function mount(C) {
     },Math.min(2147483600,delay));
     retryBoards.set(s,state);
   }
+  /* narrow-1231: a board with lines taken out (partial) is whole again on the server within a minute, this page would keep the blank picks
+     until its next timed read. So one more read after 45 to 60 s, spread so that open pages never ask together, and then none before a
+     whole board came: a board that stays partial is left to the ordinary timer. */
+  const partialReads=new Map();
+  function askPartial(s){
+    const b=R.boards[s], asked=partialReads.get(s);
+    if(b.refreshFailed||b.error||b.retry)return;
+    if(!b.partial){if(asked)clearTimeout(asked);partialReads.delete(s);return;}
+    if(asked!==undefined)return;
+    partialReads.set(s,setTimeout(()=>{
+      if(b.partial&&!b.busy&&isOpen()&&H.section==='board'&&!document.hidden&&visibleSports().includes(s))load(true,[s],false,true);
+    },45000+Math.random()*15000));
+  }
   function requestBoard(s,force){
     if(boardRequests.has(s))return boardRequests.get(s);
     const b=R.boards[s],hint=slateHints.get(s);
@@ -4367,6 +4380,7 @@ export function mount(C) {
       H.polledAt[s]=Date.now();
       observeWarmup(s,!b.retry&&!b.error&&Object.values(b.feeds||{}).some(f=>f?.state==='loading'||(s==='dota'&&f?.history_pending)));
       retryBoard(s);
+      askPartial(s);
       setBoardBusy();
       if(H.section==='studio')slipsBoardCame();
       // Cold all-sports loads can finish seconds apart. Commit completed
@@ -4739,15 +4753,17 @@ export function mount(C) {
     const blocked=r=>C.gaBlocked&&C.gaBlocked(r);
     if(!H.alerts.length){H.notices=[];paintAlerts();return;}
     const fresh=[], loaded=new Set(visibleSports().filter(s=>R.boards[s]?.at&&!R.boards[s].error&&!firstOf(s)));
+    /* nowait-1231: a board with lines taken out while the next one is made. What was seen before it and comes back after it is not new. */
+    const partial=[...loaded].some(s=>R.boards[s].partial), away=H.away||(H.away=new Map());
     for(let i=H.alerts.length-1;i>=0;i--) {
       const alert=H.alerts[i];
-      const now=new Set(), prev=H.seen.get(alert.id);
+      const now=new Set(), prev=H.seen.get(alert.id), kept=away.get(alert.id);
       // Only remember revisions. A busy feed must never build thousands of discarded notice objects.
       for(let j=H.records.length-1;j>=0;j--) {
         const r=H.records[j];
         if(!alertMatches(r,alert.filters)||blocked(r)||!alertCurrent(r))continue;
         const id=key(r), rev=id+'|'+r.offer.revision;
-        if(fresh.length<30 && prev && H.alertSports?.has(r.sport) && loaded.has(r.sport) && !prev.has(rev) && !now.has(rev)){
+        if(fresh.length<30 && prev && H.alertSports?.has(r.sport) && loaded.has(r.sport) && !prev.has(rev) && !kept?.has(rev) && !now.has(rev)){
           const o=r.offer, move=num(o.moved_from)&&o.moved_from!==o.line
             ? ' · '+(o.line>o.moved_from?'Up':'Down')+' from '+o.moved_from:'';
           fresh.push({id,rev,rule:alert.id,name:r.player.name,text:`${o.platform_label} · ${alert.filters.lineTarget?sideWord(r.scout.side)+' ':''}${o.line} ${r.market.stat_label}${move}`,at:Date.now(),view:alert.name});
@@ -4755,6 +4771,8 @@ export function mount(C) {
         now.add(rev);
       }
       H.seen.set(alert.id,now);
+      if(partial){const all=kept||new Set();for(const rev of prev||[])if(!now.has(rev))all.add(rev);away.set(alert.id,all);}
+      else if(kept)away.delete(alert.id);
     }
     // Retire a notice as soon as that quote is replaced, withdrawn, locked or no longer eligible.
     H.alertSports=loaded;

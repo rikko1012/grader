@@ -2910,6 +2910,8 @@ def _first_board(srv, sport):
     """One board brought in the background for its pack, through the calls get_board makes for a member; the pack is made from it."""
     import workspace_ready
     if sport in workspace_ready.SPORTS and workspace_ready.on():
+        if workspace_ready.preview(srv, sport):
+            return True
         return workspace_ready.refresh(srv, sport, _league_board)            # ends in keep(), which notes the body
     import league_ready
     if sport in league_ready.SPORTS and league_ready.on():                   # the finished answer kept there notes its body too
