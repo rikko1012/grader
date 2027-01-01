@@ -2779,6 +2779,8 @@ class Scheduler:
             return False
         if self._core_owed("archive", waiting, t):
             return False
+        if "settle" in waiting or "settle-post" in waiting:     # both need the store the cleanup locks: results first
+            return False
         return t - (st.get("last_ok_at") or self.boot_t) >= ARCHIVE_TURN_S
 
     def _handoff_target(self, due, t):
