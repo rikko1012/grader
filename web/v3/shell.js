@@ -515,11 +515,24 @@
   function paintCurrent() {
     var k = currentKey(), ek = edgeNow();                     /* header: the hub section on screen; the Edge strip marks the tool */
     bar.querySelectorAll('.sc-nav [data-v3-nav]').forEach(function (a) { if (a.getAttribute('data-v3-nav') === k) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    var inTabs = false;
-    var tk = ek ? 'edge' : k;
-    tabs.querySelectorAll('[data-v3-nav]').forEach(function (a) { var on = !a.hidden && a.getAttribute('data-v3-nav') === tk; inTabs = inTabs || on; if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    // Keep the indicator on the real set of destinations (Edge and Record can
+    // be absent). Count links in this pass, without measuring tabs or scrolling.
+    var tk = ek ? 'edge' : k, slot = -1, count = 0;
+    tabs.querySelectorAll('[data-v3-nav]').forEach(function (a) {
+      var on = !a.hidden && a.getAttribute('data-v3-nav') === tk;
+      if (on) slot = count;
+      if (!a.hidden) count++;
+      if (on !== a.hasAttribute('aria-current')) {
+        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      }
+    });
     var more = tabs.querySelector('[data-v3="more"]');
-    if (inTabs) more.removeAttribute('aria-current'); else more.setAttribute('aria-current', 'page');
+    if (slot < 0) {
+      if (!more.hasAttribute('aria-current')) more.setAttribute('aria-current', 'page');
+      slot = count;
+    } else more.removeAttribute('aria-current');
+    if (tabs.style.getPropertyValue('--sc-tab-n') !== String(count + 1)) tabs.style.setProperty('--sc-tab-n', count + 1);
+    if (tabs.style.getPropertyValue('--sc-tab-i') !== String(slot)) tabs.style.setProperty('--sc-tab-i', slot);
   }
   function text(id) { var el = document.getElementById(id); return el ? (el.textContent || '').trim() : ''; }
   /* speed-1217: a badge is written only when its number changed (the same text written again restyles the whole page) */

@@ -737,17 +737,12 @@ html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta>span:last-child{mar
     grid-column:1/-1
   }
 }
-/* Ask 12-25: one question, one drawn answer. The chips stay in one row above it, so nothing moves under the finger */
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask{gap:12px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input{font-size:16px;min-height:48px;padding:0 14px;border-radius:12px;transition:border-color .15s ease,box-shadow .15s ease}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input:focus-visible{border-color:var(--sc-link);box-shadow:0 0 0 3px color-mix(in srgb,var(--sc-link) 22%,transparent);outline:0}
-html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask [type=submit]{font-size:15px;min-width:68px;min-height:48px;border-radius:12px;font-weight:600;transition:transform .12s ease,opacity .15s ease}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask [type=submit]:active{transform:scale(.96)}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding:2px 16px;scroll-padding:16px;overscroll-behavior-x:contain;gap:8px}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg::-webkit-scrollbar{display:none}
-html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-ask-sugg button{flex:none;white-space:nowrap;border-radius:999px;font-size:15px;padding:8px 14px;transition:background-color .15s ease,box-shadow .15s ease,transform .12s ease}
-html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-ask-sugg button:active{transform:scale(.96)}
-html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-ask-sugg button[aria-pressed=true]{background:color-mix(in srgb,var(--sc-link) 18%,var(--sc-s2));color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--sc-link)}
+/* Ask uses the same input and turn history for the initial prompt and follow-ups. */
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask input{font-size:16px;min-height:48px}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask [type=submit]{min-height:48px;font-weight:600}
+@media(prefers-reduced-motion:no-preference){
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask :is([type=submit],.h-ask-sugg button){transition:box-shadow .15s ease}
+}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out p{margin:0 0 6px;font-size:16px;line-height:1.5}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-chat-turn{display:grid;gap:8px;scroll-margin:150px 0 160px}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-chat-turn+.h-chat-turn{margin-top:14px;padding-top:12px;border-top:1px solid var(--sc-hair)}
@@ -791,3 +786,116 @@ html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail .h-ans .h-ans-rows.is-list 
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail .h-ans,html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask-out .h-ans-sk{animation:none}}
 html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail .h-ask .h-gem{padding:16px;border-radius:16px;background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair)}
 html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail .h-ask .h-gem-row button{background:var(--sc-bg)}
+
+/* Genie gets the remaining height of the selected panel. Short chats have
+   room to scroll the previous Lines section clear of the question. */
+@media(max-width:1023px){
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail.v3p-l3[data-v3tab=ask] #hub-card-body{
+    min-height:calc(100dvh - 262px)
+  }
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-talk-top{align-items:center}
+html[data-ui-v3] #u-hub #hub-detail #hub-ask .h-ask-title{
+  min-width:0;position:relative;display:grid;gap:4px;padding-left:56px;
+  font:500 15px/1.35 var(--sc-font);color:var(--sc-muted);overflow-wrap:anywhere
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-ask .h-ask-title strong{
+  font-size:23px;letter-spacing:-.035em;line-height:1.16;color:var(--sc-text)
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-ask .h-ask-title::before{
+  content:"";position:absolute;inset:50% auto auto 0;transform:translateY(-50%);width:44px;height:44px;
+  border-radius:15px;background:linear-gradient(138deg,color-mix(in srgb,var(--sc-link) 24%,var(--sc-s2)),var(--sc-s2));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-link) 30%,transparent)
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-ask .h-ask-title::after{
+  content:"";position:absolute;top:50%;left:8px;transform:translateY(-50%);width:28px;height:28px;
+  background:linear-gradient(125deg,var(--sc-text) 2%,var(--sc-link) 68%,var(--sc-accent));
+  clip-path:polygon(44% 6%,51% 32%,60% 43%,89% 53%,60% 62%,51% 73%,44% 100%,35% 73%,27% 62%,0 53%,27% 43%,35% 32%,44% 6%,80% 0,85% 14%,100% 19%,85% 24%,80% 38%,75% 24%,60% 19%,75% 14%,80% 0)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask{
+  --ask-key:color-mix(in srgb,var(--sc-link) 28%,var(--sc-edge));
+  gap:15px
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-ask-row{
+  display:flex;align-items:stretch;min-width:0;gap:4px;padding:6px;border-radius:18px;
+  background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--ask-key);
+  transition:box-shadow .18s ease
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-ask-row:focus-within{
+  box-shadow:inset 0 0 0 2px var(--sc-link),0 0 0 4px color-mix(in srgb,var(--sc-link) 12%,transparent)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask #hub-ask-q{
+  flex:1;min-width:0;padding:0 10px;margin:0;box-shadow:none;border:0;outline:0;background:transparent!important
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask #hub-ask-q::placeholder{
+  opacity:1;color:var(--sc-muted);-webkit-text-fill-color:var(--sc-muted)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask [type=submit]{
+  border-radius:13px;min-width:80px;flex:none;font-size:16px
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-ask-sugg{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:0;overflow:visible;padding:0
+}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask .h-ask-sugg button{
+  display:flex;justify-content:flex-start;align-items:center;gap:10px;min-width:0;min-height:50px;
+  padding:11px 15px;font:550 15px/1.32 var(--sc-font);text-align:left;white-space:normal;overflow-wrap:anywhere;
+  background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-hair);color:var(--sc-text);border-radius:14px
+}
+html[data-ui-v3] #u-hub #hub-detail #hub-ask .h-ask-sugg .h-ask-mark{
+  flex:none;pointer-events:none;color:var(--sc-link)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask .h-ask-sugg button:is(.h-ask-next,:first-child){
+  grid-column:1/-1;color:var(--sc-text);box-shadow:inset 0 0 0 1px var(--ask-key);
+  background:linear-gradient(110deg,color-mix(in srgb,var(--sc-link) 12%,var(--sc-s2)),var(--sc-s2))
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-ask-sugg button:is(.h-ask-next,:first-child)::after{
+  content:"";margin-left:auto;flex:none;width:7px;height:7px;transform:rotate(-45deg);
+  border-bottom:1.8px solid var(--sc-link);border-right:1.8px solid var(--sc-link)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask .h-ask-sugg button[aria-pressed=true]{
+  background:var(--sc-s2);box-shadow:inset 0 0 0 1.5px var(--sc-link)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask :is([type=submit],.h-ask-sugg button):active{
+  box-shadow:inset 0 0 0 2px color-mix(in srgb,currentColor 36%,transparent),inset 0 2px 5px #0002
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask .h-ask-next+button:not(.h-ask-next):nth-last-child(odd){grid-column:1/-1}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide{
+  margin-top:18px;border-top:1px solid var(--sc-hair);border-radius:0
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide>summary{
+  list-style:none;display:flex;align-items:center;justify-content:space-between;cursor:pointer;
+  min-height:56px;gap:12px;padding:0 4px;font:600 16px/1.4 var(--sc-font);color:var(--sc-link)
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide>summary::-webkit-details-marker{display:none}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide>summary::after{
+  content:"";flex:none;width:8px;height:8px;margin-right:4px;transform:rotate(45deg);
+  border-bottom:1.7px solid currentColor;border-right:1.7px solid currentColor
+}
+html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide[open]>summary::after{transform:rotate(-135deg)}
+html[data-ui-v3] #u-hub #hub-detail :is(#hub-ask button,#hub-ask+.h-guide summary):focus-visible{outline:2px solid var(--sc-link);outline-offset:2px}
+@media(max-width:899px){
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask+.h-guide>summary{min-height:59px}
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask :is(.h-ask-sugg button,[type=submit]){min-height:59px;font-size:16px}
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask:not(:has(.h-talk-q)){
+    gap:19px;padding-block:8px 0
+  }
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask:not(:has(.h-talk-q)) .h-ask-sugg{gap:12px}
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask:not(:has(.h-talk-q)) .h-ask-sugg button{min-height:clamp(59px,6.4dvh,78px)}
+}
+/* Allow for both the bottom action bar and the section tabs on short
+   phones. Trim the vertical gaps, keeping every button at full tap height. */
+@media(max-width:899px) and (max-height:825px){
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask:not(:has(.h-talk-q)){gap:9px;padding-block:0}
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask:not(:has(.h-talk-q)) .h-ask-sugg{row-gap:8px}
+}
+@media(max-width:440px){
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask .h-ask-sugg button{gap:7px;font-size:15px;padding-inline:9px}
+  html[data-ui-v3][data-launch~=ask] #u-hub #hub-detail #hub-ask #hub-ask-q{padding-inline:7px}
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask [type=submit]{min-width:72px;padding-inline:10px}
+}
+@media(hover:hover){
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask .h-ask-sugg button:hover{box-shadow:inset 0 0 0 1px var(--sc-link)}
+}
+@media(prefers-reduced-motion:reduce){
+  html[data-ui-v3][data-launch~=ask] #u-hub#u-hub #hub-detail#hub-detail #hub-ask :is(.h-ask-row,button,button:active){transform:none;transition:none}
+}

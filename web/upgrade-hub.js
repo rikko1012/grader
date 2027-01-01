@@ -5889,10 +5889,38 @@ export function mount(C) {
     G.asked=q;
     G.turns=[...G.turns,{q,reply,sources:d.sources||[],followups:d.followups||[]}].slice(-6);
   }
-  function conversation(){
+  // Only the seven local prompts and the fantasy alternate select an icon.
+  // Suggested follow-ups are free text, never SVG or selector input.
+  const askMarks={
+    pick:'M4 12l5 5L20 6M4 5h5M15 19h5',
+    history:'M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2',
+    team:'M3 20v-3c0-3 2-4 5-4s5 1 5 4v3M5 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0m11-3a3 3 0 0 1 0 6m1 3c3 0 4 2 4 4v3',
+    matchup:'M4 7h16l-4-4m4 14H4l4 4M4 12h16',
+    books:'M4 18V6m0 12h16m-13-5 4-4 3 3 6-7M16 5h4v4',
+    board:'M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7',
+    projection:'M12 3a9 9 0 1 0 .1 0M12 8a4 4 0 1 0 .1 0M12 1v4m0 14v4M1 12h4m14 0h4',
+    fantasy:'M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z',
+    next:'M4 7h12a5 5 0 0 1 0 10H6m4-4-4 4 4 4'
+  };
+  function askChoice([x,word,icon],plain){
+    const active=G.asked===x&&(!!G.ans||G.busy);
+    const mark=plain?`<svg class="h-ask-mark" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${askMarks[icon]}"/></svg>`:'';
+    return `<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${active}"`:''}${icon==='next'?' class="h-ask-next"':''}${G.busy?' aria-disabled="true"':''}>${mark}${esc(word)}</button>`;
+  }
+  const smallAsk=window.matchMedia?.('(max-width:401px)');
+  const askHint=label=>smallAsk?.matches&&label==='Ask about this line, team, or board'?'Ask about this line':label;
+  smallAsk?.addEventListener?.('change',()=>{
+    const q=document.getElementById('hub-ask-q');
+    if(q?.hasAttribute('placeholder')&&q.hasAttribute('aria-label'))q.placeholder=askHint(q.getAttribute('aria-label'));
+  });
+  function conversation(r){
     const last=G.turns.at(-1), earlier=G.turns.slice(0,G.busy||G.err?G.turns.length:-1);
     const history=earlier.length?`<details class="h-talk-log"><summary>Earlier in this chat (${earlier.length})</summary>${earlier.map(x=>`<div class="h-talk-q">${esc(x.q)}</div><p>${esc(plainSay(x.reply.join(' ')))}</p>`).join('')}</details>`:'';
-    return `<div class="h-talk-top">${history||'<strong>Ask Genie</strong>'}${last?'<button type="button" data-hub="genie-clear">New chat</button>':''}</div>${G.asked?`<div class="h-talk-q">${esc(G.asked)}</div>`:''}`;
+    const market=r?.market?named(r):{}, stat=scopedStat(market), period=market.period_label||'';
+    const context=[r?.player?.name,[r?.offer?.line,stat].filter(x=>x!=null&&x!=='').join(' '),
+      period && !stat.toLowerCase().includes(period.toLowerCase()) ? period : '', r?.offer?.platform_label].filter(Boolean).join(' · ');
+    const title=`<div class="h-ask-title"><strong>Ask Genie</strong><span>${esc(context)}</span></div>`;
+    return `<div class="h-talk-top">${history||title}${last?'<button type="button" data-hub="genie-clear">New chat</button>':''}</div>${G.asked?`<div class="h-talk-q">${esc(G.asked)}</div>`:''}`;
   }
   function spokenAnswer(){
     const last=G.turns.at(-1);
@@ -5929,7 +5957,15 @@ export function mount(C) {
   const plainSay=x=>(C.localSay||String)(x).replace(/That wish is outside my lamp\.\s*/,'').replace(/\s*Model\s+[0-9a-f]{6,}\.?/gi,'').replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu,'').trim();
   const phoneSheet=()=>launched('share')&&typeof navigator.share==='function'&&matchMedia('(pointer: coarse)').matches;
   const SUGGEST=['What is the projection?','How often did this line hit?','What is the head-to-head?','Is there a better line elsewhere?'];
-  const ASKS=[['Should I take it?','Grader’s pick'],['How often did this line hit?','Past results'],['Who’s the best player on the team?','Best on team'],['What is the head-to-head?','Head-to-head'],['Is there a better line elsewhere?','Better line'],['What are the best props on the board?','Top on board'],['What is the projection?','Projection']];
+  const ASKS=[
+    ['Should I take it?','Grader’s pick','pick'],
+    ['How often did this line hit?','Past results','history'],
+    ['Who’s the best player on the team?','Best on team','team'],
+    ['What is the head-to-head?','Head-to-head','matchup'],
+    ['Is there a better line elsewhere?','Better line','books'],
+    ['What are the best props on the board?','Top on board','board'],
+    ['What is the projection?','Projection','projection']
+  ];
   /* the answer drawn: one large number, what it counts, the results it counts. The server composes and checks it (workspace_genie._cards) */
   function ansCard(c) {
     if(c.say)return c.say.map(x=>`<p>${esc(plainSay(x))}</p>`).join('');
@@ -5950,13 +5986,13 @@ export function mount(C) {
     const wait='<div class="h-detail-loading h-ans-wait" aria-busy="true"><span class="h-ans-sk h-ans-sk-lg"></span><span class="h-ans-sk h-ans-sk-md"></span><span class="h-ans-wait-lbl">Checking this line…</span></div>';
     const out=G.busy?wait:G.err?`<p>${esc(G.err)}</p>`:G.ans?(plain?spokenAnswer():(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(x)}</p>`).join('')):'';
     const fantasy=/fantasy/i.test(r.market.stat_label||''), scoring='How is this fantasy score calculated?';
-    const choices=fantasy?ASKS.map(pair=>pair[1]==='Best on team'?[scoring,'Fantasy scoring']:pair):ASKS;
-    const next=G.turns.at(-1)?.followups||[], suggestions=plain?[...next.map(x=>[x,x]),...choices.filter(([q])=>!next.includes(q))]:[...(fantasy?[scoring]:[]),...SUGGEST].map(x=>[x,x]);
+    const choices=fantasy?ASKS.map(pair=>pair[2]==='team'?[scoring,'Fantasy scoring','fantasy']:pair):ASKS;
+    const next=G.turns.at(-1)?.followups||[], suggestions=plain?[...next.map(x=>[x,x,'next']),...choices.filter(([q])=>!next.includes(q))]:[...(fantasy?[scoring]:[]),...SUGGEST].map(x=>[x,x]);
     const prompt=G.turns.length?'Ask a follow-up':'Ask about this line, team, or board';
     const form=genie?`${persona?`<p class="h-genie-intro">Ask the Genie about this line.</p>`:''}<form class="h-ask" id="hub-ask" novalidate>
-      ${plain&&!G.perm?conversation():''}${G.perm?'':`<div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>`}
-      ${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="send"${plain?` placeholder="${prompt}" aria-label="${prompt}"`:''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
-      ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${suggestions.map(([x,w])=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${plain?` aria-pressed="${G.asked===x&&(!!G.ans||G.busy)}"`:''}${G.busy?' aria-disabled="true"':''}>${esc(w)}</button>`).join('')}</div>
+      ${plain&&!G.perm?conversation(r):''}${G.perm?'':`<div class="h-ask-out" id="hub-ask-out"${G.quota?` data-left="${Number(G.quota.remaining_questions)}"`:''} role="status" aria-live="polite" tabindex="-1">${out}</div>`}
+      ${plain?'':`<label for="hub-ask-q">${persona?'Make a wish about this line':'Ask about this line'}</label>`}<div class="h-ask-row"><input id="hub-ask-q" type="text" maxlength="300" autocomplete="off" enterkeyhint="send"${plain?` placeholder="${askHint(prompt)}" aria-label="${prompt}"`:''} value="${esc(G.q)}"><button type="submit"${G.busy?' aria-disabled="true"':''}>${G.busy?'Checking…':'Ask'}</button></div>
+      ${G.perm?permHtml():`<div class="h-ask-sugg" role="group" aria-label="Suggested questions">${suggestions.map(pair=>askChoice(pair,plain)).join('')}</div>
       ${G.quota&&(!plain||G.quota.remaining_questions<=5)?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}${lostLine()}`}</form>`:'';
     return `${form}<details class="h-guide"${!genie||G.guide?' open':''}><summary>Grader evidence guide${genie&&permLine()?' &amp; AI settings':''}</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>${permLine()}
       <h5>${s.reliability?'What does this projection use?':'What supports this pick?'}</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(statOf(r))}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>
@@ -8355,7 +8391,7 @@ export function mount(C) {
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){openCard(id,'lines');},
-    add(id){const r=rec(id);if(!r)return H.research?.exchange?.quoteSheet?.(id);if(r.extra)return openCard(id,'overview');if(infoOnly(r)||notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side,true);refreshSlip();},
+    add(id){const r=rec(id);if(!r)return H.research?.exchange?.quoteSheet?.(id);if(r.extra)return openCard(id,'overview');if(infoOnly(r)||notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side,true);refreshSlip();if(C.onSlip(r))window.scoutCardUI?.confirmAction?.('add',id);},
     /* journey 2026-11-30: a link to this prop (player, market, period, book, line) that any member can open, through sign-in too */
     'copy-link'(id,btn){const r=rec(id);if(!r)return;
       const url=location.origin+'/?'+new URLSearchParams({sport:r.sport,player:r.player.key,stat:r.market.stat,period:r.market.period,book:r.offer.platform,line:String(r.offer.line)}).toString();
@@ -8370,7 +8406,7 @@ export function mount(C) {
       /* a second tap while the sheet is coming up is refused by the phone (InvalidStateError): the sheet is there, nothing to copy */
       const again=Date.now()-(H.sharedAt||0)<3000;H.sharedAt=Date.now();
       try{navigator.share({title,url}).catch(e=>{if(e?.name!=='AbortError'&&!(again&&e?.name==='InvalidStateError'))copy();});}catch(e){copy();}},
-    watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const had=starsFor(r);H.watch=had.length?H.watch.filter(x=>!had.includes(x)):[...H.watch,...starKeys(r,starRecs(r.sport))].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
+    watch(id){const r=rec(id)||H.research?.exchange?.localQuote?.(id);if(!r)return;const had=starsFor(r);H.watch=had.length?H.watch.filter(x=>!had.includes(x)):[...H.watch,...starKeys(r,starRecs(r.sport))].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();if(!had.length&&starred(r))window.scoutCardUI?.confirmAction?.('watch',id,cardOpen());},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;discoverSports(true);if(launched('failed')&&unread().length)H.askedAgain=true;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,

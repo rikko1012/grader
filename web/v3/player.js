@@ -1722,8 +1722,17 @@
     var at = strip.scrollLeft, wide = strip.scrollWidth, seen = strip.clientWidth;
     var fits = wide <= seen + picker.offsetWidth + 1;
     if (fits === picker.hidden) { afterChart(function () { edges3(strip, at > 1, wide - seen > at + 1); }); return; }
-    /* cards-1222: the picker only narrows the row, so its end is still out of sight: no second measure */
-    if (cardsOn() && !fits && !at) { afterChart(function () { picker.hidden = false; edges3(strip, false, true); }); return; }
+    if (cardsOn() && !fits && !at) {
+      afterChart(function () {
+        picker.hidden = false;
+        edges3(strip, false, true);
+        // The first tab still fits. A shortcut near the far end can now
+        // sit behind All tabs. Reuse the width-change check on the next
+        // frame, after the picker has taken its actual space.
+        if (strip.firstElementChild && strip.firstElementChild.getAttribute('aria-selected') !== 'true') refitSoon();
+      });
+      return;
+    }
     if (fits && picker.contains(document.activeElement)) {
       var selected = strip.querySelector('[aria-selected="true"]');
       if (selected) selected.focus({preventScroll: true});
@@ -1797,6 +1806,9 @@
     if (ar.left < sr.left + pad) to += ar.left - sr.left - pad; else if (ar.right > sr.right - pad) to += ar.right - sr.right + pad; else return;
     to = Math.max(0, Math.min(Math.round(to), s.scrollWidth - s.clientWidth));
     var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // The board shortcut can land a whole strip away. Its first frame
+    // should show the selected Ask tab, even during a slow initial paint.
+    if (a.dataset.v3pTab === 'ask' && (ar.left >= sr.right || ar.right <= sr.left)) calm = true;
     if (s.scrollTo && !calm) s.scrollTo({left: to, behavior: 'smooth'}); else s.scrollLeft = to;
   }
   /* hc-1 roster-core H2H (h2h_core.py, owner 2026-11-20 "3 people = a team's core"): the doc's h2h counts every series in which he
@@ -4139,7 +4151,11 @@
       paintNow();
       var nt = box.querySelector('[data-v3p-tab="' + tb + '"]'); if (nt) nt.focus({preventScroll: true});
       /* a new view starts at the tab row: never above it (the row was off the screen), never mid-way down the new view */
-      var keep = Math.min(wasTop, tabsTop(box));
+      // On phones an explicit Ask opens the conversation under the tabs.
+      // Repaints and switching the selected offer retain their own anchors.
+      var topOfTab = tabsTop(box);
+      var keep = PHONE3 && PHONE3.matches && tb === 'ask' && part('ask') && isFinite(topOfTab) && box.querySelector('#hub-ask')
+        ? topOfTab : Math.min(wasTop, topOfTab);
       if (Math.abs(box.scrollTop - keep) > 2) box.scrollTop = keep;
       last.top = box.scrollTop;
       return;
@@ -4266,6 +4282,10 @@
       stop();
       var target = lines && lines.querySelector('button.bl-row') || box.querySelector(tab === 'ask' ? '#hub-ask-q' : '#hub-card-body .h-line-shop [data-hub="detail-line"]');
       if (!target || !target.getClientRects().length) return;
+      if (PHONE3 && PHONE3.matches && tab === 'ask' && L3 && part('ask')) {
+        var askStart = tabsTop(box);
+        if (isFinite(askStart)) { box.scrollTop = askStart; last.top = box.scrollTop; return; }
+      }
       var pane = target.closest('.v3p-lines,.h-line-shop,#hub-ask'), bounds = box.getBoundingClientRect(), item = target.getBoundingClientRect();
       var head = box.querySelector(':scope > .h-card-head'), over = head && getComputedStyle(head).position === 'sticky' ? head.offsetHeight : 0;
       var dock = box.querySelector(':scope > .v3p-dock'), bottom = dock && dock.offsetHeight ? Math.min(bounds.bottom, dock.getBoundingClientRect().top) : bounds.bottom;
