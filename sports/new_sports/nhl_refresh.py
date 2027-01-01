@@ -83,6 +83,7 @@ class Proofs:
         self.verified = {}
         self.links = {}
         self.board_source = self.board = None
+        self.repricing = None
 
     def observe(self, row, proof, at, receipt=None):
         from .settle import identity_problem
@@ -164,6 +165,11 @@ class Proofs:
         _publish(directory / NAME, m._canon([doc["built_at"], records]).encode())
         if self.board:
             self.board.save(directory, doc, records)
+        if self.repricing is not None:
+            try:
+                self.repricing.publish(directory, doc, records, self.links)
+            except BAD + (ImportError,):
+                pass  # The next worker requires an exact publication stamp.
         return len(records)
 
 
