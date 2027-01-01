@@ -45,6 +45,7 @@ class Pages:
         self.history, self.path, self.at = history, path, at
         self.cutoff = store._instant(at)
         self.now = time_from(self.cutoff)
+        self.pin = view[0]
         self.source = nhl_pp_keep.Source(view, self.cutoff)
         # _stamp begins with resolved path, device and inode. Metadata updates
         # are allowed, replacement files are not. Segmented DBs never pin.
@@ -229,6 +230,19 @@ class Pages:
         # Same pinned DB + WAL as the exhaustive read: no index seek. A
         # different player's check cannot certify a frame we have not read.
         same = bool(snapshot) and snapshot == self.source.stamp
+        # A partial plan can leave this slot unchecked while the regular
+        # reader has already covered all its revisions. Use that same-pin
+        # aggregate, never the saved slot or a trimmed list of games.
+        if (not same and self.source.stamp and pid not in self.source.marks
+                and os.getenv("SPORTS_NHL_BOARD_READ_MARKS_0101", "1") == "1"):
+            marks = getattr(self.history, "nhl_board_marks", {}).get(self.path, {})
+            if pid in marks:
+                view = self.history.nhl_fact_source(self.path, self.at)
+                if (view and view[0] == self.pin and view[3] is self.source.con and view[2]()
+                        and view[1].get(pid) == self.cutoff):
+                    self.source.remember(pid, marks[pid])
+                    if pid in self.source.marks:
+                        self.read_marks += 1
         if not same and self._mark(pid, stop, prove=not self.source.stamp) != mark:
             self.changed += 1
             self.used -= len(blob)
