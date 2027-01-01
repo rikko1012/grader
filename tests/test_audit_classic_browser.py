@@ -231,7 +231,8 @@ def test_the_research_board_page_does_not_carry_the_classic_page(ctx, env):
       nodes: document.querySelectorAll('body *').length, text: document.body.innerText.includes('Every angle. One player.')})""")
     assert st["board"] is False and st["tpl"] is True and st["text"] is False, st
     classic = open_page(ctx, env, "/?view=classic#board")
-    classic.wait_for_selector("#boardout .brow2.crow", timeout=30000)
+    classic.wait_for_selector("#boardout .brow2.crow .u-hits", timeout=30000)
+    classic.wait_for_selector("#u-hub", state="attached", timeout=30000)
     assert classic.evaluate("!document.getElementById('scout-classic')")
     assert classic.evaluate("document.querySelectorAll('body *').length") > st["nodes"]
     assert not p.errors and not classic.errors
