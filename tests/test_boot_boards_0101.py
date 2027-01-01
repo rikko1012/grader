@@ -341,3 +341,22 @@ def test_async_save_flush_failed_cooldown_and_switch_off_rollback(env, monkeypat
     wr._FAILED["nfl"] = time.time() + 60.0  # live sports failed recently
     got = wr.answer(_Srv, "nfl", lambda srv, s: (None, None, None))
     assert got is not None and json.loads(got["body"])["sport"] == "nfl"
+
+
+def test_nba_saved_board_reads_its_own_lineup_notices(monkeypatch):
+    """A changed starting five in the saved board holds the line on the first board too."""
+    import time
+    import workspace_sports as ws
+    seen = []
+    monkeypatch.setattr(ws, "_starter_notices", lambda s, head, now: seen.append(head) or ("notice",))
+    real = ws._nba_starter_pass
+    got = []
+
+    def spy(head, cands, now, notices=None, pending=None):
+        got.append(notices)
+        return real(head, cands, now, notices, pending)
+    monkeypatch.setattr(ws, "_nba_starter_pass", spy)
+    head = {"league": "nba", "part": "primary", "events": {}, "rows": []}
+    monkeypatch.setattr(ws, "_candidates", lambda *a: ([], {}))
+    ws.build_boot_body("nba", head, None, None, time.time())
+    assert got == [None] and seen == [head]

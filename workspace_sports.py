@@ -2420,7 +2420,7 @@ def build_boot_body(lg, head, v_doc, more, saved_at, now=None):
     cands = _without_old_books(current, now_dt)
     price_due = _price_age_pass(lg, cands, now_dt) if price_age_hub_on() else None
     if lg == "nba":
-        _nba_starter_pass(head, cands, now_iso, {}, [])
+        _nba_starter_pass(head, cands, now_iso)              # reads the lineup notices of this board, as the live build does
     keep, omitted, _ = _select_full(cands)
     built_recs, platforms = [], {}
     for i, (d, m, q) in enumerate(cands):
