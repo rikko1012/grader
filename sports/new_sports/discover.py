@@ -331,6 +331,15 @@ def _cfb_scorer_rosters(board, stamp, raw, slate, events, at, calendar, client, 
     return 0, fetched, spare
 
 
+def _roster_turn(sport, max_details):
+    """Primary rosters in one turn. With 4 per 5 minutes a day of nine NHL games took over 20 minutes, and the lines of the
+    last teams had no game log until then (live 2027-01-01 19:02-19:45Z). One request a second and the stop on 403 / 429
+    are the client's own. SPORTS_NHL_ROSTER_TURN_0101=0: 4 as before."""
+    if sport == "nhl" and max_details == 4 and os.getenv("SPORTS_NHL_ROSTER_TURN_0101", "1") == "1":
+        return 10
+    return max_details
+
+
 def batch(sport,day,root,max_details=4,client=None):
     if sport in ('cod','valorant'):
         from .esports_discover import batch as esports_batch
@@ -351,7 +360,10 @@ def batch(sport,day,root,max_details=4,client=None):
             pp = data
         del data
     if not offers and not (sport == "nhl" and pp):return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
-    client=client or Client(max_details+2)
+    roster_turn=_roster_turn(sport,max_details)
+    if client is None:
+        client=Client(max_details+2)
+        client.remaining+=roster_turn-max_details       # not a larger budget from the start: that one has no retry slot
     spare_deadline = time.monotonic() + 90 if pp else None
     had_retry = bool(pp and getattr(client, "retry_slot", False))
     now=datetime.now(timezone.utc)
@@ -435,7 +447,7 @@ def batch(sport,day,root,max_details=4,client=None):
         if str(t['id']) in done:continue
         if not retry and p.exists() and datetime.now(timezone.utc).timestamp()-p.stat().st_mtime<3600:
             done.add(str(t['id']));continue
-        if completed>=max_details:break
+        if completed>=roster_turn:break
         if sport in ESPN:
             url=f'{base}/teams/{t["id"]}/roster'
             if sport=='cfb':url+='?limit=500'
