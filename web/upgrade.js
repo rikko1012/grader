@@ -1359,7 +1359,7 @@
     if (!priceZero(r)) return adviceBlocked(r);
     const o = r.offer || {};
     if (started(r) || o.closed || o.suspended || o.locked || o.promotional || (o.expires_at != null && !(serverNow() < Date.parse(o.expires_at)))
-        || (r.scout.stake_until != null && !(serverNow() < r.scout.stake_until * 1000))) return true;
+        || ((r.scout.stake_basis === "board" || r.scout.stake_until != null) && !(Number.isFinite(r.scout.stake_until) && serverNow() < r.scout.stake_until * 1000))) return true;
     /* every other rule, asked as if the price check had not spoken */
     return adviceBlocked({ ...r, scout: { ...r.scout, no_stake: null, sizing: null, stake_basis: null, stake_until: null, units: r.scout.units > 0 ? r.scout.units : 0.5 } });
   };
