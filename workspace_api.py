@@ -4819,15 +4819,10 @@ def _gen_feeds(snap):
     return tuple((feeds.get(book) or {}).get("state") for book in sq.PLATFORMS)
 
 
-def _pool_rules():
-    """The rule switches a kept pool was made under (read per build): a pool of the other rule is never served."""
-    return sq.source_holds_on(), sq.letters_on()
-
-
 def _pool_matches(hit, snap, sport, grades=True):
     """The kept pool is the one of this board. grades (gen-2): and of the grades its members read now; the number of that board, never the
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
-    if not hit or hit[0] is not snap["body"] or hit[-1] != _pool_rules() or hit[-2] != _gen_feeds(snap):
+    if not hit or hit[0] is not snap["body"] or hit[-1] != sq.source_holds_on() or hit[-2] != _gen_feeds(snap):
         return False
     if grades and sport not in NEW_SPORTS and len(hit) > 6 and hit[6] != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
@@ -5028,7 +5023,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
         proof = (made if sport in NEW_SPORTS else (snap.get("gen"), id(snap.get("index"))) if sport == "cs2"
                  else snap.get("index") if sport in ("nba", "nfl") else None)
         _SLIP_POOL[sport] = (body, table, legs, why, books, proof,
-                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, _pool_rules())
+                             *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, sq.source_holds_on())
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
@@ -5567,7 +5562,7 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             # The grade or feed can change without a body replacement.
             # Never stamp an old search with that newer publication.
             grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
-            if selected != (grade, _gen_feeds(snap), _pool_rules()):
+            if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
                 if parts is not None:
                     _gen_stop("pool", sport)
                 return None
@@ -6111,7 +6106,7 @@ def get_generate(h, srv, q, member, scratch, name, *, view=None):
         return None
     key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o.get("no_repeat_players", False), o["lines"],
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
-           ",".join(o["stats"]), _pool_rules())
+           ",".join(o["stats"]), sq.source_holds_on())
     t0, built, st_ = time.perf_counter(), [False], None
     failure = None
     view_cuts = None

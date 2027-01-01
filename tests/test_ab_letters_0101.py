@@ -9,6 +9,7 @@ import autobuild_entry
 import gen_sports
 import offer_sizing as sz
 import slip_quality as sq
+import server
 import workspace_api
 from tests.test_every_track_1223 import mine
 from tests.test_gen_board_letters_1224 import (  # noqa: F401
@@ -19,6 +20,20 @@ from tests.test_gen_sports_1223 import make as make_new, recheck as recheck_new,
 from tests.test_workspace_all_sports import track
 
 SWITCH = "SCOUT_AB_LETTERS_0101"
+
+
+def flip(monkeypatch, value):
+    """The switch is read at a start on Render; here the kept pools and answers of the other rule are dropped by hand."""
+    monkeypatch.setenv(SWITCH, value)
+    workspace_api._SLIP_POOL.clear()
+    workspace_api._SLIP_RESERVE.clear()
+    for k in [k for k in server._RESULTS if k[0] == "ws_gen"]:
+        server._RESULTS.pop(k, None)
+
+
+def said(checks, shown=()):
+    return ([(p.get("code"), p.get("text")) for v in checks.values() for p in v["problems"]],
+            [{k: r["scout"].get(k) for k in ("grade", "units", "units_model", "no_stake", "stake_basis", "ga", "ap", "stake_reason")} for r in shown])
 
 
 @pytest.fixture
@@ -104,7 +119,6 @@ def test_the_price_screens_of_dec_27_28_are_under_the_switch(monkeypatch):
     assert sq.book_floor("nfl", "none") == sq.SHARP_DISAGREE_FAIR_P
     monkeypatch.setenv(SWITCH, "0")
     assert sq.priced() and autobuild_entry.screen("prizepicks", "power", 2, []) is not None and sq.book_floor("nfl", "none") == .5
-    assert workspace_api._pool_rules() == (sq.source_holds_on(), False)
     monkeypatch.setenv("SCOUT_SELECTION_PRICE", "0")
     assert not sq.priced()
 
@@ -112,11 +126,11 @@ def test_the_price_screens_of_dec_27_28_are_under_the_switch(monkeypatch):
 # ------------------------------------------------------------------------------------------------------------- the whole way
 @pytest.mark.parametrize("sport", ["nhl", "cfb"])
 def test_a_board_stake_over_a_model_0u_builds_checks_and_tracks_at_the_boards_stake(gen, live, monkeypatch, sport):
-    monkeypatch.setenv(SWITCH, "0")
+    flip(monkeypatch, "0")
     up(gen, monkeypatch, sport, p_over=.7)
     st, doc = make_new(gen, sport)
     assert st == 200 and not doc["slips"], doc                       # Dec 28 - 31: the board prints A with a stake and no slip comes out
-    monkeypatch.setenv(SWITCH, "1")
+    flip(monkeypatch, "1")
     st, doc = make_new(gen, sport)
     assert st == 200 and len(doc["slips"]) == 2, doc
     slip = doc["slips"][0]
@@ -124,14 +138,17 @@ def test_a_board_stake_over_a_model_0u_builds_checks_and_tracks_at_the_boards_st
     assert all(r["scout"]["grade"] in sq.NEWER_GRADES and r["market"]["line_type"] == "standard" for r in shown)
     legs = [wire_new(gen, l) for l in slip["legs"]]
     chk = recheck_new(gen, legs)
-    assert all(v["ok"] for v in chk["legs"].values()), chk["legs"]
+    assert all(v["ok"] for v in chk["legs"].values()), said(chk["legs"], shown)
+    for l, r in zip(legs, shown):
+        assert chk["legs"][l["id"]]["current"]["shown"]["units"] == r["scout"]["units"]          # never a stake the board does not print
     st, got = track(gen, legs, "prizepicks", "power")
     assert st == 200, got
     kept = {x["id"]: x for x in mine(gen)["receipts"]}
     for rc, r in zip(got["receipts"], shown):
         assert (kept[rc["id"]]["grade"], kept[rc["id"]]["units"]) == (r["scout"]["grade"], r["scout"]["units"])   # the stake the board prints, 0U included
-    monkeypatch.setenv(SWITCH, "0")                                   # the way back: the same legs are refused again
-    assert not any(v["ok"] for v in recheck_new(gen, legs)["legs"].values())
+    flip(monkeypatch, "0")                                            # the way back: no slip again
+    st, doc = make_new(gen, sport)
+    assert st == 200 and not doc["slips"], doc
 
 
 @pytest.mark.parametrize("app, kind", [("prizepicks", "power"), ("underdog", "standard")])
@@ -141,15 +158,14 @@ def test_a_sports_own_letter_the_price_check_put_at_0u_builds_and_checks(nba, li
     st, doc = make(nba, platform=app, type=kind)
     assert st == 200 and not picks(doc), doc
     was = [seen(nba, who=f"Player {i}", book=app) for i in range(10, 16)]
-    assert all(r["scout"]["grade"] in ("A", "B") and r["scout"]["units"] == 0 and r["scout"]["no_stake"] == "entry_price" for r in was), [r["scout"] for r in was]
-    monkeypatch.setenv(SWITCH, "1")
+    assert all(r["scout"]["grade"] in ("A", "B") and r["scout"]["units"] == 0 and r["scout"]["no_stake"] == "entry_price" for r in was), said({}, was)
+    flip(monkeypatch, "1")
     st, doc = make(nba, platform=app, type=kind)
-    assert st == 200 and len(doc["slips"]) == 2, doc
+    assert st == 200 and len(doc["slips"]) == 2, (doc, said({}, was))
     now = [seen(nba, l) for l in doc["slips"][0]["legs"]]
     assert [r["scout"] for r in now] == [next(w for w in was if w["offer"]["offer_id"] == r["offer"]["offer_id"])["scout"] for r in now]   # nothing on the board moved
-    checks = recheck(nba, [dict(wire(r), **{}) for r in now])
-    assert len(checks) == 2 and all(v["ok"] for v in checks.values()), checks
-    held = rows(own=6, p=.56, x={"b": "av_out", "t": "Ruled out of this game"})          # a held pick stays out under the new rule
-    put(nba, held)
+    checks = recheck(nba, [wire(r) for r in now])
+    assert len(checks) == 2 and all(v["ok"] for v in checks.values()), said(checks, now)
+    put(nba, rows(x={"b": "av_out", "t": "Ruled out of this game"}))                     # a held pick stays out under the new rule
     st, doc = make(nba, platform=app, type=kind)
     assert st == 200 and not picks(doc)

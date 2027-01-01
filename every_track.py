@@ -111,7 +111,7 @@ def _personal_only(rec):
             and not sc.get("std") and not rec.get("extra") and not rec.get("price_ladder_only"))
 
 
-def member_record(srv, sport, rec, snap=None, *, personal=False, facts_only=False):
+def member_record(srv, sport, rec, snap=None, *, personal=False, facts_only=False, generated=False):
     """The record as the board shows it (held rows first, as _member_body does), or None when the every-line layer left it alone."""
     if rec.get("price_ladder_only"):
         return None
@@ -132,6 +132,10 @@ def member_record(srv, sport, rec, snap=None, *, personal=False, facts_only=Fals
         return new
     if (personal and on() and _personal_only(new)) or (sc.get("ga") == grade_every.MARK and (sc.get("sizing") or {}).get("manual") is True):
         return new
+    if generated and sc.get("ga") == grade_every.MARK and (sc.get("units") or 0) == 0:
+        import slip_quality as sq                             # the generator's own leg: a letter the price check alone put at 0U (letters rule)
+        if sq.price_zero(sc):
+            return new
     return new if (sc.get("ga") == grade_every.MARK or one_side(new)) and (sc.get("units") or 0) > 0 else None
 
 
@@ -240,7 +244,7 @@ def _now_text(now, side):
     return f"Grader's read changed: now {lead} {now['p'] * 100:.1f}%{tail}."
 
 
-def check(srv, leg, now):
+def check(srv, leg, now, *, generated=False):
     """One member's leg on a line this layer graded -> run_check's leg result, or None: not such a line, the sport's own check
     decides as before."""
     sport, book, side = leg["sport"], leg["book"], leg["side"]
@@ -256,7 +260,7 @@ def check(srv, leg, now):
     snap, x = got["snap"], got["x"]
     if got["rec"].get("price_ladder_only"):
         return {"ok": False, "problems": [_pr(2, "not_gradable", "Comparison only. Check the complete entry payout in the app.")], "current": None}
-    rec = member_record(srv, sport, got["rec"], snap, personal=True)
+    rec = member_record(srv, sport, got["rec"], snap, personal=True, generated=generated)
     if rec is None or (sport in ("nba", "nfl") and not rec["scout"].get("ap")):
         return None                                           # NBA / NFL own letters keep their own check (manual_track)
     o, label = rec["offer"], rec["offer"].get("platform_label") or book
@@ -297,7 +301,7 @@ def picked(srv, leg, now):
     if rec and sq.source_exclusion(rec):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", NOT_NOW)], "current": None}
     side_line = bool(rec) and bool((rec.get("scout") or {}).get("std"))
-    res = None if side_line else check(srv, leg, now)
+    res = None if side_line else check(srv, leg, now, generated=True)
     if side_line:
         return {"ok": False, "problems": [wa._pr(1, "side", "This is no longer the standard line for the prop.")], "current": None}
     # A zero-unit decision often means check() has no every-line record.
@@ -363,7 +367,7 @@ def board_pick(srv, leg, snap, feeds, now):
     if sport in ESPORTS:
         res = esport(srv, leg, wa._own_check(srv, leg, snap, feeds, now))
     else:
-        res = check(srv, leg, now) or wa._own_check(srv, leg, snap, feeds, now)
+        res = check(srv, leg, now, generated=True) or wa._own_check(srv, leg, snap, feeds, now)
     if not isinstance(res.get("current"), dict):
         return res
     seen, side, problems = grade_every.member_row(sport, raw), leg["side"], list(res["problems"])
