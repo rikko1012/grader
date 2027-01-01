@@ -2189,6 +2189,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge][
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge="back"][aria-selected="false"]:not(:focus-visible)::after{
   transform:rotate(-135deg);left:auto;right:3px;
 }
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button[data-tab-edge="sliver"][aria-selected="false"]:not(:focus-visible){
+  opacity:0;pointer-events:none;
+}
 
 /* The desktop side column can be as narrow as a phone. Measure the line
    control itself so the mark, full value and dropdown arrow all fit. */

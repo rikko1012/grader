@@ -1781,13 +1781,17 @@
       picker.__edges = new IntersectionObserver(function (changes) {
         changes.forEach(function (entry) {
           var b = entry.target, r = entry.boundingClientRect, area = entry.intersectionRect;
-          if (!entry.rootBounds || !area.width || area.width >= r.width * .9 || r.width > entry.rootBounds.width) {
+          if (!entry.rootBounds || !entry.isIntersecting || area.width >= r.width * .9 || r.width > entry.rootBounds.width) {
             b.removeAttribute('data-tab-edge');
+          } else if (entry.intersectionRatio < 1 / 3) {
+            // A clipped chevron can look like a stray letter. Keep the tab
+            // in the strip for focus and scrolling until the whole mark fits.
+            b.dataset.tabEdge = 'sliver';
           } else {
             b.dataset.tabEdge = r.left < entry.rootBounds.left - 1 ? 'back' : 'more';
           }
         });
-      }, {root:strip, threshold:[0, .9, 1]});
+      }, {root:strip, threshold:[0, 1 / 3, .9, 1]});
       [].forEach.call(strip.children, function (b) { picker.__edges.observe(b); });
     }
     if (firstBinding) strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
