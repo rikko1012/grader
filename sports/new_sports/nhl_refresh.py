@@ -745,6 +745,50 @@ def _check_store_marks(history, db_path, store_kind, pids_by_read, marks, deadli
                 pass
 
 
+def _roster_index(players, events):
+    """Build O(1) lookup tables equivalent to nhl_position.unique_roster once per carry pass."""
+    from . import identity
+    ev_by_id, ev_dup = {}, set()
+    for e in events:
+        eid = e.get("id")
+        if eid in ev_by_id:
+            ev_dup.add(eid)
+        else:
+            ev_by_id[eid] = e
+    p_by_id, p_dup, p_by_team_name = {}, set(), {}
+    for p in players:
+        pid = p.get("id")
+        if pid in p_by_id:
+            p_dup.add(pid)
+        else:
+            p_by_id[pid] = p
+        p_by_team_name.setdefault((p.get("team_id"), identity.key(p.get("name") or "")), []).append(p)
+    return p_by_id, p_dup, p_by_team_name, ev_by_id, ev_dup
+
+
+def _unique_roster_indexed(o, proof, roster_idx):
+    """Exact O(1) equivalent of nhl_position.unique_roster(o, proof, players, events)."""
+    from . import identity
+    p_by_id, p_dup, p_by_team_name, ev_by_id, ev_dup = roster_idx
+    pid, eid = proof["player_id"], proof["event_id"]
+    if pid in p_dup or eid in ev_dup:
+        return False
+    player = p_by_id.get(pid)
+    event = ev_by_id.get(eid)
+    if player is None or event is None:
+        return False
+    name = identity.key(o["player"])
+    if not name or identity.key(player.get("name") or "") != name:
+        return False
+    same_name = p_by_team_name.get((proof["team_id"], name), ())
+    if any(p is not player for p in same_name):
+        return False
+    return (player.get("id") == pid and player.get("role") == proof["role"]
+            and not player.get("roster_basis") and player.get("team_id") == proof["team_id"]
+            and event.get("status") == "scheduled" and event.get("source") == "nhl"
+            and event.get("start") == o["start"])
+
+
 def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo, history, path,
                    split_db, split_ready, proofs, locks, failed_pids, *, board=None, deadline=None,
                    form_deadline=None, cpu_left=None, cpu_clock=None, stats=None):
@@ -781,20 +825,34 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                 ("no_mark", "nhl_carry_no_mark"),
                 ("timed_out", "nhl_carry_timed_out"),
                 ("db_error", "nhl_carry_db_error"),
+                ("no_saved", "nhl_carry_no_saved"),
+                ("skip_quote", "nhl_carry_skip_quote"),
+                ("skip_identity", "nhl_carry_skip_identity"),
             ):
                 if refused[src_key]:
                     stats[stat_key] = refused[src_key]
 
+    refused = {"new_rows": 0, "no_mark": 0, "timed_out": 0, "db_error": 0,
+               "no_saved": 0, "skip_quote": 0, "skip_identity": 0}
     try:
         at = wire.ts(as_of)
         evaluated = m._instant(as_of)
     except BAD:
         return 0, room
     if source_at is None or not 0 <= at - source_at < m.SOURCE_MAX_AGE_S:
+        if mark_on:
+            n_elig = sum(1 for r in deferred_rows if "forecast" not in r and "research_log" not in r
+                         and not r.get("price_ladder_only"))
+            refused["skip_quote"] = n_elig
+            record_stats(0, refused)
         return 0, room
     checked, saved = load_saved(directory)
     if not checked or not saved:
-        record_stats(0, {"new_rows": 0, "no_mark": 0, "timed_out": 0, "db_error": 0})
+        if mark_on:
+            n_elig = sum(1 for r in deferred_rows if "forecast" not in r and "research_log" not in r
+                         and not r.get("price_ladder_only"))
+            refused["no_saved"] = n_elig
+            record_stats(0, refused)
         return 0, room
     if deadline is not None:
         stop_clock = deadline
@@ -816,13 +874,13 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                 and (board is None or r.get("row_id") not in board.used))
         )
 
-    refused = {"new_rows": 0, "no_mark": 0, "timed_out": 0, "db_error": 0}
     if mark_on and (time.monotonic() >= stop_clock or cpu_budget <= 0.0 or cpu_fn() >= cpu_deadline):
         left = _saved_candidate_left(deferred_rows)
         refused["timed_out"] = left
         record_stats(left, refused)
         return 0, room
 
+    roster_idx = _roster_index(players, events) if mark_on else None
     candidates = []
     box_reads, split_reads = {}, {}
     box_by_read, split_by_read = {}, {}
@@ -834,9 +892,14 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
             break
         try:
             rid = row.get("row_id")
-            if (rid not in saved or "forecast" in row or "research_log" in row
-                    or row.get("price_ladder_only") or row.get("source_lock") or row.get("inferred_roster")
+            if ("forecast" in row or "research_log" in row or row.get("price_ladder_only")
                     or (board is not None and rid in board.used)):
+                continue
+            if rid not in saved:
+                refused["no_saved"] += 1
+                continue
+            if row.get("source_lock") or row.get("inferred_roster"):
+                refused["skip_quote"] += 1
                 continue
             o, q = row["offer"], row.get("quote")
             if (not isinstance(q, dict) or q.get("fresh") is not True or q.get("missing_reason")
@@ -844,6 +907,7 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                     or q.get("observed_at") != o.get("observed_at")
                     or o.get("variant") != "standard" or rid != wire.rid(o) or not wire.valid(o)
                     or (o["platform"], o["event_id"]) in locks):
+                refused["skip_quote"] += 1
                 continue
             feed = feeds.get(o["platform"])
             seen = wire.ts(o["observed_at"])
@@ -851,9 +915,11 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
             start_ts = wire.ts(o["start"])
             if (not isinstance(feed, dict) or feed.get("state") != "ok" or wire.ts(feed["at"]) != seen
                     or not m._offer_ok("nhl", o["platform"], o, evaluated, {})):
+                refused["skip_quote"] += 1
                 continue
             unpacked = _unpack_record(checked, saved[rid])
             if not unpacked:
+                refused["skip_quote"] += 1
                 continue
             key, previous, stop, revision, price, linked, log, orig_read_at, orig_read_ts = unpacked
             same = price == wire.digest([o["line"], o["sides"]])
@@ -862,19 +928,26 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                     or stop > source_at + m.SOURCE_MAX_AGE_S
                     or same != (revision == wire.digest(o["revision"])) or (not same and previous == seen)
                     or not _valid_saved_log(log, o, orig_read_ts)):
+                refused["skip_quote"] += 1
                 continue
             pid, eid = log["player_id"], log["event_id"]
             if pid in failed_pids or any(row.get("link", {}).get(k, log[k]) != log[k] for k in IDS):
+                refused["skip_identity"] += 1
                 continue
             needs_split = bool(log.get("verified_splits") or splits.supported("nhl", o))
             if needs_split and not split_ready:
+                refused["skip_identity"] += 1
                 continue
             if o["stat"] == nhl_market.STAT and (not same or not nhl_market.eligible(o)):
+                refused["skip_quote"] += 1
                 continue
             proof = identity.resolve(o, events, players, now=as_of, memo=memo)
             if not proof.get("resolved"):
+                refused["skip_identity"] += 1
                 continue
             facts = proof["proof"]
+            unique_ok = (_unique_roster_indexed(o, proof, roster_idx) if roster_idx is not None
+                         else nhl_position.unique_roster(o, proof, players, events))
             if (proof["source"] != "nhl" or proof.get("checked_at") != as_of
                     or identity_problem(o, proof, at=as_of)
                     or facts.get("roster_basis") or facts.get("delayed_slot")
@@ -885,10 +958,12 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                     or not proof["team_id"] or not proof["opponent_id"]
                     or str(proof["team_id"]) == str(proof["opponent_id"])
                     or any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS)
-                    or not nhl_position.unique_roster(o, proof, players, events)):
+                    or not unique_ok):
+                refused["skip_identity"] += 1
                 continue
             oldest = min(wire.ts(facts[k]) for k in ("event_observed_at", "player_observed_at"))
             if not 0 <= at - oldest < m.SOURCE_MAX_AGE_S or stop > oldest + m.SOURCE_MAX_AGE_S:
+                refused["skip_quote"] += 1
                 continue
             if mark_on:
                 box_by_read.setdefault(orig_read_at, set()).add(pid)

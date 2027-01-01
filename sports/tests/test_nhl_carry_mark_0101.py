@@ -564,3 +564,104 @@ def test_mark_switch_off_is_byte_identical_to_g2b(tmp_path, monkeypatch):
     assert c_on["nhl_deferred_carried"] == c_off1["nhl_deferred_carried"]
     assert c_on["nhl_carry_candidates"] == c_on["nhl_deferred_carried"]
     assert "nhl_carry_ms" in c_on
+
+
+def test_pre_db_skip_reasons_ruled_out_and_counted_and_candidate_loop_fast(tmp_path, monkeypatch):
+    """Rule out secondary live causes (Claude 11:02Z):
+    1. Count each pre-DB skip reason explicitly:
+       - carry_context feed stale / timestamp mismatch -> nhl_carry_skip_quote
+       - source_at too old -> nhl_carry_skip_quote
+       - deferred row absent from saved -> nhl_carry_no_saved
+       - identity / roster refusal -> nhl_carry_skip_identity
+       - candidate loop timeout -> nhl_carry_timed_out
+    2. On a realistic 1,200-player roster with 240 deferred rows, indexed candidate prep
+       + mark check stays far under 0.35 s CPU and carries 100% with 0 pre-DB skips.
+    """
+    root, events, players, offers = _setup_slate(tmp_path, n_skaters=80)
+    nhl_dir = root / "nhl"
+    # Pad roster to realistic NHL size (~1,200 players across 32 teams) + 15 games
+    ev0 = events[0]
+    big_events = [ev0] + [
+        dict(ev0, id=f"nhl:nhl:{950 + i}", teams=[
+            {"id": 200 + 2 * i, "aliases": [f"X{2 * i:02d}", f"Extra Team {2 * i:02d}"]},
+            {"id": 201 + 2 * i, "aliases": [f"X{2 * i + 1:02d}", f"Extra Team {2 * i + 1:02d}"]},
+        ])
+        for i in range(14)
+    ]
+    big_players = list(players) + [
+        dict(players[0], id=f"nhl:nhl:{5000 + i}", name=f"Roster Filler{i:04d}",
+             team_id=200 + (i % 28), role="D", observed_at=at(-60))
+        for i in range(1120)
+    ]
+
+    # Build 0 at t=0: full 240-row slate saved + mark written
+    counts0, _, _, saved0, _ = _run_build(
+        root, monkeypatch, big_events, big_players, offers, 0,
+        budget_s=60.0, seek_s=0.002,
+    )
+    assert len(saved0) == 240
+
+    # 1. Realistic late build at t=75 (0.15s/skater -> ~200+ rows deferred on 1,200-player roster):
+    #    ZERO pre-DB skips, 100% carried, well under 0.35 s!
+    counts1, snap1, _, _, _ = _run_build(
+        root, monkeypatch, big_events, big_players, offers, 75,
+        late_cap_s=5.0, seek_s=0.15,
+        env_extra={"SPORTS_NHL_PREV_PRIORITY_0101": "0"},
+    )
+    assert counts1.get("nhl_carry_no_saved", 0) == 0
+    assert counts1.get("nhl_carry_skip_quote", 0) == 0
+    assert counts1.get("nhl_carry_skip_identity", 0) == 0
+    assert counts1.get("nhl_carry_timed_out", 0) == 0
+    assert counts1["nhl_carry_candidates"] >= 180
+    assert counts1["nhl_deferred_carried"] == counts1["nhl_carry_candidates"]
+    assert counts1["nhl_carry_ms"] < 350, f"candidate prep + mark check too slow: {counts1['nhl_carry_ms']}ms"
+
+    # 2. Directly exercise each pre-DB skip reason on carry_deferred and confirm its exact counter
+    base_rows = [
+        member._bare_row("nhl", member.row_id("nhl", UD, o["offer_id"]), dict(o, observed_at=at(73)),
+                         NOW + timedelta(seconds=75))
+        for o in offers[:4]
+    ]
+    # (a) bad feed timestamp in carry_context -> nhl_carry_skip_quote
+    proofs_feed = nhl_refresh.Proofs()
+    proofs_feed.carry_context = (NOW.timestamp() - 10, {UD: {"state": "ok", "at": at(10)}}, True)
+    proofs_feed.mark_enabled = True
+    st_feed = {}
+    n, _ = nhl_refresh.carry_deferred(
+        nhl_dir, base_rows, at(75), 100_000, big_events, big_players, {}, None,
+        nhl_dir / "history.db", nhl_dir / "splits" / "history.db", True, proofs_feed, {}, set(), stats=st_feed,
+    )
+    assert n == 0 and st_feed["nhl_carry_skip_quote"] == 4 and st_feed["nhl_carry_candidates"] == 0
+
+    # (b) expired source_at -> nhl_carry_skip_quote
+    proofs_src = nhl_refresh.Proofs()
+    proofs_src.carry_context = (NOW.timestamp() - member.SOURCE_MAX_AGE_S - 10, {UD: {"state": "ok", "at": at(73)}}, True)
+    proofs_src.mark_enabled = True
+    st_src = {}
+    n, _ = nhl_refresh.carry_deferred(
+        nhl_dir, base_rows, at(75), 100_000, big_events, big_players, {}, None,
+        nhl_dir / "history.db", nhl_dir / "splits" / "history.db", True, proofs_src, {}, set(), stats=st_src,
+    )
+    assert n == 0 and st_src["nhl_carry_skip_quote"] == 4
+
+    # (c) unseen offer (rid not in saved) -> nhl_carry_no_saved
+    unseen_o = dict(offers[0], offer_id="never-seen-before", observed_at=at(73))
+    _seal(unseen_o)
+    unseen_row = member._bare_row("nhl", member.row_id("nhl", UD, unseen_o["offer_id"]), unseen_o, NOW + timedelta(seconds=75))
+    proofs_ok = nhl_refresh.Proofs()
+    proofs_ok.carry_context = (NOW.timestamp() - 10, {UD: {"state": "ok", "at": at(73)}}, True)
+    proofs_ok.mark_enabled = True
+    st_ns = {}
+    n, _ = nhl_refresh.carry_deferred(
+        nhl_dir, [unseen_row], at(75), 100_000, big_events, big_players, {}, None,
+        nhl_dir / "history.db", nhl_dir / "splits" / "history.db", True, proofs_ok, {}, set(), stats=st_ns,
+    )
+    assert n == 0 and st_ns["nhl_carry_no_saved"] == 1
+
+    # (d) identity / roster failure (player removed from roster) -> nhl_carry_skip_identity
+    st_id = {}
+    n, _ = nhl_refresh.carry_deferred(
+        nhl_dir, base_rows[:3], at(75), 100_000, big_events, big_players[1:], {}, None,
+        nhl_dir / "history.db", nhl_dir / "splits" / "history.db", True, proofs_ok, {}, set(), stats=st_id,
+    )
+    assert n == 0 and st_id["nhl_carry_skip_identity"] == 3
