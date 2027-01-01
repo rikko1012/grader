@@ -8,6 +8,11 @@ from sports.tests.test_nhl_pp_tight_marks_1231 import seed
 from sports.tests.test_nhl_pp_turns_1230 import board, clock, db  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _three_second_turn(monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
+
+
 @pytest.mark.parametrize("nth,lag,cold", [
     (20, .080, .0105), (60, .080, .010), (60, .080, .0105),
     (60, .012, .0105), (100, .012, .010), (100, .080, .010),

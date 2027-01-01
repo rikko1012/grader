@@ -1,4 +1,5 @@
 """New full games keep their bytes, even after repeated box commits."""
+import pytest
 from datetime import timedelta
 
 from offer_contracts import new_sports_prices as wire
@@ -6,6 +7,11 @@ from sports.new_sports import member_research as mr, nhl_pp_turns as turns, pric
 from sports.tests.test_nhl_pp_marks_1231 import observe
 from sports.tests.test_nhl_pp_tight_marks_1231 import seed
 from sports.tests.test_nhl_pp_turns_1230 import NOW, board, clock, db  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _three_second_turn(monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
 
 
 def test_forty_new_full_games_survive_five_small_room_passes(board, clock, monkeypatch):
