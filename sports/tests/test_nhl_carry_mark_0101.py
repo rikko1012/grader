@@ -478,7 +478,7 @@ def test_partial_confirmation_keeps_confirmed_read_times_and_stores_on_timeout(t
     assert list(marks2.keys()) == [at(150)]
 
 
-def test_box_confirmed_survives_split_timeout_and_form_deadline_is_hard_stop(tmp_path, monkeypatch):
+def test_box_confirmed_survives_split_timeout_and_an_expired_clock_carries_nothing(tmp_path, monkeypatch):
     root, events, players, offers = _setup_slate(tmp_path, n_skaters=8)
     nhl_dir = root / "nhl"
     _run_build(root, monkeypatch, events, players, offers, 0, seek_s=0.01)
@@ -504,7 +504,7 @@ def test_box_confirmed_survives_split_timeout_and_form_deadline_is_hard_stop(tmp
     assert counts["nhl_carry_timed_out"] == counts["nhl_carry_candidates"] - len(carried_rows)
     assert counts["nhl_carry_timed_out"] >= len(carried_rows)
 
-    # 2. Already-expired form_deadline -> carries 0 immediately and never exceeds deadline
+    # 2. Its own clock has expired -> carries 0 immediately
     # Use a row present in saved (plus_minus from Build 1) so it counts as a saved candidate!
     saved_pm_offer = next(o for o in offers if o["offer_id"] == carried_rows[0]["offer"]["offer_id"])
     monkeypatch.setattr(nhl_refresh, "_check_store_marks", real_check)
@@ -519,12 +519,36 @@ def test_box_confirmed_survives_split_timeout_and_form_deadline_is_hard_stop(tmp
         [{"row_id": member.row_id("nhl", UD, saved_pm_offer["offer_id"]), "offer": saved_pm_offer, "quote": {"fresh": True}}],
         at(75), 100_000, events, players, {}, None, nhl_dir / "history.db",
         nhl_dir / "splits" / "history.db", True, proofs, {}, set(),
-        form_deadline=time.monotonic() - 0.05, stats=stats,
+        deadline=time.monotonic() - 0.05, stats=stats,
     )
     assert carried_n == 0
     assert called == []
     assert stats["nhl_carry_timed_out"] == 1
     assert stats["nhl_carry_candidates"] == 1
+
+
+def test_a_build_that_reached_form_deadline_still_has_one_second_for_the_carry(tmp_path, monkeypatch):
+    """Live, 11:46 UTC: 70 of 70 timed out, as the pass ends exactly at form_deadline when other sports took the time."""
+    root, events, players, offers = _setup_slate(tmp_path, n_skaters=8)
+    _run_build(root, monkeypatch, events, players, offers, 0, seek_s=0.01)
+    real, clocks = nhl_refresh.carry_deferred, []
+
+    def late(*args, **kw):
+        kw["form_deadline"] = time.monotonic() - .01
+        return real(*args, **kw)
+
+    def check(history, db_path, kind, reads, marks, deadline, cpu_deadline, cpu_clock):
+        clocks.append(deadline - time.monotonic())
+        return store_check(history, db_path, kind, reads, marks, deadline, cpu_deadline, cpu_clock)
+
+    store_check = nhl_refresh._check_store_marks
+    monkeypatch.setattr(nhl_refresh, "carry_deferred", late)
+    monkeypatch.setattr(nhl_refresh, "_check_store_marks", check)
+    counts, _, _, _, _ = _run_build(root, monkeypatch, events, players, offers, 75, late_cap_s=3.0, seek_s=1.0,
+                                    env_extra={"SPORTS_NHL_PREV_PRIORITY_0101": "0"})
+    assert counts["nhl_deferred_carried"] == counts["nhl_carry_candidates"] > 0
+    assert "nhl_carry_timed_out" not in counts
+    assert clocks and max(clocks) <= nhl_refresh.CARRY_OWN_S
 
 
 def test_mark_switch_off_is_byte_identical_to_g2b(tmp_path, monkeypatch):

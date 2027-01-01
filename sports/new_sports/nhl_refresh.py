@@ -25,6 +25,7 @@ LIMIT = 3 * 1024 * 1024
 MARK_LIMIT = 64 * 1024
 MAX_NEW_ROWS = 20_000
 CARRY_BUDGET_S = 2.0
+CARRY_OWN_S = 1.0    # a late build stops reading AT form_deadline, and only then needs this
 CARRY_CPU_S = 0.35
 UNSTAMPED = "9999-12-31T23:59:59+00:00"
 LIFE = 20 * 60   # since the worker read, never since a price change
@@ -859,7 +860,7 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
     elif mark_on:
         stop_clock = t_start + CARRY_BUDGET_S
         if form_deadline is not None:
-            stop_clock = min(stop_clock, form_deadline)
+            stop_clock = min(stop_clock, max(form_deadline, t_start + CARRY_OWN_S))
     else:
         stop_clock = t_start + 0.35
     from offer_contracts import nhl_market
