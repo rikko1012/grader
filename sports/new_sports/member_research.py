@@ -1222,6 +1222,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 metrics["nhl_period_hints"] = len(hinted)
         # Never evict a missing player with a second load for a graded row.
         # On a sparse slate retain the normal single bulk seek.
+        if (pending_hockey is not None and getattr(pending_hockey, "pp_enabled", False)
+                and getattr(pending_hockey, "_pp_pids", None)):
+            primary.extend(pending_hockey._pp_pids)
         primary = list(dict.fromkeys(primary))
         if len(primary) < 24:
             primary.extend(extra_ids)

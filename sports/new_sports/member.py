@@ -828,6 +828,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         pending_hockey = Pending(now)
         check_stale_hockey = _reverified_on(env)
         pending_hockey.observed_enabled = env.get("SPORTS_NHL_PENDING_OBSERVED_1229", "1") == "1"
+        pending_hockey.pp_enabled = (env.get("SPORTS_NHL_PP_STANDARD_HISTORY_0101", "1") == "1"
+                                     and os.environ.get("SPORTS_NHL_PP_STANDARD_HISTORY_0101", "1") == "1")
         pending_hockey.game_proofs = nhl_proofs
         if nhl_proofs is not None:
             from . import nhl_reprice
@@ -863,7 +865,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 count("duplicate_offer")
                 continue
             seen[rid] = row_parity.price(o)
-            latest = None
+            latest = latest_ok = None
 
             def unjoined(why=None, refusal=None):
                 # ns-sweep-1212: a transient failure of an offer that HAS a current-model ok forecast hides the line (counted
@@ -878,6 +880,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                         vlr_shift.stage(rescheduled, rid, o, latest, now)
                     if pending_hockey is not None and why == "quote_differs" and latest and platform == "underdog":
                         pending_hockey.stage(rid, o, latest)
+                    if (pending_hockey is not None and pending_hockey.pp_enabled
+                            and why == "quote_differs" and (latest_ok or latest) and platform == "prizepicks"):
+                        pending_hockey.stage_pp(rid, o, latest_ok or latest, stale=False)
                     if pending_cbb is not None and latest and why in ("forecast_stale", "quote_differs"):
                         pending_cbb.stage(rid, o, latest)
                     return
@@ -916,6 +921,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     continue
                 if latest is None and (check_val or pending_hockey is not None or pending_cbb is not None):
                     latest = r
+                if latest_ok is None and pending_hockey is not None and pending_hockey.pp_enabled and r.get("status") == "ok":
+                    latest_ok = r
                 if not quote_matches(o, r):
                     why = "quote_differs"
                     continue
@@ -940,6 +947,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 if (check_stale_hockey and platform == "underdog" and f_age > FORECAST_MAX_AGE_S
                         and seen[rid] is None):
                     pending_hockey.stage_stale(rid, o, r)
+                if (pending_hockey is not None and pending_hockey.pp_enabled
+                        and platform == "prizepicks" and f_age > FORECAST_MAX_AGE_S
+                        and seen[rid] is None):
+                    pending_hockey.stage_pp(rid, o, r, stale=True)
                 continue
             line = number(o["line"])
             pol = _policy(sport, o, r, env, root)       # valcod-1220
