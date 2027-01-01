@@ -127,8 +127,10 @@ def test_same_view_and_coverage_churn_do_not_prime_already_verified_players(sour
         if seconds == 10:
             assert not queries and metrics["nhl_board_boxes_exact"] == len(IDS)
         else:
-            assert len(queries) == 3 and all("GROUP BY player" in s for s in queries)
-            assert metrics["nhl_board_boxes_batch_marks"] == len(IDS)
+            # G8b (SPORTS_NHL_RESTART_0101): pure coverage churn (no new observation rows) verifies
+            # unchanged skaters via the append-only rowid watermark without per-player GROUP BY scans.
+            assert not queries
+            assert metrics["nhl_board_boxes_delta_marks"] == len(IDS)
             assert metrics["nhl_board_boxes_exact"] == 0
     # Neither comparing nor serving a page refreshes its original age.
     got, calls, _, _, m = run(source, later(900))
@@ -171,12 +173,14 @@ def test_original_prime_on_unavailable_or_untrusted_pages(source, monkeypatch, c
 def test_interrupted_check_preserves_original_deadline_and_cleans_progress_handler(source, monkeypatch):
     baseline = run(source)[0]
     store.coverage(source, "other", later(1), 1)
+    # Add one unrelated skater row so plan() executes its delta SQL check and hits the progress handler.
+    store.append(source, [game("nhl:nhl:99999", 0)])
     wall = [0.]
     monkeypatch.setattr(pages, "time", SimpleNamespace(monotonic=lambda: wall[0]))
     with store.history_batch(reuse_nhl=True) as get:
         con = get.rate_snapshot(source)
         def slow(sql):
-            if "GROUP BY player" in sql:
+            if "GROUP BY player" in sql or "WHERE rowid >" in sql:
                 wall[0] = .2
         con.set_trace_callback(slow)
         calls = []

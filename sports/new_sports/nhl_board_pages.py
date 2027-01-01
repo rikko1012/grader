@@ -36,7 +36,6 @@ MAX_RAW = nhl_sources.MAX_PLAYER_BYTES
 LIFE = nhl_sources.MAX_SECONDS
 CHECK_SECONDS = 1.25
 PLAN_SECONDS = .15  # per file, inside the existing check and prime clocks
-PLAN_DELTA_SECONDS = .50
 MARK_GROUP = 32
 ERRORS = BAD + (zlib.error,)
 
@@ -127,9 +126,9 @@ class Pages:
                             f"SELECT 1 FROM import_availability INDEXED BY import_availability_unstamped "
                             f"WHERE imported_at='{UNSTAMPED}' LIMIT 1"
                         ).fetchone() is not None
-                    else:
+                    if not unstamped:
                         unstamped = con.execute(
-                            "SELECT 1 FROM (SELECT imported_at FROM import_availability ORDER BY rowid DESC LIMIT 64) "
+                            f"SELECT 1 FROM (SELECT imported_at FROM import_availability ORDER BY rowid DESC LIMIT {nhl_pp_keep.IMPORTS}) "
                             f"WHERE imported_at IS NULL OR imported_at='{UNSTAMPED}' OR imported_at>? LIMIT 1",
                             (self.cutoff,),
                         ).fetchone() is not None
@@ -561,8 +560,7 @@ class Slate:
     def _plan(self, path, players, deadline, *, whole=False):
         roster = list(dict.fromkeys(players))
         start = time.monotonic()
-        plan_cap = PLAN_DELTA_SECONDS if restart_on() else PLAN_SECONDS
-        stop = min(self.end, deadline, start + min(plan_cap, self.left))
+        stop = min(self.end, deadline, start + min(PLAN_SECONDS, self.left))
         if (len(roster) >= 24 and stop > start
                 and os.getenv("SPORTS_NHL_BOARD_PLAN_1229", "1") == "1"):
             # Only the original prime and prefetch roster can take these

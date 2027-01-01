@@ -1401,14 +1401,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     # during the same productive wait and inside the original deadline.
     short_period_wait = wait_primed and os.getenv("SPORTS_NHL_UD_SHORT_1231", "1") == "1"
 
-    def forward_peers(stop=None):
+    def forward_peers():
         # A candidate which missed the early reserve can still use the
         # ordinary final sweep. Never charge an attempted receipt twice.
         nonlocal peer_cursor
-        limit, margin = (position_stop, .1) if stop is None else (stop, .01)
-        if (time.monotonic() < limit - margin and process_time() - cpu_start < 10.9 and room > 512):
+        if (time.monotonic() < position_stop - .1 and process_time() - cpu_start < 10.9 and room > 512):
             for target, resolved in unlinked_forwards[peer_cursor:]:
-                pending_hockey.forward_peer(ordered, target, resolved, events, players, as_of, limit)
+                pending_hockey.forward_peer(ordered, target, resolved, events, players, as_of, position_stop)
                 peer_cursor += 1
 
     if probe:
@@ -2124,8 +2123,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if siblings and siblings.attempted:
         position_candidates = [item for item in position_candidates if id(item[0]) not in siblings.attempted]
     # G8b (SPORTS_NHL_RESTART_0101): when the read loop finished at form_deadline, give already-computed
-    # in-memory position comparisons and forward peers their own <=150 ms wall slice (bounded by the
-    # existing 80 ms pending_hockey.remaining cap, zero SQLite disk I/O) instead of dropping them to 0.
+    # in-memory position comparisons their own <=150 ms wall slice (bounded by the existing 80 ms
+    # pending_hockey.remaining cap, zero SQLite disk I/O) instead of dropping them to 0.
+    # Never extend forward_peers past position_stop.
     pos_finish_stop, pos_margin = position_stop, .1
     sib_finish_stop, sib_margin = pending_end, .1
     if (sport == "nhl" and not nhl_prices and pending_hockey is not None
@@ -2150,7 +2150,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         nhl_position.stage(ordered, position_candidates, pending_hockey, players, events, warm_history,
                            path, split_db, as_of, pos_finish_stop, siblings)
     if peer_cursor < len(unlinked_forwards):
-        forward_peers(None if pos_finish_stop == position_stop else pos_finish_stop)
+        forward_peers()
     if (siblings and siblings.separate and time.monotonic() < sib_finish_stop - sib_margin
             and process_time() - cpu_start < 10.9 and room > 512):
         siblings.finish(ordered, position_candidates + unlinked_forwards, players, events, sib_finish_stop)
