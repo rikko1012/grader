@@ -139,7 +139,8 @@
      const line=n(x.line)?'<span class="rfo-line">'+(platform?'<span class="rfo-book" title="'+platform+'">'+(logo||'')+
        '<span class="'+(logo?'rfo-sr':'rfo-label')+'">'+platform+'</span></span>':'')+
        '<span>'+(x.value>x.line?'Over ':x.value<x.line?'Under ':'Push ')+f(x.line,2)+'</span></span>':'';
-     const measure='<span class="rfo-compare">'+line+(n(x.projection)?sub('Proj '+f(x.projection,2)):'')+'</span>';
+     const comparison=line+(n(x.projection)?sub('Proj '+f(x.projection,2)):'');
+     const measure=comparison?'<span class="rfo-compare">'+comparison+'</span>':'';
      const unit=r.market.stat==='hs'?' HS':r.market.stat==='kills'?' K':'';
      const score='<span class="rfo-result"><b>'+f(x.value)+unit+'</b>'+(n(x.projection)?sub('Diff '+signed(x.value-x.projection)):'')+'</span>';
      return [who,head,measure+score];
