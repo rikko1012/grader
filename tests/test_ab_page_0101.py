@@ -31,7 +31,7 @@ def run(rows, **features):
             + part("  const isObj =", "\n") + "\n" + part("  const locks =", "  const startWord =") + part("  const slipOffer =", "  const printedSide =")
             + part("  const layerLeg =", "\n") + "\n" + part("  const gaGuards", "  function addRefusal")
             + "console.log(JSON.stringify(%s.map(r=>[priceZero(r),!genBlocked(r),!autoBlocked(r)])))" % json.dumps(rows))
-    out = subprocess.run([shutil.which("node"), "-e", code], capture_output=True, text=True, timeout=30, encoding="utf-8")
+    out = subprocess.run([shutil.which("node"), "-"], input=code, capture_output=True, text=True, timeout=30, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
