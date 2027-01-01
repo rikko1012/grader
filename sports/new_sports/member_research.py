@@ -740,6 +740,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
+    if sport == "nhl" and not nhl_prices:
+        early_proofs = getattr(pending_hockey, "game_proofs", None)
+        if early_proofs is not None and early_proofs.mark_on() and early_proofs.build_mark is None:
+            early_proofs.capture_mark(directory, as_of)
     probe = None
     if nhl_prices and sport == "nhl" and len(rows) >= 400:
         from . import nhl_pp_clock
@@ -1998,11 +2002,17 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (time_deferred_offset is not None and sport == "nhl" and not nhl_prices
             and proofs is not None and room >= 200):
         from . import nhl_refresh
+        carry_stats = {} if metrics is not None else None
         carried_n, room = nhl_refresh.carry_deferred(
             directory, ordered[time_deferred_offset:], as_of, room, events, players, memo,
             history, path, split_db, split_ready, proofs, locks, failed_pids,
-            board=board,
+            board=board, form_deadline=form_deadline,
+            cpu_left=max(0.0, 11.0 - (process_time() - cpu_start)),
+            cpu_clock=process_time, stats=carry_stats,
         )
+        if metrics is not None and carry_stats:
+            for k, v in carry_stats.items():
+                metrics[k] = v
         if carried_n:
             attached += carried_n
             if metrics is not None:
