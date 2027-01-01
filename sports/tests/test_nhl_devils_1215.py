@@ -124,3 +124,23 @@ def test_refuse_incomplete_or_conflicting_alias(case):
         event["start"] = "2026-12-16T01:00:00+00:00"
     for memo in (None, {}):
         assert not identity.resolve(offer, events, roster, now=NOW, memo=memo)["resolved"]
+
+
+@pytest.mark.parametrize("short,code,club,nick", [("LA", "LAK", 26, "Kings"), ("SJ", "SJS", 28, "Sharks"), ("TB", "TBL", 14, "Lightning")])
+def test_a_club_with_a_short_book_code_resolves_against_the_devils(short, code, club, nick):
+    """Jan 1, 2027: every LA player at home to New Jersey stood without a game log, PrizePicks says LA and the NHL LAK."""
+    offer, event, roster = matchup()
+    (event,) = entities.schedule({"games": [{"id": 2026020665, "gameState": "FUT", "startTimeUTC": START,
+        "awayTeam": {"id": 1, "abbrev": "NJD", "commonName": {"default": "Devils"}},
+        "homeTeam": {"id": club, "abbrev": code, "commonName": {"default": nick}}}]}, "nhl", NOW)
+    player = dict(roster[0], team_id=club)
+    offer = dict(offer, team=short, teams=["NJ", short], team_name=nick)
+    for memo in (None, {}):
+        got = identity.resolve(offer, [event], [player], now=NOW, memo=memo)
+        assert got["resolved"] and got["player_id"] == player["id"] and got["event_id"] == event["id"]
+        assert settle.identity_problem(offer, got, at=NOW) is None
+    for bad in (dict(offer, team="XX", teams=["NJ", "XX"], team_name="Nobody"), dict(offer, opponent_name="New York Rangers")):
+        assert not identity.resolve(bad, [event], [player], now=NOW)["resolved"]
+    other = deepcopy(event)
+    other["id"], other["teams"] = "nhl:nhl:2026020999", [dict(event["teams"][0], id=77, aliases=["ZZZ", short]), dict(event["teams"][1], id=78, aliases=["YYY"])]
+    assert not identity.resolve(offer, [event, other], [player], now=NOW)["resolved"]      # the code also names another club: never guessed
