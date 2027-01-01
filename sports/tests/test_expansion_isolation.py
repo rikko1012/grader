@@ -72,7 +72,7 @@ def test_history_and_quotes_stay_fresh_but_learning_serializes_with_history(monk
     # Light history still reserves memory and cannot overlap its own learning
     # process, in either start order. Other sports retain independent slots.
     sch=Scheduler.__new__(Scheduler)
-    sch.specs=jobs;sch.running={};sch.budget=100;sch.max_heavy=2
+    sch.specs=jobs;sch.running={};sch.budget=100;sch.max_heavy=2;sch.now=lambda:10_000.0;sch.member_boot_first=False   # long after a restart
     assert not sch._fits('soccer-history')
     sch.budget=1000
     sch.running={'soccer-history':None}
