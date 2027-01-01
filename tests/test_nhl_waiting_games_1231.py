@@ -10,10 +10,19 @@ import workspace_newsports as web
 from offer_contracts import new_sports_prices as wire
 from sports.new_sports import current_quotes
 from sports.tests.test_nhl_position_1227 import build, fixture, seal
-from tests.test_nhl_linked_games_1229 import NOW, PP, UD, at, pack
+from tests.test_nhl_linked_games_1229 import NOW, PP, UD, at, pack as pack_demon
 
 MARKETS = {"assists": ("Assists", "Assists"), "goals": ("Anytime Goalscorer", "Goals"),
+           "blocked_shots": ("Blocked Shots", "Blocked Shots"),
            "points": ("Points", "Points"), "shots_on_goal": ("Shots on Goal", "Shots On Goal")}
+
+
+def pack(other, checked, log):
+    packed = pack_demon(other, checked, log)
+    if other["variant"] == "goblin":
+        choices = [["goblin", other["line"], 1]]
+        packed[1] = [wire.seal(other, choices), choices]
+    return packed
 
 
 @pytest.fixture(scope="module")
@@ -24,12 +33,20 @@ def original(tmp_path_factory):
         return build(path, on="0")
 
 
+@pytest.fixture(scope="module")
+def defender(tmp_path_factory):
+    path = tmp_path_factory.mktemp("nhl_blocks")
+    with pytest.MonkeyPatch.context() as mp:
+        fixture(path, mp, book="D", official="D")
+        return build(path, on="0")
+
+
 def _seal(offer):
     offer["revision"] = seal(dict(offer, identity_status="provider_only"))["revision"]
 
 
 @pytest.fixture
-def setup(monkeypatch, original):
+def setup(monkeypatch, original, request):
     clock = [NOW.timestamp() + 2]
     monkeypatch.setattr(web, "time", SimpleNamespace(time=lambda: clock[0]))
     monkeypatch.setattr(web, "_SNAP", {})
@@ -38,7 +55,7 @@ def setup(monkeypatch, original):
         monkeypatch.setenv(key, "1")
 
     def make(mode="assists", seen=1):
-        base = deepcopy(original)
+        base = deepcopy(request.getfixturevalue("defender") if mode == "blocked_shots" else original)
         main, blank = base["rows"][:2]
         base["rows"] = [main]    # The worker did not supply a row at the pending price.
         if mode == "shots_on_goal":
@@ -57,6 +74,8 @@ def setup(monkeypatch, original):
         pp = dict(o, platform=PP, stat=mode, label=MARKETS[mode][1], player_id="nhl:prizepicks:12",
                   event_id="nhl:prizepicks:10", role="F", offer_id="456", variant="demon", line=1.5,
                   revision="f"*64, observed_at=at(-2), sides={"over": {"multiplier": None}})
+        if mode == "blocked_shots":
+            pp.update(role="D", variant="goblin")
         log = {k: main["identity"][k] for k in ("event_id", "player_id")}
         log.update(stat=mode, scope="full_game",
                    games=[[f"nhl:nhl:{i+201}", at(-86400*(1+i)), 8, n] for i,n in enumerate([0,1,2,0,0])])
@@ -166,6 +185,26 @@ def test_no_substitutions(setup, monkeypatch, cause):
     if cause == "second_source": data.append(pack(dict(p,offer_id="934"),at(0),log))
     item = snap()["index"][k]
     assert not item["rec"]["history"].get("l10") and "_nhl_reference" not in item["row"]
+
+
+@pytest.mark.parametrize("issue", ["role", "stat", "label", "scope", "stale", "missing"])
+def test_blocks_require_the_exact_full_game_defender(setup, issue):
+    doc, row, anchor, pp, log, clock, snap, key = setup("blocked_shots")
+    if issue == "role":
+        pp["role"] = "F"
+    elif issue == "stat":
+        pp["stat"] = log["stat"] = "shots_on_goal"
+        pp["label"] = "Shots On Goal"
+    elif issue == "label":
+        pp["label"] = "Blocks + Hits"
+    elif issue == "scope":
+        pp["scope"] = log["scope"] = "first_period"
+    elif issue == "stale":
+        clock[0] = NOW.timestamp() + 180
+    else:
+        doc["rows"].remove(anchor)
+    doc["research_prices"][PP]["other"][0] = pack(pp, at(0), log)
+    assert not snap()["index"][key]["rec"]["history"].get("l10")
 
 
 @pytest.mark.parametrize("first", ["analysis", "sibling", "identity", "price"])
