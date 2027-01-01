@@ -4688,7 +4688,7 @@ LAG_GRACE_S = 1.0                       # a member's build waits at most this lo
 LAG_MAX_S = 90                          # the next pool in the making for longer than this: members wait for it, as before
 LAG_AGE_S = 120                         # = POOL_MAX_AGE_S: a last pool whose snapshot was last seen current longer ago is never read
 LAG_WANT_S = 900                        # a sport a member built from within this time is kept current by the warm thread
-_LAG = {}                               # sport: {"snap": the snapshot its pool in memory was made from, "hit": that pool, "mark", "new_at", "view"}
+_LAG = {}                               # sport: {"snap": the snapshot its pool in memory was made from, "hit": that pool, "mark", "new_at"}
 _LAG_FLIGHT, _LAG_DUE, _LAG_WANT = {}, deque(), {}
 _LAG_LOCK, _LAG_TL, _LAG_RUN = threading.Lock(), threading.local(), [None]
 LAG_STATS = {"served": 0, "made": 0, "errors": 0, "waited": 0, "dropped": 0, "last": {}}      # /admin/timings
@@ -4709,7 +4709,7 @@ def _lag_note(sport, snap, hit):
     """A pool was made: it and the snapshot it came from are what members read until the next one is finished."""
     if sport in LAG_SPORTS and lag_on():
         _LAG[sport] = {"snap": {k: v for k, v in snap.items() if k not in ("_selection", "_pool_table", "_joined_receipt")}, "hit": hit,
-                       "mark": grade_every.mark(sport), "new_at": None, "view": None}
+                       "mark": grade_every.mark(sport), "new_at": None}
     else:
         _LAG.pop(sport, None)
 
@@ -4868,10 +4868,7 @@ def _lag_slot(sport):
             return live
     except (KeyError, TypeError, IndexError):
         return live
-    view = old.get("view")
-    if view is None:
-        view = old["view"] = dict(old["snap"], _ab_lag=hit, _ab_mark=old["mark"])
-    return view
+    return dict(old["snap"], _ab_lag=hit, _ab_mark=old["mark"])
 
 
 def keep_lag_pools(srv):
