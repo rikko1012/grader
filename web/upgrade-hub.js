@@ -1984,7 +1984,7 @@ export function mount(C) {
     const group=s=>my.length||layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
     const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
     const markup=['all',...grouped].map(s=>group(s)+(pending.has(s)
-      ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="${SPORTS[s]}, checking for lines" aria-busy="true">${SPORTS[s]}<span class="h-n-wait" aria-hidden="true"></span></button>`
+      ?`<button type="button"${rest(s)} data-reserving="${s}" disabled aria-label="${SPORTS[s]}, checking for lines" aria-busy="true">${SPORTS[s]}</button>`
       :`<button type="button"${rest(s)} data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}"${sportNote(s)}>${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
     const busy=pending.size?'true':'false';
     if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);

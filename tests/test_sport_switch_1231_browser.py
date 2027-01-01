@@ -24,7 +24,7 @@ TAP = """async s => { document.querySelector(`#hub-sports [data-id=${s}]`).click
 class Api:
     def __init__(self):
         self.now, self.asks, self.held, self.hold, self.no_copy, self.inventory, self.sort = time.time(), [], [], True, (), True, None
-        self.slow, self.late = False, []
+        self.slow, self.late, self.looked = False, [], []
         self.lines = {s: [line(i * 10 + j, self.now, s, stat=stat) for j, stat in enumerate(("points", "assists", "rebounds"))] for i, s in enumerate(SPORTS, 1)}
 
     def copy(self, s):
@@ -60,7 +60,7 @@ class Api:
             doc["prefs"] = {**(doc.get("prefs") or {}), "researchHub": {"sort": self.sort} if self.sort else {}}
             return route.fulfill(json=doc)
         if key == "sport-lines" and s in SPORTS:
-            return route.fulfill(json={"sport": s, "books": ["underdog"]}) if self.inventory else None
+            return route.fulfill(json={"sport": s, "books": ["underdog"]}) if self.inventory else self.looked.append(route)
         if key == "board-first":
             self.asks.append(s)
             if s == "all" and self.slow:
@@ -194,10 +194,25 @@ def test_a_sport_in_full_view_stays_where_it_was_tapped(opened):
 def test_a_sport_still_being_looked_up_has_its_name_not_three_dots(opened):
     launch, api = opened
     api.inventory = False
-    p = launch(init="""window.__strip=[];addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>{
+    p = launch(init="""window.__strip=[];window.__wide={wait:{},real:{}};
+      window.look=()=>requestAnimationFrame(()=>{for(const b of document.querySelectorAll('#hub-sports button')){const w=Math.round(b.getBoundingClientRect().width);
+        if(w&&document.querySelector('#hub-board-section[data-rx-mode]'))__wide[b.dataset.reserving?'wait':'real'][b.dataset.reserving||b.dataset.id]=w;}});addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>{
       for(const b of document.querySelectorAll('#hub-sports [data-reserving]'))__strip.push([b.dataset.reserving,b.textContent.trim(),b.disabled]);
+      look();
     }).observe(document.documentElement,{childList:true,subtree:true}))""")
     p.wait_for_function("()=>window.__strip.length>0")
     seen = p.evaluate("window.__strip")
+    p.wait_for_timeout(600)
+    api.inventory = True
+    for route in api.looked:
+        api(route)
+    p.wait_for_selector("#hub-sports[aria-busy=false] [data-id=nfl]")
+    p.evaluate("look()")
+    p.wait_for_timeout(300)
+    wide = p.evaluate("window.__wide")
+    print("WIDTHS", wide)
+    ids = [s for s in wide["wait"] if s in wide["real"]]
+    assert "nfl" in ids, wide
+    assert all(abs(wide["wait"][s] - wide["real"][s]) <= 1 for s in ids), wide
     assert all(off and re.search("[A-Za-z]", text) and "…" not in text for _, text, off in seen), json.dumps(seen[:5])
     assert not p.errors
