@@ -461,7 +461,7 @@ export function mount(C) {
   /* a line Auto-build could take on that app, as this page knows it */
   const slipLine=(r,platform,side='any')=>{const s=r.scout,o=r.offer,newer=()=>genAll()&&!!R.me.features.new_sports?.[r.sport]&&C.layerLeg?.(r);
     return o.platform===platform&&r.market.line_type==='standard'&&(s.side==='over'||s.side==='under')&&o[s.side]?.offered===true&&(side==='any'||s.side===side)
-      &&!s.hold&&!s.chance_withheld&&!s.letter_held&&s.offer_fact?.actionable!==false&&!(r.slip_ok===false&&!newer()&&!C.boardGen?.(r))&&!C.autoBlocked(r)&&s.read_rev&&o.revision&&num(o.line)&&num(C.printedChanceOf(r,s.side));};
+      &&!s.hold&&!s.chance_withheld&&!s.letter_held&&s.offer_fact?.actionable!==false&&!(r.slip_ok===false&&!newer()&&!C.boardGen?.(r)&&!C.priceZero?.(r))&&!(C.genBlocked||C.autoBlocked)(r)&&s.read_rev&&o.revision&&num(o.line)&&num(C.printedChanceOf(r,s.side));};
   /* how many matches of that sport have such a line now: the examples in Auto-build are ones that can be filled */
   const genieRoom=(sport,platform,side)=>new Set([...(R.boards[sport]?.recs.values()||[])].filter(r=>r.market?.stat!=null&&!C.started(r)&&!unavailableReason(r)&&slipLine(r,platform,side)).map(gameKey)).size;
   /* the lines of a narrowed build: only identifiers of what the board shows, checked again by the server (research_pool.py) */

@@ -30,9 +30,10 @@ const RECS = {A: {sport: 'nba', scout: {projection: null}, player: {name: 'P'}, 
                   offer: {platform: 'pp', offer_id: 'o1', revision: 1, line: 20.5, platform_label: 'PP'}}};
 const rec = id => RECS[id], key = r => r.offer.offer_id;
 const visibleSiblings = r => C.siblings(r);   // no sibling offers in this card fixture
-const statOf = r => r.market.stat_label, hltvOnly = () => false, windowTally = () => null;   // the hub's CS2 HLTV-only helpers (v3, Nov 20): not part of this slice
+const window = {matchMedia};
+const hltvOnly = () => false, windowTally = () => null;
 let paints = 0; const paintBody = () => { paints++; };
-"""
+""" + _slice((WEB / "upgrade-hub.js").read_text(encoding="utf-8"), "  const statOf=r=>", "  const moreProps=")
 
 DRAWER_STUBS = r"""
 const esc = s => String(s == null ? '' : s), $ = () => null, localSay = x => String(x);

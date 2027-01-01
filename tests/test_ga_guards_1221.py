@@ -569,12 +569,12 @@ def test_client_automated_and_alert_paths_read_the_guard():
     assert "altBtn(r,'h-dec-add h-dec-alt-add')" in missing and 'data-hub="detail-add"' not in missing
     assert "const a=offeredAlt(r);if(!a)return '';" in hub
     # gen-1: the newer sports' board grades may be generated (C.autoBlocked); every other automated leg reads gaBlocked, with the switch off all do
-    assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r))||!!(C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
+    assert "const blocked=r=>(r.slip_ok===false&&!newer(r)&&!C.boardGen?.(r)&&!C.priceZero?.(r))||!!(C.genBlocked||C.autoBlocked||C.gaBlocked)?.(r);" in build and "||blocked(r)||" in build
     assert 'const adviceBlocked = (r) => ["cs2_history", "missing_history", "pair_research", "unmatched_forecast", "model_zero"].includes(r?.scout?.no_stake) || !!(r?.scout?.sizing && r.scout.no_stake) || (gaBlocked(r) && !(newerGen(r) && layerLeg(r)) && !boardGen(r));' in UPG
     assert 'const autoBlocked = (r) => adviceBlocked(r) || (R.me?.features?.selection_price === true && r?.scout?.stake_basis === "board" && r.scout.units_model === 0);' in UPG
     assert "R.me?.features?.gen_all === true && !!R.me.features.new_sports?.[r && r.sport]" in UPG
     assert bell.count("(H.ga && H.ga(r))") == 3          # saved-view notices, starred players, board-drop matches / best
-    assert "gaRow, gaBlocked, autoBlocked, checkGenerated" in UPG
+    assert "gaRow, gaBlocked, autoBlocked, genBlocked, priceZero, checkGenerated" in UPG
 
 
 def test_me_feature_and_rollback(monkeypatch):
