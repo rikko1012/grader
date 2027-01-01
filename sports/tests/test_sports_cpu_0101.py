@@ -176,3 +176,26 @@ def test_books_resolver_holds_one_espn_page_at_a_time(tmp_path, monkeypatch):
             assert most[0] <= 2, most
     finally:
         con.close()
+
+
+def test_cleanup_is_short_and_comes_back_soon_while_rows_are_left(tmp_path, monkeypatch):
+    """Live 2027-01-01 19:20Z: one 600 s pass made the NBA read 631 s old and the NFL read 806 s old."""
+    argv = sched.default_jobs()["archive"]["argv"]
+    assert argv[argv.index("--time-budget-s") + 1] == "300"
+    assert sched.ARCHIVE_CONTINUE_S == 900
+    monkeypatch.setattr(sched, "_service_draining", lambda: False)
+    clock = [sim.T0]
+    with sim._Patched(sched, sim.prod_env(sim.NIGHT_1223_ENV), 101, {"gameday:nba": 180., "gameday:nfl": 300., "kalshi": 3600., "books": 60.}):
+        s = sched.Scheduler(jobs=sched.default_jobs(), budget=1200, now=lambda: clock[0], runs_path=tmp_path / "runs.json")
+        s.core_first = False
+
+        def turn(left, ago, waiting=("archive",)):
+            s._archive_left = left
+            sched.JOBS["archive"]["last_ok_at"] = clock[0] - ago
+            return s._archive_turn(set(waiting), clock[0])
+
+        assert turn(True, 2701) and not turn(True, 2600)            # rows left: its turn after 45 min
+        assert not turn(False, 2701) and turn(False, sched.ARCHIVE_TURN_S + 1)      # none left: after 5 h as before
+        assert not turn(True, 2701, ("archive", "settle"))          # results first
+        monkeypatch.setattr(sched, "ARCHIVE_SHORT", False)
+        assert not turn(True, 2701)                                 # switch off: as before

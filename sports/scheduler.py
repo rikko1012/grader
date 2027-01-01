@@ -592,7 +592,13 @@ def budget_mb(mem=None):
 # the lane is full, so history / player-context / Kalshi start later after a deploy (still inside the 1-h rule + turn).
 # SPORTS_JOB_STARVE_S=0 still turns the rule off for every job.
 ARCHIVE_STARVE_S = 1800.0
-ARCHIVE_CONTINUE_S = max(600.0, min(6 * 3600.0, _env_num("SPORTS_ARCHIVE_CONTINUE_S", 1800.0)))
+# archive-short-0101: a 600 s pass kept the canonical lock while no pick'em collector could start (live 2027-01-01
+# 19:20-19:30Z: NBA read 631 s old, NFL 806 s). Half as long, and sooner again: 55,000 rows per 574 s live, so about 27,000
+# per pass; canonical.db stops growing at ~560,000 a day = 21 passes. SPORTS_ARCHIVE_SHORT_0101=0: 600 s, 30 min, 5 h.
+ARCHIVE_SHORT = _flag_on("SPORTS_ARCHIVE_SHORT_0101", True)
+ARCHIVE_BUDGET_S = 300 if ARCHIVE_SHORT else 600
+ARCHIVE_MORE_TURN_S = 2700.0            # work left and no good pass for this long: its turn comes past the held waits
+ARCHIVE_CONTINUE_S = max(600.0, min(6 * 3600.0, _env_num("SPORTS_ARCHIVE_CONTINUE_S", 900.0 if ARCHIVE_SHORT else 1800.0)))
 
 
 def archive_batch_0101_on(env=None):
@@ -917,7 +923,7 @@ def default_jobs():
         # on the 23 GB store, past the 25-min freshness rule (sports/picks.py STALE_S): every pick'em line went stale and every Auto-build
         # slip with an NBA / NFL leg failed its recheck. A 10-min parts budget keeps the lock well under 25 min (same 6-h cadence: the
         # stall replays allow no more runs); the rest waits for the next pass.
-        "archive": dict(argv=_py("-m", "sports.archive", "pass", "--time-budget-s", "600"), every_s=6 * 3600, timeout_s=1800,
+        "archive": dict(argv=_py("-m", "sports.archive", "pass", "--time-budget-s", str(ARCHIVE_BUDGET_S)), every_s=6 * 3600, timeout_s=1800,
                         flag="SPORTS_INGEST", cap_mb=200, cls=HEAVY, prio=6,
                         starve_after_s=ARCHIVE_STARVE_S,      # heavy-1118: not the global hour
                         locks=("canonical", "archive")),      # 140 MB (80k rows)
@@ -2782,7 +2788,8 @@ class Scheduler:
             return False
         if "settle" in waiting or "settle-post" in waiting:     # both need the store the cleanup locks: results first
             return False
-        return t - (st.get("last_ok_at") or self.boot_t) >= ARCHIVE_TURN_S
+        after = ARCHIVE_MORE_TURN_S if (ARCHIVE_SHORT and self._archive_left) else ARCHIVE_TURN_S
+        return t - (st.get("last_ok_at") or self.boot_t) >= after
 
     def _handoff_target(self, due, t):
         """sched-sweep-1212 (2): the first due job (queue order) that is heavy, member-facing (urgent_after_s), not
@@ -2996,7 +3003,8 @@ class Scheduler:
         ever earlier, never within 2 min of the boot; the gates and the collectors' first reads are unchanged."""
         st = JOBS.get("archive") or {}
         ok = st.get("last_ok_at")
-        if not st.get("enabled") or not ok or not archive_batch_0101_on() or not self._archive_more_pending(None):
+        self._archive_left = bool(archive_batch_0101_on() and self._archive_more_pending(None))
+        if not st.get("enabled") or not ok or not self._archive_left:
             return
         due = max(t + 120.0, ok + ARCHIVE_CONTINUE_S)
         if due < st["next_start"]:
@@ -3069,8 +3077,10 @@ class Scheduler:
                 if retry_active_board and st["failures_in_a_row"] == 1:
                     back = min(back, 15.0)
                 wait = max(wait, back)
-        if name == "archive" and rc == 0 and archive_batch_0101_on() and self._archive_more_pending(st.get("last_start")):
-            wait = min(wait, ARCHIVE_CONTINUE_S)
+        if name == "archive" and rc == 0:
+            self._archive_left = bool(archive_batch_0101_on() and self._archive_more_pending(st.get("last_start")))
+            if self._archive_left:
+                wait = min(wait, ARCHIVE_CONTINUE_S)
         no_quotes, retry_at = False, None
         if name=="ingest-kalshi" and rc==0:
             from . import kalshi_cycle
