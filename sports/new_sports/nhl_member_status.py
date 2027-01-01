@@ -11,6 +11,7 @@ COUNTS = frozenset(
     "nhl_wait_limit_ms nhl_finish_limit_ms nhl_wall_deferred nhl_cpu_deferred nhl_prepare_ms "
     "nhl_primed_reordered nhl_period_hints history_wait_rechecked nhl_finish_checked "
     "nhl_elapsed_ms nhl_cpu_ms nhl_verified_game_logs nhl_game_log_error nhl_box_reads nhl_detail_reads "
+    "nhl_pending_turn nhl_pending_logs nhl_pending_later_bound nhl_pending_later_logs nhl_position_forms nhl_peers "
     "nhl_pending_staged nhl_pending_warm nhl_pending_box_unseen nhl_board_check_ms nhl_board_check_errors "
     "nhl_board_mark_timeouts "
     "nhl_board_check_interrupted nhl_board_check_sqlite nhl_board_check_timeout nhl_board_check_io "
