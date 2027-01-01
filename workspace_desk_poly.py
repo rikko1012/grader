@@ -9,11 +9,12 @@ https://docs.polymarket.com/api-reference/market-data/get-order-books-request-bo
 from __future__ import annotations
 
 import collections
-import hashlib
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import hashlib
 import json
 import math
 import re
@@ -42,6 +43,8 @@ _SENDS = collections.deque(maxlen=210)
 _BUDGET = Exchange(40)  # Gamma plus CLOB, one shared rolling minute
 _LISTING_ACCEPT = ContextVar("desk_gamma_accept", default=None)
 _LISTING_AFTER = ContextVar("desk_gamma_after", default=0)
+_TURN = ContextVar("desk_gamma_group", default=None)
+_BATCH_BYTES = 6*1024*1024
 _AGENT = {"User-Agent":"prop-grader/1.0", "Accept":"application/json"}
 _KINDS = {"moneyline":"winner","spreads":"spread","totals":"total","draw":"winner"}
 _PLAYER = frozenset("points rebounds assists threes steals blocks turnovers passing_yards passing_touchdowns passing_attempts "
@@ -52,18 +55,97 @@ _NUMERIC = re.compile(r"[0-9]{1,78}\Z")
 _CONDITION = re.compile(r"0x[0-9a-fA-F]{64}\Z")
 
 
+@dataclass(frozen=True)
+class _Known:
+    discovered: float
+    refreshed: float
+    size: int
+    ids: tuple
+    games: tuple
+    digest: bytes
+    status: tuple
+    after: int | None = None
+
+
+class _Turn:
+    """A bounded snapshot of the demand plan handed to one exchange worker."""
+    def __init__(self, sport, known, renew):
+        self.sport = sport
+        self.known = known
+        self.renew = renew
+        self.changes = {}
+        self.siblings = {}
+        self.size = 0
+        self.withdraw = None
+        self.empty = False
+
+
+def _groups(known):
+    """Pack whole first pages. Never group an ambiguous identity. Use the
+    prior payload sizes as an estimate; the actual 6 MiB gate remains final.
+    """
+    ids = collections.Counter(x for row in known.values() for x in row.ids)
+    games = collections.Counter(x for row in known.values() for x in row.games)
+    pages = [(s, r) for s, r in known.items() if all(ids[i]==1 for i in r.ids)
+             and all(games[g]==1 for g in r.games) and r.size<=_BATCH_BYTES]
+    if len(pages)<3:
+        return {}
+    count=max(math.ceil(sum(len(r.ids) for s,r in pages)/12),
+              math.ceil(sum(r.size for s,r in pages)/_BATCH_BYTES))
+    bins = [[] for _ in range(count)]
+    for sport, r in sorted(pages, key=lambda p:(-len(p[1].ids),-p[1].size,p[0])):
+        options=[b for b in bins if sum(len(known[s].ids) for s in b)+len(r.ids)<=12
+                 and sum(known[s].size for s in b)+r.size<=_BATCH_BYTES]
+        if not options:
+            bins.append([sport])
+        else:
+            min(options, key=len).append(sport)
+    return {s:tuple(b) for b in bins if len(b)>=3 for s in b}
+
+
 class Schedule:
     """Demand-only discovery shared by active listings, favoring first pages.
 
     One immutable status receipt may serve several independent CLOB reads.
-    There is never an extension to its 90s deadline. Beyond five concurrent
-    sports the budget cannot continuously cover every score, so rotate access
-    and return no prices between verified windows. Stored values are times,
-    never games/boards. Called under the source lock only.
+    There is never an extension to its 90s deadline. At higher concurrency
+    compact identity receipts let us verify several known games in one call.
+    Never cache prices here. Called under the source lock only.
     """
     def __init__(self):
         self.seen = collections.OrderedDict()
         self.blocked = 0
+        self.known = {}
+        self.groups = {}
+        self._members = None
+        self._rotation = 0
+        self.empty = set()
+
+    def record(self, changes, empty=None):
+        if not changes:
+            return
+        for sport, snapshot in changes.items():
+            self.empty.discard(sport)
+            if sport==empty:
+                self.empty.add(sport)
+            if snapshot is None:
+                self.known.pop(sport,None)
+            else:
+                self.known[sport]=snapshot
+        self._members=None
+
+    def plan(self,key,now,listing):
+        sport,offset,page=key
+        if offset or page:
+            return None
+        batch=self.groups.get(sport,())
+        ceiling=self._rotation
+        # A regular tag/series discovery always takes priority over renewing
+        # existing IDs. Do not let another sport reset that deadline.
+        if sport in batch and self.known[sport].discovered+ceiling>now:
+            batch=[s for s in batch if self.known[s].discovered+ceiling>now]
+            if len(batch)>=2:
+                return _Turn(sport,{s:self.known[s] for s in batch},listing<=now)
+        return _Turn(sport,{},False)
 
     def due(self, key, now, old):
         target = key[:2]
@@ -77,17 +159,63 @@ class Schedule:
         self.seen[target] = (now, stamp)
         while len(self.seen) > 48:
             self.seen.popitem(last=False)
-        # Split evenly while all active listings fit within one score window.
-        # Under pressure give every first page three shares and each additional
-        # listing one, so following a page never divides just its own league.
-        spacing = 3600 * len(self.seen) / _SENDS.maxlen
-        if spacing * 1000 > STATUS_MS:
-            shares = len(self.seen) + 2 * sum(offset == 0 for _, offset in self.seen)
-            weight = 3 if target[1] == 0 else 1
-            spacing = 3600 * shares / (_SENDS.maxlen * weight)
-        spacing = max(DISCOVERY_S, spacing)
+        # Split evenly while all listings fit one score window. Otherwise
+        # assign three shares per first page and one per continuation.
+        # Express demand in first-page equivalents for empty-league borrowing.
+        demand = collections.Counter(k[0] for k in self.seen)
+        count = len(self.seen)
+        pressure = 3600_000 * count > STATUS_MS * _SENDS.maxlen
+        weight = 3 if pressure else 1
+        first = sum(offset == 0 for _, offset in self.seen)
+        units = first + (count - first) / weight
+        period = 3600 * units / _SENDS.maxlen
         listing = max(self.blocked, _BUDGET.next_attempt(now, hourly=_SENDS, burst=42))
-        if stamp is not None:
+        members = frozenset(s for s,o in self.seen if not o and demand[s]==1)
+        if self._members!=members:
+            self.empty.intersection_update(members)
+            self.known={s:r for s,r in self.known.items() if (s,0) in self.seen}
+            self.groups=_groups({s:r for s,r in self.known.items() if s in members}) if len(members)>=6 else {}
+            self._members=members
+        # A genuine empty discovery can give half its share to games in
+        # progress. Never do this on an error, a stale status, a partial
+        # page or a held request. Every quiet league keeps its own slot.
+        off=len(self.empty) if pressure else 0
+        if off and off<units:
+            # Only borrow enough for a nominal 75 s status, adjusted by
+            # the smallest proved batch. Leave slack for network delays.
+            active=units-off
+            size=min((len(self.groups.get(s,())) for s in demand if s not in self.empty),default=0)
+            goal=75*max(1,size/2)
+            share=min(.5,max(0,active*(period/goal-1)/off))
+            period*=1/(1-share) if key[0] in self.empty else active/(active+share*off)
+        # A paginated league must not join a first-page ID batch. Share
+        # excess batch capacity with independent first pages only. Reserve
+        # the same quota for continuations and quiet leagues. Never assume
+        # more than one renewal per complete batch per score window, or
+        # stretch a donor's normal discovery beyond ten minutes to lend.
+        grouped = len(self.groups)
+        independent = first - off - grouped
+        if (grouped and independent > 0 and first < count
+                and not target[1] and key[0] not in self.empty):
+            batches = len(set(self.groups.values()))
+            goal = min(300, STATUS_MS / 2000 * grouped / batches)
+            share = min(.5, max(0, 1 - period / goal),
+                        max(0, independent * (period / 75 - 1) / grouped))
+            if key[0] in self.groups:
+                period /= 1 - share
+            else:
+                period *= independent / (independent + share * grouped)
+        spacing=max(DISCOVERY_S,period * (weight if target[1] else 1))
+        self._rotation=2*period
+        group=self.groups.get(key[0]) if key[1:]==(0,0) else None
+        if group:
+            info=self.known[key[0]]
+            # Half the sport's share for real discovery, the rest for
+            # verifying the *same* events. Never touch the source deadlines.
+            normal=max(info.discovered+self._rotation,info.refreshed+DISCOVERY_S)
+            renew=info.refreshed+max(50,self._rotation/len(group))
+            listing=max(listing,min(normal,renew))
+        elif stamp is not None:
             listing = max(listing, stamp + spacing)
         if old and old.get("failed"):
             listing = max(listing, old["retry"])
@@ -97,13 +225,15 @@ class Schedule:
 
 
 @contextmanager
-def listing_window(earliest,*,accept=None):
+def listing_window(earliest,turn=None,*,accept=None):
     """Bind one reader turn, including injected transports, to its decision."""
     token = _LISTING_AFTER.set(earliest)
     listener = _LISTING_ACCEPT.set(accept)
+    packet = _TURN.set(turn)
     try:
         yield
     finally:
+        _TURN.reset(packet)
         _LISTING_ACCEPT.reset(listener)
         _LISTING_AFTER.reset(token)
 
@@ -428,7 +558,250 @@ def _receive(url, send, now, transform, limit, **kwargs):
     with background_turn.allocation(70,optional=True,kind="other") as ok:
         if not ok:
             raise RuntimeError("Yield to member work")
+        if url==_EVENTS and _TURN.get() is not None:
+            _TURN.get().size=len(body)
         return transform(json.loads(body),int(now()*1000))
+
+
+def _snapshot(events,groups,sport,t,size,prior=None,*,after=None):
+    """Price-free proof for complete fixtures. Page order may change with
+    liquidity. Every identity, including the parent of each token, must not.
+    """
+    if not events or not groups or len(events)>12 or not 0<size<=_BATCH_BYTES:
+        return None
+
+    def team_proof(teams,labels):
+        # Titles alone can include both team labels on the same side.
+        # A standalone listing stays visible without joining a peer group.
+        if not isinstance(teams,list) or len(teams)!=2 or not all(isinstance(x,dict) for x in teams):
+            return None
+        # Older receipts carry IDs and names only. Never infer a role or
+        # match an alias without explicit league and home/away proof.
+        ordered=any(any(k in x for k in ("league","ordering","alias")) for x in teams)
+        if ordered:
+            if (any(x.get("league")!=sport for x in teams)
+                    or sorted(_text(x.get("ordering")) for x in teams)!=["away","home"]):
+                return None
+            teams=sorted(teams,key=lambda x:x["ordering"])
+        pair=[]
+        for i,x in enumerate(teams):
+            name=_text(x.get("name"))
+            alias=_text(x.get("alias"))
+            provider=str(x["providerId"]) if "providerId" in x else ""
+            identity=str(x.get("id",""))
+            if (not re.fullmatch(r"[1-9][0-9]{0,22}",identity) or not name
+                    or ("providerId" in x and not re.fullmatch(r"[1-9][0-9]{0,22}",provider))
+                    or ("alias" in x and not alias)):
+                return None
+            choices={name.casefold(),alias.casefold()}
+            if [j for j,v in enumerate(labels) if v.casefold() in choices]!=[i]:
+                return None
+            pair.append((identity,name,alias,provider,x.get("ordering"),x.get("league")))
+        if (pair[0][0]==pair[1][0] or pair[0][1].casefold()==pair[1][1].casefold()
+                or bool(pair[0][3])!=bool(pair[1][3]) or pair[0][3] and pair[0][3]==pair[1][3]):
+            return None
+        return tuple(pair)
+
+    raw={r["id"]:r for r in events if isinstance(r,dict) and isinstance(r.get("id"),str)}
+    if len(raw)!=len(events):
+        return None
+    ids,fixtures,stamps=[],[],[]
+    used=set()
+    digest=hashlib.sha256()
+    for game,markets in sorted(groups,key=lambda pair:pair[0]["id"]):
+        primary=raw.get(game["id"])
+        if not primary or not markets:
+            return None
+        fixture=str(primary.get("gameId",""))
+        if not re.fullmatch(r"[1-9][0-9]{0,22}",fixture) or fixture in fixtures:
+            return None
+        fixtures.append(fixture)
+        members=[r for r in events if str(r.get("gameId"))==fixture]
+        # The only verified shared-fixture exception is the NBA Exact Margin
+        # companion. No loose title matches, alternate parent or orphan.
+        if len(members)>1 and (sport!="nba" or len(members)!=2):
+            return None
+        winners=[m for m in markets if m["scope"]=="moneyline"]
+        if len(winners)!=1:
+            return None
+        labels=winners[0]["labels"]
+        title=game["title"].casefold()
+        if not all(re.search(r"(?<!\w)"+re.escape(v.casefold())+r"(?!\w)",title) for v in labels):
+            return None
+        base=_text(primary.get("slug"),256)
+        teams=team_proof(primary.get("teams"),labels)
+        if not base or teams is None or len(members)>1 and (not teams or teams[0][4]!="away"):
+            return None
+        selected={m["id"]:m for m in markets}
+        for r in sorted(members,key=lambda row:row is not primary):
+            eid=r["id"]
+            child=r is not primary
+            slug=base+("-exact-margin" if child else "")
+            expected=game["title"]+(" - Exact Margin" if child else "")
+            status=_game(r,sport,int(t*1000))
+            if (not re.fullmatch(r"[1-9][0-9]{0,17}",eid) or not status
+                    or any(status[k]!=game[k] for k in ("start","score","period","clock"))
+                    or status["title"]!=expected or r.get("slug")!=slug
+                    or team_proof(r.get("teams"),labels)!=teams):
+                return None
+            tags={str(v.get("id")) for v in r["tags"] if isinstance(v,dict)}
+            other=tags.intersection(str(tag) for tag in TAGS.values())-{"100639",str(TAGS[sport])}
+            series=r.get("series") or []
+            if (other or not isinstance(series,list) or len(series)>16
+                    or not all(isinstance(v,dict) for v in series)):
+                return None
+            leagues=sorted((str(v.get("id","")),_text(v.get("slug"))) for v in series)
+            if any(x in LEAGUE_SERIES.values() and x!=LEAGUE_SERIES.get(sport) for x,_ in leagues):
+                return None
+            league=(_text(r.get("seriesSlug")),leagues)
+            if not child:
+                parent_league=league
+            elif league!=parent_league:
+                return None
+            terms=[]
+            contracts=r.get("markets")
+            if not isinstance(contracts,list) or not 0<len(contracts)<=800:
+                return None
+            for m in contracts:
+                if not isinstance(m,dict):
+                    return None
+                mid=_text(m.get("id"),36)
+                kind=_text(m.get("sportsMarketType"),64)
+                question=_text(m.get("question"),168)
+                condition=_text(m.get("conditionId"),66).lower()
+                tokens=_two(m.get("clobTokenIds"))
+                sides=_two(m.get("outcomes"))
+                key=_text(m.get("slug"),290)
+                match=str(m.get("gameId",""))
+                if (not mid.isdecimal() or not kind or not question or not sides or not tokens
+                        or not _CONDITION.fullmatch(condition) or not all(_NUMERIC.fullmatch(v) for v in tokens)
+                        or match and match!=fixture or not (key==slug or key.startswith(slug+"-"))
+                        or _stamp(m.get("gameStartTime"))!=game["start"]
+                        or child and kind!="exact_margin"):
+                    return None
+                identity=(("id",mid),("condition",condition),("token",tokens[0]),("token",tokens[1]))
+                if used.intersection(identity):
+                    return None
+                used.update(identity)
+                active=selected.get(mid)
+                terms.append((mid,kind,question,condition,tokens,sides,key,match,active["expires"] if active else None))
+            if not any(q[0] in selected for q in terms) or (not child and
+                    not any(q[0]==winners[0]["id"] for q in terms)):
+                return None
+            proof=(eid,fixture,game["start"],expected,slug,teams,league,sorted(terms))
+            digest.update(json.dumps(proof,separators=(",",":")).encode())
+            ids.append(eid)
+            stamps.append((_stamp(r["updatedAt"]),status["score"],status["period"],status["clock"]))
+    if len(ids)!=len(events):
+        return None
+    signature=digest.digest()
+    if prior and (signature!=prior.digest or any(a[0]<b[0] or a[0]==b[0] and a!=b
+            for a,b in zip(stamps,prior.status))):
+        return None
+    return _Known(prior.discovered if prior else t,t,prior.size if prior else size,
+                  tuple(ids),tuple(fixtures),signature,tuple(stamps),prior.after if prior else after)
+
+
+def _store(key,t,data,identities=None):
+    _GAMES[key]=(t,data,identities)
+    _GAMES.move_to_end(key)
+    while (len(_GAMES)>12 or (len(_GAMES)>1 and
+            sum(len(q) for _,(groups,_),_ in _GAMES.values() for _,q in groups)>3500)):
+        victim=next((k for k,(_,v,_) in _GAMES.items() if k!=key and not v[0]),None)
+        if victim is None:
+            _GAMES.popitem(last=False)
+        else:
+            _GAMES.pop(victim)
+
+
+def _window(t):
+    # Use the same bounded observation window on league and ID queries.
+    return datetime.fromtimestamp(t-t%30,timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _renew(turn,t,now,get):
+    """One /events?id=...&id=... call for complete known fixtures.
+    Omit live/closed filters to see explicit terminal receipts. A missing
+    event withdraws its entire sport's old page, never reconstruct a hole.
+    """
+    ids=[eid for v in turn.known.values() for eid in v.ids]
+    if len(ids)>12 or len(ids)!=len(set(ids)):
+        raise ValueError("Ambiguous event batch")
+    def verify(events,seen):
+        if not isinstance(events,list) or len(events)>len(ids):
+            raise ValueError("Unexpected event count")
+        found={}
+        used=set()
+        fixtures={}
+        owners={eid:sport for sport,catalog in turn.known.items() for eid in catalog.ids}
+        for event in events:
+            eid=event.get("id") if isinstance(event,dict) else None
+            if eid not in ids or eid in found:
+                raise ValueError("Unexpected event identity")
+            found[eid]=event
+            # A primary and its proved companion can share a fixture only
+            # inside the same league. _snapshot validates the exact pair.
+            fixture=str(event.get("gameId"))
+            if fixtures.setdefault(fixture,owners[eid])!=owners[eid]:
+                raise ValueError("Ambiguous event league")
+            # One token or condition cannot price two games even if one of
+            # the received markets is terminal or otherwise unusable.
+            raw=event.get("markets")
+            if not isinstance(raw,list) or len(raw)>800:
+                raise ValueError("Incomplete event receipt")
+            for m in raw:
+                if not isinstance(m,dict):
+                    raise ValueError("Invalid event market")
+                identity=[("token",x) for x in _two(m.get("clobTokenIds"))]
+                for k in ("id","conditionId"):
+                    if m.get(k):
+                        identity.append((k,str(m[k]).lower()))
+                if used.intersection(identity):
+                    raise ValueError("Conflicting event contracts")
+                used.update(identity)
+        result={}
+        for sport,prior in turn.known.items():
+            rows=[found[x] for x in prior.ids if x in found]
+            games=_current(rows,sport,seen)
+            saved=_snapshot(rows,games,sport,t,turn.size,prior) if len(rows)==len(prior.ids) else None
+            turn.changes[sport]=saved
+            result[sport]=(games,saved.after) if saved else ([],None)
+        observer=_LISTING_ACCEPT.get()
+        if observer and len(found)<len(ids):
+            # This exact-ID request fits in one page. Missing IDs invalidate
+            # only the requested fixtures, never other pages in the league.
+            for sport,prior in turn.known.items():
+                rows=[found[x] for x in prior.ids if x in found]
+                if len(rows)<len(prior.ids):
+                    scope={("id",x) for x in prior.ids} | {("gameId",x) for x in prior.games}
+                    observer.retire(sport,_listing_ids(rows),seen,scope)
+        return result
+    try:
+        data=_receive(_EVENTS,get,now,verify,_BATCH_BYTES,
+                      params={"id":[int(x) for x in ids],"limit":len(ids),"offset":0,
+                              "start_date_max":_window(t)})
+    except (Busy,feedgate.Held):
+        raise
+    except Exception:
+        # A rejected or malformed response is never a license to keep any
+        # affected price. Revert to paced league discovery next time.
+        turn.changes=dict.fromkeys(turn.known)
+        turn.withdraw(turn.known)
+        for sport in turn.known:
+            _store((sport,0),t,([],None))
+        raise
+    turn.withdraw(turn.known)
+    # Keep cache limits unchanged. Rotate the within-batch eviction order
+    # rather than repeatedly evicting the first two leagues at 14 active.
+    peers=sorted(s for s in data if s!=turn.sport)
+    start=int(t//60)%max(len(peers),1)
+    for sport in peers[start:]+peers[:start]+[turn.sport]:
+        # A filtered ID renewal cannot prove there are no more offsets.
+        known=turn.known[sport]
+        identities=frozenset([('id',i) for i in known.ids]+[('gameId',i) for i in known.games])
+        _supersede(sport,0,identities,False)
+        _store((sport,0),t,data[sport],identities)
+    return data[turn.sport]
 
 
 class ReceiptOrder:
@@ -597,11 +970,14 @@ def _discover(sport, offset, now, get):
         return cache[1]
     if t < _LISTING_AFTER.get():
         raise Busy("Listing slot pending")
+    turn=_TURN.get()
+    if turn and turn.renew:
+        return _renew(turn,t,now,get)
     # The sport list is cacheable for five minutes, which outlives a score.
     # Use the official listing upper bound for this observation window.
     # No newly listed market joins a partially completed batch. A separate
     # live flag, score update, game start and order-book receipt are required.
-    as_of=datetime.fromtimestamp(t-t%30,timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    as_of=_window(t)
     params={"closed":"false","live":"true","start_date_max":as_of,"order":"startTime","ascending":"false",
             "offset":offset, "limit":_LIMITS.get(sport, 6 if sport in ("nba","nfl","nhl","mlb") else 10)}
     if sport in LEAGUE_SERIES:
@@ -613,6 +989,12 @@ def _discover(sport, offset, now, get):
         games=_current(events,sport,seen)
         after=offset+len(events)
         more=after if len(events)==params["limit"] and after<=160 else None
+        if turn and offset==0:
+            turn.empty=not events
+            # Carry the existing navigation cursor only when the exact
+            # full first page is reproved. An independent listing still
+            # supplies every later page and replaces the catalog on change.
+            turn.changes[sport]=_snapshot(events,games,sport,t,turn.size,after=more)
         identities=_listing_ids(events)
         terminal=len(events)<params["limit"]
         observer=_LISTING_ACCEPT.get()
@@ -622,17 +1004,59 @@ def _discover(sport, offset, now, get):
         return (games,more),identities,terminal
 
     try:
-        discovery,identities,terminal=_receive(_EVENTS,get,now,compact,6*1024*1024,params=params)
+        discovery,identities,terminal=_receive(_EVENTS,get,now,compact,_BATCH_BYTES,params=params)
     except _Large:
         _LIMITS[sport]=max(1,params["limit"]//2)
         raise
     _supersede(sport,offset,identities,terminal)
-    _GAMES[(sport,offset)]=(t,discovery,identities)
-    _GAMES.move_to_end((sport,offset))
-    while (len(_GAMES)>12 or (len(_GAMES)>1 and
-            sum(len(q) for _,(groups,_),_ in _GAMES.values() for _,q in groups)>3500)):
-        _GAMES.popitem(last=False)
+    _store((sport,offset),t,discovery,identities)
     return discovery
+
+
+def _pack(turn,games,t):
+    """A single normal /books page. Include whole peer leagues only.
+    Reject overlapping contracts even if two leagues initially discovered
+    them separately. Never combine different revisions of one event.
+    """
+    packed=[]
+    owners={}
+    used=set()
+    count=0
+    for sport,prior in sorted(turn.known.items(),key=lambda pair:pair[0]!=turn.sport):
+        known=turn.changes.get(sport,prior)
+        cache=_GAMES.get((sport,0))
+        if not known or not cache or cache[0]!=known.refreshed:
+            if sport==turn.sport and games:
+                return games,{}
+            continue
+        rows=games if sport==turn.sport else cache[1][0]
+        if any(game["until"]<=t for game,_ in rows):
+            if sport==turn.sport:
+                return games,{}
+            continue
+        size=sum(len(markets) for _,markets in rows)
+        if count+size>MAX_MARKETS:
+            continue
+        identities=[(label,value) for _,markets in rows for m in markets
+                    for label,value in (("condition",m["condition"]),("market",m["id"]),
+                                        ("token",m["tokens"][0]),("token",m["tokens"][1]))]
+        # An ordinary refresh may become due between planning and the
+        # first read. Prove disjoint events and fixtures again before the
+        # response is partitioned by event ID, including companion IDs.
+        identities.extend(("event",eid) for eid in known.ids)
+        identities.extend(("fixture",gid) for gid in known.games)
+        if used.intersection(identities) or len(set(identities))!=len(identities):
+            turn.changes=dict.fromkeys(turn.known)
+            turn.withdraw(turn.known)
+            for peer in turn.known:
+                _GAMES.pop((peer,0),None)
+            raise ValueError("Overlapping live books")
+        used.update(identities)
+        count+=size
+        packed.extend(rows)
+        if sport!=turn.sport:
+            owners[sport]=known
+    return packed,owners
 
 
 def fetch(sport, *, offset=0, page=0, now=time.time, get=None, post=None):
@@ -645,6 +1069,10 @@ def fetch(sport, *, offset=0, page=0, now=time.time, get=None, post=None):
     games,after=_discover(sport,offset,now,get)
     pages=1+max((m["page"] for _,markets in games for m in markets),default=0)
     games=[(g,[m for m in markets if m["page"]==page]) for g,markets in games]
+    turn=_TURN.get()
+    companions={}
+    if turn and turn.known and pages==1 and not page and not offset:
+        games,companions=_pack(turn,games,int(now()*1000))
     batch=[{"token_id":token} for g,markets in games if g["until"]>now()*1000
            for m in markets if m["expires"]>now()*1000 for token in m["tokens"]]
     delayed=False
@@ -662,4 +1090,8 @@ def fetch(sport, *, offset=0, page=0, now=time.time, get=None, post=None):
             delayed=True
     else:
         rows=attach(games,[],int(now()*1000))
+    for other,info in companions.items():
+        turn.siblings[(other,0,0)]=dict(games=[row for row in rows if row["id"] in info.ids],
+                after=info.after,pages=1,delayed=delayed,revision=info.refreshed)
+        rows=[row for row in rows if row["id"] not in info.ids]
     return dict(games=rows,after=after,pages=pages,delayed=delayed,revision=_GAMES[(sport,offset)][0])

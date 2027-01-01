@@ -36,6 +36,23 @@ class _Source:
         self.schedule=poly.Schedule() if name=="polymarket" else None
         self.receipts=poly.ReceiptOrder(self._accept_listing) if self.schedule else None
 
+    def _withdraw(self,sports):
+        with self.lock:
+            for peer in tuple(self.recent):
+                if peer[0] in sports and not peer[1]:
+                    del self.recent[peer]
+
+    def _row(self,batch,stamp):
+        any_games=bool(batch["games"])
+        interval=(10 if self.name=="kalshi" else 15) if any_games else 35
+        if any_games:
+            # Refresh before the last usable side expires. A single old
+            # outlier cannot schedule a hot refresh loop for everybody.
+            last=max((m["until"] for g in batch["games"] for m in g["markets"]),default=0)
+            if last:
+                interval=max(7,min(interval,last/1000-stamp-1))
+        return {**batch,"at":stamp,"retry":stamp+interval,"failed":False}
+
     def _accept_listing(self,sport,keep):
         # A fixture can migrate in either direction when an event starts
         # or ends. Invalidate before the next order book is requested.
@@ -43,8 +60,10 @@ class _Source:
             for peer in tuple(self.recent):
                 if peer[0]==sport and peer[1] not in keep:
                     del self.recent[peer]
+            if 0 not in keep:
+                self.schedule.record({sport:None})
 
-    def _load(self,key,listing=0):
+    def _load(self,key,listing=0,turn=None):
         sport,offset,page=key
         pause=0
         try:
@@ -54,21 +73,15 @@ class _Source:
                 if not allowed:
                     raise RuntimeError("Member priority")
                 if self.name=="polymarket":
-                    with poly.listing_window(listing,accept=self.receipts):
+                    if turn:
+                        turn.withdraw=self._withdraw
+                    with poly.listing_window(listing,turn,accept=self.receipts):
                         batch=self.fetch(sport,offset=offset,page=page,now=self.clock)
                 else:
                     games=self.fetch(sport,now=self.clock)
                     batch=dict(games=games,after=None,pages=1,delayed=any(g.get("delayed") for g in games))
             stamp=self.clock()
-            any_games=bool(batch["games"])
-            interval=(10 if self.name=="kalshi" else 15) if any_games else 35
-            if any_games:
-                # Refresh before the last usable side expires. A single old
-                # outlier cannot schedule a hot refresh loop for everybody.
-                last=max((m["until"] for g in batch["games"] for m in g["markets"]),default=0)
-                if last:
-                    interval=max(7,min(interval,last/1000-stamp-1))
-            row={**batch,"at":stamp,"retry":stamp+interval,"failed":False}
+            row=self._row(batch,stamp)
         except Exception as exc:
             stamp=self.clock()
             if self.schedule and (isinstance(exc,Busy) or
@@ -87,8 +100,20 @@ class _Source:
         with self.lock:
             self.cool=max(stamp+max(pause,1),self.provider._BUDGET.next_attempt(stamp))
             if self.name=="polymarket":
+                if turn:
+                    self.schedule.record(turn.changes, sport if turn.empty and not row['failed'] else None)
+                    for peer,receipt in turn.siblings.items():
+                        self.recent[peer]=self._row(receipt,stamp)
+                        self.recent.move_to_end(peer)
+                elif not offset and (sport in self.schedule.known or sport in self.schedule.empty):
+                    # A secondary token page can obtain a new primary league
+                    # receipt. Never rediscover the prior event set by ID.
+                    if sport in self.schedule.empty or self.schedule.known[sport].refreshed!=row.get("revision"):
+                        self.schedule.record({sport:None})
                 if row["failed"]:
                     poly._GAMES.pop(key[:2],None)
+                    if not offset:
+                        self.schedule.record({sport:None})
                 for peer, cached in tuple(self.recent.items()):
                     # A new listing, even empty, supersedes every earlier
                     # batch. Do not replay a price from a sibling cache.
@@ -106,6 +131,7 @@ class _Source:
         now=self.clock()
         launch=False
         listing=0
+        turn=None
         with self.lock:
             old=self.recent.get(key)
             if old and now<old["at"]:
@@ -125,12 +151,14 @@ class _Source:
             self.cool=max(self.cool,self.provider._BUDGET.next_attempt(now))
             if due and self.active is None and self.cool<=now:
                 self.active=key
+                if self.schedule:
+                    turn=self.schedule.plan(key,now,listing)
                 launch=True
             loading=self.active==key
             retry=self.cool
         if launch:
             try:
-                self.spawn(target=self._load,args=(key,listing),name="desk-"+self.name,daemon=True).start()
+                self.spawn(target=self._load,args=(key,listing,turn),name="desk-"+self.name,daemon=True).start()
             except Exception:
                 with self.lock:
                     self.active=None

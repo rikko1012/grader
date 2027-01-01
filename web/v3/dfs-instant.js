@@ -103,7 +103,27 @@
     return {kind:selected?'lineup':'leaders',rows,games:new Set((selected||unique.slice(0,5)).map(p=>p.game)).size,
       total:selected?Math.round(selected.reduce((n,p)=>n+p.points,0)*100)/100:null};
   }
-  const api=Object.freeze({build});
+  // Count distinct seats, not independent slot totals. One guard can
+  // cover G or UTIL or CPT, but cannot make three open seats solvable.
+  // Reassign a flexible athlete when a later slot has fewer options.
+  function vacancies(pool,slots){
+    const occupied=new Map();
+    function place(slot,seen){
+      for(const p of pool){
+        if(!p.id||seen.has(p.id)||(slot.positions.length&&!p.positions.some(pos=>slot.positions.includes(pos))))continue;
+        seen.add(p.id);
+        const previous=occupied.get(p.id);
+        if(!previous||place(previous,seen)){
+          occupied.set(p.id,slot);
+          return true;
+        }
+      }
+      return false;
+    }
+    for(const slot of slots)place(slot,new Set());
+    return slots.length-occupied.size;
+  }
+  const api=Object.freeze({build,vacancies});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.PGDfsInstant=api;
 })(globalThis);

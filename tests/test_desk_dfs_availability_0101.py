@@ -44,7 +44,7 @@ class Worker {
 Object.assign(globalThis,require(root+'dfs-solver.js'),{
   Worker,setTimeout:()=>{},PGDeskData:D,PGDfsScore:require(root+'dfs-score.js'),PGDfsRules:Rules,
   PGDeskUI:new Proxy({finite:Number.isFinite,e:String,num:String,button:(_,body)=>body},
-    {get:(o,k)=>o[k]||(()=> '')}),PGDfsInstant:{build:()=>null},
+    {get:(o,k)=>o[k]||(()=> '')}),PGDfsInstant:require(root+'dfs-instant.js'),
   PGDfsHandoff:c=>{hook=c;return {view:()=>'',act:()=>false,field:()=>false,reset(){}};},
   PGDfsCSV:{read:async()=>''},PGDfsImport:{read:()=>({csv:'stub',entries:false})},
   PGDfsFDEntries:{startTime:()=>start},GraderBoard:{deskRules:async()=>({slate,players})}

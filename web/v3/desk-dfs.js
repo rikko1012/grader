@@ -68,6 +68,9 @@
       pauseCentral();manual=quickOpen=interacted=false;shared=quick=null;
       reset();market=null;marketUntil=playerCutoff=Infinity;players=shown=games=[];byId.clear();doc=rules=loaded=null;fdTime='';until=Infinity;
       if(full){slates.clear();site='draftkings';siteChosen=false;memberEpoch++;retryUntil=0;}
+      // A previous NBA/NFL fallback is not the member's site preference.
+      // College and hockey have automatic roster rules only for DraftKings.
+      else if(!siteChosen&&!slates.size)site='draftkings';
     }
     // A lost base board is not a change of member or league. Revoke the
     // entire pool and every pending read, retaining only IDs and build settings.
@@ -327,7 +330,7 @@
     function objective(a){
       if(!a)return '';
       return JSON.stringify([a.id,a.team,a.game,a.positions,a.salary,a.captain_salary,a.points,a.basis,a.status,a.start,a.unavailable,
-        a.score.average,a.score.coverage,a.score.missing,a.score.parts.map(p=>[p.stat,p.mean,p.source,p.weight])]);
+        a.score.average,a.score.coverage,a.score.missing,a.score.parts.map(p=>[p.stat,p.mean,p.source,p.weight]),a.profile?.formProof]);
     }
     // An unselected substitute can change the optimum just as a starter can.
     // Ignore clock-only refreshes so they cannot starve the solver.
@@ -510,6 +513,10 @@
         const needed=layout.slots.filter(x=>x.name===slot.name).length;
         if(pool.filter(a=>!list.length||a.positions.some(p=>list.includes(p))).length<needed)missing.add(slot.name);
       }
+      if(!missing.size){
+        const seats=w.PGDfsInstant.vacancies(pool,layout.slots);
+        if(seats)missing.add(seats===1?'one more eligible player':seats+' more eligible players');
+      }
       if(layout.minGames>new Set(pool.map(p=>p.game)).size)missing.add('another game');
       if(layout.minTeams>represented.size)missing.add('another team');
       if(layout.minSkaterTeams>new Set(pool.filter(p=>!p.positions.includes('G')).map(p=>p.team)).size)missing.add('more skater teams');
@@ -517,6 +524,7 @@
     }
     function help(pool){
       const missing=gaps(pool);
+      if(missing[0]?.includes('more eligible player'))return 'Needs '+missing.join(' and ')+'.';
       return missing.length?'Missing eligible players for '+missing.join(', ')+'.':'';
     }
     function schedule(){
@@ -830,12 +838,29 @@
       return '<section class="pgd-independent"><div class="pgd-line"><h3>What the books imply</h3><small>Over</small></div>'+
         '<p class="pgd-note">Tap a stat for the market prices. Each independent source has one vote after removing the margin. Fantasy points use the player projections above.</p>'+content+'</section>';
     }
+    function assignedRole(p){
+      const slot=rules?.slots?.[0];
+      // A captain pin is only a request. Use the inspected player's actual
+      // seat in the current solution and the salary from that exact slate.
+      if(!lineup||lineup.ids[0]!==p.id||find(p.id)!==p||rules?.custom||
+          fp()?.format!=='showdown'||fp().site!==site||fp().sport!==sport()||
+          slot?.name!==(site==='draftkings'?'CPT':'MVP')||!(slot.multiplier>1)||
+          !Number.isSafeInteger(p.captain_salary)||p.captain_salary!==p.salary*slot.cost||
+          lineup.basis!==rosterProof(lineup.ids)||!currentResult())return null;
+      const base=inputPoints(p),salary=priceAt(p,0);
+      return {label:slot.name+' points',points:base*slot.multiplier,salary,
+        detail:'<p class="pgd-note pgd-slot-math"><b>'+(avgAccepted(p)?'Approved CSV average':'Base points')+
+          '</b> '+e(base)+' × '+short(slot.multiplier)+'<br><b>Base salary</b> '+
+          money(p.salary)+' × '+short(slot.cost)+' = '+money(salary)+'</p>'};
+    }
     function breakdown(p){
       if(!p)return empty('Select a player','Open a row to see where the fantasy points come from.');
       const parts=p.score.parts,all=parts.reduce((s,a)=>s+Math.abs(a.points),0)||1;
-      const canUse=approvable(p),c=p.score.coverage;
-      const top='<div class="pgd-line">'+focusHeader(p,46)+(doc?stamp(money(p.salary)):'')+'</div>'+
-        '<div class="pgd-hero"><div><strong>'+pts(p.points)+'</strong><span>'+(p.basis==='partial'?'Partial points':'Fantasy points')+'<small>'+e(brand())+'</small></span></div>'+stamp(p.basis==='partial'&&avgAccepted(p)?'Partial '+coverage(p):status(p))+'</div>';
+      const canUse=approvable(p),c=p.score.coverage,role=assignedRole(p);
+      const title=role?role.label:p.basis==='partial'?'Partial points':'Fantasy points';
+      const top='<div class="pgd-line">'+focusHeader(p,46)+(doc?stamp(money(role?.salary??p.salary)):'')+'</div>'+
+        '<div class="pgd-hero"><div><strong>'+pts(role?.points??p.points)+'</strong><span>'+title+'<small>'+e(brand())+'</small></span></div>'+
+        stamp(!role&&p.basis==='partial'&&avgAccepted(p)?'Partial '+coverage(p):status(p))+'</div>'+(role?.detail||'');
       const scale='<div class="pgd-mix" aria-hidden="true">'+parts.map((a,i)=>'<i class="pgd-part-'+(a.points<0?'loss':i%5)+'" style="flex:'+Math.abs(a.points)/all+'"></i>').join('')+'</div>';
       const note=p.basis==='average'?'The contest file supplies this average. It has no matchup adjustment.':
         p.basis==='partial'?c.count+' of '+c.total+' stats available. This subtotal lacks key stats and cannot enter a lineup.':
@@ -844,10 +869,12 @@
       const sourceWarning=p.status?'<p class="pgd-warn">Contest status · '+e(p.status)+'</p>':'';
       const list=parts.map((a,i)=>{
         const model=p.profile?.stats[a.stat];
-        const title=a.probability?'Probability':'Projection';
+        const form=model?.model==='history-p1'&&model.through;
+        const title=form?'Weighted game history':a.probability?'Probability':'Projection';
         const range=model&&finite(model.lo)&&finite(model.hi)&&!a.probability?'<small>Model range '+short(model.lo)+' to '+short(model.hi)+'</small>':'';
         return '<div class="pgd-component"><span class="pgd-swatch pgd-part-'+(a.points<0?'loss':i%5)+'"></span>'+
-          '<div><b>'+e(a.label)+'</b><small>'+e(a.source||brand())+(finite(a.line)?' · Line '+short(a.line):'')+'</small>'+range+'</div>'+
+          '<div><b>'+e(a.label)+'</b><small>'+e(a.source||brand())+(finite(a.line)?' · Line '+short(a.line):'')+'</small>'+
+          (form?'<small>Through '+e(form)+'</small>':'')+range+'</div>'+
           '<span title="'+title+' × fantasy weight">'+(a.probability?pct(a.mean):pts(a.mean,2))+' × '+short(a.weight)+'</span><strong>'+pts(a.points,2)+'</strong></div>';
       }).join('');
       const formula='<p class="pgd-note">'+e(note)+'</p>'+sourceWarning+scale+list+

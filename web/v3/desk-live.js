@@ -81,6 +81,9 @@
     }
     function install(body,t){
       if(!fresh(body,S.sport,offset,batch))throw Error('Invalid live reply');
+      // Compare server receipts for this query only. Local time and network
+      // latency advance expiry, but never decide the order of two replies.
+      if(body.now<observation)throw Error('Outdated live reply');
       const old=previous;
       sources=body.sources;observation=body.now;
       games=verified(sources,t);
@@ -104,7 +107,9 @@
     }
     function failedRead(err){
       failed++;inflight=0;
-      sources=[];games=[];selected=[];previous.clear();movement.clear();highlight='';observation=0;
+      // Keep the last accepted timestamp through failed checks so a repeated
+      // older reply cannot reinstate a withdrawn price. clear() resets on navigation.
+      sources=[];games=[];selected=[];previous.clear();movement.clear();highlight='';
       if([401,403,409].includes(err?.status)){
         error='Check your sign-in to see live markets.';next=Infinity;
       }else if(err?.status===404){
@@ -170,31 +175,46 @@
     }
 
     function comparison(rows,t){
-      if(provider||only||type&&type!=='winner')return '';
+      if(provider||only||type&&type!=='winner'||sources.length!==2||
+         sources.some(src=>src.state==='failed'||src.delayed||src.games.some(g=>g?.source!==src.source)))return '';
       const visible=new Set(rows.map(r=>quoteKey(r.g,r.m)));
-      const pairs=w.PGDeskLivePairs.compare(S.sport,games,t).filter(pair=>[pair.a,pair.b].every(x=>
+      // Let the stricter matcher see duplicates before the board's display
+      // deduplication. Never store a comparison past either quote's deadline.
+      const pairs=w.PGDeskLivePairs.compare(S.sport,sources.flatMap(src=>src.games),t).filter(pair=>[pair.a,pair.b].every(x=>
         visible.has(quoteKey(x.game,x.market))));
       if(!pairs.length)return '';
       const head='<div class="pgl-match-head"><b>Game winner</b><span>Polymarket</span><span>Kalshi</span></div>';
       const body=pairs.map(({a,b,sides})=>{
-        const detail=sides.map(({a,b,label})=>{
-          const amount=(x,y)=>'<b'+(x<y?' class="pgl-cheaper"':'')+'>'+cash(x)+'</b>';
-          return '<div class="pgl-compare-row"><span>'+e(label)+'</span>'+amount(a.ask,b.ask)+amount(b.ask,a.ask)+'</div>';
+        const detail=sides.map(({a,b,label,lower,gapCents})=>{
+          const amount=(x,book)=>'<b'+(book===lower?' class="pgl-cheaper"':'')+'>'+cash(x)+'</b>';
+          const rounded=Number(gapCents.toFixed(2));
+          const gap=gapCents<.01?'&lt;0.01':(rounded===gapCents?'':'≈')+rounded;
+          const precise=lower&&cash(a.ask)===cash(b.ask)?' before rounding':'';
+          const read=lower?'<strong>'+gap+'¢ lower</strong> on '+e(titles[lower])+precise:'Same ask';
+          return '<div class="pgl-compare-row"><span>'+e(label)+'</span>'+amount(a.ask,'polymarket')+
+            amount(b.ask,'kalshi')+'<small class="pgl-gap">'+read+'</small></div>';
         }).join('');
-        return '<div class="pgl-compare-pair">'+head+detail+
+        const until=Math.min(a.market.until,b.market.until);
+        return '<div class="pgl-compare-pair" data-until="'+until+'">'+head+detail+
           '<div class="pgl-match-foot"><span>'+cleanScore(a.game.score)+'</span><time>'+receipt(a.market.seen,opts().zone)+'</time><time>'+
-          receipt(b.market.seen,opts().zone)+'</time></div></div>';
+          receipt(b.market.seen,opts().zone)+'</time></div><small class="pgl-until">Comparison expires '+
+          receipt(until,opts().zone)+'</small></div>';
       }).join('');
-      return '<section aria-label="Game winner price comparisons" class="pgl-matched"><h3>Same game, both exchanges</h3>'+
-        '<div class="pgl-compare-grid">'+body+'</div><p class="pgd-note">Lower asks are highlighted. Fees and settlement rules can differ.</p></section>';
+      return '<section aria-label="Game winner price comparisons" class="pgl-matched"><div class="pgl-match-title"><h3>Same game, both exchanges</h3>'+
+        (pairs.length>1?'<small>Widest gap first</small>':'')+'</div><div class="pgl-compare-grid">'+body+
+        '</div><p class="pgd-note">Asks per contract before fees. Settlement rules can differ.</p></section>';
     }
     function pages(){
       const poly=sources.find(x=>x.source==='polymarket');
       if(!poly)return '';
       const back=past.length?button('live-back',icon('back',15)+'Earlier games','Previous Polymarket games','','pgd-soft'):'';
       const ahead=poly.after?button('live-next','More games'+icon('go',15),'More Polymarket games','','pgd-soft'):'';
-      const choices=poly.pages>1||batch>0?select('live-batch',Array.from({length:Math.max(batch+1,poly.pages)},(_,i)=>
-        [i,'Group '+(i+1)+' of '+poly.pages,i>=poly.pages]),batch,'Polymarket group'):'';
+      const groups=Array.from({length:poly.pages},(_,i)=>[i,'Group '+(i+1)+(poly.pages>1?' of '+poly.pages:'')]);
+      if(batch>=poly.pages){
+        const pending=poly.state==='waiting'||poly.state==='checking';
+        groups.push([batch,pending?'Checking group '+(batch+1):'Group '+(batch+1)+' unavailable',true]);
+      }
+      const choices=groups.length>1?select('live-batch',groups,batch,'Polymarket group'):'';
       const base=offset||batch?button('live-home','First page','Return to first live page','','pgd-text'):'';
       if(!choices&&!back&&!ahead&&!base)return '';
       return '<div class="pgl-pages"><span>Polymarket</span>'+back+choices+ahead+base+'</div>';

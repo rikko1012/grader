@@ -4,6 +4,7 @@ import pytest
 import workspace_desk_live as live
 from tests.test_desk_live_0101 import Immediate
 from tests.test_desk_live_budget_0101 import KEY, Traffic, clock  # noqa: F401
+from tests.test_desk_poly_group_0101 import ready
 
 
 def during_delivery(source, callback):
@@ -21,6 +22,29 @@ def during_delivery(source, callback):
         return clock()
 
     source.clock = step
+
+
+def test_batch_terminal_during_sibling_delivery(clock):
+    tape, source = ready(clock)
+    peer = ("cfb", 0, 0)
+    cached, = source.recent[peer]["games"]
+    assert cached["id"] == "1003" and cached["markets"][0]["until"] > clock()*1000
+
+    def terminal(rows):
+        next(row for row in rows if row["id"] == "1003")["ended"] = True
+        return rows
+
+    def renew():
+        assert source.read(KEY)["games"][0]["markets"]
+        assert len(tape.renewals) == 1 and peer not in source.recent
+
+    tape.modify = terminal
+    during_delivery(source, renew)
+    answer = source.read(peer)
+    assert not answer["games"] and answer["delayed"] and answer["state"] == "waiting"
+    assert answer["checked"] is None and answer["after"] is None and answer["pages"] == 1
+    assert clock()*1000 < answer["retry"] <= (clock()+3)*1000
+    assert not source.read(peer)["games"]
 
 
 def ordinary(name, clock):

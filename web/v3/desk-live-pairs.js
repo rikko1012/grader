@@ -112,10 +112,18 @@
       const paused=a.state.period==='HT';
       if(Math.abs(a.game.stamp-b.game.stamp)>(paused?30000:4000)||
           [a,b].some(x=>Math.abs(x.market.seen-x.game.stamp)>(paused?45000:12000)))continue;
-      out.push({a:{game:a.game,market:a.market},b:{game:b.game,market:b.market},
-        sides:a.names.map(n=>({label:a.sides.get(n).label,a:a.sides.get(n),b:b.sides.get(n)}))});
+      // Only compare the same named outcome once both current receipts pass.
+      // Keep sub-cent ticks; suppress binary rounding dust on exact ties.
+      const sides=a.names.map(n=>{
+        const x=a.sides.get(n),y=b.sides.get(n);
+        const gapCents=Number((Math.abs(x.ask-y.ask)*100).toFixed(8));
+        return {label:x.label,a:x,b:y,gapCents,lower:gapCents===0?null:x.ask<y.ask?poly:kal};
+      });
+      out.push({a:{game:a.game,market:a.market},b:{game:b.game,market:b.market},sides});
     }
-    return out;
+    // Keep the event's team order. Rank games by the larger outcome gap.
+    const widest=p=>Math.max(p.sides[0].gapCents,p.sides[1].gapCents);
+    return out.sort((a,b)=>widest(b)-widest(a));
   }
   root.PGDeskLivePairs=Object.freeze({compare});
   if(typeof module==='object'&&module.exports)module.exports=root.PGDeskLivePairs;

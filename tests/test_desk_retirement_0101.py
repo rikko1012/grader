@@ -65,3 +65,21 @@ def test_same_fixture_still_in_a_complete_listing_keeps_its_original_deadline(cl
     original = (T+19)*1000+poly.STATUS_MS
     assert read_contested(tape, 35, 0)[7]["until"] == original
     assert read_contested(tape, 55, 6)[7]["until"] == original
+
+
+@pytest.mark.parametrize("stamp", [-1, 35, 53, 54])
+def test_grouped_omission_cannot_reopen_through_an_independent_page(clock, stamp):
+    from tests.test_desk_poly_group_0101 import ready, T as start, KEY
+    tape, source = ready(clock)
+    tape.modify = lambda rows: [r for r in rows if r["id"] != "1000"]
+    assert not source.read(KEY)["games"] and tape.renewals
+    assert source.read(("nfl", 0, 0))["games"][0]["markets"]
+    tape.listing = lambda s, t: [tape.receipt(0, start+stamp+1)]
+    clock.t = start+56
+    books = len(tape.books)
+    result = source.read(("nba", 1, 0))
+    assert result["state"] == "ready"
+    if stamp <= 53:
+        assert not result["games"] and len(tape.books) == books
+    else:
+        assert result["games"][0]["markets"] and len(tape.books) == books+1
