@@ -13,7 +13,6 @@ import scout_flags
 import standard_line as sl
 import workspace_books as wb
 import workspace_sports as ws
-from sports import kalshi_feed
 from tests.test_kalshi_display_1221 import NOW, rung, source  # noqa: F401 - source is a fixture
 from tests.workspace_other_fixture import iso
 from tests.test_kalshi_states_1230 import AT, P, m, page, places, read  # noqa: F401 - places is a fixture
@@ -38,7 +37,6 @@ def test_the_letter_switches_are_off_at_the_start_and_on_only_at_exactly_1(monke
         for k in LETTERS[:2]:
             monkeypatch.delenv(k, raising=False) if value is None else monkeypatch.setenv(k, value)
         assert (sl.kalshi_on(), bp.kalshi_newest()) == ((value == "1"),) * 2, value
-        assert kalshi_feed.grades_on({} if value is None else {LETTERS[2]: value}) is (value == "1"), value
 
 
 def test_the_graded_tab_reads_a_list_as_before_and_strictly_only_with_the_switch(monkeypatch):

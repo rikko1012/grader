@@ -163,3 +163,9 @@ def test_real_child_processes(store, monkeypatch):  # noqa: F811
     f.message(tick(tickers("KXNBAPTS", GAME, 1)[0]))
     f.flush()
     assert ask("yes.json") == ["live", 2, False, False]
+
+
+def test_the_feed_letter_switch_is_on_only_at_exactly_1():
+    """Moved here from tests/test_kalshi_default_off_1231.py: a test of the web side may not import the sports package."""
+    for value in (None, "", "0", "true", "on", "1 ", "1"):
+        assert kf.grades_on({} if value is None else {"SPORTS_KALSHI_FEED_GRADES": value}) is (value == "1"), value
