@@ -2369,6 +2369,12 @@ def _build(srv, lg):
                      ua=units_all.key(), price_due=price_due, source_due=source_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut, alias=alias,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
+    if records_count := len(index):
+        try:
+            import boot_boards
+            boot_boards.save_major(lg, head, v_doc, more, t_read)
+        except Exception:
+            pass
     if lg in ("nba", "nfl") and os.environ.get("SCOUT_PREWARM_LISTINGS", "1") != "0" and os.environ.get("SPORTS_SERVICE_URL"):
         snap_now = _SNAP[lg]
         def _prewarm():
@@ -2379,6 +2385,63 @@ def _build(srv, lg):
                 pass
         threading.Thread(target=_prewarm, daemon=True).start()
     return 200, body
+
+
+def build_boot_body(lg, head, v_doc, more, saved_at, now=None):
+    """G8c: rebuild a major-sport board body purely from saved upstream docs at current `now`
+    using the current process's code/policy without mutating _SNAP, _MOVES, or live state."""
+    if lg not in ("nba", "nfl") or not isinstance(head, dict):
+        return None, None
+    now_ts = time.time() if now is None else float(now)
+    now_dt = datetime.fromtimestamp(now_ts, timezone.utc)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    as_of = head.get("as_of") or head.get("built_at")
+    if as_of:
+        as_of_dt = _ts(as_of)
+        if as_of_dt is None or not 0 <= (now_dt - as_of_dt).total_seconds() <= STALE_S:
+            return None, None
+    view = (v_doc or {}).get("rows") if isinstance(v_doc, dict) else {}
+    view = view or {}
+    cands, _ = _candidates(head, more if isinstance(more, dict) else None, {})
+    source_due = None
+    current = []
+    for row in cands:
+        ev = (row[0].get("events") or {}).get(row[1].get("e")) or {}
+        ev_start = _ts(ev.get("start_utc"))
+        if ev_start is not None:
+            if now_dt >= ev_start:
+                continue
+            source_due = ev_start.timestamp() if source_due is None else min(source_due, ev_start.timestamp())
+        if cut := _pickem_start(row[2]):
+            if now_dt >= cut:
+                continue
+            source_due = cut.timestamp() if source_due is None else min(source_due, cut.timestamp())
+        current.append(row)
+    cands = _without_old_books(current, now_dt)
+    price_due = _price_age_pass(lg, cands, now_dt) if price_age_hub_on() else None
+    if lg == "nba":
+        _nba_starter_pass(head, cands, now_iso)              # reads the lineup notices of this board, as the live build does
+    keep, omitted, _ = _select_full(cands)
+    built_recs, platforms = [], {}
+    for i, (d, m, q) in enumerate(cands):
+        if keep is not None and i not in keep:
+            continue
+        rec, _ = record_of(lg, d, m, q, view)
+        board_parity.attach(rec)
+        payout_modifiers.attach(rec)
+        built_recs.append(json.dumps(rec, default=str, separators=(",", ":")).encode())
+        platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
+                                      **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
+    if not built_recs:
+        return None, None
+    src = _source_reads(cands)
+    feeds = _feeds(as_of, [p for p in PICKEM if p in platforms], head.get("built_at"), src)
+    out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms}
+    last = {"omitted": omitted} if omitted else {}
+    head_b, last_b = (json.dumps(v, default=str, separators=(",", ":")).encode() for v in (out, last))
+    body = b"".join((head_b[:-1], b',"records":[', b",".join(built_recs), b"]", b"," if last else b"", last_b[1:]))
+    until = min((x for x in (price_due, source_due) if x is not None and x > now_ts), default=float("inf"))
+    return body, {"saved_at": saved_at, "until": until, "as_of": as_of}
 
 
 def snapshot(srv, lg):

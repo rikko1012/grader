@@ -584,6 +584,28 @@ def _published_inputs(srv, sport):
         return None
 
 
+def _hard_until(body, now):
+    """Strict validity ceiling of a team_odds JSON body: never past any event's expires_at
+    (which already bounds start_utc, lock_utc and price age) and capped at +300 s."""
+    try:
+        events = (json.loads(body) or {}).get("events")
+    except Exception:
+        return None
+    if not isinstance(events, dict):
+        return None
+    if not events:
+        return now + TTL + 90.0
+    end = now + 300.0
+    for quote in events.values():
+        if not isinstance(quote, dict):
+            return None
+        exp = _ts(quote.get("expires_at"))
+        if exp is None:
+            return None
+        end = min(end, exp.timestamp())
+    return end if end > now else None
+
+
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
     import team_turn
@@ -602,6 +624,7 @@ def shared(srv, sport, snapshot, record):
     if small and team_turn.own_reader(sport, record):
         compute.small_turn = lambda: team_turn.Job(srv, sport, snapshot, record, getattr(compute, "local_cs2", None) or getattr(compute, "local_games", None))
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
-        return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90)
+        kw = {"hard_until": _hard_until} if getattr(srv, "tab_last_good_on", lambda: False)() else {}
+        return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90, **kw)
     except Exception:
         return 503, b'{"error":"team_odds_unavailable"}'
