@@ -112,7 +112,7 @@ def test_dynamic_history_changes_the_card_only(monkeypatch):
     facts = dict(identity=None, scope="full_game", games=[], fixture_binding=expansion_context.binding(o))
     doc = dict(offers=[o], research={view._key(o): facts}, research_at=at(-1), built_at=at(),
                forecasts={}, sport="tennis", sources={"prizepicks": dict(ok=True, checked_at=at(-5))})
-    monkeypatch.setattr(view, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(view, "_current_document", lambda *args, **k: (doc, False))
 
     def build():
         code, body = view._build(None, "tennis")

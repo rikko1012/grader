@@ -36,7 +36,7 @@ def test_exact_athlete_is_card_only(data, monkeypatch):
     facts = dict(identity=None, scope="full_game", games=[], fixture_binding=expansion_context.binding(o))
     doc = dict(offers=[o], research={view._key(o):facts}, research_at=at(-4), built_at=at(-2),
                forecasts={}, sport="tennis", sources={"prizepicks":dict(ok=True, checked_at=at(-5))})
-    monkeypatch.setattr(view, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(view, "_current_document", lambda *args, **k: (doc, False))
 
     def build():
         code, body = view._build(None, "tennis")

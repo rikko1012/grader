@@ -63,7 +63,7 @@ def data(monkeypatch):
             fixture_binding=expansion_context.binding(o), checked_at=at(-5), context={},
             event=dict(event_id=ident["event_id"], start=at(100), status="scheduled"))
 
-    monkeypatch.setattr(view, "_current_document", lambda *args:(doc,False))
+    monkeypatch.setattr(view, "_current_document", lambda *args, **k:(doc,False))
     monkeypatch.setattr(view, "snapshot", lambda *_:view._SNAP["soccer"])
 
     def build():

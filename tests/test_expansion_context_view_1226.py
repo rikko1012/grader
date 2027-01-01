@@ -54,7 +54,7 @@ def fixture(monkeypatch):
                                         separators=(",", ":")).encode()).hexdigest()
         doc = dict(sport=sport, offers=[o], research={view._key(o): facts}, research_at=at(-4), built_at=at(-2),
                    forecasts={key:f}, forecasts_at=at(-3), sources={app:dict(ok=True, checked_at=at(-5))})
-        monkeypatch.setattr(view, "_current_document", lambda *a: (doc, False))
+        monkeypatch.setattr(view, "_current_document", lambda *a, **k: (doc, False))
         monkeypatch.setattr(view, "snapshot", lambda srv, name: view._SNAP.get(name))
 
         def board():

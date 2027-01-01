@@ -71,7 +71,7 @@ def replay(monkeypatch, tmp_path):
     monkeypatch.setattr(history, "_file_signature", lambda p: ())
     monkeypatch.setattr(history, "history_games", canonical)
     monkeypatch.setattr(worker, "now_utc", lambda: AT)
-    monkeypatch.setattr(view, "_current_document", lambda *a: (doc, False))
+    monkeypatch.setattr(view, "_current_document", lambda *a, **k: (doc, False))
     monkeypatch.setattr(view.time, "time", lambda: now[0])
     return doc, rows, now, calls, run, card
 

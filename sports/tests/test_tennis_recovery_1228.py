@@ -117,7 +117,7 @@ def test_card_and_response_windows_only_no_forecast_join_or_grade(set_log, monke
                  fixture_binding=expansion_context.binding(o))
     doc = dict(sport="tennis", offers=[o], sources={"underdog": dict(ok=True, checked_at=at())},
                research={web._key(o): facts}, research_at=at())
-    monkeypatch.setattr(web, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(web, "_current_document", lambda *args, **k: (doc, False))
 
     def build():
         code, body = web._build(None, "tennis")

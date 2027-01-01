@@ -23,7 +23,7 @@ def fixture(monkeypatch):
     d = dict(sport="soccer", offers=[r], research={service._key(r):g},
              sources={"prizepicks":{"ok":True,"checked_at":at(-10)}},
              research_at=at(-9), built_at=at(-8))
-    monkeypatch.setattr(service, "_current_document", lambda *a:(d,False))
+    monkeypatch.setattr(service, "_current_document", lambda *a, **k:(d,False))
     monkeypatch.setitem(service._LINKED,"soccer",set())
     monkeypatch.setitem(service._SNAP,"soccer",{})
     def board():

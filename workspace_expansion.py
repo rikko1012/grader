@@ -9,6 +9,7 @@ import research_trends
 import math
 import os
 import time
+from collections import defaultdict
 from datetime import datetime, timezone
 
 import card_grade_inputs
@@ -994,6 +995,29 @@ def _kept_rows(prev, now):
     return {k: rows[k] for k in prev['index'] if k in rows}
 
 
+def _kept_extras(prev, doc, kept, now):
+    """keep-0101: the smaller answer says nothing about PrizePicks' alternate lines, so 192 of them left the board with every busy
+    moment. The last ones read stay with the kept rows, each to its own five minutes and kickoff at most. Not when PrizePicks'
+    own read failed, and not where a standard line has come up for the same player and prop."""
+    if not (kept and ladder.enabled() and view_only_on()):
+        return []
+    src = (doc.get('sources') or {}).get(ladder.APP) or {}
+    if src.get('ok') is not True or src.get('carried'):
+        return []
+    now_listed = [o for o in doc['offers'] if isinstance(o, dict) and o.get('platform') == ladder.APP]
+    standard = {_key(o) for o in now_listed if o.get('variant') == 'standard'}
+    starts = defaultdict(set)                                   # a match that was moved or taken down takes its alternates with it
+    for o in now_listed:
+        starts[o.get('event_id')].add(o.get('start'))
+    for (app, _), x in prev['index'].items():
+        if app == ladder.APP:
+            starts.setdefault(x['offer']['event_id'], set())
+    rows = {(r['offer']['platform'], r['offer']['offer_id']): r for r in json.loads(prev['body'])['records'] if r.get('price_ladder_only')}
+    return [(k, item, rows[k]) for k, item in (prev.get('pending_cards') or {}).items()
+            if k in rows and ladder.open_card(item, doc['sport'], now) and _key(item['offer']) not in standard
+            and starts.get(item['offer']['event_id'], {item['offer']['start']}) == {item['offer']['start']}]
+
+
 def _same_offer(o, old):
     """The very line the kept row was graded on: only the time it was read may differ."""
     return {k: v for k, v in o.items() if k != 'observed_at'} == {k: v for k, v in old.items() if k != 'observed_at'}
@@ -1649,6 +1673,13 @@ def _build(srv, sport):
             records.append(r)
             shown_view += 1
     extras, pages = ladder.add(doc, now, index, cards, records) if not quote_only else ([], None)
+    if quote_only:
+        for k, item, r in _kept_extras(prev, doc, kept, now):
+            if k not in index and k not in cards:
+                cards[k] = item
+                records.append(r)
+                extras.append(item['offer'])
+        pages = prev.get('ladder_pages') if extras else None        # its own clock (five minutes from the read) is checked on every use
     spellings = one_spelling(records) if sport == 'tennis' else {}
     if sport == "soccer" and not quote_only:
         records = _soccer_board_games(records, index, cards, sources, now)
@@ -1692,7 +1723,7 @@ def _build(srv, sport):
     # Keep that book's original expiry through every cache, even without an ETag.
     deadline = _quote_deadline(extras + kept_offers + [o for o in doc.get('offers', []) if isinstance(o, dict)
                                and (o.get('platform'), o.get('offer_id')) in current], clocks)
-    deadline = min(deadline, sample_due, prev['price_due'] if kept_offers else float('inf'))
+    deadline = min(deadline, sample_due, prev['price_due'] if kept_offers or quote_only and extras else float('inf'))
     import publication_watch
     gap = publication_watch.advance(prev, records, now)
     if sport == "soccer" and ladder.enabled():
@@ -1702,7 +1733,7 @@ def _build(srv, sport):
                     **({'retry_locks': retry_locks} if retry_locks else {}),
                     **({'quote_only': True, 'retry_research': not (prev or {}).get('quote_only')}
                        if quote_only else {}),
-                    **({'kept_from': prev.get('kept_from', prev['at'])} if kept_offers else {}),
+                    **({'kept_from': prev.get('kept_from', prev['at'])} if kept_offers or quote_only and extras else {}),
                     'publication_watch': gap, 'hold_rev': publication_watch.hold_revision(prev, index, body),
                     'primary_parity': primary_offer_parity.check(
                         doc, records, index, now, admitted=admitted, cards=cards, clocks=clocks,

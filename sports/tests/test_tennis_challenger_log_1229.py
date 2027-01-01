@@ -160,7 +160,7 @@ def test_member_card_labels_the_level_and_cannot_create_a_form_grade_or_slip(dra
     facts = dict(scope="set1", games=[], identity=None, checked_at=at(), fixture_binding=expansion_context.binding(o))
     doc = dict(sport="tennis", offers=[o], sources={"underdog": dict(ok=True, checked_at=at())},
                research={web._key(o): facts}, research_at=at())
-    monkeypatch.setattr(web, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(web, "_current_document", lambda *args, **k: (doc, False))
 
     def build():
         status, body = web._build(None, "tennis")

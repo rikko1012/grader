@@ -25,7 +25,7 @@ def data(monkeypatch):
     for k in ("SCOUT_EXPANSION_PP_LADDER", "SCOUT_RESEARCH_SAMPLES_1226", "EXPANSION_VIEW_ONLY"):
         monkeypatch.setenv(k, "1")
     monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
-    monkeypatch.setattr(view, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(view, "_current_document", lambda *args, **k: (doc, False))
     monkeypatch.setattr(view.time, "time", lambda: current[0])
     monkeypatch.setattr(history, "_file_signature", lambda p: ())
     calls = []

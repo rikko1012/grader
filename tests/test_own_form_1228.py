@@ -24,7 +24,7 @@ def document(singles, monkeypatch, values=(23, 25, 26, 12, 28, 19, 27, 30)):
                  checked_at=at(-9), athlete_log=proof)
     doc = dict(offers=[o], research={web._key(o):facts}, research_at=at(-4), built_at=at(-2),
                forecasts={}, sport="tennis", sources={"prizepicks":dict(ok=True, checked_at=at(-5))})
-    monkeypatch.setattr(web, "_current_document", lambda *args: (doc, False))
+    monkeypatch.setattr(web, "_current_document", lambda *args, **k: (doc, False))
     monkeypatch.setattr(grades, "_OUT", {})
     monkeypatch.setenv("SCOUT_GRADE_EVERY", "1")
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")

@@ -35,7 +35,7 @@ def facts(monkeypatch):
                  scope="first_half", rows=[[g["event_id"], g["known_at"], i] for i,g in enumerate(prior[:2])])
     data = dict(sport="soccer", offers=[o], research={view._key(o):research}, research_at=at(-4),
                 forecasts={}, forecasts_at=at(-3), built_at=at(-2), sources={"underdog":dict(ok=True,checked_at=at(-5))})
-    monkeypatch.setattr(view, "_current_document", lambda *a: (data,False))
+    monkeypatch.setattr(view, "_current_document", lambda *a, **k: (data,False))
     return o, research, block, data, now.timestamp()
 
 

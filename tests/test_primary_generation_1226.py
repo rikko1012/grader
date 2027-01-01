@@ -180,7 +180,7 @@ def tennis(monkeypatch, age=15, *, view=True):
                sides={"over": {"multiplier": None}}, observed_at=iso(NOW-age), revision="fake")
     sources = {k: dict(ok=True, checked_at=iso(NOW - 5)) for k in audit.PRIMARY}
     doc = dict(offers=[raw], sources=sources, sport="tennis")
-    monkeypatch.setattr(expansion, "_current_document", lambda *a: (doc, True))
+    monkeypatch.setattr(expansion, "_current_document", lambda *a, **k: (doc, True))
     monkeypatch.setattr(expansion, "view_only_on", lambda: view)
     monkeypatch.setattr(expansion, "time", SimpleNamespace(time=lambda: NOW))
     _, body = expansion._build(None, "tennis")

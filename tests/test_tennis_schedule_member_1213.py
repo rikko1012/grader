@@ -21,7 +21,7 @@ def load(monkeypatch, o, aux, seen=False):
     s = "tennis"
     doc = {"sport": s, "offers": [o], "research": {view._key(o): dict(
         identity=None, games=[], scope="set1", schedule_history=aux)}, "sources": {"underdog": {"ok":True}}}
-    monkeypatch.setattr(view, "_current_document", lambda *a:(doc,False))
+    monkeypatch.setattr(view, "_current_document", lambda *a, **k:(doc,False))
     monkeypatch.setattr(view, "_LINKED", {s: {("underdog","123")} if seen else set()})
     monkeypatch.setattr(view, "_SNAP", {})
     monkeypatch.setattr(view, "_WATCH", {})

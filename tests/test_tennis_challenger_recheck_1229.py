@@ -100,7 +100,7 @@ def test_rechecked_log_keeps_both_starts_price_gates_and_grade(pair, start, line
 
     def build(reply):
         monkeypatch.setattr(grades, "_OUT", {})
-        monkeypatch.setattr(web, "_current_document", lambda *a: (reply, False))
+        monkeypatch.setattr(web, "_current_document", lambda *a, **k: (reply, False))
         status, body = web._build(None, "tennis")
         assert status == 200
         return json.loads(grades.build("tennis", body, now=NOW + 30)[0])

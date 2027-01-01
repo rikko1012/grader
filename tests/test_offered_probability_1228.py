@@ -139,7 +139,7 @@ def test_offered_soccer_estimate_never_reconstructs_an_omitted_inverse(monkeypat
     doc = rel.publication(dict(sport="soccer", offers=[offer], research={web._key(offer):research}, forecasts={key:f},
                                built_at=stamp(NOW-1), forecasts_at=stamp(NOW-2), sources={app:dict(ok=True,checked_at=stamp(NOW-2))}))
     monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
-    monkeypatch.setattr(web, "_current_document", lambda *a:(doc,False))
+    monkeypatch.setattr(web, "_current_document", lambda *a, **k:(doc,False))
     for field in ("_SNAP", "_LINKED", "_TAG", "_WATCH"):
         monkeypatch.setattr(web, field, {})
     def build():
