@@ -2162,6 +2162,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"genie_ai": __import__("genie_ai").permission(data_dir(), member)} if _genie_asks_google(h) else {}),   # "ask" / "yes" / "no"
                                      **({} if __import__("card_ready").on() else {"cards_ready": False}),   # cards-1222: absent = on
+                                     **({} if os.environ.get("SCOUT_POLISH_0101", "1").strip().lower() not in ("0", "false", "no", "off") else {"polish_0101": False}),   # polish-0101: absent = on
                                      **({"qol": True} if __import__("ui_v3").qol_on() else {}),   # qol-1223: rollback SCOUT_QOL_1223=0
                                      **({"my_sports": True} if __import__("ui_v3").my_sports_on() else {}), **({"my_sports_ask": True} if __import__("ui_v3").my_sports_ask_on() else {}),   # my-sports-1223: rollback SCOUT_MY_SPORTS=0
                                      **({"tools_new": True} if __import__("ui_v3").tools_new_on() else {}),   # tools-new-1224: rollback SCOUT_TOOLS_NEW=0

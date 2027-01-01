@@ -291,6 +291,15 @@
     white-space: normal;
   }
 }
+@media (min-width: 1101px) and (max-width: 1240px) {
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-c-market { width: 96px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-c-line { width: 82px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-c-scout { width: 92px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-c-medge { width: 60px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-c-add { width: 86px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-ask-btn { width: 30px; height: 30px; }
+  html:not([data-ui=next]) #u-hub #hub-table[data-ask] .h-ask-btn + .h-add { width: 48px; margin-left: 3px; }
+}
 @media (min-width: 1401px) and (max-width: 1439px) {
   #u-hub.h-cols #hub-table[data-ask] .h-c-hits { width: 168px; }
   #u-hub #hub-table[data-ask] .h-c-scout { width: 100px; }

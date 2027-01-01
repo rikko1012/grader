@@ -161,12 +161,12 @@ SPAN = """() => { const th = [...document.querySelector('#hub-table thead tr').c
 
 
 def test_game_header_rows_span_only_the_columns_on_screen(browser, roles_env):
-    """the NFL fixture board falls back to start time (no line on it has an edge), so game header rows head its rows; across the
-    1280 / 1281 and 1180 / 1181 steps their colspan follows the columns on screen and the rows fill the table (no empty extra column
-    taking the player's width)"""
+    """On a start-time board, game header rows head each game's rows; across the 1280 / 1281 and 1180 / 1181 steps
+    their colspan follows the columns on screen and the rows fill the table (no empty extra column taking the player's width)."""
     p = open_board(browser, roles_env, DESK)
     try:
         sport(p, "nfl")
+        p.locator("#hub-sort").select_option("start")
         p.wait_for_selector("#hub-rows tr.h-game-row", timeout=20000)
         for w in (1440, 1200, 1101, 1440, 1150, 1300):
             p.set_viewport_size({"width": w, "height": 900})

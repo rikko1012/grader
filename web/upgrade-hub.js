@@ -140,7 +140,7 @@ export function mount(C) {
     deskGames:path=>api(path.slice('/api/upgrade/'.length)),
     deskOpen:(id,revision)=>{collectBoards();const row=rec(id);if(!row||row.offer.revision!==revision||C.started(row))return false;openCard(id);return true;},
     forecastRange:C.forecastRange, tallies:r=>C.tallies(r),
-    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,settle:()=>{boardSeen();payBoard(true);},open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
+    look:r=>({kind:cardSeal(r).kind,stake:cardStake(r)}),card:()=>cardOpen()?H.expanded:null,settle:()=>{boardSeen();payBoard(true);if(H.landRow&&window.scoutPolish0101!==false)centerBoardRow(H.landRow);},open:openCard,game(s,e){H.sport=s;H.stat=H.league='all';load(false,[s]);actions['game-board'](s+'|'+e);},on:r=>!!C.onSlip(r),
     refuse:r=>r.extra||C.oneSided(r)||offFact(r)||notOffered(r)||!r.scout.side?'not offered':C.started(r)?'started':unavailableReason(r)||'',
     add(r){if(this.refuse(r)||C.onSlip(r))return false;C.addLeg(r,r.scout.side);refreshSlip();return !!C.onSlip(r);}};
   /* Only rows the checked open path can resolve. Exchange-only quotes live in a separate, local detail sheet.
@@ -4632,7 +4632,7 @@ export function mount(C) {
     shareOff();H.cardRecs?.delete(e.id);
     if(H.detail!==e.id){H.pendingShare=null;H.cardLive=true;return;}   /* on another line by now: drawn once more, its Add is open again */
     if(left||!r||key(r)!==e.id||!sharedRow(r,e.s))return closeCard(false);
-    H.pendingShare=null;H.cardLive=true;placeRow(r);paintBoard();   /* the card is open: on a phone the board under it is owed */
+    H.pendingShare=null;H.cardLive=true;placeRow(r);if(window.scoutPolish0101!==false)H.landRow=e.id;paintBoard();   /* the card is open: on a phone the board under it is owed */
   }
   function placeRow(r) {
     Object.assign(H,{sport:allowed().includes(r.sport)?r.sport:'all',book:'all',stat:'all',game:'all',q:'',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,view:'list'});
@@ -4643,6 +4643,21 @@ export function mount(C) {
     if(NEXT){const gs=boardGroups(rows()),pl=byPlayer(gs),us=pl?groupPlayers(gs):gs,k=pl?boardPlayerKey(r):linePropKey(r);
       H.page=Math.max(0,Math.floor(us.findIndex(u=>u.key===k)/(pl?PAGE_PLAYERS:PAGE_PROPS)));openLadders.add(linePropKey(r));}
     openPlayers.add(boardPlayerKey(r));
+  }
+  function centerBoardRow(id) {
+    const row=id&&document.querySelector(`#hub-rows tr[data-record="${CSS.escape(id)}"]`);
+    if(!row)return false;
+    if(window.scoutPolish0101===false){row.scrollIntoView({block:'center'});return true;}
+    const center=$('hub-center');
+    if(center){
+      const rr=row.getBoundingClientRect(), cr=center.getBoundingClientRect();
+      if(cr.height>0){
+        const top=center.scrollTop+(rr.top-cr.top)-(cr.height-rr.height)/2;
+        center.scrollTop=Math.max(0,Math.min(Math.max(0,center.scrollHeight-center.clientHeight),top));
+      } else row.scrollIntoView({block:'center'});
+    } else row.scrollIntoView({block:'center'});
+    document.dispatchEvent(new CustomEvent('scout:board-land'));
+    return true;
   }
   function openPending() {
     if(H.pendingShare&&isOpen())return openShared();
@@ -4656,10 +4671,12 @@ export function mount(C) {
     const r=rec(id);
     if(!r||unavailableReason(r)||C.started(r)){C.say('This offer is no longer on the board. Refresh to see current lines.');return;}
     H.expanded=H.detail=null;placeRow(r);
+    H.landRow=window.scoutPolish0101!==false?id:null;
     /* smooth-1231: a link moves the board to this line's sport, page and open ladder. Opening the card only marks rows that are
        drawn, so the moved board is painted here, once, also under a card that is still open: Back returns to this row. */
     paintBoard(true);
-    openCard(id).then(()=>{document.querySelector(`#hub-rows tr[data-record="${CSS.escape(id)}"]`)?.scrollIntoView({block:'center'});});
+    if(H.landRow)centerBoardRow(id);
+    openCard(id).then(()=>{centerBoardRow(id);});
   }
   function pollHits() {
     clearTimeout(H.hitsTimer);
@@ -4893,7 +4910,7 @@ export function mount(C) {
     return done;
   }
   function closeCard(restore=true) {
-    const id=H.expanded;boardSeen();
+    const id=H.expanded, land=H.landRow;H.landRow=null;boardSeen();
     if(owed)payBoard(true);                                     /* what changed on the board while the card covered it: once, before it is seen, and as a board under a card (a sport left without lines goes to All, as before) */
     clearPendingLine();stopSwitch();H.propSeen=null;
     if(G.key)clearChat(null);
@@ -4911,6 +4928,10 @@ export function mount(C) {
     if(H.research?.backToMore?.(id,restore&&!slip))return;
     if(!restore)return;
     if(slip){H.studioTab=slip.tab;section('studio');$('hub-center').scrollTop=slip.top;return;}
+    if(land&&H.section==='board'&&window.scoutPolish0101!==false){
+      centerBoardRow(land);
+      requestAnimationFrame(()=>{if(H.section==='board'&&!cardOpen())centerBoardRow(land);});
+    }
     const back=id&&H.section==='board'&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
   }
@@ -6307,8 +6328,15 @@ export function mount(C) {
         model.now=C.serverNow;
         model.ppCardPeers=myBooks(peers);
         model.markets=myBooks([...current.values()],r);
-        model.books=bestOf(r)?.n||0;                               /* how many books the board says list it: the Lines block keeps their room while it is read */
         model.offers=model.markets.filter(x=>x.market.stat===r.market.stat&&x.market.period===r.market.period);
+        if(window.scoutPolish0101!==false){
+          const best=bestOf(r), stdBooks=new Set(best?.bk||[]);
+          for(const x of model.offers){if(!x.market?.line_type||x.market.line_type==='standard')stdBooks.add(x.offer?.platform);}
+          model.books=Math.max(best?.n||0,stdBooks.size,1);
+          model.hasOther=model.offers.some(x=>!!x.market?.line_type&&x.market.line_type!=='standard');
+        }else{
+          model.books=bestOf(r)?.n||0;                               /* how many books the board says list it: the Lines block keeps their room while it is read */
+        }
       }
       box.querySelector('.h-card-head').__v3Card=model;
     }

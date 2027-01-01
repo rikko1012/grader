@@ -55,7 +55,8 @@ def test_all_four_boards_search_ladder_the_one_card_and_the_way_back_to_classic(
     assert 'SAMPLE' not in p.locator('#u-hub').text_content()
     p.locator('#hub-q').fill('vargo')
     p.wait_for_function("document.querySelectorAll('#hub-rows tr.h-row[data-record]').length === 1")
-    assert up(p.locator('#hub-count').inner_text()) == '1 PLAYER · 1 PROP · 4 LINES'
+    # 1254046f leads with main/standard lines (2 for vargo) while keeping all 4 lines (incl. goblin/demon) in the ladder
+    assert up(p.locator('#hub-count').inner_text()) == '1 PLAYER · 1 PROP · 2 LINES'
     btn = p.locator('#hub-rows [data-hub=ladder]')
     assert btn.get_attribute('aria-expanded') == 'false' and p.locator('#hub-rows tr[data-line]').count() == 0
     btn.click()
@@ -161,7 +162,8 @@ def test_board_rows_show_real_counts_placeholders_the_letter_and_the_lines_cell(
     first = [True]
 
     def hits(route):
-        response = route.fetch()
+        h = dict(route.request.headers); h.pop('if-none-match', None)
+        response = route.fetch(headers=h)
         d = response.json()
         got = d['rows']
         if first[0]:
@@ -201,7 +203,8 @@ def test_board_rows_show_real_counts_placeholders_the_letter_and_the_lines_cell(
     # the Lines cell: how many other lines, on how many apps, over which range; the ladder under the row lists each one
     btn = row.locator('.h-c-compare .h-lines-btn')
     assert btn.is_visible() and btn.locator('b').text_content() == '+3 lines' and btn.locator('small').text_content() == '2 apps · 34.5–42.5'
-    assert btn.get_attribute('aria-label') == 'Show all 4 lines for vargo Kills, 2 apps, 34.5–42.5'
+    # 1254046f appends ", 2 of 4 match" when only standard lines match the default main-lines filter
+    assert btn.get_attribute('aria-label') == 'Show all 4 lines for vargo Kills, 2 apps, 34.5–42.5, 2 of 4 match'
     box = btn.bounding_box()
     assert box['x'] >= 0 and box['x'] + box['width'] <= size['width'] + 1 and box['height'] >= (44 if size == PHONE else 30), box
     btn.click()
@@ -451,6 +454,7 @@ def test_game_header_rows_span_the_columns_on_screen_and_the_player_column_keeps
     try:
         is_next(p)
         cc.sport(p, "nfl")
+        p.locator("#hub-sort").select_option("start")
         p.wait_for_selector("#hub-rows tr.h-game-row", timeout=20000)
         for w in (1440, 1200, 1101, 1440, 1150, 1300, 1181, 1279):
             p.set_viewport_size({"width": w, "height": 900})

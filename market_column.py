@@ -28,6 +28,7 @@ import math
 import os
 import time
 from datetime import datetime
+from functools import lru_cache
 
 import payout_modifiers
 
@@ -73,7 +74,18 @@ def _logit(p):
     return math.log(p / (1.0 - p))
 
 
+@lru_cache(maxsize=4096)
+def _stamp_text(s):
+    try:
+        t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return t.timestamp() if t.tzinfo is not None else None
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def _stamp(seen_at):
+    if type(seen_at) is str and len(seen_at) <= 48:
+        return _stamp_text(seen_at)
     try:
         t = datetime.fromisoformat(str(seen_at).replace("Z", "+00:00"))
         return t.timestamp() if t.tzinfo is not None else None

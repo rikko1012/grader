@@ -966,7 +966,7 @@ def offered_team_slate(catalogs, directory, with_tabs=False, *, keeper_now=None)
     except (OSError, ValueError):
         board, offers = {}, []
     if with_tabs:
-        offers = list(offers) + tab_rows(directory)
+        offers = list(offers) + tab_rows(directory, now=keeper_now)
     teams = {}
     nearby_offers = kickoff_filter(offers)
     for matches in catalogs.values():

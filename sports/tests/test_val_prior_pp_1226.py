@@ -56,7 +56,7 @@ def attach(folder, event, players, rows, games, *, budget=1, room=50000, duplica
     return vlr_history.attach(folder, rows, AS_OF, room, budget)
 
 
-def test_previous_three_maps_keep_member_identity_prices_and_grade(tmp_path):
+def test_previous_three_maps_keep_member_identity_prices_and_grade(tmp_path, monkeypatch):
     e, ps, rows, games = data()
     before = deepcopy(rows)
     assert attach(tmp_path, e, ps, rows, games) == 10
@@ -70,9 +70,21 @@ def test_previous_three_maps_keep_member_identity_prices_and_grade(tmp_path):
         assert rec["history"]["l10"]["n"] == 1 and rec["history"]["prior_only"] is True
         assert not rec["slip_ok"] and rec["research_only"] and "point_estimate" not in rec
         assert rec["event"] == bare["event"] and rec["player"] == bare["player"] and rec["offer"] == bare["offer"]
+        assert "different start times" in rec["scout"]["validation"]["detail"]
         prev, after = (grade_every.view(r, now=instant(AS_OF).timestamp())["scout"] for r in (bare, rec))
-        assert "different start times" in after["validation"]["detail"]
-        assert {k:v for k,v in prev.items() if k!="validation"} == {k:v for k,v in after.items() if k!="validation"}
+        assert after["validation"]["detail"] == "Player history only. Match details are unverified."
+        assert after["hold"]["reason"] == "Player history only. Match details are unverified."
+        assert "Player history only. Match details are unverified." in after["stake_reason"]
+        assert after["no_stake"] == "missing_history"
+        assert {k: v for k, v in prev.items() if k not in ("validation", "hold", "stake_reason", "no_stake")} == {
+            k: v for k, v in after.items() if k not in ("validation", "hold", "stake_reason", "no_stake")}
+        assert after["side"] is None and after["grade"] is None and after["units"] == 0.0 and after["p_side"] is None
+    monkeypatch.setattr(workspace_newsports.time, "time", lambda: instant(AS_OF).timestamp())
+    snap = dict(index={(rows[0]["offer"]["platform"], rows[0]["row_id"]): dict(rec=workspace_newsports._bare_record(rows[0], "valorant"),
+                row=rows[0], offer=rows[0]["offer"])}, props={}, feeds={"prizepicks": {"state": "ok", "at": AS_OF}},
+                built_at=instant(AS_OF).timestamp(), at=instant(AS_OF).timestamp())
+    st, card = workspace_newsports.line_doc(None, "valorant", "prizepicks", rows[0]["row_id"], snap)
+    assert st == 200 and any("different start times" in str(c.get("value") or "") for c in card["context"]["rows"])
     assert not vlr_history.attach(tmp_path, rows, AS_OF, 50000, 1)
 
 
