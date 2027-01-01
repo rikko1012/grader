@@ -21,8 +21,9 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime, timedelta
 
-from .. import adapters, config, identity, names, net, store
+from .. import adapters, archive, config, identity, names, net, store
 from ..contracts import OfferSnapshot, SideQuote, now_utc, utc
 from . import SOURCES, ledger
 
@@ -151,6 +152,15 @@ def polymarket_raw(league, info=None):
 def polymarket_offers(events, league, observed_at, resolver=None):
     b = adapters.Batch()
     stats = PM_STAT[league]
+    skip_past = archive.disk_room_0101_on()
+    skipped_started = 0
+    past_slug_cut = None
+    if skip_past and observed_at:
+        try:
+            past_slug_cut = (datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+                             - timedelta(days=1)).strftime("%Y-%m-%d")
+        except ValueError:
+            past_slug_cut = None
     for e in events:
         sm = _SLUG.match(e.get("slug") or "")
         if not sm or sm.group("lg") != league:
@@ -186,6 +196,13 @@ def polymarket_offers(events, league, observed_at, resolver=None):
                 start = utc((m.get("gameStartTime") or "").replace(" ", "T").replace("+00", "+00:00"))
             except Exception:                                  # noqa: BLE001 - kept unknown, not invented
                 start = None
+            if skip_past:
+                if start is not None and observed_at and start <= observed_at:
+                    skipped_started += 1
+                    continue
+                if start is None and past_slug_cut is not None and day < past_slug_cut:
+                    skipped_started += 1
+                    continue
             eid = pid = None
             extras = [("market_updated_at", m.get("updatedAt")), ("slug", e.get("slug")),
                       ("dnp_rule", "inactive / does not take the court resolves NO (price unconditional on playing)")]
@@ -215,6 +232,7 @@ def polymarket_offers(events, league, observed_at, resolver=None):
                 rule_version=RULE_PM, listed_start_utc=start, listed_time_kind="start" if start else "unknown",
                 source_updated_at=None, observed_at=observed_at, source_time_unknown=True, liquidity=liq,
                 extras=tuple(extras), known_at=observed_at))
+    b.skipped_started = skipped_started
     return b
 
 
@@ -347,10 +365,12 @@ def polymarket_ingest(con, league, observed_at, resolver):
         b = polymarket_offers(evs, league, received, resolver)
         res = store.put_many(con, b.records)
         store.quarantine_many(con, b.quarantine, league, received)
+        extra = {"skipped_started": getattr(b, "skipped_started", 0)} if archive.disk_room_0101_on() else {}
         return {"events": len(evs), "offers": len(b.records), "pages": info.get("pages"),
                 "events_seen": info.get("events_seen"), "truncated": info.get("truncated"),
                 **{k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")},
-                "quarantined": len(b.quarantine), "resolved_players": sum(1 for r in b.records if r.player_id)}
+                "quarantined": len(b.quarantine), "resolved_players": sum(1 for r in b.records if r.player_id),
+                **extra}
     except net.HttpError as e:
         return {"ok": False, "error": str(e)[:160]}
 

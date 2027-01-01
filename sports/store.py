@@ -648,9 +648,12 @@ def quarantine(con, kind, source, source_key, reason, payload=None, league=None,
     last_seen_at / seen_count of the first row. Any other change is still a new row. 0 = a row per read, as before."""
     import hashlib
     raw = json.dumps(payload, sort_keys=True, default=str) if payload is not None else ""
-    room = _archive().room_on()
+    arch = _archive()
+    room = arch.room_on()
+    disk0101 = room and arch.disk_room_0101_on()
     timed = room and isinstance(payload, dict) and "kind" in payload and "observed_at" in payload
-    content = json.dumps({k: v for k, v in payload.items() if k not in ("observed_at", "known_at")}, sort_keys=True,
+    skip_keys = ("observed_at", "known_at", "source_updated_at") if disk0101 else ("observed_at", "known_at")
+    content = json.dumps({k: v for k, v in payload.items() if k not in skip_keys}, sort_keys=True,
                          default=str) if timed else raw
     ph = hashlib.sha256(content.encode("utf-8")).hexdigest()
     with _WRITE_LOCK:
@@ -663,6 +666,13 @@ def quarantine(con, kind, source, source_key, reason, payload=None, league=None,
             if seen:
                 if commit:
                     con.commit()
+                return
+        elif disk0101:
+            # Skip INSERT OR IGNORE when the row already exists so SQLite AUTOINCREMENT does not bump sqlite_sequence
+            # and dirty WAL pages on every unchanged repeat (live: ~600 PrizePicks NFL quarantine rows every pass).
+            if con.execute("SELECT 1 FROM quarantine WHERE kind = ? AND source = ? AND source_key IS ? AND "
+                           "reason = ? AND payload_hash = ? LIMIT 1",
+                           (kind, source, source_key, reason, ph)).fetchone():
                 return
         con.execute("INSERT OR IGNORE INTO quarantine (kind, source, source_key, league, reason, payload_hash, "
                     "observed_at, payload) VALUES (?,?,?,?,?,?,?,?)",
