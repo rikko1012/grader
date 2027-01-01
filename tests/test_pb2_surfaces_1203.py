@@ -253,4 +253,4 @@ def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypat
         assert slip_quality.exclusion(dict(rec, scout=dict(s, grade="B", no_stake=None)), NOW, None, True) is None, c["name"]
     assert n >= 8          # pb-1 limit: pb1_C / pb1_C_mkeven carry no no_stake (main's Lean stake)
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    assert "no_stake:'at 0U on the board'" in hub
+    assert "no_stake:'without a model stake'" in hub

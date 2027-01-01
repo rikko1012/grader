@@ -55,7 +55,7 @@ const code = block(hub, "  const sideWord = sd =>", ";\n") + block(hub, "  const
 const stub = new Proxy({}, {has: (t, k) => !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : t[k] !== undefined ? t[k] : () => "")});
 const env = (o) => new Proxy(o, {has: (t, k) => k in t || !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : stub[k])});
 const make = new Function("E", "with (E) {\n" + code + "\nreturn {gradeChip, pct1};\n}");
-const F = make(env({esc, num, C: {oneSided: () => null}, notOffered: () => false, holdChip: s => "HOLD"}));
+const F = make(env({SZ: {on: () => false, read: () => null, of: () => null, words: t => t}, esc, num, C: {oneSided: () => null}, notOffered: () => false, holdChip: s => "HOLD"}));
 const rec = (grade, side) => ({scout: {grade, side}});
 const demo = {sport: 'nhl', research_only: true, slip_ok: false, offer: {under: {offered: true}},
   scout: {side: 'under', p_side: 0.60, hold: {short: 'Model estimate'}, model_grade: 'B+', units: 0}};

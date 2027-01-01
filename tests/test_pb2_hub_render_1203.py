@@ -42,7 +42,7 @@ const out = recs.map(r => {
   const C = {printedChanceOf: Ux.printedChanceOf, chanceNote: Ux.chanceNote, chanceOf: Ux.chanceOf, siblings: () => [r], onSlip: () => false,
              oneSided: () => null, started: () => false, lineLabel: () => "Standard", tallies: () => ({}), SPORTS: {}};
   const side = r.scout.side || "over";
-  const E = env({H: {histSide: side, detailState: "ready", detailDoc: null}, C, pct, esc, num: isNum, R: {me: {features: {}}}, ctxRows: () => [], windowTally: () => null,
+  const E = env({SZ: {on: () => false, read: () => null, of: () => null, words: t => t}, H: {histSide: side, detailState: "ready", detailDoc: null}, C, pct, esc, num: isNum, R: {me: {features: {}}}, ctxRows: () => [], windowTally: () => null,
                  retiredContract: () => false, displayStake: s => s, sideWord: s => (s === "over" ? "Over" : "Under"), key: () => "k",
                  gradeChip: x => (x.scout.grade ? `<span class="h-grade">${x.scout.grade}</span>` : "")});
   const H = make(E);
