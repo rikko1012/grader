@@ -247,6 +247,32 @@ test('CS2 archive retries leave the verified table usable',async t=>{
   assert.deepEqual(errors,[]);
 });
 
+test('CS2 result-only rows give the player the spare space and keep real zeros',async t=>{
+  const {page}=await archivePage(t);
+  await page.addStyleTag({path:path.resolve(__dirname,'../web/v3/player3.css')});
+  await page.evaluate(()=>{
+    document.body.id='u-hub';
+    const row={player:'Polbandana',team:'C',date:'2026-12-01',win_p:0,value:0};
+    const panel=document.querySelector('section');
+    panel.className='rf-panel';
+    panel.innerHTML=ScoutV3.matchFocus.cs2Log({market:{stat:'hs',period:'maps12'}},
+      [row,{...row,line:0},{...row,projection:0}]);
+  });
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:650});
+    const rows=await page.locator('.rf-opponent-log tbody tr').evaluateAll(list=>list.map(tr=>({
+      player:tr.cells[0].getBoundingClientRect().width,
+      columns:getComputedStyle(tr.cells[2]).gridTemplateColumns.split(' ').length,
+      comparison:tr.querySelector('.rfo-compare')?.textContent||null,
+      result:tr.querySelector('.rfo-result b').textContent,
+      chance:tr.querySelector('.rfo-price b').textContent
+    })));
+    assert.deepEqual(rows.map(r=>r.columns),[1,2,2]);
+    assert.deepEqual(rows.map(r=>r.comparison),[null,'Push 0','Proj 0']);
+    assert.ok(rows[0].player>rows[1].player&&rows.every(r=>r.result==='0 HS'&&r.chance==='0.0%'));
+  }
+});
+
 test('a cold CS2 archive adds lines then team prices after the first five checks',async t=>{
   const {page,errors,start,schedule,panel}=await archivePage(t);
   await start(true,0,105,'cs2','',0);
