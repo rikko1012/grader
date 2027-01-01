@@ -216,7 +216,14 @@ def _nhl_has_sibling(batch, sibling_keys):
     return False
 
 
-def _nhl_prioritize_shown(rows, as_of, boxes, details, prev_shown, sibling_keys):
+def _nhl_batch_age(batch, prev_ages):
+    if not prev_ages:
+        return (0.0, 0.0)
+    ages = [prev_ages[r["row_id"]] for r in batch if r.get("row_id") in prev_ages]
+    return min(ages) if ages else (float("inf"), float("inf"))
+
+
+def _nhl_prioritize_shown(rows, as_of, boxes, details, prev_shown, sibling_keys, prev_ages=None):
     """Post-prime scheduling of the non-forecast NHL history prefix.
 
     Serves rows the last build already showed (and primed position-sibling groups)
@@ -261,8 +268,14 @@ def _nhl_prioritize_shown(rows, as_of, boxes, details, prev_shown, sibling_keys)
 
     # Zero-seek primed sibling groups first (completes both full-game & 1P form),
     # then all remaining zero-seek primed previously-shown rows (never dropped on a late turn!).
-    primed_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
-    cold_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
+    # Among carried/older records, oldest record is read first so nothing reaches its end unread.
+    mixed_ages = bool(prev_ages and len(set(prev_ages.values())) > 1)
+    if mixed_ages:
+        primed_shown.sort(key=lambda b: (_nhl_batch_age(b, prev_ages), not _nhl_has_sibling(b, sibling_keys)))
+        cold_shown.sort(key=lambda b: (_nhl_batch_age(b, prev_ages), not _nhl_has_sibling(b, sibling_keys)))
+    else:
+        primed_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
+        cold_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
 
     # A page already in memory costs no seek. Rows that missed the last build but
     # are ready now go right after the shown ones: behind the slow reads, one bad
@@ -287,7 +300,7 @@ def _nhl_prioritize_shown(rows, as_of, boxes, details, prev_shown, sibling_keys)
 
 
 def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=False, padded=None, recovered=None,
-                      prev_shown=None, sibling_keys=None):
+                      prev_shown=None, sibling_keys=None, prev_ages=None):
     """Schedule groups with every required page already on hand.
 
     The links are read hints only. Keep one early turn for a different cold
@@ -304,9 +317,11 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
             ready.append(batch)
         else:
             cold.append(batch)
+    mixed_ages = bool(prev_ages and len(set(prev_ages.values())) > 1)
     if not cold:
         if ready and _nhl_prev_priority_on() and (prev_shown or sibling_keys):
             ready.sort(key=lambda b: (
+                _nhl_batch_age(b, prev_ages) if mixed_ages else (0.0, 0.0),
                 not _nhl_has_sibling(b, sibling_keys),
                 not (bool(prev_shown) and any(r.get("row_id") in prev_shown for r in b)),
             ))
@@ -314,6 +329,7 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
         return rows
     if ready and _nhl_prev_priority_on() and (prev_shown or sibling_keys):
         ready.sort(key=lambda b: (
+            _nhl_batch_age(b, prev_ages) if mixed_ages else (0.0, 0.0),
             not _nhl_has_sibling(b, sibling_keys),
             not (bool(prev_shown) and any(r.get("row_id") in prev_shown for r in b)),
         ))
@@ -326,8 +342,11 @@ def _nhl_primed_first(rows, as_of, boxes, details, period_hints=None, *, late=Fa
         at = int(identity.instant(as_of).timestamp()) // 60 % len(cold)
         ready.insert(4, cold.pop(at))
     if prev_shown and _nhl_prev_priority_on():
-        # Within unprimed cold groups, serve previously shown rows ahead of new extras.
-        cold.sort(key=lambda batch: not any(r.get("row_id") in prev_shown for r in batch))
+        # Within unprimed cold groups, serve previously shown rows (oldest record first) ahead of new extras.
+        cold.sort(key=lambda batch: (
+            not any(r.get("row_id") in prev_shown for r in batch),
+            _nhl_batch_age(batch, prev_ages) if mixed_ages else (0.0, 0.0),
+        ))
     if padded:
         # A short batch can repeat players already verified on both
         # pins. If it stalls, schedule only linked standard groups with
@@ -875,6 +894,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     retry_seconds = 0.
     slate = None
     mixed = None
+    failed_pids = set()
 
     def read_split(pid):
         nonlocal retries, retry_seconds
@@ -914,6 +934,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                         pass
                     finally:
                         retry_seconds += time.monotonic() - now
+            failed_pids.add(pid)
             return []
 
     pending_turn = (sport == "nhl" and pending_hockey is not None and not nhl_prices
@@ -933,6 +954,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         except (sqlite3.Error, ValueError, OSError):
             # Hold this player's markets for this pass. Keep reading other
             # athletes and reopen the snapshot normally on the next build.
+            failed_pids.add(pid)
             if metrics is not None:
                 metrics["history_read_errors"] = metrics.get("history_read_errors", 0) + 1
             return []
@@ -1282,6 +1304,13 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     prev_shown = frozenset()
     sibling_keys = frozenset()
     prev_rotated = False
+    prev_ages = None
+    if sport == "nhl" and not nhl_prices and proofs is not None:
+        from . import nhl_refresh
+        carry_on = (proofs.carry_context[2] if proofs.carry_context is not None
+                    else nhl_refresh.carry_enabled())
+        if carry_on:
+            prev_ages = nhl_refresh.saved_ages(directory)
     if sport == "nhl" and not nhl_prices and hockey_rows >= 24 and _nhl_prev_priority_on():
         prev_shown = _nhl_prev_shown(directory, board)
         if siblings:
@@ -1289,13 +1318,26 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         if prev_shown or sibling_keys:
             boxes_now = slate.primed(path) if slate else (history.primed_nhl(path, as_of) if hasattr(history, "primed_nhl") else frozenset())
             details_now = slate.primed(split_db) if slate else (history.primed_nhl(split_db, as_of) if hasattr(history, "primed_nhl") else frozenset())
-            reordered = _nhl_prioritize_shown(ordered[:hockey_rows], as_of, boxes_now, details_now, prev_shown, sibling_keys)
+            reordered = _nhl_prioritize_shown(ordered[:hockey_rows], as_of, boxes_now, details_now, prev_shown, sibling_keys, prev_ages=prev_ages)
             if metrics is not None:
                 moved = sum(ordered[i] is not r for i, r in enumerate(reordered))
                 if moved:
                     metrics["nhl_prev_prioritized"] = moved
             prev_rotated = bool(prev_shown and any(r.get("row_id") not in prev_shown for r in ordered[:hockey_rows]))
             ordered[:hockey_rows] = reordered
+            del reordered
+    elif sport == "nhl" and not nhl_prices and prev_ages and len(set(prev_ages.values())) > 1:
+        # Smaller non-large slates: still read oldest carried records first so nothing expires unread.
+        nf_count = sum("forecast" not in r and not r.get("price_ladder_only") for r in ordered)
+        if nf_count >= 2 and all("forecast" not in r and not r.get("price_ladder_only") for r in ordered[:nf_count]):
+            groups = [list(g) for _, g in groupby(ordered[:nf_count], _nhl_read_group)]
+            groups.sort(key=lambda b: _nhl_batch_age(b, prev_ages))
+            reordered = [r for g in groups for r in g]
+            if metrics is not None:
+                moved = sum(ordered[i] is not r for i, r in enumerate(reordered))
+                if moved:
+                    metrics["nhl_prev_prioritized"] = moved
+            ordered[:nf_count] = reordered
             del reordered
     reserves = {}
     size_tail = None
@@ -1363,6 +1405,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
 
     if probe:
         probe.mark("plan")
+    time_deferred_offset = None
+    time_deferred_reason = None
     for offset, row, warm in (turns if size_tail is None else chain(turns, size_tail)):
         # Finish a complete skater while both source windows are still open.
         # Unrelated cold reads may consume the rest of this worker pass.
@@ -1422,11 +1466,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                     if primed:
                         tail = _nhl_primed_first(tail, as_of, primed, history.primed_nhl(split_db, as_of),
                                                  period_hints, recovered=recovered,
-                                                 prev_shown=prev_shown, sibling_keys=sibling_keys)
+                                                 prev_shown=prev_shown, sibling_keys=sibling_keys, prev_ages=prev_ages)
                     late = True
                 tail = _nhl_primed_first(tail, as_of, boxes, details, period_hints if boxes else None,
                                          late=late, padded=padded, recovered=recovered,
-                                         prev_shown=prev_shown, sibling_keys=sibling_keys)
+                                         prev_shown=prev_shown, sibling_keys=sibling_keys, prev_ages=prev_ages)
                 if metrics is not None:
                     metrics["nhl_primed_reordered"] = sum(ordered[i] is not r for i, r in enumerate(tail, offset))
                 ordered[offset:hockey_rows] = tail
@@ -1558,6 +1602,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         elif (tick >= cutoff and not waiting) or room < 200 or save_prefix:
             if warm:
                 continue
+            if room >= 200 and not save_prefix:
+                time_deferred_offset = offset
+                time_deferred_reason = "cpu" if process_time() - cpu_start >= 11.0 else "wall"
             if metrics is not None:
                 if save_prefix:
                     metrics["cfb_fact_reserve_ms"] = int(1000 * (end - tick))
@@ -1945,6 +1992,26 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             continue
     if probe:
         probe.mark("rows")
+    if (time_deferred_offset is not None and sport == "nhl" and not nhl_prices
+            and proofs is not None and room >= 200):
+        from . import nhl_refresh
+        carried_n, room = nhl_refresh.carry_deferred(
+            directory, ordered[time_deferred_offset:], as_of, room, events, players, memo,
+            history, path, split_db, split_ready, proofs, locks, failed_pids,
+            board=board,
+        )
+        if carried_n:
+            attached += carried_n
+            if metrics is not None:
+                metrics["nhl_deferred_carried"] = carried_n
+                for mkey in ("history_time_deferred",
+                             "nhl_" + time_deferred_reason + "_deferred" if large_nhl else ""):
+                    if mkey and mkey in metrics:
+                        left = metrics[mkey] - carried_n
+                        if left > 0:
+                            metrics[mkey] = left
+                        else:
+                            metrics.pop(mkey, None)
     # Spend only what the full-game pass left. A companion can never
     # evict another log. Keep the existing price, lock and evidence clock.
     if staged:

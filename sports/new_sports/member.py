@@ -833,6 +833,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             from . import nhl_reprice
             if nhl_reprice.enabled(env):
                 nhl_proofs.repricing = nhl_reprice.Bindings()
+        if nhl_proofs is not None:
+            from . import nhl_refresh
+            nhl_proofs.carry_context = (src, {k: v.copy() for k, v in feeds.items()}, nhl_refresh.carry_enabled(env))
         if nhl_proofs is not None and env.get("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1":
             nhl_proofs.board_source = (src, (feeds.get("underdog") or {}).copy())
         if env.get("SPORTS_NHL_POSITION_FORM_1227", "1") == "1":

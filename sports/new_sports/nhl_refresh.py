@@ -4,9 +4,13 @@ The worker sees the full official proof. The quote reader sees only completed
 games, their original cutoff and a binding to one exact provider market. A
 new worker generation supersedes *all* these facts, including on a refusal.
 """
+from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import re
+import sqlite3
+import time
 
 from offer_contracts import new_sports_prices as wire, nhl_period
 from . import member as m
@@ -14,6 +18,7 @@ from . import member as m
 
 NAME = ".nhl-standard-games-v1.bin"
 SWITCH = "SCOUT_NHL_HISTORY_1228"
+CARRY_SWITCH = "SPORTS_NHL_DEFERRED_CARRY_0101"
 LIMIT = 3 * 1024 * 1024
 LIFE = 20 * 60   # since the worker read, never since a price change
 BAD = (KeyError, ValueError, TypeError, AttributeError, IndexError, OSError, OverflowError, RecursionError)
@@ -23,16 +28,74 @@ FIELDS = tuple(k for k in m.OFFER_KEYS if k not in ("line", "sides", "revision",
 UD_PLAYER = re.compile(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
+def carry_enabled(env=None):
+    src = os.environ if env is None else env
+    return (src.get(CARRY_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and os.getenv(CARRY_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and src.get(SWITCH, "1") == "1"
+            and src.get("SCOUT_QUOTE_HISTORY", "1") != "0"
+            and src.get("SCOUT_RESEARCH_1220", "1") != "0")
+
+
+def load_saved(directory):
+    """Read verified saved records from the last completed NHL build. Never raises."""
+    try:
+        with (directory / NAME).open("rb") as f:
+            checksum, raw = f.read(32), f.read(LIMIT)
+        if len(raw) + 32 > LIMIT or checksum != hashlib.sha256(raw).digest():
+            return None, {}
+        parsed = json.loads(raw)
+        if (not isinstance(parsed, list) or len(parsed) != 2
+                or not isinstance(parsed[0], str) or not isinstance(parsed[1], dict)
+                or len(parsed[1]) > m.MAX_ROWS):
+            return None, {}
+        wire.ts(parsed[0])
+        return parsed[0], parsed[1]
+    except BAD:
+        return None, {}
+
+
+def _unpack_record(checked, rec):
+    if not isinstance(rec, list) or len(rec) not in (7, 8):
+        return None
+    key, previous, stop, revision, price, linked, log = rec[:7]
+    read_at = rec[7] if len(rec) == 8 else checked
+    if (not isinstance(read_at, str) or not isinstance(log, dict)
+            or not isinstance(linked, list) or any(k not in IDS for k in linked)):
+        return None
+    read_ts = wire.ts(read_at)
+    if (type(stop) not in (int, float) or type(previous) not in (int, float)
+            or stop > read_ts + LIFE + 1e-6):
+        return None
+    return key, previous, stop, revision, price, linked, log, read_at, read_ts
+
+
+def saved_ages(directory):
+    """Scheduling hints only: {row_id: (read_ts, stop)} so oldest records are read first."""
+    checked, records = load_saved(directory)
+    if not checked or not records:
+        return {}
+    ages = {}
+    for rid, rec in records.items():
+        try:
+            unpacked = _unpack_record(checked, rec)
+            if unpacked:
+                ages[rid] = (unpacked[8], unpacked[2])
+        except BAD:
+            continue
+    return ages
+
+
 def _key(o):
     # Include offer ID, provider IDs, team, role, opponent, period and start.
     # Display names alone and retired/relisted IDs can never find a match.
     return wire.digest([o[k] for k in FIELDS])
 
 
-def _games(row, link, at):
+def _games(row, link, at, *, carried_at=None):
     o = row["offer"]
     if "forecast" in row:
-        if (o["scope"] != "full_game" or o["stat"] in ("pp_skater_fantasy", "fantasy_points")
+        if (carried_at is not None or o["scope"] != "full_game" or o["stat"] in ("pp_skater_fantasy", "fantasy_points")
                 or row["identity"]["source"] != "nhl" or not row["identity"]["proof_sha256"]
                 or row["join"]["forecast_receipt_id"] != row["forecast"]["id"]
                 or row["join"]["offer_revision"] != o["revision"]
@@ -45,9 +108,15 @@ def _games(row, link, at):
         # A pending quote is eligible only when this very worker resolved
         # today's skater and read the games himself (nhl_pending.observe).
         pending = row["quote"].get("missing_reason") == "refresh_pending"
-        if ((pending and wire.ts(raw["history_at"]) != at)
-                or (not pending and (row["quote"].get("missing_reason") or raw.get("history_at")))
-                or any(raw[k] != link[k] for k in IDS)
+        if carried_at is not None:
+            if (pending or row["quote"].get("missing_reason")
+                    or raw.get("history_at") != carried_at or wire.ts(carried_at) > at):
+                return
+            at = wire.ts(carried_at)
+        elif ((pending and wire.ts(raw["history_at"]) != at)
+                or (not pending and (row["quote"].get("missing_reason") or raw.get("history_at")))):
+            return
+        if (any(raw[k] != link[k] for k in IDS)
                 or any(raw[k] != o[k] for k in ("stat", "scope"))
                 or any(raw.get(k) for k in ("schedule_difference", "prior_only", "participants",
                                              "late_roster_at", "pregame_at", "pp_final", "nhl_1p"))):
@@ -81,9 +150,30 @@ class Proofs:
     """Worker only. Capture the clocks before the full proof is discarded."""
     def __init__(self):
         self.verified = {}
+        self.carried = {}
         self.links = {}
         self.board_source = self.board = None
+        self.carry_context = None
         self.repricing = None
+
+    def observe_carried(self, row, proof, orig_read_at, orig_stop, orig_log, linked):
+        try:
+            o = row["offer"]
+            facts = proof["proof"]
+            if (proof["source"] != "nhl"
+                    or not all(nhl_period.OFFICIAL.fullmatch(proof[k]) for k in IDS)
+                    or facts.get("roster_basis") or facts.get("delayed_slot")):
+                return
+            for k in IDS:
+                key = (k, o[k])
+                if self.links.setdefault(key, proof[k]) != proof[k]:
+                    self.links[key] = None
+            oldest = min(wire.ts(facts[k]) for k in ("event_observed_at", "player_observed_at"))
+            self.carried[row["row_id"]] = (
+                _key(o), oldest, {k: proof[k] for k in IDS}, orig_read_at, orig_stop, orig_log, list(linked)
+            )
+        except BAD:
+            return
 
     def observe(self, row, proof, at, receipt=None):
         from .settle import identity_problem
@@ -131,7 +221,14 @@ class Proofs:
         for row in rows:
             try:
                 rid, o = row["row_id"], row["offer"]
-                key, oldest, link = self.verified[rid]
+                if rid in self.verified:
+                    key, oldest, link = self.verified[rid]
+                    carried_entry = None
+                elif rid in self.carried:
+                    key, oldest, link, orig_read_at, orig_stop, orig_log, orig_linked = self.carried[rid]
+                    carried_entry = (orig_read_at, orig_stop, orig_log, orig_linked)
+                else:
+                    continue
                 meta = row.get("join") or row["quote"]
                 feed = doc["feeds"][o["platform"]]
                 if (key != _key(o) or rid != wire.rid(o) or not wire.valid(o) or o["variant"] != "standard"
@@ -145,21 +242,43 @@ class Proofs:
                         or meta.get("quote_observed_at", meta.get("observed_at")) != o["observed_at"]
                         or meta.get("quote_fresh", meta.get("fresh")) is not True):
                     continue
-                log = _games(row, link, at)
-                if log:
+                if carried_entry is not None:
+                    orig_read_at, orig_stop, orig_log, orig_linked = carried_entry
+                    orig_read_ts = wire.ts(orig_read_at)
+                    if ("forecast" in row or row["quote"].get("missing_reason")
+                            or not orig_read_ts <= at < wire.ts(meta["expires_at"]) < orig_stop <= orig_read_ts + LIFE
+                            or orig_stop > min(oldest, source_at) + m.SOURCE_MAX_AGE_S):
+                        continue
+                    log = _games(row, link, at, carried_at=orig_read_at)
+                    if not log or log != orig_log:
+                        continue
+                    linked = [k for k in IDS if k in row.get("link", {})]
+                    if linked != [k for k in orig_linked if k in IDS]:
+                        continue
+                    data = [key, wire.ts(o["observed_at"]), orig_stop, wire.digest(o["revision"]),
+                            wire.digest([o["line"], o["sides"]]), linked, log, orig_read_at]
+                else:
+                    log = _games(row, link, at)
+                    if not log:
+                        continue
                     stop = min(at + LIFE, min(oldest, source_at) + m.SOURCE_MAX_AGE_S)
-                    if self.board:
+                    read_at = doc["built_at"]
+                    if self.board and rid in self.board.used:
                         # Re-observing the same price cannot restart the independent game clock.
-                        stop = min(stop, self.board.used.get(rid, stop))
+                        stop = min(stop, self.board.used[rid])
+                        if carry_enabled() and self.board.previous < at:
+                            read_at = datetime.fromtimestamp(self.board.previous, timezone.utc).isoformat()
                     # Preserve exactly the official identifiers visible on the
                     # original card. A provider-only ID stays provider-only.
                     linked = IDS if "forecast" in row else [k for k in IDS if k in row.get("link", {})]
                     data = [key, wire.ts(o["observed_at"]), stop, wire.digest(o["revision"]),
                             wire.digest([o["line"], o["sides"]]), linked, log]
-                    size = len(m._canon(data)) + len(rid) + 6
-                    if size <= free:
-                        records[rid] = data
-                        free -= size
+                    if read_at != doc["built_at"]:
+                        data.append(read_at)
+                size = len(m._canon(data)) + len(rid) + 6
+                if size <= free:
+                    records[rid] = data
+                    free -= size
             except BAD:
                 continue
         _publish(directory / NAME, m._canon([doc["built_at"], records]).encode())
@@ -173,13 +292,16 @@ class Proofs:
         return len(records)
 
 
-def _fresh_origin(base, row, record, at):
+def _fresh_origin(base, row, record, at, checked):
     """Require the worker's exact row, even if its quote or model timer ended.
 
     A refusal, missing row, changed game log or different generation cannot
     authorize a new read. Only completed full-game values have their own clock.
     """
-    key, previous, stop, revision, price, linked, log = record
+    unpacked = _unpack_record(checked, record)
+    if not unpacked:
+        return False
+    key, previous, stop, revision, price, linked, log, read_at, read_ts = unpacked
     o = row["offer"]
     feed = base["feeds"][o["platform"]]
     meta = row.get("join") or row["quote"]
@@ -191,22 +313,287 @@ def _fresh_origin(base, row, record, at):
             or price != wire.digest([o["line"], o["sides"]]) or revision != wire.digest(o["revision"])
             or feed["state"] != "ok" or wire.ts(feed["at"]) != previous
             or not 0 <= at - previous < m.QUOTE_MAX_AGE_S
-            or not source <= at < stop <= source + m.SOURCE_MAX_AGE_S
+            or not source <= at or not read_ts <= at < stop <= min(read_ts + LIFE, source + m.SOURCE_MAX_AGE_S)
             or meta.get("quote_fresh", meta.get("fresh")) is not True
             or meta.get("quote_observed_at", meta.get("observed_at")) != o["observed_at"]
             or not wire.ts(meta["evaluated_at"]) == at < wire.ts(meta["expires_at"])):
         return False
     if "forecast" in row:
+        if len(record) != 7:
+            return False
         model = base["model"]
         if (row["forecast"]["version"] != model["version"] or meta["model_version"] != model["version"]
                 or row["forecast"]["artifact_sha256"] != model["artifact_sha256"]
                 or meta["artifact_sha256"] != model["artifact_sha256"]):
             return False
         original = {k: row["identity"][k] for k in IDS}
+        carried_at = None
     else:
         original = row.get("link", {})
+        carried_at = read_at if len(record) == 8 else None
     return (original == {k: log[k] for k in linked}
-            and _games(row, {k: log[k] for k in IDS}, at) == log)
+            and _games(row, {k: log[k] for k in IDS}, at, carried_at=carried_at) == log)
+
+
+def _check_db_fresh(history, db_path, pid_reads, cutoff_iso, deadline):
+    """Return subset of pids verified to have no newer observation, game, or import.
+
+    Uses covering indexes only (zero table payload reads). Fails closed on any
+    DB error, missing table, active availability correction, or deadline stop.
+    """
+    if not pid_reads or not db_path.is_file():
+        return set()
+    con = None
+    close_con = False
+    try:
+        rate_snap = getattr(history, "rate_snapshot", None)
+        if callable(rate_snap):
+            con = rate_snap(db_path)
+        if con is None:
+            from . import source_archive
+            con = source_archive.ra._ro(db_path)
+            close_con = True
+            con.execute("PRAGMA busy_timeout=100")
+            con.execute("BEGIN")
+        names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "observations" not in names:
+            return set()
+        min_read = min(pid_reads.values())
+        if "import_availability_corrections" in names:
+            corr = con.execute("SELECT MAX(corrected_at) FROM import_availability_corrections").fetchone()
+            if corr and corr[0] and corr[0] > min_read:
+                return set()
+        has_import = "import_availability" in names
+        verified = set()
+        pids = list(pid_reads)
+        con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 512)
+        try:
+            for i in range(0, len(pids), 64):
+                if time.monotonic() >= deadline:
+                    break
+                chunk = pids[i:i + 64]
+                marks = ",".join("?" * len(chunk))
+                obs_rows = dict(con.execute(
+                    "SELECT player, MAX(observed) FROM observations INDEXED BY revision_latest "
+                    "WHERE sport='nhl' AND player IN (" + marks + ") GROUP BY player",
+                    chunk,
+                ).fetchall())
+                if time.monotonic() >= deadline:
+                    break
+                start_rows = dict(con.execute(
+                    "SELECT player, MAX(start) FROM observations INDEXED BY player_history "
+                    "WHERE sport='nhl' AND player IN (" + marks + ") AND start<? GROUP BY player",
+                    (*chunk, cutoff_iso),
+                ).fetchall())
+                if time.monotonic() >= deadline:
+                    break
+                newly_imported = set()
+                if has_import:
+                    chunk_min = min(pid_reads[p] for p in chunk)
+                    newly_imported = {
+                        r[0] for r in con.execute(
+                            "SELECT DISTINCT o.player FROM observations o INDEXED BY revision_latest "
+                            "JOIN import_availability i ON i.revision=o.revision "
+                            "WHERE o.sport='nhl' AND o.player IN (" + marks + ") "
+                            "AND i.imported_at>? AND i.imported_at<=?",
+                            (*chunk, chunk_min, cutoff_iso),
+                        ).fetchall()
+                    }
+                    if time.monotonic() >= deadline:
+                        break
+                for pid in chunk:
+                    orig_iso = pid_reads[pid]
+                    orig_ts = wire.ts(orig_iso)
+                    max_obs = obs_rows.get(pid)
+                    max_start = start_rows.get(pid)
+                    if (max_obs and max_start and wire.ts(max_obs) <= orig_ts and wire.ts(max_start) < orig_ts
+                            and pid not in newly_imported):
+                        verified.add(pid)
+        finally:
+            con.set_progress_handler(None, 0)
+        return verified
+    except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError):
+        return set()
+    finally:
+        if close_con and con is not None:
+            try:
+                con.close()
+            except sqlite3.Error:
+                pass
+
+
+def _valid_saved_log(log, o, orig_read_ts):
+    games = log.get("games")
+    if (not isinstance(games, list) or not 0 < len(games) <= m.HISTORY_MAX
+            or not all(nhl_period.OFFICIAL.fullmatch(str(log.get(k) or "")) for k in IDS)
+            or log.get("stat") != o["stat"] or log.get("scope") != o["scope"]
+            or any(log.get(k) for k in ("point", "schedule_difference", "prior_only", "participants",
+                                        "late_roster_at", "pregame_at", "pp_final", "nhl_1p", "history_at"))):
+        return False
+    if o["scope"] != "full_game" and not (
+            o["platform"] == wire.UD and o["scope"] == "first_period"
+            and o["stat"] == "shots_on_goal" and log.get("verified_splits") is True):
+        return False
+    seen = {log["event_id"]}
+    before = orig_read_ts
+    for item in games:
+        if not isinstance(item, list) or len(item) != 4:
+            return False
+        eid, start, opponent, value = item
+        when = wire.ts(start)
+        if (not nhl_period.OFFICIAL.fullmatch(str(eid)) or eid in seen or when >= before
+                or not m._num(value) or opponent is not None and type(opponent) not in (str, int)):
+            return False
+        seen.add(eid)
+        before = when
+    return True
+
+
+def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo, history, path,
+                   split_db, split_ready, proofs, locks, failed_pids, *, board=None, deadline=None):
+    """Carry verified saved histories for rows deferred ONLY for time.
+
+    Never carries grade, chance, stake, price, odds, or projection; never extends
+    the original read time or stop; requires current roster/fixture verification
+    and no newer finished game or revision for that player.
+    """
+    if not deferred_rows or room < 200 or proofs is None:
+        return 0, room
+    if proofs.carry_context is not None:
+        source_at, feeds, enabled = proofs.carry_context
+        if not enabled:
+            return 0, room
+    else:
+        if not carry_enabled() or not proofs.board_source:
+            return 0, room
+        source_at, ud_feed = proofs.board_source
+        feeds = {wire.UD: ud_feed} if isinstance(ud_feed, dict) else {}
+    try:
+        at = wire.ts(as_of)
+        evaluated = m._instant(as_of)
+    except BAD:
+        return 0, room
+    if source_at is None or not 0 <= at - source_at < m.SOURCE_MAX_AGE_S:
+        return 0, room
+    checked, saved = load_saved(directory)
+    if not checked or not saved:
+        return 0, room
+    stop_clock = deadline if deadline is not None else (time.monotonic() + 0.35)
+    from offer_contracts import nhl_market
+    from . import identity, nhl_position, splits, store
+    from .settle import identity_problem
+
+    candidates = []
+    box_reads, split_reads = {}, {}
+    for row in deferred_rows:
+        if time.monotonic() >= stop_clock:
+            break
+        try:
+            rid = row.get("row_id")
+            if (rid not in saved or "forecast" in row or "research_log" in row
+                    or row.get("price_ladder_only") or row.get("source_lock") or row.get("inferred_roster")
+                    or (board is not None and rid in board.used)):
+                continue
+            o, q = row["offer"], row.get("quote")
+            if (not isinstance(q, dict) or q.get("fresh") is not True or q.get("missing_reason")
+                    or q.get("history_requirement") or q.get("evaluated_at") != as_of
+                    or q.get("observed_at") != o.get("observed_at")
+                    or o.get("variant") != "standard" or rid != wire.rid(o) or not wire.valid(o)
+                    or (o["platform"], o["event_id"]) in locks):
+                continue
+            feed = feeds.get(o["platform"])
+            seen = wire.ts(o["observed_at"])
+            exp = wire.ts(q["expires_at"])
+            start_ts = wire.ts(o["start"])
+            if (not isinstance(feed, dict) or feed.get("state") != "ok" or wire.ts(feed["at"]) != seen
+                    or not m._offer_ok("nhl", o["platform"], o, evaluated, {})):
+                continue
+            unpacked = _unpack_record(checked, saved[rid])
+            if not unpacked:
+                continue
+            key, previous, stop, revision, price, linked, log, orig_read_at, orig_read_ts = unpacked
+            same = price == wire.digest([o["line"], o["sides"]])
+            if (key != _key(o) or not orig_read_ts <= at < exp < stop <= orig_read_ts + LIFE
+                    or not previous <= seen <= at or exp > min(start_ts, seen + m.QUOTE_MAX_AGE_S)
+                    or stop > source_at + m.SOURCE_MAX_AGE_S
+                    or same != (revision == wire.digest(o["revision"])) or (not same and previous == seen)
+                    or not _valid_saved_log(log, o, orig_read_ts)):
+                continue
+            pid, eid = log["player_id"], log["event_id"]
+            if pid in failed_pids or any(row.get("link", {}).get(k, log[k]) != log[k] for k in IDS):
+                continue
+            needs_split = bool(log.get("verified_splits") or splits.supported("nhl", o))
+            if needs_split and not split_ready:
+                continue
+            if o["stat"] == nhl_market.STAT and (not same or not nhl_market.eligible(o)):
+                continue
+            proof = identity.resolve(o, events, players, now=as_of, memo=memo)
+            if not proof.get("resolved"):
+                continue
+            facts = proof["proof"]
+            if (proof["source"] != "nhl" or proof.get("checked_at") != as_of
+                    or identity_problem(o, proof, at=as_of)
+                    or facts.get("roster_basis") or facts.get("delayed_slot")
+                    or proof["player_id"] != pid or proof["event_id"] != eid
+                    or wire.ts(proof["source_start"]) != start_ts
+                    or proof["role"] not in ROLES.get(o["role"], ())
+                    or (nhl_market.precise(o["platform"], o["stat"], o["scope"]) and proof["role"] == "G")
+                    or not proof["team_id"] or not proof["opponent_id"]
+                    or str(proof["team_id"]) == str(proof["opponent_id"])
+                    or any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS)
+                    or not nhl_position.unique_roster(o, proof, players, events)):
+                continue
+            oldest = min(wire.ts(facts[k]) for k in ("event_observed_at", "player_observed_at"))
+            if not 0 <= at - oldest < m.SOURCE_MAX_AGE_S or stop > oldest + m.SOURCE_MAX_AGE_S:
+                continue
+            orig_iso = store._instant(orig_read_at)
+            box_reads[pid] = min(box_reads.get(pid, orig_iso), orig_iso)
+            if needs_split:
+                split_reads[pid] = min(split_reads.get(pid, orig_iso), orig_iso)
+            candidates.append((row, proof, orig_read_at, stop, log, linked, needs_split))
+        except BAD:
+            continue
+    if not candidates or time.monotonic() >= stop_clock:
+        return 0, room
+    cutoff_iso = store._instant(as_of)
+    fresh_box = _check_db_fresh(history, path, box_reads, cutoff_iso, stop_clock)
+    if not fresh_box:
+        return 0, room
+    fresh_split = (_check_db_fresh(history, split_db, split_reads, cutoff_iso, stop_clock)
+                   if split_reads and time.monotonic() < stop_clock else set())
+    carried = 0
+    for row, proof, orig_read_at, stop, log, linked, needs_split in candidates:
+        if room < 200 or time.monotonic() >= stop_clock:
+            break
+        try:
+            pid = log["player_id"]
+            if pid not in fresh_box or (needs_split and pid not in fresh_split):
+                continue
+            o = row["offer"]
+            if any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS):
+                continue
+            carried_log = dict(log, history_at=orig_read_at)
+            add_link = {k: log[k] for k in linked} if linked and not row.get("link") else None
+            if add_link and not all(row.get("link", {}).get(k, add_link[k]) == add_link[k] for k in add_link):
+                continue
+            if o["stat"] == nhl_market.STAT:
+                probe_row = dict(row, research_log=carried_log, **({"link": add_link} if add_link else {}))
+                if not nhl_market.checked(probe_row):
+                    continue
+            needed = len(m._canon(carried_log).encode()) + 40
+            if add_link:
+                needed += len(m._canon(add_link).encode()) + 12
+            if needed > room:
+                continue
+            row["research_log"] = carried_log
+            if add_link:
+                row["link"] = add_link
+            proofs.observe_carried(row, proof, orig_read_at, stop, log, [k for k in IDS if k in row.get("link", {})])
+            room -= needed
+            carried += 1
+        except BAD:
+            continue
+    return carried, room
 
 
 def restore(directory, doc, generation, now, *, base=None, captures=None):
@@ -244,7 +631,10 @@ def restore(directory, doc, generation, now, *, base=None, captures=None):
                 continue
             if quote_only and "research_log" in row:
                 continue
-            key, previous, stop, revision, price, linked, log = records[rid]
+            unpacked = _unpack_record(checked, records[rid])
+            if not unpacked:
+                continue
+            key, previous, stop, revision, price, linked, log, read_at, read_ts = unpacked
             seen = wire.ts(o["observed_at"])
             # Evidence must remain valid for the entire life of this live quote,
             # including cached cards. Price changes require a new revision.
@@ -252,16 +642,17 @@ def restore(directory, doc, generation, now, *, base=None, captures=None):
             if (key != _key(o) or not wire.valid(o) or rid != wire.rid(o)
                     or q["fresh"] is not True or q["observed_at"] != o["observed_at"]
                     or doc["feeds"][o["platform"]]["state"] != "ok" or wire.ts(doc["feeds"][o["platform"]]["at"]) != seen
-                    or not previous <= seen <= wire.ts(q["evaluated_at"]) <= now.timestamp() < wire.ts(q["expires_at"]) < stop <= at + LIFE
+                    or not read_ts <= at
+                    or not previous <= seen <= wire.ts(q["evaluated_at"]) <= now.timestamp() < wire.ts(q["expires_at"]) < stop <= min(at, read_ts) + LIFE
                     or wire.ts(q["expires_at"]) > min(wire.ts(o["start"]), seen + m.QUOTE_MAX_AGE_S)
                     or same != (revision == wire.digest(o["revision"])) or not same and previous == seen
                     or not all(nhl_period.OFFICIAL.fullmatch(log[k]) for k in IDS)
                     or any(log[k] != o[k] for k in ("stat", "scope"))):
                 continue
             extra = {"link": {k: log[k] for k in linked}} if linked else {}
-            history = dict(log, history_at=checked)
+            history = dict(log, history_at=read_at)
             if "research_log" not in row:
-                if not quote_only and not _fresh_origin(base, original[rid], records[rid], at):
+                if not quote_only and not _fresh_origin(base, original[rid], records[rid], at, checked):
                     continue
                 extra["research_log"] = history
             elif not extra or row["research_log"] != history:

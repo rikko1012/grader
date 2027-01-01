@@ -291,7 +291,8 @@ def _past(sport, row, previous, now, *, relisted=False, doc=None):
     else:
         info = previous["quote"]
         proof = previous["research_log"]
-        if (not info["fresh"] or info.get("missing_reason") or proof.get("schedule_difference") or proof.get("prior_only")
+        if (not info["fresh"] or info.get("missing_reason") or proof.get("history_at")
+                or proof.get("schedule_difference") or proof.get("prior_only")
                 or proof.get("participants") or proof.get("late_roster_at") or proof.get("pregame_at")
                 or (proof["stat"], proof["scope"]) != (o["stat"], o["scope"])
                 or any((previous.get("link") or {}).get(k,proof[k]) != proof[k]
