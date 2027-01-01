@@ -289,19 +289,26 @@ def archive_part(con, adir, prefix, tbl, cols, rows, change_sql, change_params, 
     return {"file": name, "rows": len(rows), "bytes": size}
 
 
-def verify(con, adir, stamp=True):
+def verify(con, adir, stamp=True, after=None, until=None):
     """Re-read every manifest-listed file: row count and sha256 must match. Stamps verified_at when all are good.
-    -> {"files", "rows", "bad": [...], "mb"}."""
+    -> {"files", "rows", "bad": [...], "mb"}.
+    after / until (verify-resume-0101): one part of a check, as in sports/archive.py verify; never stamps."""
     adir = Path(adir)
     out = {"files": 0, "rows": 0, "bad": [], "mb": 0.0}
     try:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='exp_archive'").fetchone():
             return out  # a fresh store need not have started archiving
-        listed = con.execute("SELECT file, rows, sha256, bytes FROM exp_archive ORDER BY id").fetchall()
+        listed = con.execute("SELECT file, rows, sha256, bytes, id FROM exp_archive WHERE id > ? ORDER BY id",
+                             (after or 0,)).fetchall()
     except sqlite3.Error as exc:
         out["bad"].append({"error": "manifest_unreadable", "kind": type(exc).__name__})
         return out
-    for name, rows, sha, size in listed:
+    for name, rows, sha, size, fid in listed:
+        if until is not None:
+            if out["files"] and time.monotonic() >= until:
+                out["more"] = True
+                break
+            out["last"] = fid
         try:
             n, d = _read(adir / name)
             if n != rows or d != sha:
@@ -312,7 +319,7 @@ def verify(con, adir, stamp=True):
         out["rows"] += rows
         out["mb"] += (size or 0) / 1048576
     out["mb"] = round(out["mb"], 2)
-    if stamp and not out["bad"] and listed:
+    if stamp and until is None and not out["bad"] and listed:
         con.execute("UPDATE exp_archive SET verified_at = ?", (now_s(),))
         con.commit()
     return out

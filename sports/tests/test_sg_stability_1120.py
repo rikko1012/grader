@@ -738,9 +738,9 @@ def test_verify_round_respects_its_budget_and_rotates_stalest_first(tmp_path, mo
     calls = []
     real = expansion_compact._verify_one
 
-    def slow(d, n):
+    def slow(d, n, **part):
         calls.append(n)
-        out = real(d, n)
+        out = real(d, n, **part)
         out['seconds'] = 5.0
         return out
     monkeypatch.setattr(expansion_compact, '_verify_one', slow)
