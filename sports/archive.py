@@ -1121,6 +1121,9 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
         **({"lock": end - t_lock} if warm else {})}}
 
 
+_ORIG_ARCHIVE_PART = _archive_part
+
+
 def _archive_parts_batch(con, specs, now_s, kinds=("offer",), adir=None, label="offer", preset=6, warm=False):
     """Archive 1..N parts (each <= PART_ROWS into its own verified .jsonl.xz file so the archive read LRU stays
     small) using ONE combined BEGIN IMMEDIATE commit (manifest + arch-2 index + sorted-rid DELETE).
@@ -1766,7 +1769,8 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
     marks = {}                                          # batch -> the resume key from before it
     held, emitted, batch, slowest, exhausted, wrapped = set(), set(), 0, 0.0, False, False
     disk0101 = disk_room_0101_on()
-    batch_cap = _batch_parts() if (disk0101 and archive_batch_0101_on() and do_batch is not None) else 1
+    batch_cap = _batch_parts() if (disk0101 and archive_batch_0101_on() and do_batch is not None
+                                   and _archive_part is _ORIG_ARCHIVE_PART) else 1
     parts_written, parts_total_s = 0, 0.0
     refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}
     skip = {int(k) for k, v in refused.items() if v >= REFUSE_AFTER}
