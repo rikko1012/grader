@@ -264,19 +264,25 @@ def _nhl_prioritize_shown(rows, as_of, boxes, details, prev_shown, sibling_keys)
     primed_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
     cold_shown.sort(key=lambda b: not _nhl_has_sibling(b, sibling_keys))
 
+    # A page already in memory costs no seek. Rows that missed the last build but
+    # are ready now go right after the shown ones: behind the slow reads, one bad
+    # build would keep hiding exactly the rows it had dropped.
+    primed_extra = [b for b in extra if _nhl_batch_is_primed(b, boxes, details)]
+    extra = [b for b in extra if not _nhl_batch_is_primed(b, boxes, details)]
+    ready = primed_shown + primed_extra
     if extra:
-        # Preserve a rotating turn for never-read rows so new rows cannot starve,
-        # placed AFTER zero-seek primed previously-shown rows so a slow cold seek
-        # can never cut off histories members already had.
-        at = int(identity.instant(as_of).timestamp()) // 60 % len(extra)
-        rot = extra.pop(at)
-        if primed_shown:
-            ordered_groups = primed_shown + [rot] + cold_shown + extra
+        # A slow read of a new row takes the place of a slow read members already
+        # saw. So it gets its early turn every fourth minute, else the last one,
+        # and never ahead of a ready page. The rotation still reaches every group.
+        minute = int(identity.instant(as_of).timestamp()) // 60
+        rot = extra.pop(minute // 4 % len(extra))
+        if minute % 4:
+            cold_shown.append(rot)
+        elif ready:
+            cold_shown.insert(0, rot)
         else:
             cold_shown.insert(min(4, len(cold_shown)), rot)
-            ordered_groups = cold_shown + extra
-    else:
-        ordered_groups = primed_shown + cold_shown
+    ordered_groups = ready + cold_shown + extra
     return [r for g in ordered_groups for r in g]
 
 

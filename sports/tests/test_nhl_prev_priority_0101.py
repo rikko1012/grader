@@ -132,7 +132,7 @@ def test_rotating_turn_preserves_unread_extra_rows_across_minutes(tmp_path, monk
 
     # Primed case: all 72 zero-seek previously-shown rows come first, then the rotating unread extra group
     rotated_primed = set()
-    for minute in range(16):
+    for minute in range(64):
         at = (datetime.fromisoformat(ASOF) + timedelta(minutes=minute)).isoformat()
         ordered = mr._nhl_prioritize_shown(hist_rows, at, primed_ids, primed_ids, prev_ids, frozenset())
         assert all(r["row_id"] in prev_ids for r in ordered[:72])
@@ -143,13 +143,32 @@ def test_rotating_turn_preserves_unread_extra_rows_across_minutes(tmp_path, monk
 
     # Cold case: first 4 previously-shown groups (12 rows), then rotating unread extra group
     rotated_cold = set()
-    for minute in range(16):
+    for minute in range(64):
         at = (datetime.fromisoformat(ASOF) + timedelta(minutes=minute)).isoformat()
         ordered = mr._nhl_prioritize_shown(hist_rows, at, frozenset(), frozenset(), prev_ids, frozenset())
-        assert all(r["row_id"] in prev_ids for r in ordered[:12])
-        assert ordered[12]["row_id"] not in prev_ids
-        rotated_cold.add(ordered[12]["link"]["player_id"])
+        # Every fourth minute the new group comes after four shown groups, else after all of them
+        spot = 12 if (int(datetime.fromisoformat(at).timestamp()) // 60) % 4 == 0 else 72
+        assert all(r["row_id"] in prev_ids for r in ordered[:spot])
+        assert ordered[spot]["row_id"] not in prev_ids
+        if spot == 12:
+            rotated_cold.add(ordered[12]["link"]["player_id"])
     assert len(rotated_cold) == 16
+
+
+def test_ready_rows_the_last_build_dropped_never_wait_behind_slow_reads(tmp_path, monkeypatch):
+    """One bad build drops rows from the saved list. Their pages are ready again in
+    the next build, so they must not be treated like slow new rows."""
+    monkeypatch.setenv("SPORTS_NHL_PREV_PRIORITY_0101", "1")
+    _, rows, _, _, _ = _paired_slate(tmp_path, monkeypatch)
+    hist = rows[:120]
+    skater = lambda r: int(r["link"]["player_id"].rsplit(":", 1)[1]) - 500
+    prev = {r["row_id"] for r in hist if skater(r) < 20}
+    warm = {f"nhl:nhl:{500 + i}" for i in range(10, 30)}          # 10 shown and 10 dropped skaters are ready
+    for minute in range(8):
+        at = (datetime.fromisoformat(ASOF) + timedelta(minutes=minute)).isoformat()
+        order = [skater(r) for r in mr._nhl_prioritize_shown(hist, at, warm, warm, prev, frozenset())]
+        assert set(order[:30]) == set(range(10, 20)) and set(order[30:60]) == set(range(20, 30))
+        assert sorted(order) == sorted(map(skater, hist))
 
 
 def test_switch_off_is_byte_identical_to_baseline(tmp_path, monkeypatch):
