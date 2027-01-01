@@ -6,11 +6,6 @@ from sports.new_sports import member_research as mr, price_options
 from sports.tests import test_nhl_pp_turns_1230 as turns
 from sports.tests.test_nhl_pp_turns_1230 import clock, db  # noqa: F401
 
-
-@pytest.fixture(autouse=True)
-def _three_second_turn(monkeypatch):
-    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
-
 SWITCH = "SPORTS_NHL_PP_COLD_SPARE_1231"
 
 

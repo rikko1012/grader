@@ -1205,8 +1205,7 @@ def child_nice(spec, env=None):
     """POSIX nice increment for a spawned child (0 = web/API parent).
 
     Member builders and live quote collectors get nice 5 (CFS weight 335);
-    the NBA / NFL / Kalshi reads and the cleanup pass, which hold the canonical store, too;
-    ordinary operational jobs (settle) stay at nice 10 (weight 110);
+    ordinary operational jobs (settle, ingest) stay at nice 10 (weight 110);
     heavy background/maintenance jobs (archive-verify, results-public,
     results-ledger, grades-daily, model-report, history, prebuilt, sheets,
     shadow, etc.) run at BG_NICE.
@@ -1228,10 +1227,6 @@ def child_nice(spec, env=None):
     if mod == "sports.worker" and sub == "books":
         return 5
     if mod in ("sports.picks", "sports.slips") and sub == "ingest":
-        return 5
-    # nice-hold-0101: these hold the canonical store. At nice 10 the NFL read took 197 s for 19 s of processor time (live
-    # 2027-01-01 20:36Z) and every later NBA / NFL read waited for it: 2 NFL reads in 45 minutes. SPORTS_NICE_HOLD_0101=0: 10.
-    if ((mod == "sports.worker" and sub == "ingest") or (mod == "sports.archive" and sub == "pass")) and _flag_on("SPORTS_NICE_HOLD_0101", True, env):
         return 5
     if mod in _NICE_BG_MODULES:
         return BG_NICE

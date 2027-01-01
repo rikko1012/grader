@@ -12,11 +12,6 @@ from sports.tests.test_nhl_pp_facts_1227 import db  # noqa: F401
 from sports.tests.test_pp_nhl_period_research_1226 import NOW, START, item, offer, rows, setup
 
 
-@pytest.fixture(autouse=True)
-def _three_second_turn(monkeypatch):
-    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
-
-
 def _slate(db, monkeypatch):
     # 153 skaters play within the hour (594 full + 286 first periods).
     # 270 play later (786 + 418). Provider rows arrive by market, not skater.

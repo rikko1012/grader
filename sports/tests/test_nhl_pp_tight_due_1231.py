@@ -8,11 +8,6 @@ from sports.tests.test_nhl_pp_spare_1231 import run
 from sports.tests.test_nhl_pp_tight_marks_1231 import replay, seed
 from sports.tests.test_nhl_pp_turns_1230 import NOW, board, clock, db  # noqa: F401
 
-
-@pytest.fixture(autouse=True)
-def _three_second_turn(monkeypatch):
-    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
-
 SWITCH = "SPORTS_NHL_PP_WORKER_DUE_1231"
 
 
