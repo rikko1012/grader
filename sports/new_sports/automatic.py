@@ -6,6 +6,7 @@ does NOT yet run odds, projections or settlement; those require separate adapter
 """
 import argparse
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -146,6 +147,9 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
             interval=300 if not complete or kind in ('backfill','archive') else 900 if kind in ('recent','entities') else 1800
             if kind=='entities' and report.get('needs_calendar_followup'):
                 interval=300  # use the normal incomplete cadence until new fixture dates have been seen
+            if (sport=='nhl' and kind=='entities' and report.get('events')==0
+                    and os.getenv('SPORTS_NHL_PP_ROSTER_ROOM_0101','1')=='1'):
+                interval=300  # a date whose games have all begun must not hold the next date back for a quarter of an hour
             if kind=='archive' and report.get('year_cycle_complete'):interval=86400
             if kind=='splits':interval=1800 if complete else 30
             if kind=='late_boxes':interval=300 if report.get('errors') else 60
