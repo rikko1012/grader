@@ -24,6 +24,14 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    # These fixtures independently verify the NHL wire and its member view.
+    "tests/test_nhl_reverified_view_0101.py": {
+        "sports.new_sports.current_quotes", "sports.new_sports.identity", "sports.new_sports.member",
+        "sports.tests.test_nhl_pending_form_1226.NOW", "sports.tests.test_nhl_pending_form_1226.at",
+        "sports.tests.test_nhl_pending_form_1226.facts", "sports.tests.test_nhl_position_1227.seal"},
+    "tests/test_nhl_reverified_wire_0101.py": {
+        "sports.new_sports.current_quotes", "sports.new_sports.identity",
+        "sports.new_sports.member", "sports.new_sports.underdog"},
     # The two-sided NHL receipt tests exercise real sports-side snapshots and web readers.
     "tests/test_nhl_full_both_1231.py": {
         "sports.new_sports.member", "sports.new_sports.nhl_full",
