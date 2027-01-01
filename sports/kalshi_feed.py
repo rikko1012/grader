@@ -68,6 +68,7 @@ CLOSED_S = 3600.                        # how long a closed market is remembered
 RECHECK_S, AFTER_BREAK_S, EMPTY_S = 6 * 3600., 1800., 86400.
 FIND_GAP_S = 20.                        # at most three discovery reads a minute, behind the shared gate
 WAIT = {"limited": (30., 900.), "key": (900., 3600.), "other": (2., 300.)}
+KEYED = "_SCOUT_KALSHI_KEYED"           # the service's "1" or "0" to its workers, which never get the key (scheduler._child_env)
 SPOOL, CATALOGUE = "kalshi_feed.db", "kalshi_series.json"
 STATE_FRESH_S = 60.
 _WANTED = re.compile(r'"(?:market_ticker|event_ticker|series_ticker)"\s*:\s*"(KX[A-Z0-9]+)')
@@ -104,6 +105,11 @@ def on(env=None):
 def has_key(env=None):
     env = os.environ if env is None else env
     return all((env.get(k) or "").strip() for k in SECRETS)
+
+
+def keyed(env=None):
+    """May the saved prices be read? With the key, or in a worker with the service's yes. Without: a store left from before is not looked at."""
+    return has_key(env) or (os.environ if env is None else env).get(KEYED) == "1"
 
 
 def grades_on(env=None):
@@ -164,8 +170,10 @@ def _open(path=None):
 
 
 def status(now=None):
-    """Counts, ages and our own fixed words. {} while the feed has never run."""
+    """Counts, ages and our own fixed words. Without the key only the three switches: the store is not looked at."""
     out = {"on": on(), "key": has_key(), "grades": grades_on()}
+    if not keyed():
+        return out
     try:
         if not _path().exists():
             return out
@@ -207,7 +215,7 @@ def read(leagues, now=None, max_age=900.):
 def closed(now=None):
     """{ticker: when we learned that this market closed, or that its line or player changed}. A price read before that is not one any more."""
     now = time.time() if now is None else now
-    if not on() or not _path().exists():
+    if not on() or not keyed() or not _path().exists():
         return {}
     try:
         with closing(sqlite3.connect(_path().resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
@@ -223,7 +231,7 @@ def live_body(now=None):
     """The NBA and NFL prices for the web service's Kalshi tab, made at most once in 20 seconds however often it is asked."""
     now = time.time() if now is None else now
     with _BODY_LOCK:
-        if not 0 <= now - _BODY["at"] < 20:
+        if not keyed() or not 0 <= now - _BODY["at"] < 20:
             (state, rows), gone, out = read(("nba", "nfl"), now), closed(now), []
             keep = ("league", "series", "ticker", "event_ticker", "yes_sub_title", "title", "floor_strike", "strike_type", "status", "yes_ask_dollars", "no_ask_dollars",
                     "yes_ask_size_fp", "yes_bid_size_fp", "close_time", "occurrence_datetime", "expected_expiration_time", "seen")

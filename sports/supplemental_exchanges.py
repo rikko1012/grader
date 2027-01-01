@@ -139,7 +139,7 @@ def _streamed(sport, now, rows):
     stream saw close, or whose newest state is no valid price, leaves. The saved file is not touched."""
     from price_contracts import kalshi_contract
     from sports import kalshi_feed
-    if not kalshi_feed.on():
+    if not (kalshi_feed.on() and kalshi_feed.keyed()):          # no key: a store left from before is not read, nor what was read of it
         return rows
     made, live, listed, catalog, ended = _STREAM.get(sport) or (0, {}, 0, None, {})
     if not 0 <= now - made < 30:

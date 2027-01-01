@@ -1771,6 +1771,7 @@ def start_kalshi_feed():
 
 def serve(host="0.0.0.0", port=None):
     port = int(port or os.environ.get("PORT", "10000"))
+    os.environ.pop("_SCOUT_KALSHI_KEYED", None)         # kalshi_feed.KEYED is this service's word to its workers: here only the key counts
     tune_allocator()                                    # sched-sweep-1212: before the request threads start
     srv = Server((host, port))
     boot = service_life.boot(VERSION)                   # names the previous exit (or "unclean") on disk + in ops

@@ -41,6 +41,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CACHE_DB", tmp_path / "cache.db")
     for k in ("SPORTS_KALSHI_FEED", "SPORTS_KALSHI_FEED_GRADES", *kf.SECRETS):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv(kf.KEYED, "1")           # a worker: no key, but the service's yes (without it: test_kalshi_key_removed_1231)
     return tmp_path
 
 
