@@ -364,10 +364,16 @@ def test_layout2_loading_error_and_missing_image(browser, env, monkeypatch, size
         def old_price(route):
             resp = route.fetch()
             doc = resp.json()
+            aged = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
             if isinstance(doc.get("record"), dict) and isinstance(doc["record"].get("offer"), dict):
-                doc["record"]["offer"]["seen_at"] = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                doc["record"]["offer"]["seen_at"] = aged
+            if isinstance(doc.get("records"), list):
+                for rec in doc["records"]:
+                    if isinstance(rec, dict) and isinstance(rec.get("offer"), dict):
+                        rec["offer"]["seen_at"] = aged
             route.fulfill(response=resp, body=_json.dumps(doc), headers={**resp.headers, "content-type": "application/json"})
         p.route("**/api/upgrade/line?*", old_price)
+        p.route("**/api/upgrade/board*", old_price)
         p.reload()
         p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
         p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")

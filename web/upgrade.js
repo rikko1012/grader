@@ -4021,6 +4021,7 @@
     // A display read shares one receipt between the card and research. Ticket checks still use their own API call.
     window.scoutTeamRead = sport => apiOnce("team-odds?sport=" + encodeURIComponent(sport), undefined, false, true);
     window.scoutCardsReady = R.me.features?.cards_ready !== false;      /* cards-1222: the card files follow the same switch */
+    window.scoutPolish0101 = R.me.features?.polish_0101 !== false;      /* polish-0101: card shift & phone alert Back */
     try {
       await window.scoutStylesReady;
       /* a file that did not arrive is asked for under another address: a browser may remember that the first one failed */

@@ -455,6 +455,11 @@
       noted = at;
     }
     on(center, 'scroll', function () { noted = ''; });         /* a place holds until the list moves */
+    on(D, 'scout:board-land', function () {
+      if (W.scoutPolish0101 === false) return;
+      if (bringing) bringing();
+      delete left[slot('hub-board-section')];
+    });
     /* the first frames follow what the page still changes above it; a page that is still filling takes its place as soon as it is long
        enough, unless something else moves it first */
     function bring(id, from) {

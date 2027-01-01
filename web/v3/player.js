@@ -733,6 +733,8 @@
     var team = r.player.team || (r.sport === 'tennis' ? r.player.name || '' : ''), opp = oppOf(r);   /* tennis: the player is the side */
     if (!team && !opp) return '';
     var to = teamOdds(r);
+    var toWait = !to && window.scoutPolish0101 !== false && TO_SPORTS[r.sport] && window.scoutTeamRead
+      && r.event.status !== 'started' && (!TO[r.sport] || TO[r.sport].busy || (!TO[r.sport].doc && !TO[r.sport].error));
     var mark = function (name) {
       if (!L3 || !name) return '';
       var words = String(name).trim().split(/\s+/).slice(0, 2);
@@ -743,10 +745,11 @@
       var initials = words.map(function (w) { return Array.from(w)[0] || ''; }).join('').toUpperCase();
       return '<span class="mp-club" aria-hidden="true">' + esc(initials) + '</span>';
     };
+    var toHold = toWait ? '<span class="v3p-odds-hold" aria-hidden="true">&nbsp;</span>' : '';
     return '<div class="sc-matchup v3p-match" role="group" aria-label="Match">'
-      + '<div class="sc-matchup__team sc-matchup__team--a">' + mark(team) + '<b>' + esc(team || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.ranking) : '') + (to ? toPrice(to.a, team, to.chance) : '') + '</div>'
-      + '<div class="sc-matchup__clock">' + (cdText ? '<span class="sc-live-dot"></span>' + (/^in /i.test(cdText) ? 'Starts ' : '') + '<b><span class="h-countdown" data-start="' + esc(r.event.start_utc || '') + '">' + esc(cdText) + '</span></b>' : '') + (bo ? '<small>Best of ' + esc(bo) + '</small>' : '') + (to ? toSrc(to) : '') + '</div>'
-      + '<div class="sc-matchup__team sc-matchup__team--b">' + mark(opp) + '<b>' + esc(opp || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.opp_ranking) : '') + (to ? toPrice(to.b, opp, to.chance) : '') + '</div></div>';
+      + '<div class="sc-matchup__team sc-matchup__team--a">' + mark(team) + '<b>' + esc(team || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.ranking) : '') + (to ? toPrice(to.a, team, to.chance) : toHold) + '</div>'
+      + '<div class="sc-matchup__clock">' + (cdText ? '<span class="sc-live-dot"></span>' + (/^in /i.test(cdText) ? 'Starts ' : '') + '<b><span class="h-countdown" data-start="' + esc(r.event.start_utc || '') + '">' + esc(cdText) + '</span></b>' : '') + (bo ? '<small>Best of ' + esc(bo) + '</small>' : '') + (to ? toSrc(to) : toWait ? '<small class="v3p-odds-wait" aria-hidden="true"><span>&nbsp;</span><span>&nbsp;</span></small>' : '') + '</div>'
+      + '<div class="sc-matchup__team sc-matchup__team--b">' + mark(opp) + '<b>' + esc(opp || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.opp_ranking) : '') + (to ? toPrice(to.b, opp, to.chance) : toHold) + '</div></div>';
   }
   /* qa 1120: the feeds' competition codes as members read them. Soccer: the ESPN league slugs the expansion feed stores
      (sports/expansion_offers.PP_SOCCER_LEAGUES + the other leagues it reads); an unknown slug stays as it is. Tennis: 'atp_challenger'
@@ -3651,10 +3654,18 @@
     /* bl-1222 (book-lines.js): every book's line, right under the selected line */
     var books = !r.cs2_research_only && V.bookLines && head.__v3Card ? V.bookLines(r, head.__v3Card, side, toText, schedule) : '';
     var lines0 = box.querySelector(':scope > .v3p-lines'), tall = moved && lines0 ? lines0.offsetHeight : 0;
+    var polish = window.scoutPolish0101 !== false;
+    var linesWasBusy = polish && !moved && lines0 && !!lines0.querySelector('[aria-busy="true"]');
+    var linesOldH = linesWasBusy ? lines0.offsetHeight : 0;
+    var linesAbove = linesWasBusy && box.scrollTop > 0 && lines0.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 20;
     if (books) aboveTabs = put(box, 'v3p-lines', books, aboveTabs); else drop(box, 'v3p-lines');
     /* the new prop's books are being read: their place keeps its height until they are in */
     if (SWITCH && books && /^<section[^>]* aria-busy="true"/.test(books)) { if (tall) aboveTabs.style.minHeight = tall + 'px'; }
     else if (books && aboveTabs.style.minHeight) aboveTabs.style.minHeight = '';
+    if (linesAbove && books && !/^<section[^>]* aria-busy="true"/.test(books)) {
+      var linesDelta = aboveTabs.offsetHeight - linesOldH;
+      if (Math.abs(linesDelta) > 0.5) box.scrollTop += linesDelta;
+    }
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     aboveTabs = moreLines(box, head.__v3Card, r, doc, id, aboveTabs);

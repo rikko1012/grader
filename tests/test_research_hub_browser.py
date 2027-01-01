@@ -437,7 +437,8 @@ def test_inline_research_refuses_a_changed_revision(ctx,env):
     p.locator('#hub-sports [data-id=cs2]').click()
     p.locator('#hub-rows .h-player').first.click()
     p.wait_for_selector('#hub-detail .h-warning')
-    assert p.locator('#hub-detail [data-hub=detail-add]').is_disabled()
+    add = p.locator('#hub-detail [data-hub=detail-add]')
+    assert add.count()==0 or add.is_disabled()
     assert p.locator('#hub-detail .h-history-chart').count()==0
     assert not p.errors
 

@@ -2250,6 +2250,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport=cs2] #hub-card-body .h-l
     & tbody tr td:nth-child(3)::before{content:"Under ";color:var(--offer-muted)}
     & tbody tr td:nth-child(4){grid-column:1/-1;grid-row:3;margin-top:3px}
     & tbody tr td:nth-child(4) b{white-space:nowrap}
+    & tbody tr td:nth-child(4) small{font-size:.9em}
   }
   html[data-pg-iphone][data-fe-fit][data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3sport=cs2] #hub-card-body .h-line-shop table[data-books=many]{
     --offer-type:17px;--offer-tap:59px;

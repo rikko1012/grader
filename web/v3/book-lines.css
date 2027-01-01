@@ -42,8 +42,9 @@ html[data-ui-v3] #u-hub #hub-detail .bl .bl-more small{display:block;font:400 12
 html[data-ui-v3] #u-hub #hub-detail .bl .bl-more a{color:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-detail .bl .bl-all{width:100%;min-height:44px;margin:0;padding:0;border:0;border-top:1px solid var(--c-line);border-radius:0;background:none;box-shadow:none;color:var(--c-blue);font:500 14px/1.2 var(--c-body);cursor:pointer}
 html[data-ui-v3] #u-hub #hub-detail .bl .bl-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait{display:block;min-height:48px;background:linear-gradient(var(--c-line),var(--c-line)) 0 50%/62% 10px no-repeat;border-radius:0;cursor:default}
+html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait{display:block;box-sizing:border-box;min-height:48px;background:linear-gradient(var(--c-line),var(--c-line)) 0 50%/62% 10px no-repeat;border-radius:0;cursor:default}
 html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait-say{color:var(--c-muted)}
+@container v3card (max-width:500px){html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait-say.is-multi{min-height:2.8em}}
 html[data-ui-v3] #u-hub #hub-detail .bl .bl-wait-all{display:block;box-sizing:border-box;cursor:default}
 @media (max-width:359px){html[data-ui-v3] #u-hub #hub-detail .bl :is(.bl-row,.bl-cols){grid-template-columns:minmax(0,1fr) 38px 48px 50px 50px;gap:0 2px}html[data-ui-v3] #u-hub #hub-detail .bl .bl-nm small{display:none}}
 /* the board row on a phone: the book count, then the one better line for Grader's side when another book has it */

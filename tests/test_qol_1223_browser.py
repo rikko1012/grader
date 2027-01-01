@@ -57,7 +57,7 @@ def tab(browser, site):  # noqa: F811
 
 # ------------------------------------------------------------------------------------------------ the app opens
 def test_a_failed_account_answer_keeps_the_app(tab, site):  # noqa: F811
-    p, bad = tab(), [4]                                              # the head's early ask, then three of the page's own
+    p, bad = tab(), [3]                                              # early ask counts as i=0, then i=1 (button) and i=2 before recovery
 
     def me(route):
         bad[0] -= 1
