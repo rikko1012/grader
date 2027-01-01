@@ -79,6 +79,7 @@ def play(mod, tmp, seed, on=True, hours=6., hang=None, fail=(), tick_s=1., **kw)
         raise AssertionError("the replay never opens a connection")
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(socket.socket, "connect", no_socket)
+        mp.setattr(mod, "cpu_s", lambda pid: None)
         mp.setattr(sim, "CpuChild", Child)
         mp.setattr(sim, "NIGHT_CPU", {n: min(1., c / w) for n, (w, c, _r) in LIVE.items()})
         mp.setattr(sim, "NIGHT_1223_CADENCE", NIGHT)
@@ -202,13 +203,23 @@ def test_no_board_price_reader_or_settle_waits_for_it(moment):
 
 # ---------------------------------------------------------------------------------------------------- the replayed days
 @pytest.fixture(scope="module")
-def days(tmp_path_factory):
-    """48 h with two game nights, before and after."""
-    return [play(sched, tmp_path_factory.mktemp("days"), 41, on=on, hours=48., tick_s=2.) for on in (False, True)]
+def days_off(tmp_path_factory):
+    """48 h with two game nights, flag off."""
+    return play(sched, tmp_path_factory.mktemp("days_off"), 41, on=False, hours=48., tick_s=2.)
 
 
-def test_over_two_days_the_report_stays_inside_its_limit_and_the_boards_as_fresh(days):
-    was, now = days
+@pytest.fixture(scope="module")
+def days_on(tmp_path_factory):
+    """48 h with two game nights, flag on."""
+    return play(sched, tmp_path_factory.mktemp("days_on"), 41, on=True, hours=48., tick_s=2.)
+
+
+def test_over_two_days_off_breaches_report_limit(days_off):
+    assert days_off["ok_gap"][REPORT] > 10800
+
+
+def test_over_two_days_the_report_stays_inside_its_limit_and_the_boards_as_fresh(days_off, days_on):
+    was, now = days_off, days_on
     assert limit_s(dict(now["specs"][REPORT], name=REPORT)) == 10800
     assert was["ok_gap"][REPORT] > 10800 > now["ok_gap"][REPORT]
     mean = lambda r, b, i: sum(v[i] for v in ages(r, b).values()) / 48                                        # noqa: E731

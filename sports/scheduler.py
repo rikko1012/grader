@@ -1945,7 +1945,7 @@ class Scheduler:
     def _save_carry(self, t, force=False):
         """Write the anchor (_starve_ns) of every carried job that is due, not running and CARRY_MIN_S overdue or more
         - when they changed and at most every CARRY_SAVE_S (force: at shutdown)."""
-        if not self.due_path:
+        if not self.due_path or (not force and self._carry_saved_at is not None and t - self._carry_saved_at < CARRY_SAVE_S):
             return
         cur = {}
         for name in self.specs:
@@ -1955,8 +1955,6 @@ class Scheduler:
             if a is not None and t - a >= CARRY_MIN_S:
                 cur[name] = round(a, 3)
         if cur == self._carry_saved:
-            return
-        if not force and self._carry_saved_at is not None and t - self._carry_saved_at < CARRY_SAVE_S:
             return
         try:
             import json
