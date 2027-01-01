@@ -14,6 +14,7 @@ import pytest
 
 import board_handoff as bh
 import grade_every as ge
+import league_cut
 import league_ready as lr
 import membudget
 import prizepicks
@@ -43,18 +44,21 @@ class Evening:
 
     def __init__(self, monkeypatch, sport):
         self.sport, self.jump, self.grade, self.seconds, self.lines = sport, 0.0, None, 0.0, {}
-        self.doc, self.etag, self.shared, self.asked = None, 0, "", 0
+        self.doc, self.etag, self.shared, self.asked, self.down, self.builds = None, 0, "", 0, False, 0
         real, board_body = time.time, ge.board_body
         monkeypatch.setattr(time, "time", lambda: real() + self.jump)
 
         def call(srv, path, query=None, etag=None, **kw):
             self.asked += 1
+            if self.down:
+                raise ConnectionError("the sports service starts again")
             if etag and etag == str(self.etag):
                 return ws._NOT_MODIFIED, etag
             return json.loads(json.dumps(self.doc)), str(self.etag)
 
         def graded(*a, **k):
             out = board_body(*a, **k)
+            self.builds += bool(k.get("wait"))
             if k.get("wait") and self.grade:
                 self.grade()
             if k.get("wait") and self.seconds:
@@ -193,6 +197,8 @@ def evening(monkeypatch, request):
     monkeypatch.setattr(bh, "_WAITING_FOR", {})
     monkeypatch.setattr(bh, "_KEPT", {})
     monkeypatch.setattr(bh, "FIRST_WAIT_S", .5)
+    monkeypatch.setattr(league_cut, "MORE_S", 0., raising=False)
+    monkeypatch.setattr(bh, "_NOTED", {})
     monkeypatch.setattr(server, "_RESULTS", {})
     lr.reset()
     wn.reset()
@@ -579,10 +585,10 @@ def test_price_rows_follow_their_player_and_their_own_clock(evening):
     of = {n: next(r for r in whole["records"] if r["player"]["name"] == n) for n in ("Player N1 Last1", "Player N2 Last2", "Tim St\u00fctzle")}
     price = [dict(r, offer=dict(r["offer"], platform="novig", offer_id=f"q{i}")) for i, r in enumerate(of.values())]
     body = lr._text(server, kept)[:-1] + b',"novig_rows":' + json.dumps(price, separators=(",", ":")).encode() + b"}"
-    changed = frozenset({key(of["Player N1 Last1"])}), frozenset({league_cut._who(of["Player N1 Last1"])})
-    out, until, removed, closed = league_cut._cut("nhl", body, dict(kept, tail_until=now + 60), changed, {}, now)
+    changed = frozenset({key(of["Player N1 Last1"])}), frozenset({league_cut._who(of["Player N1 Last1"])}), frozenset()
+    out, until, removed, closed, rows = league_cut._cut("nhl", body, dict(kept, tail_until=now + 60), changed, {}, now)
     doc = json.loads(out)
-    assert doc["novig_rows"] == price[1:] and removed == 1 and closed == 7 and until <= now + 60
+    assert doc["novig_rows"] == price[1:] and rows == 1 and removed == 1 and closed == 7 and until <= now + 60
     assert b"St\\u00fctzle" in out and speaks(next(r for r in doc["records"] if key(r) == key(of["Tim St\u00fctzle"])))
     out, *_ = league_cut._cut("nhl", body, dict(kept, tail_until=now + 3), changed, {}, now)
     assert "novig_rows" not in json.loads(out) and len(json.loads(out)["records"]) == 95
@@ -622,3 +628,212 @@ def test_the_short_board_has_its_own_etag_and_travels_compressed(evening):
     first = sent()
     assert first["code"] == 200 and first["head"]["Content-Encoding"] in ("br", "gzip")
     assert sent(first["head"]["ETag"])["code"] == 304 and sent(whole["etag"])["code"] == 200
+
+
+# ------------------------------------------------------------------------------------------------ the second review (December 31, evening)
+
+@pytest.fixture
+def live_waits(evening, monkeypatch):
+    """The waits of the live site."""
+    monkeypatch.setattr(bh, "FIRST_WAIT_S", 9.)
+    monkeypatch.setattr(league_cut, "MORE_S", 4., raising=False)
+    return evening
+
+
+def aged(e, seconds):
+    """The kept board is exactly this old now."""
+    e.jump += seconds - (time.time() - lr._READY[e.sport]["snap_at"])
+
+
+def timed(e):
+    t = time.monotonic()
+    status, doc = e.read()
+    return status, doc, time.monotonic() - t
+
+
+@pytest.mark.parametrize("age", [96, 103, 105, 109])
+def test_a_reader_gets_the_short_board_before_the_kept_one_is_too_old(live_waits, age):
+    """18:56:34: the board was 96 to 105 s old when the reader came, and past its 110 s when the 9 s of waiting were over."""
+    e = live_waits
+    opened(e)
+    aged(e, age)
+    e.lines.pop(("prizepicks", 1, "points"))
+    e.publish()
+    aged(e, age)
+    snap_at, e.seconds = lr._READY["nhl"]["snap_at"], 12
+    status, doc, took = timed(e)
+    assert status == 200 and doc["partial"] == 1 and took < 10 and time.time() - snap_at < wr.BOARD_S + 1
+    assert e.id("prizepicks", 1, "points") not in set(map(key, doc["records"]))
+
+
+@pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
+def test_where_nothing_can_be_cut_a_reader_waits_for_the_next_board_as_long_as_the_page_does(live_waits):
+    """A kept board of 120 s and a build of 11 s: the page gives up at 15 s, so 9 s is no reason to refuse."""
+    e = live_waits
+    opened(e)
+    e.lines.pop(("prizepicks", 1, "points"))
+    aged(e, 120)
+    e.publish()
+    e.seconds = 11
+    status, doc, took = timed(e)
+    assert status == 200 and "partial" not in doc and took < 14
+    e.seconds = 30
+    aged(e, 120)
+    e.lines.pop(("prizepicks", 2, "points"))
+    e.publish()
+    status, doc, took = timed(e)
+    e.seconds = 0
+    assert (status, doc) == STARTING and 12 < took < 14.5
+
+
+def test_a_slow_copy_is_ready_for_everybody_who_waits(live_waits, monkeypatch):
+    """Two busy processors: one copy took 4 to 6 s, and those who waited 4 s for it were refused."""
+    e, compress = live_waits, server.compress_br
+    opened(e)
+    e.lines.pop(("prizepicks", 1, "points"))
+    e.publish()
+    e.seconds = 20
+    monkeypatch.setattr(server, "compress_br", lambda body, ctype: (bytes(body[:12]) == b'{"partial":1' and time.sleep(5.5), compress(body, ctype))[1])
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda _: timed(e), range(8)))
+    e.seconds = 0
+    assert all(status == 200 and doc["partial"] == 1 and took < 13.5 for status, doc, took in got)
+
+
+@pytest.mark.parametrize("evening", ["cbb", "valorant"], indirect=True)
+@pytest.mark.parametrize("age", [85, 120, 150])
+def test_the_sports_service_starts_again(evening, age):
+    """bugfix-1216: the last good document is read until it is 180 s old. hockey keeps its own, shorter limit."""
+    e = evening
+    opened(e)
+    e.down, bh.FIRST_WAIT_S, builds = True, 9., e.builds
+    aged(e, age)
+    e.seconds = .5
+    lr._READY[e.sport]["until"] = 0                   # no grace for the kept answer: this reader has to wait for a new one
+    with ThreadPoolExecutor(30) as pool:
+        got = list(pool.map(lambda _: e.read(), range(30)))
+    assert all(status == 200 and "partial" not in doc and len(doc["records"]) == 96 for status, doc in got)
+    assert e.builds == builds + 1
+    aged(e, 182)
+    assert e.read()[0] == 503
+
+
+@pytest.mark.parametrize("evening", ["cbb"], indirect=True)
+@pytest.mark.parametrize("what", ["hold", "switch", "source"])
+def test_an_old_board_with_a_new_hold_is_not_delivered(evening, monkeypatch, what):
+    e, inputs = evening, [((), (("dabble", 1, (1,)),), None, None, ())]
+    monkeypatch.setattr(sq, "_inputs", lambda *a: inputs[0])
+    opened(e)
+    e.down, bh.FIRST_WAIT_S = True, 9.
+    aged(e, 130)
+
+    def during():
+        if what == "hold":
+            self_audit._STATE.update(gen=self_audit._STATE["gen"] + 1)
+        elif what == "switch":
+            monkeypatch.setenv("SCOUT_PRICE_COMPARISON", "other")
+        else:
+            inputs[0] = ((), (), None, None, ())
+    e.grade = during
+    assert e.read()[0] == 503
+
+
+@pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
+def test_a_fresh_board_of_which_only_a_price_row_ended_is_sent_without_it(evening, monkeypatch):
+    e = evening
+    opened(e)
+
+    def attach(sport, snap, body, ahead=0.):
+        rec = json.loads(body)["records"][0]
+        rec.update(comparison_only=True, slip_ok=False, offer=dict(rec["offer"], platform="fanduel", offer_id="q1", expires_at=iso(time.time() + 30)))
+        return body[:-1] + b',"comparison_rows":' + json.dumps([rec], separators=(",", ":")).encode() + b"}"
+    monkeypatch.setattr(api, "_with_comparison", attach)
+    monkeypatch.setattr(ge, "tail_body", lambda sport, body, attached, **k: attached)
+    monkeypatch.setattr(lr, "_first_page", lambda *a: time.sleep(2.3))                  # a busy machine after the board was made
+    bh.FIRST_WAIT_S = 9.
+    e.lines["underdog", 13, "points"] = {}                                              # only the new board has this line
+    e.publish()
+    status, doc = e.read()
+    assert status == 200 and "comparison_rows" not in doc and e.id("underdog", 13, "points") in set(map(key, doc["records"]))
+
+
+OFFICIAL = {"nhl": "nhl", "cbb": "espn"}
+
+
+class Priced(Evening):
+    """Eight games with their own clubs and official ids: rows of other books find their player."""
+    clubs = {}
+
+    def row(self, app, p, stat, **kw):
+        r = json.loads(json.dumps(super().row(app, p, stat, **kw)).replace(":off:", f":{OFFICIAL[self.sport]}:"))
+        o = r["offer"]
+        o["team"], o["opponent"] = self.clubs.get((app, p), f"AT{p % 8}"), f"BT{p % 8}"
+        o["match"] = o["team"] + " @ " + o["opponent"]
+        return r
+
+
+@pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
+@pytest.mark.parametrize("what", ["start", "club", "new line"])
+def test_the_price_rows_of_a_game_leave_when_its_lines_disagree(evening, monkeypatch, what):
+    """The comparison step takes no price for a game with two starts or two clubs, also not for a player nothing happened to."""
+    e, stat = evening, stats(evening.sport)[1]
+    e.__class__, e.clubs = Priced, {}
+    e.fill(16)
+    for s in stats(e.sport):
+        del e.lines["prizepicks", 9, s]                       # game 1: player 9 only on Underdog
+    now = time.time()
+    quotes = [dict(sport=e.sport, book="novig", kind="ask", source_id=f"novig{p}", seen=now, start=e.start, expires=now + 250, line=1.5,
+                   period="full_game", stat=stat, over=.62, under=.42, player=f"Player N{p} Last{p}", teams=[f"AT{p % 8}", f"BT{p % 8}"],
+                   team=f"AT{p % 8}") for p in range(16)]
+    monkeypatch.setattr(sq.attach, "__defaults__", (lambda: time.time(), 0.0))
+    monkeypatch.setattr(sq, "_other", lambda sport, t: [dict(q) for q in quotes])
+
+    def priced(doc):
+        return {r["player"]["name"] for f in league_cut.TAIL for r in doc.get(f, ())}
+    assert {"Player N9 Last9", "Player N2 Last2"} <= priced(opened(e))
+    if what == "start":
+        for (a, p, s), v in e.lines.items():
+            if a == "prizepicks" and p % 8 == 1:
+                v["start"] = e.start + 3600
+    elif what == "club":
+        e.clubs = {("prizepicks", 1): "CCC"}
+    else:
+        e.lines["underdog", 17, stat] = dict(start=e.start + 3600)
+    e.publish()
+    slow(e)
+    status, doc = e.read()
+    whole = e.complete()
+    assert status == 200 and doc["partial"] == 1 and "Player N9 Last9" not in priced(whole)
+    assert "Player N2 Last2" in priced(doc) <= priced(whole)
+    assert {key(r) for r in doc["records"] if r["player"]["name"] == "Player N9 Last9"} == {e.id("underdog", 9, s) for s in stats(e.sport)}
+
+
+@pytest.mark.parametrize("evening", ["nhl", "cbb"], indirect=True)
+@pytest.mark.parametrize("what", ["same", "withdrawn", "short board", "hold", "off"])
+def test_a_retired_board_is_not_handed_to_the_next_process(evening, monkeypatch, tmp_path, what):
+    e = evening
+    for p in range(12, 24):                                  # large enough to travel compressed
+        e.lines["underdog", p, "points"] = {}
+    opened(e)
+    gone = e.id("prizepicks", 1, "points")
+    if what == "off":
+        monkeypatch.setenv("SCOUT_LEAGUE_CUT_1231", "0")
+    if what == "hold":
+        self_audit._STATE.update(gen=2, holds={e.sport: {gone: {}}})
+    elif what != "same":
+        e.lines.pop(("prizepicks", 1, "points"))
+        e.publish()
+    if what == "short board":
+        slow(e)
+        assert e.read()[1]["partial"] == 1
+    saved = bh.save(server, tmp_path)
+    assert [r["sport"] for r in saved] == ([e.sport] if what in ("same", "short board") else [])
+    bh.load(tmp_path)
+    got = bh.first(e.sport)
+    if what == "same":
+        assert gone in set(map(key, json.loads(got["body"])["records"]))
+    elif what == "short board":
+        doc = json.loads(got["body"])
+        assert doc["partial"] == 1 and gone not in set(map(key, doc["records"]))
+    else:
+        assert got is None
