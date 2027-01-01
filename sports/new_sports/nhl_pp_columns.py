@@ -10,7 +10,7 @@ from collections import defaultdict
 import os
 
 from offer_contracts import new_sports_prices as wire, nhl_period
-from . import identity, nhl_pp_facts, nhl_pp_keep, splits
+from . import identity, nhl_pp_facts, nhl_pp_keep, nhl_pp_turns, splits
 
 BAD = nhl_pp_facts.BAD
 MAX_FRAMES = 400
@@ -92,18 +92,23 @@ def _current(row, proof, frame, key, now):
     return log
 
 
-def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=False, eligible=None):
+def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=False, eligible=None,
+          seal_until=None, period_receipt=None):
     """Build optional envelopes only while both files remain pinned.
 
-    The ordinary 3 second deadline does not move. Reuse only what remains
-    of the worker's existing 1.25 second finish, for at most 600 ms.
+    The lookup seal admits the batch. Once admitted, each worker can
+    spend only the remainder of its original finish and at most 600 ms,
+    including discovery. Ordinary calls keep their shorter deadline.
     """
-    if not inputs or clock() >= stop or ordinary and not eligible:
+    started = clock()
+    if not inputs or started >= stop or ordinary and not eligible:
         return []
     reader, pins, waited, tail, events, players, memo = inputs
+    window = seal_until is not None
+    if window and started >= seal_until:
+        return []
     publish_by = stop
-    stop = min(publish_by, clock() + .6)
-    # A shorter pass also needs room for a scheduler delay before rechecking both pins.
+    stop = min(publish_by, (started if window else clock()) + .6)
     collect = min(stop - .015, publish_by - .075)
     if reader.at != checked or not all(pin() for pin in pins) or not reader.seen <= wire.ts(seen) < reader.seen + nhl_pp_keep.LIFE:
         return []
@@ -133,16 +138,40 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
         # than 200 skater markets untouched. Use the existing column clock
         # only for those periods after an actual pinned finish. Never
         # reduce the ordinary prefix or admit a full-game or cold turn.
-        if (ordinary or eligible is not None or len(touched) < SMALL_PENDING
+        if (ordinary or eligible is not None or not touched
                 or not reader.periods_only or not reader.group_periods or reader.early_full
                 or reader.first < SMALL_PENDING or reader.late_left is None or reader.late_left >= 400
-                or os.getenv("SPORTS_NHL_PP_SMALL_COLUMNS_1231", "1") != "1"
-                or sum(bool(row.get("price_ladder_only")) for row in rows) >= 400
-                or any(not row.get("price_ladder_only") for group in grouped.values() for _, row, _ in group)):
+                or any(not row.get("price_ladder_only") or window and row["offer"]["scope"] != "first_period"
+                       for group in grouped.values() for _, row, _ in group)):
             return []
-    # Oldest turns first. Do not let the same late games lose every pass.
+        periods = sum(bool(row.get("price_ladder_only")) for row in rows)
+        if periods < 400:
+            if len(touched) < SMALL_PENDING or os.getenv("SPORTS_NHL_PP_SMALL_COLUMNS_1231", "1") != "1":
+                return []
+        else:
+            # Keep the established 75% path. Below that, require the entire
+            # remainder to be untouched and pinned, with at least half of
+            # the period slate already verified. No missing lookup retries.
+            if (not window or reader.hits - reader.first < 400
+                    or len(grouped) > reader.late_left
+                    or os.getenv("SPORTS_NHL_PP_PERIOD_TAIL_1231", "1") != "1"
+                    or (reader.first * 4 < periods * 3
+                        and (reader.first * 2 < periods or reader.first + len(touched) != periods))):
+                return []
+    # Only confirmed skater frames are here. Match the ordinary ready
+    # queue's near-start priority, then rotate the oldest turns first.
+    starts = {}
+    def later(o):
+        if not window:
+            return False  # Legacy oldest-first ordering on rollback.
+        stamp = o["start"]
+        if stamp not in starts:
+            starts[stamp] = wire.ts(stamp) - waited.at > nhl_pp_turns.SOON
+        return starts[stamp]
+
     def priority(i):
-        return min((ordinary and r.get("price_ladder_only", False), waited.last.get(k[:16], waited.at))
+        return min((bool(ordinary and r.get("price_ladder_only")), later(r["offer"]),
+                    waited.last.get(k[:16], waited.at))
                    for _, r, k in grouped[i])
     out = []
     frames = MAX_FRAMES
@@ -166,7 +195,11 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
                         or key != wire.digest([entry[0], entry[1][1]])):
                     continue
                 proof = identity.resolve(o, events, players, now=checked, memo=memo)
+                if window and clock() >= collect:
+                    break
                 log = _current(row, proof, frame, key, checked)
+                if window and clock() >= collect:
+                    break
                 if not log:
                     continue
                 if ordinary and o["scope"] == "full_game":
@@ -178,8 +211,13 @@ def batch(inputs, refs, rows, seen, checked, stop, clock, size, *, ordinary=Fals
                                                    proof["event_id"], before=checked)
                     if point:
                         log["point"] = point
-                extra = [wire.digest(["nhl", seen, entry[0], checked, None, log]), checked, None, log]
-                cost = size(extra) - size(None)
+                    if window and clock() >= collect:
+                        break
+                if period_receipt is not None and not reader.early_full and o["scope"] == "first_period":
+                    extra, cost = period_receipt("nhl", seen, entry[0], checked, log)
+                else:
+                    extra = [wire.digest(["nhl", seen, entry[0], checked, None, log]), checked, None, log]
+                    cost = size(extra) - size(None)
                 if clock() < collect:
                     out.append((entry, extra, cost, row, proof))
             except BAD:

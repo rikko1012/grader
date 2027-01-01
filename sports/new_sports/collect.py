@@ -322,6 +322,11 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                     raise ValueError('CoD detail does not match scheduled source ID')
             if goalie_summary is not None:
                 rows=history.nhl_goalie_starts(rows,goalie_summary,goalie_observed)
+            # Writer only. An older observation keeps its original evidence;
+            # a later correction follows the ordinary append-only store rules.
+            if sport == 'nhl' and rows and os.getenv("SPORTS_NHL_GOALIE_HISTORY_0101", "0") == "1":
+                from . import nhl_goalie_history
+                rows = nhl_goalie_history.attach(rows, data, goalie_summary)
             added = store.append(path,rows)
             report['new_rows']+=added
             for row in rows:

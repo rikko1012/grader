@@ -177,8 +177,9 @@ def renew(doc, prior, source, now, limit, *, through=None):
         if origin != (source[SOURCE] if latest == first else source.get(BEFORE)):
             if not through or latest == first or not witness.enabled():
                 return "predecessor"
-            deadline = witness.budget(witness.RENEW_SECONDS, witness.RENEW_WALL_SECONDS)
-            approved = witness.read(through["doc"], through["size"], origin, checked, source)
+            cpu, wall, read_wall = witness.renewal_limits()
+            deadline = witness.budget(cpu, wall)
+            approved = witness.read(through["doc"], through["size"], origin, checked, source, read_wall)
             if not approved:
                 return "unverified"
             check_time()
@@ -188,7 +189,11 @@ def renew(doc, prior, source, now, limit, *, through=None):
         # both traversals finish, so contention cannot select a prefix of rows.
         target = {} if deadline is not None else current
         check_time()
-        left = min(wire.MAX_WIRE - _size(doc["research_prices"]), limit - 512 - _size(doc))
+        # The prices can be several MiB. Charge the full compact JSON document
+        # exactly, encoding the prices just once and replacing only the null token.
+        prices_size = _size(doc["research_prices"])
+        board_size = _size(dict(doc, research_prices=None)) - len("null") + prices_size
+        left = min(wire.MAX_WIRE - prices_size, limit - 512 - board_size)
         def attach(notes, room, field, *, both=False):
             mask = 3 if both else 1
             left = room - _size({field: [receipt, current["seen"], {}]})

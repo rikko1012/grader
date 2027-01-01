@@ -44,7 +44,7 @@ def prepare(pending, row, receipt, now):
         return
 
 
-def _predict(data, read, worker):
+def _predict(data, read, worker, *, retain=None):
     event, player, stat, at, prior, keys = data[:6]
     history = read(player, at)
     if not all(key in history for key in keys):
@@ -60,12 +60,17 @@ def _predict(data, read, worker):
     if not (0 < proof["minutes"] <= 70 and 3 <= proof["appearances"] <= len(rows)
             and 0 <= proof["recent_start_share"] <= 1):
         return
+    if retain is not None and proof["appearances"] == len(rows):
+        try:
+            retain(rows)
+        except Exception:
+            pass  # Fantasy capture may never suppress a rotation estimate.
     return {"model": worker.VERSION, "mean": value, "minutes": proof["minutes"],
             "games": proof["appearances"], "starts": proof["recent_start_share"],
             "five_fouls": proof["five_foul_games"]}
 
 
-def attach(path, doc, pending, room, seconds):
+def attach(path, doc, pending, room, seconds, *, dfs=None):
     """Optional enrichment may use spare bytes only, never displace a line."""
     from . import workload
     if (not pending or room < 256 or seconds <= 0 or not path.is_file()
@@ -114,7 +119,13 @@ def attach(path, doc, pending, room, seconds):
                 if all(k in recent for k in data[5]):
                     return recent
                 return window(player, at, 500)
-            return _predict(data, read, workload)
+            # Called synchronously on the first exact cache miss. Never load a
+            # history page for this optional detail or transplant a cache hit
+            # to another offer. The final pass rejects duplicate anchors.
+            retain = None
+            if dfs is not None and data[2] == "points":
+                retain = lambda games: dfs.observe(row, data, games)
+            return _predict(data, read, workload, retain=retain)
 
         try:
             for row, data in (pair for group in by_clock.values() for pair in group):

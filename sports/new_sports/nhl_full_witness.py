@@ -31,9 +31,12 @@ MAX_RUNGS = 8400  # even a sub-2 MiB file can expand into tens of thousands of s
 WRITE_SECONDS = .18
 WRITE_WALL_SECONDS = 3.
 READ_SECONDS = .10
-READ_WALL_SECONDS = .25
-RENEW_SECONDS = .18
-RENEW_WALL_SECONDS = .50
+# This sub-step runs inside the renewal limit, including its wait time.
+READ_WALL_SECONDS = .75
+# One shared limit for confirming the intermediate inventory and rechecking
+# both full-game sides. Keep the inner read, writer and all proof clocks separate.
+RENEW_SECONDS = .40
+RENEW_WALL_SECONDS = 1.50
 BAD = contract.BAD + (RecursionError, RuntimeError)
 OID = wire.OFFER.index("offer_id")
 SCOPE = wire.OFFER.index("scope")
@@ -79,6 +82,13 @@ def budget(cpu, wall):
     return thread_time() + cpu, perf_counter() + wall
 
 
+def renewal_limits():
+    """Choose both clocks once per two-update renewal. The writer is independent."""
+    if os.getenv("SPORTS_NHL_PP_COLUMN_WINDOW_0101", "1") == "1":
+        return RENEW_SECONDS, RENEW_WALL_SECONDS, READ_WALL_SECONDS
+    return min(RENEW_SECONDS, .18), min(RENEW_WALL_SECONDS, .50), min(READ_WALL_SECONDS, .25)
+
+
 def expired(stop):
     return thread_time() >= stop[0] or perf_counter() >= stop[1]
 
@@ -96,7 +106,12 @@ def _fingerprint(doc, proof, stop):
     def add(value):
         _check(stop)
         data = json.dumps(value, sort_keys=True, allow_nan=False).encode("ascii")
-        digest.update(data)
+        # The 64-row JSON boundaries are part of the stored receipt. Preserve
+        # those bytes exactly. Smaller writes avoid a thread handoff for
+        # every chunk while another reader waits on the hockey lock.
+        view = memoryview(data)
+        for offset in range(0, len(view), 2047):
+            digest.update(view[offset:offset + 2047])
         return len(data)
 
     header = {k: v for k, v in doc.items() if k != FIELD}
@@ -261,13 +276,13 @@ def record(doc, raw):
         return "error"
 
 
-def read(doc, size, origin, checked, source):
+def read(doc, size, origin, checked, source, read_wall=None):
     """Decode against the raw order only. The priced board may have dropped or reordered groups."""
     try:
         if (size > MAX_INPUT or FIELD not in doc or doc["research_prices"]["other"] is not source["other"]
                 or doc["research_prices"][BEFORE] != source[BEFORE] or doc["built_at"] != source["seen"]):
             return
-        stop = budget(READ_SECONDS, READ_WALL_SECONDS)
+        stop = budget(READ_SECONDS, renewal_limits()[2] if read_wall is None else read_wall)
         stamp, proof = doc[FIELD]
         parent, middle, mask = proof
         rows = doc["research_prices"]["other"]

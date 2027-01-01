@@ -186,6 +186,39 @@ def test_two_complete_refreshes_survive_an_unobserved_middle_capture(gap):
     assert gap.board(299.999)["8000"] and not gap.board(300)["8000"]
 
 
+@pytest.mark.parametrize("window,bridge,expected", [
+    (None, "1", [(.40, 1.50), (.10, .75)]),
+    ("1", "1", [(.40, 1.50), (.10, .75)]),
+    ("0", "1", [(.18, .50), (.10, .25)]),
+    ("0", "0", []), ("1", "0", []),
+])
+def test_column_switch_only_changes_two_update_read_limits(gap, window, bridge, expected):
+    both(gap, mixed=True)
+    worker(gap, seen=-91)
+    flag = "SPORTS_NHL_PP_COLUMN_WINDOW_0101"
+    if window is None:
+        gap.mp.delenv(flag, raising=False)
+    else:
+        gap.mp.setenv(flag, window)
+    limits, budget = [], witness.budget
+
+    def timed(cpu, wall):
+        limits.append((cpu, wall))
+        return budget(cpu, wall)
+
+    gap.mp.setattr(witness, "budget", timed)
+    feed(gap, 36)
+    feed(gap, 162)
+    assert limits == [(.18, 3.), (.18, 3.)]
+    limits.clear()
+    gap.mp.setenv(witness.SWITCH, bridge)
+    restart()
+    current = block(gap.read(221))
+    assert limits == expected
+    for field in (full.FIELD, full.BOTH_FIELD):
+        assert (field in current) == (bridge == "1")
+
+
 def test_opt_out_and_rollback_keep_the_ordinary_price_and_other_history(gap):
     both(gap, mixed=True)
     worker(gap)
@@ -329,6 +362,22 @@ def _fill(site, full_count, period_count=4):
     for i in range(4, period_count):
         site.offers.append(dict(site.offers[0], player=f"Forward {i}", player_id=f"nhl:prizepicks:{12000+i}",
                                 offer_id=str(30000+i)))
+
+
+def test_existing_inventory_receipts_and_byte_counts_stay_identical(site):
+    _fill(site, 400, 73)
+    doc = feed(site, 162, witnessed=False)
+    proof = ["b"*64, at(36), "01"*60]
+    header = dict(doc, offers=[], research_prices=dict(doc["research_prices"], other=[]))
+    def encoded(o):
+        return json.dumps(o, sort_keys=True, allow_nan=False).encode("ascii")
+    chunks = [encoded(header)]
+    for rows in (doc["offers"], doc["research_prices"]["other"]):
+        chunks.append(str(len(rows)).encode("ascii"))
+        chunks.extend(encoded(rows[i:i+64]) for i in range(0, len(rows), 64))
+    assert any(len(c) > 2047 for c in chunks)
+    expected = wire.digest([witness.FIELD, hashlib.sha256(b"".join(chunks)).hexdigest(), proof])
+    assert witness._fingerprint(doc, proof, witness.budget(5, 10)) == (expected, len(encoded(doc)))
 
 
 @pytest.mark.parametrize("delay,work,expected", [
@@ -584,6 +633,122 @@ def test_malformed_middle_before_the_writer_runs_never_proves_a_price(gap, fault
     restart()
     got = gap.board(239)
     assert not got["8000"] and periods(got) == 4
+
+
+def test_nhl_members_share_one_complete_renewal_while_a_second_reader_waits(gap):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    both(gap, mixed=True)
+    worker(gap, seen=-91)
+    feed(gap, 36)
+    feed(gap, 162)
+    restart()
+    entered, waiting, release = (threading.Event() for _ in range(3))
+    lock = current_quotes._LOCKS["nhl"]
+    actual, attempts = nhl_full.renew, []
+
+    class Contended:
+        def __enter__(self):
+            if lock.locked():
+                waiting.set()
+            lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+
+    def pause(*a, **kw):
+        entered.set()
+        assert release.wait(10)
+        attempts.append(actual(*a, **kw))
+        return attempts[-1]
+
+    gap.mp.setitem(current_quotes._LOCKS, "nhl", Contended())
+    gap.mp.setattr(nhl_full, "renew", pause)
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(gap.read, 221)
+            assert entered.wait(10)
+            second = pool.submit(gap.read, 221)
+            assert waiting.wait(10) and not second.done()
+            assert "nhl" not in current_quotes._CACHE
+        finally:
+            release.set()
+        a, b = first.result(10), second.result(10)
+    assert a is b and attempts == ["two_updates"]
+    assert full.FIELD in block(a) and full.BOTH_FIELD in block(a)
+
+
+def test_slow_reader_waits_a_second_after_cut_and_rechecks_time_under_lock(gap):
+    from datetime import datetime, timedelta
+    from tests.test_nhl_blink_1230 import ENV, NOW
+    both(gap, mixed=True)
+    worker(gap, seen=-91)
+    feed(gap, 36)
+    feed(gap, 162)
+    restart()
+    second = [221.]
+    attempts, real = [], nhl_full.renew
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return NOW + timedelta(seconds=second[0])
+
+    def slow(*a, **kw):
+        attempts.append(a[3])
+        if len(attempts) == 1:
+            second[0] += 1.51
+            kw["through"]["renew_cut"] = True
+            return "budget"
+        return real(*a, **kw)
+
+    def current():
+        return current_quotes.current(gap.path, "nhl", ENV)
+
+    gap.mp.setattr(current_quotes, "datetime", Clock)
+    gap.mp.setattr(nhl_full, "renew", slow)
+    first = current()
+    assert full.FIELD not in block(first)
+    second[0] = 223.50
+    assert current() is first and attempts == [C+221]
+
+    class Waiting:
+        def __enter__(self):
+            second[0] = 224.
+
+        def __exit__(self, *exc):
+            pass
+
+    gap.mp.setitem(current_quotes._LOCKS, "nhl", Waiting())
+    restored = current()
+    assert attempts == [C+221, C+224] and full.FIELD in block(restored)
+    assert full.FIELD not in block(first)
+
+
+def test_hockey_validation_rechecks_lock_and_price_expiry_after_renewal(gap):
+    from datetime import datetime, timedelta
+    from tests.test_nhl_blink_1230 import NOW
+    rid = "n-" + "a"*24
+    now = [NOW]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now[0]
+
+    def read(root, sport, env, when):
+        assert when is None
+        now[0] = NOW + timedelta(seconds=2)
+        return {"rows": [dict(row_id=rid, offer=dict(sport="nhl", start=at(1), line=2.5, sides=["over"]),
+                              quote=dict(observed_at=at(0), expires_at=at(1)))]}
+
+    gap.mp.setattr(member, "member_on", lambda *a: True)
+    gap.mp.setattr(member, "datetime", Clock)
+    gap.mp.setattr(current_quotes, "current", read)
+    status, response = member.validate(gap.path, "nhl", dict(id=rid, side="over", line=2.5))
+    assert status == 200 and not response["ok"]
+    assert {"started", "expired"} <= set(response["problems"])
 
 
 @pytest.mark.parametrize("cut", ["read", "thread_time", "perf_counter"])
