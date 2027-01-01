@@ -30,6 +30,7 @@ SPORTS_NHL_PP_MARKS_1231 ("1" by default). "0" checks unstamped box indexes one 
 SPORTS_NHL_PP_DETACH_1231 ("1" by default). "0" leaves the original quarter-second mark window.
 SPORTS_NHL_PP_SPLIT_MARKS_1231 ("1" by default). "0" checks changed split indexes one skater at a time.
 SPORTS_NHL_PP_TIGHT_SPLITS_1231 ("1" by default). "0" keeps split groups exclusive to the spare worker.
+SPORTS_NHL_PP_SIBLING_MARKS_0101 ("1" by default). "0" repeats index checks on unchanged skater files.
 """
 from collections import deque
 from functools import lru_cache
@@ -96,6 +97,18 @@ class Source:
             found = self._one("SELECT " + _MARK + "?", pid)
             self.marks[pid] = list(found) if found[0] else None
         return self.marks[pid]
+
+    def remember(self, pid, mark):
+        # Only a previously checked sibling on this same file. complete()
+        # still tests this read's cutoff, including imports and overflow.
+        if (pid not in self.marks and isinstance(mark, list) and len(mark) == 3
+                and type(mark[0]) is int and type(mark[1]) is int and 0 < mark[0] <= mark[1]
+                and isinstance(mark[2], str) and mark[2] and mark[2] <= self.cutoff and self.alive()):
+            try:
+                if wire.ts(mark[2]) <= wire.ts(self.cutoff):
+                    self.marks[pid] = mark
+            except BAD:
+                pass  # A malformed saved mark still needs the ordinary query.
 
     def prime_marks(self, players, stop):
         """Preload only the same covering-index facts as mark(), on this live pin."""
@@ -220,6 +233,7 @@ class Kept(Facts):
         self.lines, self.marks, self.whole, self.spare = [], {}, {}, {}
         self.again = {}                     # skaters read the ordinary way in this pass
         self.open, self.stale, self.carried = (None, None), 0, 0
+        self.siblings = None
         self.sound = False
         self.fast = os.getenv("SPORTS_NHL_PP_FAST_1229", "1") == "1"
         self.snapshot = (getattr(history, "rate_snapshot", None)
@@ -379,6 +393,10 @@ class Kept(Facts):
                     self.stale += 1
         self.lines = tuple(self.lines)
         self.sound = True
+        if (self.fast and not pending and not self.spare and not self.stale and len(self.ready) >= 400
+                and (same_box or same_rink) and os.getenv("SPORTS_NHL_PP_SIBLING_MARKS_0101", "1") == "1"):
+            self.same_box, self.same_rink = same_box, same_rink
+            self.siblings = {}
 
     def finish(self, rows, end, metrics, *, periods_only=False):
         """Under pressure allow only current, already pinned facts to finish.
@@ -550,6 +568,11 @@ class Kept(Facts):
         if (card is None and self.due_end is not None and not warm and self.read_until is None
                 and "_game_binding" in row):
             card = self._due(row, proof, detail)
+        if self.siblings is not None and card and row.get("_games_matched"):
+            # The actual resolved binding and player, never a scheduling hint.
+            binding, pid, box, split = self.open[1][:4]
+            if self.marks.get(binding) == (box, split):
+                self.siblings[binding, detail] = pid
         if grouped:
             # A successful lookup owns one of 400 frame turns. Only the
             # other three stats already decoded in that same turn can join.
@@ -631,6 +654,7 @@ class Kept(Facts):
                 source.known = (self.read(path, self.at) or (None, {}))[1]
         group = self.group_fresh and self.fast and self.box is not None and len(self.again) >= 2 * MARK_GROUP
         pending = self._fresh(stop) if group else self.again.items()
+        reuse = self.group_fresh and self.siblings and self.hits >= 400 and len(self.again) <= MARK_GROUP
         for i, ((binding, detail), pid) in enumerate(pending):
             if not self.box or detail and not self.rink:
                 continue            # archived or unreadable: this kind of line is never kept
@@ -647,16 +671,24 @@ class Kept(Facts):
                     extended = True
             try:
                 old = self.marks.get(binding, (None, None))
+                if reuse:
+                    # A new quote has already read its own games. Avoid repeating
+                    # only the same aggregate, never the split proof on a box hit.
+                    split_hit = self.siblings.get((binding, True)) == pid
+                    if self.same_box and (split_hit or self.siblings.get((binding, False)) == pid):
+                        self.box.remember(pid, old[0])
+                    if detail and self.same_rink and split_hit:
+                        self.rink.remember(pid, old[1])
                 marks = self.box.mark(pid), self.rink.mark(pid) if detail else old[1]
                 complete = self.box.complete(pid) and (not detail or self.rink.complete(pid))
-                if (extended or group) and (not self.box.alive() or detail and not self.rink.alive()):
+                if (extended or group or reuse) and (not self.box.alive() or detail and not self.rink.alive()):
                     self.limited_keys = len(self.again) - i
                     break           # a seek returned late or the snapshot ended
                 self.whole[binding, detail] = complete
                 self.marks[binding] = marks
             except BAD:
                 self.whole.pop((binding, detail), None)
-        self.read = self.pinned = None
+        self.siblings = self.read = self.pinned = None
         for source in (self.box, self.rink):
             if source:
                 source.con = source.alive = None
