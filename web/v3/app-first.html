@@ -9,6 +9,10 @@
 @font-face{font-family:AFB;src:url(/iphone/PGWSans-Semibold.woff2) format("woff2");font-weight:600 750;font-display:fallback}
 @font-face{font-family:AFS;src:url(/v3/font/inter-latin.woff2) format("woff2");font-weight:100 900;font-display:fallback}
 html.scout-boot::before,html.scout-boot::after{content:none!important}
+/* WebKit shows nothing of a new page while its body is hidden, not even a visible part of it: the screen stayed black until the board was
+   ready. The body itself is not hidden here, only what stands in it beside this frame (which covers all of it). */
+html.scout-boot body{visibility:visible!important}
+html.scout-boot body>*{visibility:hidden}
 #af-first{--b:#0c0e11;--1:#15181d;--2:#1d2127;--3:#252a31;--e:rgba(255,255,255,.15);--n:rgba(255,255,255,.085);--t:#f3f5f7;--m:#aab3bf;--f:#929eae;--l:#72c6ff;--g:#46d38a;
 --btn:#1a1f27;--ring:rgba(255,255,255,.085);--ink:#e6ebf2;--soft:#9aa6b8;--on:rgba(255,255,255,.11);--main:#5fadf8;--onm:#04111f;--line:#6db3fa;--wa:#163954;--wb:#462b21;
 position:fixed;inset:0;z-index:2147483600;visibility:visible;overflow:hidden;background:var(--b);color:var(--m);font:400 14px/1.5 AFS,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%;touch-action:none}
