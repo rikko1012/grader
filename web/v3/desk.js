@@ -114,7 +114,23 @@
     const next=shell.content.querySelector('input[type=search]');
     if(!next||next.dataset.field!==input.dataset.field||next.value!==input.value||
         next.placeholder!==input.placeholder)return false;
-    let a=input.closest('.pgd-search'),b=next.closest('.pgd-search');
+    return keepPath(input.closest('.pgd-search'),next.closest('.pgd-search'),shell);
+  }
+  // A native chooser holds the actual input while an earlier build can
+  // finish and redraw. Keep only this enabled salary picker in this context.
+  // Refresh its siblings normally, including expiries and disabled exports.
+  function keepSalaryPicker(html){
+    if(S.panel!=='dfs'||!html.includes('data-picker='))return false;
+    const selector='.pgd-import input[type=file][data-field=file][data-picker]:enabled';
+    const input=root.querySelector(selector);
+    if(!input)return false;
+    const shell=d.createElement('template');
+    shell.innerHTML=html;
+    const next=shell.content.querySelector(selector);
+    if(!next||next.dataset.picker!==input.dataset.picker)return false;
+    return keepPath(input,next,shell);
+  }
+  function keepPath(a,b,shell){
     const chain=[];
     while(a&&b&&a!==root&&b!==shell.content){
       if(a.tagName!==b.tagName||a.className!==b.className)return false;
@@ -151,7 +167,7 @@
     const html=nav()+L.nav()+(S.pop==='settings'?options():'')+(has&&S.error?'<p class="pgd-warn" role="status">'+e(S.error)+'</p>':'')+
       '<div class="pgd-alert" role="status">'+e(S.notice)+'</div>'+content;
     const kept=keepSearch(old,html);
-    if(!kept)root.innerHTML=html;
+    if(!kept&&!keepSalaryPicker(html))root.innerHTML=html;
     const newForm=root.querySelector('.pgd-custom');
     if(previousForm&&newForm&&previousForm.parentElement?.dataset.slate===newForm.parentElement?.dataset.slate){
       for(const el of newForm.querySelectorAll('input[name]')){

@@ -551,7 +551,7 @@
       if(msg){draw();return;}
       stop();
       proof=signature(pool);
-      const seq=++job;
+      const seq=++job,importAtStart=request;
       const jobInput={seq,...inputs(pool),maxMs:1900};
       handoff.reset();
       const finish=result=>{
@@ -567,7 +567,9 @@
             result.salary>rules.cap||!finite(result.points)||!finite(result.salary))msg='A lineup slot changed. Rebuild to check the cap again.';
         else{
           if(lineup)prior=lineup;
-          lineup=set.install(result);msg='';
+          lineup=set.install(result);
+          // A newer replacement attempt may already have explained a rate limit.
+          if(request===importAtStart)msg='';
           if(attached?.doc===doc&&!rules.custom){
             const raw=attached.raw;attached=null;
             handoff.prepare(raw);roster=true;
@@ -598,10 +600,11 @@
       }catch{fallback();}
     }
     function importForm(){
+      const picker=e(JSON.stringify([memberEpoch,request,sport(),site,fp()?.id,shared?.revision]));
       return '<section class="pgd-card pgd-import"><div class="pgd-line"><h3>Import '+e(brand())+' salaries</h3>'+button('import',icon('close'),'Close import','','pgd-icon')+'</div>'+
         '<p class="pgd-note">'+(site==='draftkings'?'Use DKSalaries.csv or an Edit Entries CSV with the complete player list. A lineup builds as soon as the roster fits.':'Use a Players List or CSV Edit file. Game times come from the board. Enter an earlier contest lock if it applies.')+'</p>'+
         '<div class="pgd-upload-row">'+(site==='fanduel'?field('First lock override · device time',input('fdTime',fdTime,'First lock in device time','type="datetime-local"')):'')+
-        '<label class="pgd-btn pgd-upload">'+icon('upload')+(transferring?'Reading salaries…':'Choose CSV')+'<input data-field="file" type="file" accept=".csv,text/csv" aria-label="Choose salary CSV" '+(transferring?'disabled':'')+'></label></div>'+
+        '<label class="pgd-btn pgd-upload">'+icon('upload')+(transferring?'Reading salaries…':'Choose CSV')+'<input data-field="file" type="file" data-picker="'+picker+'" accept=".csv,text/csv" aria-label="Choose salary CSV" '+(transferring?'disabled':'')+'></label></div>'+
         '<p class="pgd-note">Only player and salary fields go to Prop Grader. Your entry details stay in this tab. Nothing is submitted to the contest.</p></section>';
     }
     function dateReview(){
