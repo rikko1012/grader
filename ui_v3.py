@@ -41,9 +41,10 @@ BUNDLES = {
     # tools-new-1224: the CS2 prop grader, slate and matches. Asked for by tools-new.js when one is opened, never with the board
     "cs2-tools.css": ("tools-base.css", "cs2-tools.css"),
     "cs2-tools.js": ("cs2-tools.js",),
-    "market-desk.css": ("tools-base.css", "desk.css", "desk-dfs.css"),
+    "market-desk.css": ("tools-base.css", "desk.css", "desk-dfs.css", "desk-pickem.css", "desk-live.css"),
     "market-desk.js": ("market-calc.js", "desk-pickem.js", "dfs-score.js", "dfs-rules.js", "dfs-custom.js", "dfs-solver.js",
-                       "desk-data.js", "dfs-market.js", "desk-games.js", "desk-watch.js", "desk-ui.js", "desk-gaps.js", "desk-differences.js", "desk-markets.js", "desk-dfs.js", "desk.js"),
+                       "desk-data.js", "dfs-market.js", "desk-games.js", "desk-watch.js", "desk-ui.js", "desk-gaps.js", "desk-differences.js", "desk-markets.js",
+                       "dfs-csv.js", "dfs-dk-entries.js", "dfs-fd-entries.js", "dfs-import.js", "dfs-instant.js", "dfs-handoff.js", "dfs-set.js", "desk-dfs.js", "desk-live-pairs.js", "desk-live.js", "desk.js"),
     "dfs-solver.js": ("dfs-solver.js",),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),

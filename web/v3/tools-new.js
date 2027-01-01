@@ -1,9 +1,13 @@
-/* SCOUT_TOOLS_NEW, see ui_v3.py */
 (function () {
   'use strict';
   var V = window.ScoutV3, D = document, W = window, N = 'nba-tools', C = 'cs2-tools', FILE = {markets: "market-desk", dfs: "market-desk", sheets: N, compare: N, player: N, grader: C, slate: C, matches: C}, asked = {}, hub, sec, now, card, pop;
   if (!V) return;
-  var T = V.tools = {open: open, sync: sync, due: function () { var q = at(location.hash); return !!q && !(now && T[now]); }};
+  var stamps = D.currentScript?.dataset || {};
+  function deskAsset(f) {
+    var v = {'market-desk.js': stamps.deskJs, 'market-desk.css': stamps.deskCss, 'dfs-solver.js': stamps.deskWorker}[f];
+    return '/v3/' + f + (v ? '?v=' + v : '');
+  }
+  var T = V.tools = {open, sync, deskAsset, due() { return !!at(location.hash) && !(now && T[now]); }};
   function at(s) { var m = /#\/tools\?(.*)$/.exec(s), q = m && new URLSearchParams(m[1]); return q && FILE[q.get('v3')] ? q : null; }
   function box() { return D.getElementById('hub-tools-section'); }
   function sync() {
@@ -25,7 +29,7 @@
     if (asked[f]) return;
     asked[f] = 1;
     var l = D.createElement('link'), s = D.createElement('script');
-    l.rel = 'stylesheet'; l.href = '/v3/' + f + '.css'; s.src = '/v3/' + f + '.js';
+    l.rel = 'stylesheet'; l.href = deskAsset(f + '.css'); s.src = deskAsset(f + '.js');
     s.onload = sync;
     s.onerror = function () { asked[f] = 0; if (now) V.state(sec, 'error', {retry: sync}); };
     D.head.append(l, s);
@@ -44,8 +48,7 @@
     var a = hub && e.target.closest('a[href]'), h = a && a.getAttribute('href');
     if (h && at(h) && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) { e.preventDefault(); open(h, a.hasAttribute('data-swap')); } else if (now) soon();
   }, true);
-  W.addEventListener('hashchange', soon);
-  W.addEventListener('online', soon);
+  for (const type of ['hashchange','online']) W.addEventListener(type, soon);
   W.addEventListener('popstate', function () { pop = 1; soon(); });
   V.onHub(function (h) { hub = h; new MutationObserver(soon).observe(box(), {attributes: true, attributeFilter: ['hidden']}); soon(); });
 })();

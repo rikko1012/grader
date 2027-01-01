@@ -17,6 +17,9 @@ import time
 LONG = {"Cache-Control": "private, max-age=31536000, immutable"}
 MODULES = ("/upgrade/hub.js", "/upgrade/cards.js", "/upgrade/lines.js", "/upgrade/ev.js")
 SHEETS = ("/upgrade/upgrade.css", "/upgrade/hub.css", "/upgrade/hub-plus.css")      # the head script adds these by name
+# Loaded by tools-new.js only on opening Market Desk. Announce the three
+# exact bundle hashes on member.js without preloading the desk or its worker.
+_DESK = (("js", "market-desk.js"), ("css", "market-desk.css"), ("worker", "dfs-solver.js"))
 _HASH, _PAGES = {}, {}
 _SEEN = {"until": 0.0, "vs": None}      # the page's names, looked up again at most once a second (an old name is only not long-lived)
 _LOCK = threading.Lock()
@@ -49,6 +52,9 @@ def _files(srv):
     out["/upgrade/review-ask.js"] = srv.web_file("upgrade-review-ask.js")
     out["/scout-ui.css"] = srv.web_file("scout-ui.css")
     out["/v3/member.js"], out["/v3/member.css"] = ui_v3.bundle("member.js"), ui_v3.bundle("member.css")
+    if ui_v3.tools_new_on():
+        for _, name in _DESK:
+            out["/v3/" + name] = ui_v3.bundle(name)
     return out
 
 
@@ -83,7 +89,13 @@ def _build(body, vs):
     for a, p in ((b'<script src="/upgrade/upgrade.js"', "/upgrade/upgrade.js"), (b'<script src="/upgrade/potd.js"', "/upgrade/potd.js"),
                  (b'<script src="/upgrade/review-ask.js"', "/upgrade/review-ask.js"), (b'<script src="/v3/member.js"', "/v3/member.js"),
                  (b'<link rel="stylesheet" href="/v3/member.css"', "/v3/member.css")):
-        out = out.replace(a, a.replace(p.encode(), url(p)), 1)
+        tag = a.replace(p.encode(), url(p))
+        if p == "/v3/member.js" and b'data-tools-new="1"' in body:
+            for attr, file in _DESK:
+                stamp = vs.get("/v3/" + file)
+                if stamp:
+                    tag += f' data-desk-{attr}="{stamp}"'.encode()
+        out = out.replace(a, tag, 1)
     out = out.replace(b'<link rel="stylesheet" href="/scout-ui.css?v=3"', b'<link rel="stylesheet" href="' + url("/scout-ui.css") + b'"', 1)
     # the iPhone app's copy (ui_v3._app_copy) also fetches each sheet ahead by name: the same name, or it would be fetched twice
     for a, p in (("/scout-ui.css?v=3", "/scout-ui.css"), ("/v3/member.css", "/v3/member.css"), *((p, p) for p in SHEETS)):

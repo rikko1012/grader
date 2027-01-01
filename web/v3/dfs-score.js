@@ -42,12 +42,17 @@
     }
     if (player.out) return empty('Unavailable for this slate');
     const pos = Array.isArray(player.positions) ? player.positions : [];
+    const goalie = sport === 'nhl' && pos.includes('G');
+    if (goalie && (player.unavailable || player.inactive || player.withdrawn || player.locked ||
+        player.available === false || player.prior_only || /^(?:O|OUT|INACTIVE|IR|DNP|SCRATCHED)$/i.test(player.status || '')))
+      return empty('Unavailable for this slate');
     const parts = [], missing = [];
     let lower = 0, upper = 0, bounded = true, core = false, partial = false, paired = 0;
 
     function read(key) {
       if (!stats || !Object.prototype.hasOwnProperty.call(stats, key)) return null;
       const v = stats[key];
+      if (goalie && (v?.prior_only || v?.inactive || v?.withdrawn || v?.stale || v?.unsupported)) return null;
       return v && typeof v === 'object' && (!v.period || v.period === 'full_game') ? v : null;
     }
     function has(key) {
@@ -126,9 +131,13 @@
         (has('stocks') || (has('steals') && has('blocks')));
       partial = p && (r || a);
     } else if (sport === 'nhl') {
-      if (pos.includes('G')) {
+      if (goalie) {
+        // Both NHL feeds normalize Goals Against to goals_allowed. Preserve
+        // legacy full-game inputs, but never add or average two estimates.
+        const allowed = read('goals_allowed'), legacy = read('goals_against');
+        if (allowed && legacy && allowed.mean !== legacy.mean) return empty('Conflicting goals allowed projections');
         const saves = add('saves', 'Saves', dk ? 0.7 : 0.8);
-        const against = add('goals_against', 'Goals allowed', dk ? -3.5 : -4);
+        const against = add(allowed ? 'goals_allowed' : 'goals_against', 'Goals allowed', dk ? -3.5 : -4);
         const win = event('win', 'Win', dk ? 6 : 12);
         event('shutout', 'Shutout', dk ? 4 : 8);
         if (dk) {

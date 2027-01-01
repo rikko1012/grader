@@ -44,7 +44,57 @@
     return String(value).trim();
   }
 
-  function forSlate(slate, inputs) {
+  // Keep the literal order and multiplicity of an imported entry header.
+  // Players List normalization drops flex markers, so require the catalog
+  // to prove that a position union selects exactly the same player IDs.
+  function templateSlots(slate, headers, catalog) {
+    const fail = () => {throw Error('These roster slots do not match the salary list. Enter practice rules manually.');};
+    if (!allowed(slate) || !Array.isArray(headers) || !Array.isArray(catalog) ||
+        headers.length < 3 || headers.length > 10 || catalog.length < headers.length) fail();
+    const sport = slate.sport, roles = specs[sport].roles;
+    const flex = sport === 'cfb' ? 'SUPERFLEX' : 'UTIL';
+    const normalize = raw => {
+      if (typeof raw !== 'string' || !/^[a-zA-Z]+$/.test(raw.trim())) fail();
+      const label = raw.trim().toUpperCase();
+      if (sport === 'cfb' && ['SFLX','SFLEX'].includes(label)) return flex;
+      return label;
+    };
+    const expand = label => sport === 'nhl' && label === 'W' ? ['W','LW','RW'] : [label];
+    function split(raw, roster) {
+      if (typeof raw !== 'string') fail();
+      const labels = raw.split('/').map(normalize).map(x => sport === 'cfb' && x === 'TE' ? 'WR' : x);
+      if (labels.some(x => !roles.includes(x) && !(roster && x === flex))) fail();
+      return [...new Set(labels)];
+    }
+    const pool = catalog.map(({position, roster, positions}) => {
+      const eligible = split(roster, true), base = split(position, false);
+      const valid = base.filter(x => eligible.flatMap(expand).includes(x));
+      if (!valid.length || !Array.isArray(positions) || valid.length !== positions.length ||
+          valid.some((x,i) => x !== positions[i]) ||
+          eligible.some(x => x !== flex && !expand(x).some(p => base.includes(p))) ||
+          (sport === 'nhl' && base.includes('G') && (base.length > 1 || eligible.includes(flex)))) fail();
+      return {positions:valid, flexible:eligible.includes(flex)};
+    });
+    const uses = (row, label) => expand(label).some(p => row.positions.includes(p));
+    const count = new Map();
+    return headers.map(raw => {
+      const key = normalize(raw);
+      if (key !== flex && !roles.includes(key)) fail();
+      let slot = [key];
+      if (key === flex) {
+        slot = roles.filter(p => pool.some(r => r.flexible && uses(r,p)) &&
+          !pool.some(r => !r.flexible && uses(r,p)));
+        if (sport === 'nhl' && slot.includes('W')) slot = slot.filter(p => !['LW','RW'].includes(p));
+        if (!slot.length || pool.some(row => row.flexible !== slot.some(p => uses(row,p)))) fail();
+      }
+      const token = slot.join('/');
+      count.set(token, (count.get(token) || 0) + 1);
+      if (pool.filter(row => slot.some(p => uses(row,p))).length < count.get(token)) fail();
+      return token;
+    }).join(' ');
+  }
+
+  function forSlate(slate, inputs, prefill) {
     if (!allowed(slate)) throw Error('Choose a multi-game FanDuel CBB, CFB or NHL salary list for practice.');
     const spec = specs[slate.sport], amount = read(inputs, 'cap'), raw = read(inputs, 'slots');
     if (!/^\$?(?:[1-9]\d{2,5}|[1-9]\d{0,2},\d{3})$/.test(amount)) {
@@ -77,6 +127,9 @@
       return {name: token.length > 5 ? 'Flex' + (index + 1) : token, positions};
     });
     const min = read(inputs, 'minTeams'), max = read(inputs, 'maxTeam');
+    if (prefill && (!min || !max || raw !== prefill.slots)) {
+      throw Error('Confirm the roster and both team limits for this contest.');
+    }
     const teams = slate.games.length * 2, upper = Math.min(slots.length, teams);
     if (min && (!/^(?:[3-9]|10)$/.test(min) || Number(min) > upper)) {
       throw Error('Choose a minimum of 3 to ' + upper + ' different teams.');
@@ -87,9 +140,13 @@
     return {custom: true, cap, slots, minTeams, maxTeam};
   }
 
-  function form(slate) {
+  function form(slate, prefill) {
     if (!allowed(slate)) return '';
     const spec = specs[slate.sport];
+    const slots = prefill?.slots;
+    if (prefill && (typeof slots !== 'string' || slots.length > 180 ||
+        !/^[A-Z/]+(?: [A-Z/]+){2,9}$/.test(slots))) return '';
+    const required = prefill ? ' required' : '';
     // Only static, allowlisted strings are interpolated. Never echo CSV or user input.
     return '<form class="pgd-custom" aria-label="Custom practice roster" autocomplete="off">' +
       '<h3>Custom practice roster</h3>' +
@@ -100,22 +157,25 @@
       '<input class="pgd-input" name="cap" type="text" inputmode="numeric" maxlength="8" required></label>' +
       '<label class="pgd-field pgd-custom-slots"><span>Roster slots in order</span>' +
       '<input class="pgd-input" name="slots" type="text" autocapitalize="characters" spellcheck="false" ' +
-      'maxlength="180" required aria-describedby="pgd-custom-roles"></label>' +
+      'maxlength="180" required aria-describedby="pgd-custom-roles"' +
+      (prefill ? ' readonly value="' + slots + '"' : '') + '></label>' +
       '<label class="pgd-field"><span>Minimum teams</span>' +
       '<input class="pgd-input" name="minTeams" type="number" min="3" max="' + Math.min(10, slate.games.length * 2) +
-      '" step="1" inputmode="numeric" aria-describedby="pgd-custom-teams"></label>' +
+      '" step="1" inputmode="numeric" aria-describedby="pgd-custom-teams"' + required + '></label>' +
       '<label class="pgd-field"><span>Max per team</span>' +
       '<input class="pgd-input" name="maxTeam" type="number" min="1" max="4" step="1" ' +
-      'inputmode="numeric" aria-describedby="pgd-custom-teams"></label></div>' +
+      'inputmode="numeric" aria-describedby="pgd-custom-teams"' + required + '></label></div>' +
+      (prefill ? '<p class="pgd-note" id="pgd-custom-roles">Roster from CSV Edit · ' + slots + '</p>' :
       '<p class="pgd-note" id="pgd-custom-roles">Use ' + spec.roles.join(', ') +
       '. Separate 3 to 10 slots with spaces. A slash combines positions in one slot, like ' +
-      spec.example + '.' + (spec.note ? ' ' + spec.note : '') + '</p>' +
+      spec.example + '.' + (spec.note ? ' ' + spec.note : '') + '</p>') +
       '<p class="pgd-note" id="pgd-custom-teams">Practice requires at least 3 teams and up to 4 players per team. ' +
-      'Fill in team limits only for stricter rules.</p>' +
-      '<button type="submit" class="pgd-btn pgd-primary">Apply practice rules</button></form>';
+      (prefill ? 'Enter both limits from your contest.' : 'Fill in team limits only for stricter rules.') + '</p>' +
+      '<button type="submit" class="pgd-btn pgd-primary">' +
+      (prefill ? 'Confirm contest rules for practice' : 'Apply practice rules') + '</button></form>';
   }
 
-  const api = Object.freeze({forSlate, form});
+  const api = Object.freeze({allowed, templateSlots, forSlate, form});
   if (common) module.exports = api;
   else root.PGDfsCustom = api;
 })(typeof window === 'undefined' ? null : window);
