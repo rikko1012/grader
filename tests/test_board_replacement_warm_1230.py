@@ -46,15 +46,21 @@ def test_readers_new_hockey_history_takes_precedence_over_an_ordinary_refresh(si
     assert site["warm"]() == []
 
 
-@pytest.mark.parametrize("change", ["heartbeat", "future", "older", "empty", "recent", "backoff", "quiet"])
+@pytest.mark.parametrize("change", ["heartbeat", "heartbeat_off", "future", "older", "empty", "recent", "backoff", "quiet"])
 def test_no_speculation_on_a_heartbeat_or_an_ineligible_hockey_board(site, monkeypatch, change):
+    if change == "heartbeat_off":
+        monkeypatch.setenv("SCOUT_NHL_FOLLOW_PUB_0101", "0")
     monkeypatch.setattr(lr, "_open", lambda sport: sport == "nhl")
     old = site["get"]("nhl")
     site["now"][0] += wr.LEAST_S - (change == "recent")
     t = site["now"][0]
-    site["put"]("nhl", 2)
+    if change == "heartbeat":
+        # A true 304 heartbeat refreshes `at` without a new publication body/built_at.
+        wn._SNAP["nhl"] = dict(wn._SNAP["nhl"], at=t)
+    else:
+        site["put"]("nhl", 2)
     slot = wn._SNAP["nhl"]
-    if change != "heartbeat":
+    if change not in ("heartbeat", "heartbeat_off"):
         slot["hold_rev"] = 2
     if change == "future":
         slot["at"] = t + 1
