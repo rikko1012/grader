@@ -186,3 +186,12 @@ def test_scheduler_continues_archive_sooner_while_more_pending_and_respects_roll
     sched.JOBS["archive"]["last_start"] = float(lp["started_at"])
     s_real._finish("archive", 0, 5.0)
     assert sched.JOBS["archive"]["next_start"] - (float(lp["written_at"]) + 1.0) <= sched.ARCHIVE_CONTINUE_S + 1.0
+
+
+def test_one_small_part_per_commit_unless_asked(monkeypatch):
+    """Live, 5,000 rows held the write lock 39 s; the other writers of this store give up after 30 s."""
+    monkeypatch.delenv("SPORTS_ARCHIVE_BATCH_PARTS", raising=False)
+    assert archive._batch_parts() == 1
+    monkeypatch.setenv("SPORTS_ARCHIVE_BATCH_PARTS", "x")
+    assert archive._batch_parts() == 1
+    assert archive.PART_ROWS <= 2500

@@ -48,7 +48,8 @@ from . import config, settle_archive_reuse
 
 VERSION = "arch-2"           # arch-2 (2026-10-24): one index row per identity segment + a tiny row per revision
 AFTER_H = float(os.environ.get("SPORTS_ARCHIVE_AFTER_H", "72"))
-PART_ROWS = int(os.environ.get("SPORTS_ARCHIVE_PART_ROWS", "5000"))
+# 2500 (was 5000): a part of 5,000 rows held the write lock 39 s on average live (Jan 1), longer than the 30 s other writers wait.
+PART_ROWS = int(os.environ.get("SPORTS_ARCHIVE_PART_ROWS", "2500"))
 DISK_FLOOR_MB = float(os.environ.get("SPORTS_ARCHIVE_DISK_FLOOR_MB", "300"))
 PROGRESS_OPS = 20000         # SQLite VM steps between budget checks during the candidate scan
 LRU_BYTES = int(float(os.environ.get("SPORTS_ARCHIVE_CACHE_MB", "32")) * 1_000_000)
@@ -806,7 +807,7 @@ def disk_room_0101_on():
 
 def archive_batch_0101_on():
     """G5b part 2 (SPORTS_ARCHIVE_BATCH_0101, default ON; "0" = exact prior single-part commit + 6h sleep):
-    batches up to SPORTS_ARCHIVE_BATCH_PARTS (default 4, <=20,000 rows) verified 5,000-row archive files
+    batches up to SPORTS_ARCHIVE_BATCH_PARTS (default 1: several parts in one commit hold the write lock too long) verified 5,000-row archive files
     into one BEGIN IMMEDIATE commit (same verified-archive-before-delete protocol, no VACUUM) and lets the
     scheduler continue at the same cursor in the next free slot while more_pending is true."""
     return os.environ.get("SPORTS_ARCHIVE_BATCH_0101", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -814,9 +815,9 @@ def archive_batch_0101_on():
 
 def _batch_parts():
     try:
-        return max(1, min(8, int(os.environ.get("SPORTS_ARCHIVE_BATCH_PARTS", "4"))))
+        return max(1, min(8, int(os.environ.get("SPORTS_ARCHIVE_BATCH_PARTS", "1"))))
     except ValueError:
-        return 4
+        return 1
 
 
 CACHE_KB = int(os.environ.get("SPORTS_ARCHIVE_CACHE_KB", "32768"))   # pass connection page cache: index pages reused across deletes (measured 64 MB: -38 % reads, +79 MB)
