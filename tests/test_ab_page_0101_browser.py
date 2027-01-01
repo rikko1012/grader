@@ -1,5 +1,7 @@
 """ab-page-0101 in a real phone page, with the offered-price switches on as live: Auto-build -> the slip opened -> Track -> My picks, on picks
 the price check alone put at 0U. The server made these slips before and the page dropped every one. V3_SHOTS=<folder> keeps the pictures."""
+import re
+
 import pytest
 
 import grade_every
@@ -25,6 +27,14 @@ def made_and_tracked(p, fx, sports, name):
     assert "slips generated and rechecked" in said and not said.startswith("0 "), said
     assert not p.locator(".h-batch-state").inner_text().startswith("Needs"), p.locator(".h-batch-state").inner_text()
     assert p.locator("#hub-generated [data-hub=use-generated]").count() > 0
+    for card in p.locator("#hub-generated .h-generated-card").all():       # a slip total well under its picks multiplied says why, and only then
+        text = card.inner_text()
+        hit = re.search(r"All-hit chance\s+([\d.]+)%", text)
+        legs = [float(x) for x in re.findall(r"(?m)^([\d.]+)%$", text.split("All-hit chance")[1])][-2:] if hit else []
+        if hit and len(legs) == 2:
+            gap = legs[0] * legs[1] / 100 - float(hit.group(1))
+            if abs(gap - 3) > .2:
+                assert card.locator(".h-allhit-why").count() == (1 if gap > 3 else 0), (gap, text)
     no_h_scroll(p)
     shot(p, f"abp-made-{name}")
     p.locator("#hub-generated [data-hub=use-generated]").first.click()
