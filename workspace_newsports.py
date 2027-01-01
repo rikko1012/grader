@@ -1359,6 +1359,7 @@ def _bind_research(previous, publication):
                     or a.get("slip_ok") != b.get("slip_ok")
                     or a.get("history") != b.get("history")
                     or a.get("research_sample") != b.get("research_sample")
+                    or a.get("dfs_blocks") != b.get("dfs_blocks")
                     or any(a["scout"].get(f) != b["scout"].get(f) for f in
                            ("read_rev", "projection", "side", "p_side", "grade", "units", "units_model",
                             "chance_withheld", "model_version", "source_hold", "hold", "no_stake", "offer_fact"))):
@@ -1552,7 +1553,148 @@ def _price_flags(sport):
         from workspace_nhl_games import enabled
         from workspace_nhl_reverified import enabled as reverified
         return base + (nhl_full.enabled(), nhl_full.both_enabled(), reverified(), enabled())
+    if sport == "cbb":
+        return base + (os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SPORTS_CBB_DFS_BOXES_0101", "1") == "1",)
     return base + (cfb_fantasy_prices.enabled(),) if sport == "cfb" else base
+
+
+def _retire_cbb_inputs(srv, expected):
+    """Retire only elapsed box evidence. No new fetch or extension of the quote."""
+    with _PERIOD_LOCK:
+        s, now = _SNAP.get("cbb"), time.time()
+        if s is not expected or now < s.get("dfs_until", math.inf):
+            return s
+        index = dict(s["index"])
+        due, changed = math.inf, False
+        for key, item in index.items():
+            proof = item["rec"].get("dfs_blocks")
+            if not proof:
+                continue
+            end = _ts(proof["expires_at"])
+            if now < end:
+                due = min(due, end)
+                continue
+            rec = dict(item["rec"])
+            rec.pop("dfs_blocks")
+            index[key] = dict(item, rec=rec)
+            changed = True
+        if not changed:
+            # The normal price retirement already removed the parent.
+            s["dfs_until"] = due
+            return s
+        body = _board_bytes("cbb", [item["rec"] for item in index.values()], s["feeds"], s["coverage"])
+        fresh = dict(s, body=body, index=index, dfs_until=due)
+        _bind_research(s, fresh)
+        _swap_shared(srv, "cbb", s["body"], body)
+        _publish_snapshot("cbb", fresh)
+        return fresh
+
+
+def _cbb_rotation_samples(packet, row, rec, rid, event, player, seen):
+    """Recheck the exact rotation games omitted by a full research box quota."""
+    f, j = row["forecast"], row["join"]
+    samples = packet["rotation"]
+    if (not isinstance(samples, dict) or not 1 <= len(samples) <= len(packet["rows"])
+            or not samples.keys() <= packet["rows"].keys()
+            or not isinstance(samples[rid], list) or len(samples[rid]) != 2):
+        return
+    fid, games = samples[rid]
+    at = _ts(f["forecast_at"])
+    if (not isinstance(fid,str) or not 0 < len(fid) <= 128 or fid != f["id"] or fid != j["forecast_receipt_id"]
+            or f["version"] != j["model_version"] or f["version"] != "ns-base-3"
+            or f["artifact_sha256"] != j["artifact_sha256"] or row["identity"]["source"] != "espn"
+            or row["offer"]["platform"] not in ("prizepicks","underdog")
+            or j["offer_revision"] != row["offer"]["revision"] or not at <= _ts(j["forecast_confirmed_at"])
+            or rec["scout"]["projection_at"] != f["forecast_at"]
+            or rec["scout"]["projection_model"] != row["rotation"]["model"]
+            or not isinstance(games,list) or not 3 <= len(games) == f["sample"] <= 20
+            or len(games) != rec["history"]["l20"]["n"] or len(games) != rec["scout"]["rotation"]["games"]
+            or len(games) != len(row["history"]["games"])):
+        return
+    by = {g["event_id"]:g for g in row["history"]["games"]}
+    values = []
+    for eid, start, pts, blk, minutes, known, completed in games:
+        g = by.pop(eid)
+        if (completed is not True or eid == event or not isinstance(eid,str) or not re.fullmatch(r"cbb:espn:[1-9]\d{0,17}", eid)
+                or start != g["start"] or pts != g["value"] or not _num(g["value"])
+                or not all(_num(x) and 0 <= x < 1e6 and int(x) == x for x in (pts,blk))
+                or not _num(minutes) or not 0 < minutes <= 70
+                or "volume" in g and (g.get("unit") != "min" or g["volume"] != minutes)
+                or not all(isinstance(t,str) and len(t) <= 40 for t in (start,known))
+                or not _ts(start) < _ts(known) <= min(at,seen)):
+            return
+        values.append((eid,start,blk))
+    return values
+
+
+def _cbb_dfs_blocks(doc, index, now):
+    """Allow only the worker's verified fantasy input on the very same public points row."""
+    import history_point
+    from offer_contracts import research_boxes
+
+    due = float("inf")
+    packet = doc.get("dfs_blocks")
+    if (not isinstance(packet, dict) or doc.get("sport") != "cbb" or "analysis_at" in doc
+            or not isinstance(packet.get("rows"), dict) or not 1 <= len(packet["rows"]) <= 16
+            or packet.get("built_at") != doc.get("built_at") or not isinstance(doc.get("source"), dict)
+            or packet.get("source_at") != doc["source"].get("last_success")):
+        return due
+    for rid, wire in packet["rows"].items():
+        try:
+            item = index.get(("prizepicks", rid)) or index.get(("underdog", rid))
+            if not item:
+                continue
+            row, rec = item["row"], item["rec"]
+            o, ident = row["offer"], row["identity" if "forecast" in row else "research_log"]
+            meta = row["join" if "forecast" in row else "quote"]
+            event, player = rec["event"]["id"], rec["player"]["id"]
+            seen, built, source = _ts(o["observed_at"]), _ts(packet["built_at"]), _ts(packet["source_at"])
+            stop = min(_ts(doc["expires_at"]), built + SNAPSHOT_MAX_AGE_S, source + SOURCE_MAX_AGE_S, _tab_deadline(row))
+            if (not isinstance(wire["expires_at"], str) or len(wire["expires_at"]) > 40
+                    or not isinstance(o["observed_at"], str) or len(o["observed_at"]) > 40 or len(o["revision"]) > 128
+                    or not (source <= built <= now < _ts(wire["expires_at"]) <= stop and seen <= built)
+                    or _ts(meta["evaluated_at"]) != built
+                    or meta.get("quote_fresh" if "forecast" in row else "fresh") is not True
+                    or meta.get("quote_observed_at" if "forecast" in row else "observed_at") != o["observed_at"]
+                    or doc["feeds"][o["platform"]]["state"] != "ok"
+                    or rec["event"]["id_kind"] != "canonical" or event != ident["event_id"] or player != ident["player_id"]
+                    or o["stat"] != "points" or o["scope"] != "full_game" or o["variant"] != "standard"
+                    or row.get("inferred_roster") or row.get("quote", {}).get("missing_reason")
+                    or any(obj.get(k) for obj in (o, row, ident, meta, row.get("forecast", {}), row.get("history", {}))
+                           for k in ("prior_only", "unsupported", "stale", "out", "withdrawn", "inactive", "cancelled"))
+                    or rec["offer"]["offer_id"] != rid or rec["offer"]["seen_at"] != o["observed_at"]
+                    or rec["offer"]["revision"] != o["revision"]):
+                continue
+            # Validate every published game against this precise row. A correction
+            # that loses even one observed block invalidates the entire component.
+            boxes = doc["research_boxes"]
+            if isinstance(packet.get("rotation"),dict) and rid in packet["rotation"]:
+                if not isinstance(boxes,dict) or not 0 < len(boxes) <= 96 or rid in boxes:
+                    continue
+                values = _cbb_rotation_samples(packet,row,rec,rid,event,player,seen)
+                if not values:
+                    continue
+            else:
+                past = boxes[rid][1]
+                if not 3 <= len(past) <= 20 or len(past) != rec["history"]["l20"]["n"]:
+                    continue
+                by = {eid: {"series_id": eid, "value": v[1]} for eid, v in past.items()}
+                research_boxes.merge("cbb", boxes, row, by)
+                values = [(eid, past[eid][0], b["stats"]["blocks"]) for eid, b in by.items()]
+            if any(not _num(x) or x != int(x) for _, _, x in values):
+                continue
+            point = history_point.estimate(values, event, before=o["observed_at"])
+            expected = {"offer_id": rid, "row_id": rid, "player_id": player, "event_id": event,
+                        "revision": o["revision"], "stat": "blocks", "scope": "full_game",
+                        "observed_at": o["observed_at"], "expires_at": wire["expires_at"],
+                        "source": "research_boxes", "point": point}
+            if (point and wire == expected and _num(wire["point"]["projection"])
+                    and type(wire["point"]["n"]) is int):
+                rec["dfs_blocks"] = expected
+                due = min(due, _ts(wire["expires_at"]))
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+            continue
+    return due
 
 
 def _build(srv, sport):
@@ -1572,6 +1714,8 @@ def _build(srv, sport):
     if doc is remote._NOT_MODIFIED:
         if now < same.get("quote_until", same["good_until"]) and 0 <= now - same["built_at"] <= SNAPSHOT_MAX_AGE_S:
             # Even a 304 spanning the evidence boundary can keep the exact quote.
+            if sport == "cbb" and now >= same.get("dfs_until", math.inf):
+                same = _retire_cbb_inputs(srv, same)
             if sport == "nhl" and now >= same.get("history_until", float("inf")):
                 same = _retire_periods(srv)
             if same is not None:
@@ -1657,6 +1801,8 @@ def _build(srv, sport):
                 "with_history": with_history, "pending_history": len(records)-with_history,
                 "history_at": doc.get("analysis_at", doc.get("built_at"))}
     price_due = _clock_records(index, built)
+    dfs_due = (_cbb_dfs_blocks(doc, index, now) if sport == "cbb" and price_flags[-1] and doc.get("dfs_blocks")
+               else float("inf"))
     body = _board_bytes(sport, records, feeds, coverage)
     import spent                              # mem-1223: one player's games and match lie on dozens of lines; kept once from here on
     teams = doc.get("game_teams") if isinstance(doc.get("game_teams"), dict) else {}
@@ -1686,6 +1832,8 @@ def _build(srv, sport):
                     "rows": len(records), "left": left, "open_until": open_until}
     if price_due is not None:
         publication.update(price_due=price_due, coverage=coverage)
+    if dfs_due < math.inf:
+        publication.update(dfs_until=dfs_due, coverage=coverage)
     if sport == "nhl":
         # The proof's own end. A record's also stops at its quote, which moves with every price feed: read here, each feed would look
         # like new research and send the readers of the finished board away to wait for the next (league_ready._why_not).
@@ -1718,6 +1866,8 @@ def snapshot(srv, sport):
     s = _SNAP.get(sport)
     if s and time.time() >= s.get("price_due", math.inf):
         s = _retire_quotes(srv, sport)
+    if sport == "cbb" and s and s.get("dfs_until", math.inf) <= time.time():
+        s = _retire_cbb_inputs(srv, s)
     if (sport == "nhl" and s and time.time() <= s["built_at"] + SNAPSHOT_MAX_AGE_S
             and (s.get("history_until", float("inf")) <= time.time() or _reverified_off(s))):
         s = _retire_periods(srv)

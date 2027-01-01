@@ -123,6 +123,8 @@ def _sources(sport, now):
     switches, pickem, secondary, member, sleeper = sq._inputs(sport, now)
     env = tuple(os.environ.get(k) for k in ("SCOUT_RESEARCH_1220", "SCOUT_PRICE_COMPARISON", "SCOUT_PERIOD_LISTINGS", "SCOUT_MARKET_COLUMN",
                                             "SCOUT_GRADE_EVERY", "SCOUT_ZERO_UNSUPPORTED_HISTORY"))
+    if sport == "cbb":
+        env += (os.getenv("SPORTS_CBB_DFS_BOXES_0101", "1") == "1",)
     if sport in ("nfl", "nba"):
         import nfl_listing_prices as lp
         token = lp.token(now, sport)

@@ -241,6 +241,12 @@
         !o.stale&&!r.stale&&!paused.has(book)&&(!chanceOnly||splashProof(r,g))&&
         (a!=null||b!=null);
       if(prev&&prev.seen===seen){
+        // A collapsed pair of alternate receipts is not a unique history
+        // source. This veto has no effect on offers, prices or model fields.
+        if(sport==='cbb'&&(m.stat==='blocks'||m.stat==='stocks')&&prev.row?.point_estimate&&!extra)
+          prev.dfsFormConflict=true;
+        if(sport==='cbb'&&m.stat==='points'&&!extra&&!prev.extra&&(prev.row?.dfs_blocks||r.dfs_blocks))
+          prev.dfsFormConflict=true;
         if(chanceOnly&&(prev.sourceOver!==sourceOver||prev.sourceUnder!==sourceUnder||
            prev.revision!==o.revision||prev.row?.offer?.offer_id!==o.offer_id)){
           prev.open=false;return;
@@ -325,6 +331,10 @@
           const current=latest.get(id([g.event,g.start,g.player,g.stat,g.period,family]));
           if(current&&(q.seen!==current.at||g.line!==current.line))q.ambiguousStandard=true;
         }
+        if(sport==='cbb'&&g.stat==='points'&&q.row?.dfs_blocks){
+          const due=parse(q.row.dfs_blocks.expires_at);
+          if(due>now)expires=Math.min(expires,due);
+        }
         if(q.row?.history_until!=null){
           const cutoff=parse(q.row.history_until);
           if(cutoff>now)expires=Math.min(expires,cutoff);
@@ -334,6 +344,9 @@
         expires=Math.min(expires,q.until,q.modelUntil??Infinity,q.stakeUntil??Infinity,q.overUntil??Infinity,q.underUntil??Infinity);
       }
       if(!a.length)continue;
+      // A second source can supply an earlier lock even if its last offer
+      // is gone. Recheck the CBB component at that exact deadline.
+      if(sport==='cbb'&&g.lock>now)expires=Math.min(expires,g.lock);
       delete g.offers;delete g.locks;
       a.sort((x,y)=>(x.variant!=='standard')-(y.variant!=='standard')||Number(x.extra)-Number(y.extra)||y.seen-x.seen||alphabet(x.book,y.book));
       g.quotes=a;g.standard=a.some(q=>q.variant==='standard');
@@ -342,7 +355,9 @@
       g.text=[g.name,g.game,g.label,g.team,g.opponent,g.periodLabel,...a.map(q=>q.label)].join(' ').toLowerCase();
       list.push(g);games.set(g.event,{id:g.event,label:g.game,start:g.start});stats.set(g.stat,g.label);players.add(g.player);
     }
-    return {sport,paused,groups:list,count,expires,games,books,stats,players:players.size,now,blocked,read,withoutPrice,dfsLocks};
+    // The UI retains the original snapshot time in .now on a timer-only
+    // refresh. Never move the form validity clock back to that old snapshot.
+    return {sport,paused,groups:list,count,expires,games,books,stats,players:players.size,now,checkedAt:now,blocked,read,withoutPrice,dfsLocks};
   }
   const equivalents={
     nba:{PHO:'PHX',BRK:'BKN',GSW:'GS',NYK:'NY',NOP:'NO',NOK:'NO',SAS:'SA',UTA:'UTAH',WSH:'WAS',CHA:'CHA'},
@@ -408,8 +423,91 @@
       if(same.length)main.bonusLines=same.sort(bestStat);
     }
   }
+  function cbbInput(g,q,now){
+    const r=q.row,o=r.offer,h=r.history,s=r.scout;
+    return !q.promo&&!r.inventory_only&&!r.unsupported&&!o.unsupported&&!r.prior_only&&!s?.prior_only&&
+      !s?.source_hold&&!s?.chance_withheld&&!s?.uncalibrated&&!h?.prior_only&&!h?.unsupported&&!h?.stale&&h?.scope==='full_game'&&
+      r.event.status==='scheduled'&&Array.isArray(r.event.teams)&&/^cbb:espn:[1-9]\d*$/.test(g.event)&&
+      /^cbb:espn:[1-9]\d*$/.test(g.pid)&&g.player===g.pid&&r.player.key===g.pid&&
+      (!r.player.id_kind||r.player.id_kind==='canonical')&&exact(r.player.name)===exact(g.name)&&
+      team('cbb',pick(r.player.team_abbr,r.player.team))===team('cbb',g.team)&&
+      team('cbb',r.player.opponent)===team('cbb',g.opponent)&&
+      ok(o.offer_id)&&ok(o.revision)&&o.revision_kind==='exact'&&o.revision===q.revision&&
+      finite(parse(o.expires_at))&&g.lock>now&&dfsDeadline(r.player)>now&&deadline(r.history_until)>now;
+  }
+  // A held PrizePicks alternate can carry an independent exact-stat point
+  // estimate from prior games. Use only that observation in fantasy scoring.
+  // No threshold, side, probability or payout goes into the component.
+  function cbbForm(g,q,now){
+    const r=q.row,p=r.point_estimate,s=r.scout,h=r.history;
+    if(q.book!=='prizepicks'||!q.held||!['goblin','demon'].includes(q.variant)||!cbbInput(g,q,now)||
+       r.price_ladder_only!==true||r.view_only!==true||r.research_only!==true||r.slip_ok!==false||!finite(parse(r.inventory_until))||
+       s?.hold?.code!=='std_line'||s.read_rev!=='no-forecast'||s.validation?.kind!=='research'||
+       s.projection!=null||s.grade!=null||s.side!=null||s.forecast_at!=null||s.model_version!=null||
+       s.p_side!=null||s.p_over!=null||s.p_under!=null||s.units!==0||s.units_model!==0||
+       p?.model!=='history-p1'||p.prior_only||p.stale||p.unsupported||!finite(p.projection)||p.projection<0||!Number.isInteger(p.n)||
+       p.n<3||p.n>20||p.n!==h.l20?.n||!ok(p.through)||!/^\d{4}-\d{2}-\d{2}$/.test(p.through))return;
+    const day=Date.parse(p.through+'T00:00:00Z');
+    // Only the UTC day survives serialization. Same-day form cannot prove
+    // that the previous game had finished when this offer was observed.
+    if(!finite(day)||new Date(day).toISOString().slice(0,10)!==p.through||day+86400000>q.seen)return;
+    const until=Math.min(g.start,g.lock,q.until,q.modelUntil,q.overUntil??Infinity,q.underUntil??Infinity,
+      deadline(r.history_until),dfsDeadline(r.player));
+    if(!(now<until))return;
+    return {mean:p.projection,model:p.model,n:p.n,source:'Weighted form · '+p.n+' games',through:p.through,
+      role:r.player.role,name:r.player.name,until,seen:q.seen,key:q.id,revision:q.revision};
+  }
+  // Only a points quote already selected for this exact player can anchor
+  // a block sample. No new offer is created and no price becomes eligible.
+  function cbbBoxes(g,q,now){
+    const r=q.row,b=r.dfs_blocks,p=b?.point,o=r.offer,h=r.history;
+    const forecast=r.scout?.forecast_at;
+    if(forecast!=null&&(!finite(parse(forecast))||parse(forecast)>now))return;
+    if(!b||!p||q.dfsFormConflict||q.ambiguousStandard||q.variant!=='standard'||!ok(q.model)||
+       !['underdog','prizepicks'].includes(q.book)||r.price_ladder_only||r.view_only||r.inventory_only||
+       b.source!=='research_boxes'||b.scope!=='full_game'||b.stat!=='blocks'||
+       b.offer_id!==o.offer_id||b.row_id!==o.offer_id||b.revision!==o.revision||
+       b.event_id!==g.event||b.player_id!==g.pid||b.observed_at!==o.seen_at||parse(b.observed_at)!==q.seen||
+       b.stale||b.unsupported||b.prior_only||p.model!=='history-p1'||p.prior_only||p.stale||p.unsupported||
+       !finite(p.projection)||p.projection<0||!Number.isInteger(p.n)||p.n<3||p.n>20||p.n!==h?.l20?.n||
+       !ok(p.through)||!/^\d{4}-\d{2}-\d{2}$/.test(p.through))return;
+    const day=Date.parse(p.through+'T00:00:00Z'),expires=parse(b.expires_at);
+    if(!finite(day)||new Date(day).toISOString().slice(0,10)!==p.through||day+86400000>q.seen||
+       !finite(expires)||expires<=q.seen)return;
+    const until=Math.min(expires,g.start,g.lock,q.until,q.modelUntil,q.overUntil??Infinity,q.underUntil??Infinity,
+      deadline(r.history_until),dfsDeadline(r.player));
+    if(!(now<until))return;
+    return {mean:p.projection,model:p.model,n:p.n,source:'Box scores · '+p.n+' games',through:p.through,
+      role:r.player.role,name:r.player.name,until,seen:q.seen,key:q.id,revision:q.revision};
+  }
+  function attachCbbForm(a,form,inputs){
+    const t=a.stats;
+    // Never create an athlete or replace a fitted stat. A real standard
+    // projection and the rest of the basketball core must already exist.
+    if(!form||form.conflict||a.out||t.blocks||t.stocks)return;
+    const core=[t.points,t.rebounds,t.assists,t.turnovers];
+    if(!core.some(x=>x?.standard&&ok(x.model)))return;
+    const anchored=form.boxes?.find(b=>b.parent===t.points)?.sample;
+    const windowMatches=(x,y)=>x.through===y.through&&x.n===y.n&&x.model===y.model;
+    const same=(x,y)=>windowMatches(x,y)&&x.mean===y.mean;
+    if(anchored&&form.boxes.some(b=>!same(anchored,b.sample)))return;
+    if(anchored&&form.blocks&&!same(anchored,form.blocks))return;
+    // The weighted total of steals and blocks cannot be lower than blocks in
+    // the same sample. Check the evidence before choosing one contribution.
+    const blockProof=form.blocks||anchored;
+    if(blockProof&&form.stocks&&windowMatches(blockProof,form.stocks)&&blockProof.mean>form.stocks.mean)return;
+    const {blocks=form.stocks?undefined:anchored,stocks}=form;
+    const stat=t.steals&&blocks?'blocks':'stocks',x=stat==='blocks'?blocks:stocks;
+    if(!x||exact(x.name)!==exact(a.name)||!ok(x.role)||x.role!==a.role)return;
+    if(stat==='blocks')core.push(t.steals);
+    if(!core.every(v=>v&&v.mean>=0&&inputs.get(v)===a.role))return;
+    t[stat]=x;
+    a.formProof=[a.event,a.pid,stat,x.key,x.revision,x.through];
+  }
   function profiles(data,forMatch=false){
     const map=new Map(),s=data.sport;
+    const forms=s==='cbb'?new Map():null,inputs=forms?new WeakMap():null;
+    const formTime=Math.max(data.now,data.checkedAt??data.now);
     const known=t=>ok(t)&&/[a-z0-9]/i.test(t)&&!/^(?:unknown|unk|tbd|tba|none|null|na|unlisted|free agent)$/i.test(t.trim());
     // Only the salary-free NHL view uses board roles to assign lineup slots.
     // A group's first row may have expired or come from a different book.
@@ -424,7 +522,8 @@
       let item=map.get(k);
       for(const q of g.quotes){
         const r=q.row,until=Math.min(g.start,q.until,q.modelUntil);
-        if(q.extra||!q.open||!finite(q.mean)||!finite(q.seen)||q.seen>data.now||!finite(until)||!(data.now<until)||
+        const supplement=forms&&!finite(q.mean)&&(g.stat==='blocks'||g.stat==='stocks');
+        if(q.extra||!q.open||(!finite(q.mean)&&!supplement)||!finite(q.seen)||q.seen>data.now||!finite(until)||!(data.now<until)||
           !r||r.sport!==g.sport||r.offer?.line!==g.line||r.comparison_only||r.stale||r.offer?.stale||r.scout?.stale||r.scout?.unsupported||
            (s==='nhl'&&(r.history?.prior_only||r.scout?.prior_only||r.prior_only))||
           r.event?.id!==g.event||r.event?.id_kind!=='canonical'||parse(r.event.start_utc)!==g.start||r.player?.id!==g.pid||
@@ -434,6 +533,16 @@
           if(!Array.isArray(t)||t.length!==2||!t.every(known))continue;
           const [a,b]=t.map(x=>team(s,x)),home=team(s,g.team),away=team(s,g.opponent);
           if(!((a===home&&b===away)||(a===away&&b===home)))continue;
+        }
+        if(supplement){
+          const x=cbbForm(g,q,formTime);
+          if(x){
+            const row=forms.get(k)||{};
+            if(q.dfsFormConflict||row[g.stat])row.conflict=true;
+            row[g.stat]=x;
+            forms.set(k,row);
+          }
+          continue;
         }
         if(!item){
           item={id:g.player,player:g.player,event:g.event,team:g.team,name:g.name,pid:g.pid,start:g.start,opponent:g.opponent,game:g.game,
@@ -457,6 +566,15 @@
         }
         const range=r.scout?.range80;
         const st={mean:q.mean,line:g.line,held:q.held,standard:q.variant==='standard',source:q.label,seen:q.seen,model:q.model,until,key:q.id};
+        if(forms&&cbbInput(g,q,formTime)){
+          inputs.set(st,r.player.role);
+          if(g.stat==='points'&&r.dfs_blocks){
+            const form=forms.get(k)||{},sample=cbbBoxes(g,q,formTime);
+            if(sample)(form.boxes??=[]).push({parent:st,sample});
+            else form.conflict=true;
+            forms.set(k,form);
+          }
+        }
         if(one(q.pOver)&&one(q.push)){st.over=q.pOver*(1-q.push);st.push=q.push;}
         if(Array.isArray(range)&&range.length===2&&range.every(finite)&&range[0]<=range[1]){st.lo=range[0];st.hi=range[1];}
         if(bonusStats[s]?.has(g.stat)&&one(st.over)&&one(st.push)&&q.over&&!q.promo&&!q.ambiguousStandard&&
@@ -535,6 +653,7 @@
       const times=schedule.get(gameKey(a.team,a.opponent));
       if(times.get(a.event)===a.start&&Array.from(times.values()).filter(t=>t===a.start).length===1){
         if(bonusStats[s])attachBonusLines(a);
+        if(forms?.size)attachCbbForm(a,forms.get(id([a.event,a.start,a.player,a.pid,team(s,a.team),team(s,a.opponent)])),inputs);
         roster.push(a);
       }
     }
