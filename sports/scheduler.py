@@ -1361,7 +1361,7 @@ class Scheduler:
         self._load_next()
         self._load_table()
         self._member_until = 0.
-        self._sheets_member_turn = None
+        self._member_turns = {}
         self._recover_member_start(t)
 
     def _recover_member_start(self, t):
@@ -1483,11 +1483,19 @@ class Scheduler:
         # Count every reservation expected to overlap the rebuild.
         window = 125. - (t - st["last_start"])
         duration = max(JOBS[name].get("recent_ran_s") or [self.specs[name]["timeout_s"]])
-        if duration < window:
+        # A 216 MB tennis read started 102 ms before a funded restart,
+        # pushing it back 43 s. The other due readers could fill the same
+        # space. Give each at most one turn per wait. Keep inbound work first.
+        reader = (name in ("tennis-history", "tennis-learning", "soccer-learning",
+                           "new-sports-history", "new-sports-import")
+                  and self.specs[name]["cls"] == LIGHT
+                  and not (JOBS[name].get("delivery") or {}).get("pending")
+                  and _flag_on("SPORTS_MEMBER_HISTORY_TURN_0101", True))
+        if duration < window or reader:
             # A 25s sheets fill took 137s after two cheap checks. Protect
             # one immediate, already-funded restart after a successful
             # overrun, only if even clearing all light readers won't help.
-            if (name == "sheets" and _flag_on("SPORTS_MEMBER_TURN_1226", True)
+            if ((reader or name == "sheets" and _flag_on("SPORTS_MEMBER_TURN_1226", True))
                     and held + max(self.specs[name]["cap_mb"], self.specs[member]["cap_mb"]) <= self.budget
                     and sum(self.specs[n]["cap_mb"] for n in busy if self.specs[n]["cls"] != LIGHT)
                     + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget):
@@ -1501,11 +1509,12 @@ class Scheduler:
                         and st["next_start"] <= done["at"] + 1.2
                         and due <= t and not self._urgent(name, t)):
                     turn = (due, st["last_start"])
-                    prior = self._sheets_member_turn
+                    prior = self._member_turns.get(name)
                     if prior is None or prior[0] != due or prior == turn:
-                        self._sheets_member_turn = turn
+                        self._member_turns[name] = turn
                         return True
-            return False
+            if duration < window:
+                return False
         active = sum(self.specs[n]["cap_mb"] for n in busy if max(40., self._left_s([n])) >= window)
         return active + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget
 
