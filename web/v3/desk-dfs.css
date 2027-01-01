@@ -249,6 +249,16 @@ html[data-app-feel][data-fe-fit] #v3-tool-section .pgd{--d-name:20px}
 #v3-tool-section .pgd .pgq-player b{font-size:15px;font-weight:730;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 #v3-tool-section .pgd button.pgq-expand{display:none}
 @container (max-width:1190px){#v3-tool-section .pgd .pgq-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Balance short pools and full rosters without an empty trailing block. */
+@container (min-width:1191px){
+ #v3-tool-section .pgd .pgq-grid:is([data-count="5"],[data-count="10"]){grid-template-columns:repeat(5,minmax(0,1fr))}
+ #v3-tool-section .pgd .pgq-grid:is([data-count="3"],[data-count="6"],[data-count="9"]){grid-template-columns:repeat(3,minmax(0,1fr))}
+ #v3-tool-section .pgd .pgq-grid[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #v3-tool-section .pgd .pgq-grid[data-count="1"]{grid-template-columns:minmax(0,1fr)}
+}
+@container (min-width:671px) and (max-width:1190px){
+ #v3-tool-section .pgd .pgq-player:last-child:nth-child(odd){grid-column:1/-1}
+}
 @container (max-width:670px){
  #v3-tool-section .pgd .pgq-grid{grid-template-columns:minmax(0,1fr)}
  #v3-tool-section .pgd .pgq-title{padding:12px 13px;gap:8px}
