@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-from .nhl_pp_clock import NAMES as PP_CLOCKS
+from .nhl_pp_clock import BEFORE_NAMES, NAMES as PP_CLOCKS
 
 LIMIT = 128 * 1024
 PASSES = 6
@@ -34,7 +34,7 @@ COUNTS = frozenset(
     f"nhl_board_{kind}_{name}"
     for kind in ("boxes", "splits")
     for name in ("no_pin", "unstamped", "prime_skipped", "batch_marks", "read_marks", "hit", "exact", "changed", "saved")
-} | PP_CLOCKS
+} | PP_CLOCKS | BEFORE_NAMES
 
 
 def recent(root):
