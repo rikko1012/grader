@@ -2056,6 +2056,25 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
     if (sport == "nhl" and pending_hockey is not None and not nhl_prices and room >= 200
             and os.environ.get("SPORTS_NHL_PENDING_WARM_1226", "1") == "1"):
         pending_hockey.finish_warm(warm_history, path, events, players, as_of, memo, end, metrics)
+    if (sport == "nhl" and pending_hockey is not None and not nhl_prices and proofs is not None
+            and room >= 200 and (pending_hockey.wait or pending_hockey._later
+                                 or getattr(pending_hockey, "_timed_out", None))):
+        from . import nhl_refresh
+        p_carried, room = nhl_refresh.carry_pending_unresolved(
+            directory, pending_hockey, as_of, room, events, players, memo,
+            history, path, proofs, locks, failed_pids,
+            form_deadline=form_deadline,
+            cpu_left=max(0.0, 11.0 - (process_time() - cpu_start)),
+            cpu_clock=process_time,
+        )
+        if p_carried and metrics is not None:
+            metrics["nhl_pending_carried"] = metrics.get("nhl_pending_carried", 0) + p_carried
+            if "nhl_pending_box_unseen" in metrics:
+                left = metrics["nhl_pending_box_unseen"] - p_carried
+                if left > 0:
+                    metrics["nhl_pending_box_unseen"] = left
+                else:
+                    metrics.pop("nhl_pending_box_unseen", None)
     if archived_games and prepared is not None:
         try:
             if (nhl_prices and metrics and "_nhl_pp_columns" in metrics
@@ -2198,6 +2217,19 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # Release held page references even when the normal reader used all of its time.
         spare = room > 512 and time.monotonic() < end and process_time() - cpu_start < 10.9
         pending_hockey.finish_stale(end if spare else 0.)
+    if (sport == "nhl" and pending_hockey is not None and not nhl_prices and proofs is not None
+            and room >= 200 and getattr(pending_hockey, "_stale_carry", None)):
+        from . import nhl_refresh
+        s_carried, room = nhl_refresh.carry_pending_unresolved(
+            directory, pending_hockey, as_of, room, events, players, memo,
+            history, path, proofs, locks, failed_pids,
+            form_deadline=form_deadline,
+            cpu_left=max(0.0, 11.0 - (process_time() - cpu_start)),
+            cpu_clock=process_time,
+            stale_only=True,
+        )
+        if s_carried and metrics is not None:
+            metrics["nhl_pending_carried"] = metrics.get("nhl_pending_carried", 0) + s_carried
     # Identity comes last. No new page or independent extension to either clock.
     if sport == "nhl" and pending_hockey is not None and not nhl_prices:
         repricing = getattr(proofs, "repricing", None)

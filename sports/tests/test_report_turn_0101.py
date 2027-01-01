@@ -165,8 +165,8 @@ def test_from_its_turn_on_it_no_longer_gives_way(moment):
 def test_it_never_takes_a_board_or_collector_past_its_limit(moment):
     assert not moment(9000., board_age=1800. - 307.8 - 2 * 123.4 + 1)
     assert moment(9000., board_age=1800. - 307.8 - 2 * 123.4 - 1)
-    assert not moment(9000., collector_age=1350. - 307.8 - 2 * 219.6 + 1)
-    assert moment(9000., collector_age=1350. - 307.8 - 2 * 219.6 - 1)
+    assert not moment(9000., collector_age=1150. - 307.8 - 2 * 219.6 + 1)
+    assert moment(9000., collector_age=1150. - 307.8 - 2 * 219.6 - 1)
     assert not moment(9000., running=(MEMBER, "settle-post"))              # the same store lock
     assert not moment(9000., running=(MEMBER, "ui-snapshots-nba"))         # 640 + 180 + 450 > 1,200
 
@@ -186,7 +186,7 @@ def test_maintenance_waits_for_it_for_a_bounded_time_only(moment, job):
     assert started(first - 10) and not started(first + 10) and not started(last - 10) and started(last + 10)
     assert started(first + 10, on="0")
     # Collector near limit also releases report_hold so maintenance / boards are never held on stale collectors
-    assert started(first + 10, collector_age=1350. - 307.8 - 2 * 219.6 + 1)
+    assert started(first + 10, collector_age=1150. - 307.8 - 2 * 219.6 + 1)
 
 
 def test_no_board_price_reader_or_settle_waits_for_it(moment):

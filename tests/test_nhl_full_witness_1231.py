@@ -315,7 +315,15 @@ def test_unqualified_intermediate_or_third_capture_stays_price_only(gap, issue):
     feed(gap, 162)
     gap.mp.setenv(witness.SWITCH, "1")
     restart()
-    assert not gap.board(239)["8000"]
+    if issue == "third" and witness.gap_enabled():
+        # G5 (SPORTS_NHL_GAP_HISTORY_0101): a witnessed 3rd capture inside the 300 s window
+        # preserves unchanged full-game history; disabling the switch restores 2-update cap.
+        assert gap.board(239)["8000"]
+        gap.mp.setenv(witness.GAP_SWITCH, "0")
+        restart()
+        assert not gap.board(239)["8000"]
+    else:
+        assert not gap.board(239)["8000"]
 
 
 @pytest.mark.parametrize("term", ["roster", "event", "source", "start"])
@@ -832,10 +840,19 @@ def test_second_renewal_cut_stays_price_only_until_input_changes(gap, reset):
     assert not gap.board(300)["8000"]
 
 
-def test_new_capture_before_renewal_retry_cannot_inherit_the_cut_proof(gap):
+@pytest.mark.parametrize("gap_flag", ["0", "1"])
+def test_new_capture_before_renewal_retry_cannot_inherit_the_cut_proof(gap, gap_flag):
+    # G5 (SPORTS_NHL_GAP_HISTORY_0101): bounded multi-hop chain allows up to MAX_CHAIN witnessed
+    # intermediate captures inside 300s (fixing >3 min restart loss); once the chain limit is
+    # exceeded (3rd capture when OFF, past MAX_CHAIN when ON), the old cut retry MUST be discarded.
+    gap.mp.setenv(witness.GAP_SWITCH, gap_flag)
     worker(gap, seen=-40)
-    feed(gap, 36)
-    feed(gap, 162)
+    if gap_flag == "1":
+        for step in range(witness.MAX_CHAIN + 2):
+            feed(gap, 20 + step * 20)
+    else:
+        feed(gap, 36)
+        feed(gap, 162)
     restart()
     with gap.mp.context() as mp:
         mp.setattr(witness, "READ_SECONDS", 0)

@@ -1,4 +1,5 @@
 """Official NHL game comparisons for an unchanged UD quote with an expired forecast."""
+import os
 import re
 
 from . import forecast, identity, member, nhl_position, research
@@ -31,7 +32,10 @@ def binding(rid, offer, receipt, now):
             or forecast.quote_of(old, receipt["forecast_at"]) !=
                (receipt["quote"], receipt["quote_hash"], receipt["quote_known_at"])
             or forecast.identity_problem(old, proof, at=receipt["forecast_at"], max_age_s=forecast.IDENTITY_MAX_AGE_S)
-            or proof["source"] != "nhl" or proof["role"] != _POSITION[offer["role"]]
+            or proof["source"] != "nhl"
+            or (proof["role"] != _POSITION[offer["role"]]
+                and not (os.getenv("SPORTS_NHL_PENDING_CARRY_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+                         and offer["role"] in ("C", "LW", "RW") and proof["role"] in ("C", "L", "R")))
             or proof["team_id"] == proof["opponent_id"]
             or identity.instant(proof["source_start"]) != identity.instant(offer["start"])
             or proof["proof"].get("roster_basis") or proof["proof"].get("delayed_slot")):

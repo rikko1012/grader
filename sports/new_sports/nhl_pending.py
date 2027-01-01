@@ -5,6 +5,7 @@ Never load a box. Observe only the current worker's already-read player rows.
 from collections import defaultdict
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import time
@@ -18,6 +19,8 @@ PP_SWITCH = "SPORTS_NHL_PP_STANDARD_HISTORY_0101"
 _PP_ROLES = {"F": ("C", "L", "R"), "D": ("D",), "LW": ("L",), "RW": ("R",), "C": ("C",)}
 _PP_LABELS = {"points": "Points", "goals": "Goals", "assists": "Assists",
               "blocked_shots": "Blocked Shots", "shots_on_goal": "Shots On Goal"}
+_UD_FORWARD_LABELS = {"goals": "Anytime Goalscorer", "points": "Points", "assists": "Assists",
+                      "shots_on_goal": "Shots on Goal", "blocked_shots": "Blocked Shots"}
 _ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
 _SLOTS = 64
 _PP_SLOTS = 16         # of those 64: many stale PrizePicks quotes at once may not push Underdog's out
@@ -30,8 +33,14 @@ def _same_forward_goals(offer, old, role):
     bind the exact same book role and fixture, with only prices changed.
     observe() separately requires both official proofs to agree on role.
     """
-    if (offer["stat"] != "goals" or offer.get("label") != "Anytime Goalscorer"
-            or old["line"] != .5 or offer["line"] != .5
+    broad = os.getenv("SPORTS_NHL_PENDING_CARRY_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+    if broad:
+        market_ok = (offer["stat"] in _UD_FORWARD_LABELS
+                     and offer.get("label") == _UD_FORWARD_LABELS[offer["stat"]])
+    else:
+        market_ok = (offer["stat"] == "goals" and offer.get("label") == "Anytime Goalscorer"
+                     and old["line"] == .5 and offer["line"] == .5)
+    if (not market_ok
             or role not in ("L", "C", "R") or offer["role"] not in ("LW", "C", "RW")
             or old.get("role", offer["role"]) != offer["role"]
             or offer.get("identity_status") != "provider_only"):
@@ -69,6 +78,8 @@ class Pending:
         self._later_left = .018  # part of, not in addition to, the existing 80 ms
         self.reverified = {}
         self._stale = {}
+        self._stale_carry = defaultdict(list)
+        self._timed_out = defaultdict(list)
         self._pages = {}
         self._stale_cost = self._stale_checks = 0
 
@@ -87,6 +98,8 @@ class Pending:
             prior = nhl_reverified.binding(rid, offer, receipt, self.now)
             if prior:
                 self._stale.setdefault(receipt["player_id"], []).append((rid, offer, prior))
+                if len(prior) >= len(_FIELDS):
+                    self._stale_carry[receipt["player_id"]].append((rid, offer, prior[:len(_FIELDS)]))
         except _ERRORS:
             pass
         finally:
@@ -233,12 +246,19 @@ class Pending:
         work = self.wait.pop(pid, ())
         later = self._later.pop(pid, ())
         if not rows or self.remaining <= 0:
+            if self.remaining <= 0:
+                if work:
+                    self._timed_out[pid].extend(work)
+                if later:
+                    self._timed_out[pid].extend(later)
             return
         if work:
             self._read(work, pid, rows, events, players, at, memo, deadline, False)
         if later and len(self.done) < _SLOTS and self._later_left > 0 and self.remaining > 0:
             self._seen += len(later)
             self._read(later, pid, rows, events, players, at, memo, deadline, True)
+        elif later:
+            self._timed_out[pid].extend(later)
         if (primary and pid in self._stale and at == member._iso(self.now)
                 and isinstance(rows, (list, tuple)) and len(rows) <= 40 and time.monotonic() < deadline):
             self._pages[pid] = (rows, events, players, at, deadline)
@@ -251,8 +271,9 @@ class Pending:
         if later:
             began = perf_counter()
             cutoff = began + min(self._later_left, self.remaining)
-        for rid, offer, prior in work:
+        for idx, (rid, offer, prior) in enumerate(work):
             if time.monotonic() >= stop or (later and (len(self.done) >= _SLOTS or perf_counter() >= cutoff)):
+                self._timed_out[pid].extend(work[idx:])
                 break
             try:
                 proof = identity.resolve(offer, events, players, now=at, memo=memo)
