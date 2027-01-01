@@ -4837,17 +4837,19 @@ def _lag_pool(srv, sport, snap, table, books):
         old["new_at"] = now
     if not _lag_ok(sport, old, snap, now):
         return None
-    was, live, mark = old["snap"], snap.get("index") or {}, old["mark"]
+    # the newest board goes into the batch's stamp: a batch read from the last pool is retired by every newer board, and one made
+    # before this board came in (its legs never compared with it) is never handed on as if it had been
+    was, live, mark, new = old["snap"], snap.get("index") or {}, old["mark"], _gen_revision(snap)
     newest = _gen_slot(sport)
     if newest and newest.get("body") is not None and _pool_matches(hit, newest, sport):
-        live, mark = was.get("index") or {}, grade_every.mark(sport)      # this pool is the newest board's own (only the table is newer, or this member's copy older)
+        live, mark, new = was.get("index") or {}, grade_every.mark(sport), None      # this pool is the newest board's own (only the table is newer, or this member's copy older)
     legs = _held_legs(sport, hit[2])
     same = _lag_same(legs, was.get("index") or {}, live)
     if legs and not same:
         return None                                       # every pick moved: nothing to read from the last pool
     keep = {k: snap[k] for k in ("_selection",) if k in snap}
     snap.clear()
-    snap.update(was, _ab_lag=hit, _ab_mark=mark, _ab_live=live, **keep)
+    snap.update(was, _ab_lag=hit, _ab_mark=mark, _ab_live=live, _ab_new=new, **keep)
     books.update(hit[4])
     why = _pool_result(sport, snap, hit)[1]
     LAG_STATS["served"] += 1
@@ -4871,7 +4873,7 @@ def _lag_slot(sport):
             return live
     except (KeyError, TypeError, IndexError):
         return live
-    return dict(old["snap"], _ab_lag=hit, _ab_mark=old["mark"])
+    return dict(old["snap"], _ab_lag=hit, _ab_mark=old["mark"], _ab_new=_gen_revision(live))
 
 
 def keep_lag_pools(srv):
@@ -5773,7 +5775,8 @@ def _gen_publication(sports, sources=None, parts=None):
                view.get("full_at"), now < (view.get("stop") or 0)) if view else None
         feeds = _gen_feeds(snap)
         stamp.append((sport, *_gen_revision(snap),
-                      snap["_ab_mark"] if "_ab_lag" in snap else grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
+                      snap["_ab_mark"] if "_ab_lag" in snap else grade_every.mark(sport), feeds, app, aged, due is not None and now >= due,
+                      *((snap["_ab_new"],) if snap.get("_ab_new") is not None else ())))
     if parts is not None:
         parts.extend(stamp)
     return hashlib.sha256(repr(stamp).encode()).digest()

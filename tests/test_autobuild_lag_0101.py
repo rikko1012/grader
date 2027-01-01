@@ -19,13 +19,18 @@ from tests.test_workspace_all_sports import env, fresh  # noqa: F401
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 
-def publish(fx, *parts):
-    """The sports service lists a new board. Nothing is emptied but the short answer cache (put() restarts everything)."""
+def publish(fx, *parts, batches=False):
+    """The sports service lists a new board. Nothing is emptied but the short answer cache (put() restarts everything). batches: the
+    Auto-build answers members were just sent stay in that cache, as on the site."""
     doc, view = fx.sports.boards["nba"]
     doc.update(markets=[m for p in parts for m in p[0]], events={k: v for p in parts for k, v in p[1].items()}, fc={k: v for p in parts for k, v in p[2].items()},
                built_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
     view["rows"] = {}
-    fresh()
+    if not batches:
+        return fresh()
+    for k in list(server._RESULTS):
+        if not (isinstance(k, tuple) and k and k[0] == "ws_gen"):
+            server._RESULTS.pop(k, None)
 
 
 def names(doc):
@@ -110,6 +115,51 @@ def test_a_pick_that_left_the_board_is_not_read_from_the_last_pool(gate):
     st, doc = make(fx, slips=3)
     assert st == 200 and doc["slips"] and "Player 10" not in names(doc), names(doc)
     assert wa.LAG_STATS["served"] >= 1 and wa.LAG_STATS["dropped"] >= 1 and doc["pool"]["excluded"].get("stale"), (wa.LAG_STATS, doc["pool"]["excluded"])
+
+
+def test_an_answer_made_before_the_new_board_is_not_handed_on_once_it_is_there(gate):
+    """Inside the 20 s an answer is shared, a second member with the same settings got the first member's slips. With a new board in and
+    its pool still in the making, those slips were never compared with that board: the answer is retired and made again from the last
+    pool, without the pick that left."""
+    fx, go, made = gate
+    base = rows(6)
+    put(fx, base)
+    st, first = make(fx, slips=3)
+    assert st == 200 and "Player 10" in names(first) and any(k[0] == "ws_gen" for k in server._RESULTS if isinstance(k, tuple))
+    publish(fx, (base[0][1:], base[1], base[2]), batches=True)            # Player 10's lines are gone; the first answer is still kept
+    assert wa._sport_snap(server, "nba")["gen"] == 2                      # the new board is in (somebody read the board)
+    assert any(k[0] == "ws_gen" for k in server._RESULTS if isinstance(k, tuple))
+    st, doc = make(fx, user="u2", slips=3)
+    assert st == 200 and doc["slips"] and "Player 10" not in names(doc), names(doc)
+    assert wa.LAG_STATS["served"] >= 1 and len(made) == 2
+    publish(fx, (base[0][2:], base[1], base[2]), batches=True)            # and the next board, still before the pool is done: Player 11 too
+    assert wa._sport_snap(server, "nba")["gen"] == 3
+    st, doc = make(fx, user="u3", slips=3)
+    assert st in (200, 503) and (st == 503 or not names(doc) & {"Player 10", "Player 11"}), (st, doc)
+
+
+def test_the_new_pool_arriving_in_the_middle_of_a_crowd_costs_nobody_a_wrong_answer(gate):
+    fx, go, made = gate
+    base = rows(6)
+    put(fx, base)
+    assert make(fx)[0] == 200
+    publish(fx, base, rows(4, first=40))
+    threading.Timer(.4, go.set).start()
+
+    def member(i):
+        time.sleep((i % 12) * .08)                              # before, at and after the moment the new pool is there
+        t0 = time.time()
+        st, d = make(fx, user=f"s{i}", slips=1 + i % 3)
+        return st, time.time() - t0, d
+    with ThreadPoolExecutor(120) as ex:
+        got = list(ex.map(member, range(120)))
+    idle()
+    bad = [g for g in got if g[0] != 200]
+    assert all(g[0] == 503 and g[2].get("code") == "lines_changed" and g[1] < 15 for g in bad), bad[:3]      # a refusal is the fast, named one
+    assert len(bad) <= 30 and all(g[2]["slips"] for g in got if g[0] == 200), len(bad)
+    assert len(made) == 2                                       # the crowd started no pool of its own
+    st, doc = make(fx, user="u9")
+    assert st == 200 and doc["pool"]["eligible"]["legs"] == 10
 
 
 @pytest.mark.parametrize("bound", ["switched off", "in the making too long", "board last seen too long ago", "an app stopped answering"])
