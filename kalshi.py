@@ -83,14 +83,21 @@ def _retry_after(r):
     if not v:
         return None
     try:
-        return max(0.0, float(v))
+        delay = float(v)
     except ValueError:
-        pass
-    try:
-        from email.utils import parsedate_to_datetime
-        return max(0.0, (parsedate_to_datetime(v) - datetime.now(timezone.utc)).total_seconds())
-    except (TypeError, ValueError):
-        return None
+        try:
+            from email.utils import parsedate_to_datetime
+            dt = parsedate_to_datetime(v)
+            if dt.tzinfo is None:
+                return None
+            delay = dt.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
+    except (TypeError, OverflowError):
+        return COOL_MAX
+    # This now reaches millisecond cache deadlines too. Keep long valid venue
+    # holds intact, but avoid an infinite timestamp or unusable JS clock.
+    return max(0., delay) if math.isfinite(delay) and delay <= 366*86400 else COOL_MAX
 
 
 # The event and depth workers share a single send interval. No request switches
@@ -107,7 +114,14 @@ def _check_hold():
             raise RateLimited(f"Kalshi rate limit: cooling down {wait:.0f} s (no request sent)", wait, held=True)
 
 
-def _get(url, session=None, params=None):
+def _hold_until():
+    """Absolute stop time for every reader, including cached Desk prices."""
+    with _cooling:
+        return COOL["until"]
+
+
+def _send_turn(admit=None):
+    """One spacing gate. Check local dispatch capacity after waiting, never within I/O."""
     global _last_sent
     with _turn:
         _check_hold()
@@ -115,17 +129,30 @@ def _get(url, session=None, params=None):
         if 0 < wait <= .31:
             time.sleep(wait)
         _check_hold()
+        if admit is not None:
+            admit(time.time())
         _last_sent = time.monotonic()
+
+
+def _record_hold(code, ra, *, minimum=0, now=None):
+    """A late response may extend a pause, never shorten or clear it."""
+    with _cooling:
+        now = time.time() if now is None else now
+        if code == 429:
+            COOL["hits"] += 1
+            fallback = min(COOL_MAX, 30 * 2 ** min(5, COOL["hits"] - 1))
+            minimum = max(minimum, ra if ra is not None and ra > 0 else fallback)
+            COOL.update(last_retry_after=ra, last_429=now_iso())
+        COOL["until"] = max(COOL["until"], now + minimum)
+        return COOL["until"] - now
+
+
+def _get(url, session=None, params=None):
+    _send_turn()
     r = (session or requests).get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
     if r.status_code == 429:
         ra = _retry_after(r)
-        with _cooling:
-            now = time.time()
-            COOL["hits"] += 1
-            fallback = min(COOL_MAX, 30 * 2 ** min(5, COOL["hits"] - 1))
-            until = max(COOL["until"], now + (ra if ra is not None and ra > 0 else fallback))
-            delay = until - now
-            COOL.update(until=until, last_retry_after=ra, last_429=now_iso())
+        delay = _record_hold(429, ra)
         raise RateLimited(f"Kalshi 429: cooling down {delay:.0f} s" + (" (Retry-After)" if ra is not None else ""), delay)
     r.raise_for_status()
     with _cooling:

@@ -21,6 +21,8 @@
     const {S,now,draw,notify}=C;
     let scope='props',basis='',limit=32,detail='',filters={},upto=Infinity,active=[],rolls=[],selected=null;
     let type='model',plan='',gross='',ticket=[],excluded=new Set(),total='100',caps={},step='1',near=false;
+    let shop=false,modeSet=false,spot=null,raised='',appIndex=null,manual=[],sheetOpen=false,kind='straight',returns=[];
+    const shopping=()=>shop&&S.panel==='pickem';
     let cache=null,timer=0,pins=new Set(),groupMap=new Map(),lastP='',showTicket=false;
     const sightings=calc.observations();
     let pendingTarget='',targets=[],monitorTotal=0,manualOdds=['',''],manualFormat='decimal',manualCaps=['',''];
@@ -71,10 +73,11 @@
     }
     const custom=()=>gross===''?null:/^\d{1,4}(?:\.\d{1,4})?$/.test(gross)?Number(gross):0;
     function reset(){
-      cache=null;detail='';limit=32;selected=null;near=false;S.panelOpen=false;
+      cache=null;detail=raised='';limit=32;selected=null;near=false;S.panelOpen=false;
     }
     function release(all=false){
       reset();filters={};scope='props';excluded=new Set();ticket=[];plan=gross='';type='model';
+      shop=modeSet=sheetOpen=false;manual=[];kind='straight';returns=[];spot=appIndex=null;
       eventLink=null;pendingTarget='';sightings.clear();targets=[];monitorTotal=0;manualOdds=['',''];manualCaps=['',''];
       rolls=active=ladderItems=[];upto=Infinity;groupMap.clear();lastP='';showTicket=false;clearTimeout(timer);
       basis='';gapSuggestions=watchRows=[];differences.reset();priceSide='';
@@ -87,8 +90,18 @@
     function wantsGames(){return S.panel==='odds'&&scope==='games';}
     function reconcile(fresh){
       const had=ticket.length;
+      appIndex=null;
       if(cfg().receipts?.pending)sightings.clear();
       groupMap=new Map(read().groups.map(g=>[g.id,g]));
+      if(manual.length){
+        const old=manual.length;
+        manual=manual.filter(l=>{
+          const g=groupMap.get(l.g.id),q=g?.quotes.find(q=>q.id===l.q.id&&q.book===l.q.book);
+          if(!q||!entry.listing(g,q,l.side,cfg())?.canStudy||identity(g,q,l.side)!==l.identity)return false;
+          l.g=g;l.q=q;return true;
+        });
+        if(old!==manual.length){returns=[];notify('A pick changed or closed. Check the payout again.');}
+      }
       ticket=ticket.filter(l=>{
         const g=groupMap.get(l.g.id),q=g?.quotes.find(q=>q.id===l.q.id&&q.revision===l.q.revision&&q.book===l.q.book);
         if(!q||q.held!==l.q.held||q.side!==l.q.side||q.variant!==l.q.variant||q.promo!==l.q.promo||q[l.side]!==true||q.pOver!==l.q.pOver||q.pUnder!==l.q.pUnder||q.multiplierOver!==l.q.multiplierOver||q.multiplierUnder!==l.q.multiplierUnder)return false;
@@ -104,7 +117,7 @@
       if(!lastP)lastP=S.panel;
       if(!fresh)expire(S.cfg.now);
     }
-    function expire(t){cache=null;upto=Infinity;}
+    function expire(t){cache=appIndex=null;upto=Infinity;}
     function days(){
       const a=new Map();
       for(const g of read().games.values()){const day=when(g.start,opts().zone,'day');a.set(day,Math.min(g.start,a.get(day)||Infinity));}
@@ -115,25 +128,34 @@
       const n=Object.keys(ff).filter(k=>!['query','sort'].includes(k)&&ff[k]!==flat()[k]).length+(excluded.size?1:0);
       const hasPin=cfg().books.pinnacle?.known&&s.books.has('pinnacle')&&!excluded.has('pinnacle');
       if(!hasPin&&basis==='pinnacle'){basis='next';cache=null;}
+      if(pick&&!modeSet&&s.groups.length){
+        const apps=catalog().apps;
+        shop=apps.length>0&&!apps.some(([book])=>cfg().plans.some(x=>x.book===book&&x.verified!==false));
+        modeSet=true;
+      }
+      if(shopping()&&ff.book&&!catalog().apps.some(([book])=>book===ff.book))ff.book='';
       const extra=p==='odds'?tabs('scope',[['props','Players'],['games','Games']],scope,'Price type'):
         p==='outliers'?select('basis',[['lines','App lines'],['next','Next price'],['fair','Fair consensus'],...(hasPin?[['pinnacle','Pinnacle']]:[])],basis,'Compare against'):
         p==='arbs'?button('limits',icon('sliders')+e(money(amount(total)/100))+' budget','Budget and limits','','pgd-soft'):
+        shopping()?select('app-list',[['','All apps'],...catalog().apps],ff.book,'Pick’em app','pgd-plan'):
         pick?select('plan',S.cfg.plans.map(r=>[planId(r),(r.book==='prizepicks'?'PrizePicks':'Underdog')+' · '+r.n+' '+legible(r.type)]),plan,'Entry payout','pgd-plan'):'';
       const jump=p==='outliers'?button(byLine()?'next-basis':'line-gaps',byLine()?'Prices':'App lines',byLine()?'Compare sportsbook prices':'Compare standard lines across apps','','pgd-soft'):'';
-      let controls='<div class="pgd-controls">'+extra+jump+search('q',ff.query,games?'Search games or books':changes?'Search changes':'Player, team or stat')+
+      let controls=(pick?'<div class="pgd-shop-tabs">'+tabs('pick-mode',[['plans','Entry plans'],['shop','All apps']],shop?'shop':'plans','Pick’em comparison')+'</div>':'')+
+        '<div class="pgd-controls">'+extra+jump+search('q',ff.query,games?'Search games or books':changes?'Search changes':'Player, team or stat')+
         (!games&&!changes?toggle('filter',icon('gear')+'Filters'+(n?' · '+n:''),S.pop==='filters','Show filters'):'')+
         (!changes&&!games?toggle('saved',icon('star',17,ff.saved),ff.saved,'Show pinned lines','','pgd-icon'):'')+
-        (pick?button('ticket',icon('pickem')+'Entry '+ticket.length,'Compare an entry','','pgd-soft'):'')+'</div>';
+        (shopping()?toggle('worksheet',icon('pickem')+'Payout '+manual.length,sheetOpen,'Payout worksheet','','pgd-soft'):
+         pick?button('ticket',icon('pickem')+'Entry '+ticket.length,'Compare an entry','','pgd-soft'):'')+'</div>';
       if(S.pop==='filters')controls+=drawerFilters(ff);
       if(S.pop==='limits'&&p==='arbs')controls+=limits();
-      if(pick)controls+=pickSettings();
+      if(pick)controls+=shop?(sheetOpen?worksheet():''):pickSettings()+spotlight(ff);
       if(!games&&!changes)controls+=quick(ff);
       return controls;
     }
     function quick(ff){
       const p=S.panel,s=read();
       const stats=Array.from(s.stats).sort((a,b)=>alpha(a[1],b[1]));
-      const sortBy=p==='odds'?['sources','Books']:p==='arbs'?['profit','Net difference']:p==='outliers'?['edge',byLine()?'Line gap':'Gap']:['edge','Edge'];
+      const sortBy=shopping()?['apps','Apps']:p==='odds'?['sources','Books']:p==='arbs'?['profit','Net difference']:p==='outliers'?['edge',byLine()?'Line gap':'Gap']:['edge','Edge'];
       return '<div class="pgd-mini-tools">'+select('stat',[['','All stats'],...stats],ff.stat,'Stat')+select('day',[['','Dates'],...days()],ff.day,'Event date')+
         select('sort',[sortBy,['new','Latest'],['start','Start'],['name','A to Z'],['game','Game']],ff.sort||sortBy[0],'Sort lines','pgd-sort')+
         (ff.query||ff.game||ff.day||ff.stat||ff.saved||ff.period||ff.book||ff.side||ff.line!=='all'||ff.min!=='0'||excluded.size||ff.window!=='0'||ff.gapTime!=='0'||ff.minCash?button('reset','Reset','Clear filters','','pgd-text'):'')+'</div>';
@@ -187,7 +209,7 @@
       const s=read(),p=S.panel;
       const periods=new Map(s.groups.map(g=>[g.period,g.periodLabel]));
       const games=[...s.games.values()].sort((a,b)=>a.start-b.start).map(g=>[g.id,g.label+' · '+fmtDate(g.start)]);
-      const books=Array.from(s.books).sort((a,b)=>alpha(a[1],b[1]));
+      const books=shopping()?catalog().apps:Array.from(s.books).sort((a,b)=>alpha(a[1],b[1]));
       const sel=(k,l,opts)=>field(l,select(k,opts,ff[k],l));
       return '<section class="pgd-card pgd-settings"><div class="pgd-line"><h3>Refine results</h3><div>'+button('reset','Reset','','','pgd-text')+button('filter',icon('close'),'Close filters','','pgd-icon')+'</div></div><div class="pgd-settings-grid">'+
         (p==='arbs'?sel('gapTime','Confirmed across checks',[['0','Latest check'],['15000','15 seconds apart'],['60000','1 minute apart']])+
@@ -197,9 +219,9 @@
         (p!=='pickem'?sel('book','Include this book',[['','Any book'],...books]):'')+
         sel('window','Starts within',[['0','Any time'],['3600','1 hour'],['10800','3 hours'],['21600','6 hours'],['86400','24 hours']])+
         (['outliers','pickem'].includes(p)?sel('side','Side',[['','Either side'],['over','Over'],['under','Under']]):'')+
-        (p!=='odds'?sel('min',p==='arbs'?'Minimum return':byLine()?'Minimum line difference':'Minimum gap',[['0',p==='pickem'?'All lines':'Any positive'],...['0.25','0.5','1','2','3','5','10'].map(v=>[v,v+(p==='arbs'?'%':byLine()?'':' points')])]):'')+
+        (p!=='odds'&&!shopping()?sel('min',p==='arbs'?'Minimum return':byLine()?'Minimum line difference':'Minimum gap',[['0',p==='pickem'?'All lines':'Any positive'],...['0.25','0.5','1','2','3','5','10'].map(v=>[v,v+(p==='arbs'?'%':byLine()?'':' points')])]):'')+
         '</div><div class="pgd-source-toggles"><strong>Books in the comparison</strong>'+books.map(([b,l])=>toggle('book-toggle',logo(b,l)+e(l),!excluded.has(b),l,b)).join('')+'</div>'+
-        '<p class="pgd-note">Removing a book also removes its vote from market comparisons. Exchange asks stay separate.</p></section>';
+        '<p class="pgd-note">'+(shopping()?'Only available picks from these apps appear.':'Removing a book also removes its vote from market comparisons. Exchange asks stay separate.')+'</p></section>';
     }
     function holdInfo(q,a){
       const s=q.row?.scout||{};
@@ -256,6 +278,146 @@
         '<div class="pgd-entry-summary" aria-live="polite">'+ticketSummary(p)+'</div>'+
         '<p class="pgd-note">Calculations assume independent results and no pushes or voids. Use the actual total return from the app, including your entry. This check does not place an entry.</p></article>';
     }
+    function identity(g,q,side){
+      const {offer,event,market}=q.row;
+      return JSON.stringify([g.id,g.pid,q.id,q.revision,side,q.over,q.under,q.variant,q.promo,q.held,
+        q.side,q.pOver,q.pUnder,q.push,q.multiplierOver,q.multiplierUnder,offer.price_kind,offer[side],
+        market,offer.settlement,offer.settlement_rule,offer.rules,event.teams]);
+    }
+    function catalog(){
+      if(appIndex&&appIndex.data===read()&&appIndex.until>cfg().now)return appIndex;
+      const books=new Map(),lines=new Map();
+      let until=read().expires;
+      for(const g of read().groups){
+        for(const q of g.quotes){
+          if(q.kind!=='pickem')continue;
+          const over=entry.listing(g,q,'over',cfg()),under=entry.listing(g,q,'under',cfg());
+          if(!over&&!under)continue;
+          until=Math.min(until,over?.until??Infinity,under?.until??Infinity);
+          books.set(q.book,q.label);
+          if(!lines.has(g.id))lines.set(g.id,[]);
+          lines.get(g.id).push({q,over,under});
+        }
+      }
+      const apps=[...books].sort((a,b)=>alpha(a[1],b[1]));
+      appIndex={data:read(),until,apps,lines};
+      return appIndex;
+    }
+    const tierName=(n,i)=>!i?'All hit':i===n?'All miss':i===1?'1 miss':i+' misses';
+    const tierLabel=n=>Number(n.toFixed(4))+'×';
+    // Reuse the strict standard-line comparator. The literal threshold
+    // is the only advantage inferred here, never price, edge or funding.
+    function spotlight(ff){
+      spot=null;
+      if(showTicket||S.pop||Object.keys(ff).some(k=>k!=='sort'&&ff[k]!==flat()[k]))return '';
+      const index=catalog(),omit=JSON.stringify([...excluded]);
+      if(index.omit!==omit){
+        index.omit=omit;
+        const data=read(),groups=excluded.size?data.groups.map(filtered):data.groups;
+        index.gaps=w.PGDeskGaps.rows({sport:data.sport,groups,now:data.now},cfg().now);
+      }
+      spot=index.gaps.find(d=>d.until>cfg().now&&[d.better,d.other].every(x=>
+        index.lines.get(x.g.id)?.some(a=>a.q===x.q&&a[d.side])));
+      if(!spot)return '';
+      remember(Math.min(spot.until,index.until));
+      const ordered=[spot.better,spot.other].sort((a,b)=>a.line-b.line);
+      const pair=ordered.map(x=>'<span>'+bookmaker(x.q)+'<b>'+short(x.line)+'</b></span>').join('');
+      const body='<span class="pgd-spot-label"><b>'+e(spot.name)+'</b><small>'+e(subtitle(spot.better.g))+'</small></span>'+
+        '<span class="pgd-spot-pair">'+pair+'</span><span class="pgd-spot-gap">'+short(spot.gap)+' apart '+icon('go',14)+'</span>';
+      return button('auto-shop',body,'Compare '+spot.name+' across apps','','pgd-spot');
+    }
+    function results(){
+      const n=manual.length;
+      if(n<2)return '<p class="pgd-note">Choose '+(n?'one more pick from a different game.':'two to eight picks from different games on one app.')+'</p>';
+      const size=kind==='flex'?n+1:1;
+      const values=Array.from({length:size},(_,i)=>returns[i]||'');
+      const proof=entry.scenario(manual,cfg(),kind,values);
+      if(!proof){
+        const incomplete=values.some(x=>!x);
+        const hint=kind==='straight'?'Enter the complete return above 1×.':'Enter all tiers from highest to lowest, including 0 for unpaid outcomes.';
+        return '<p class="'+(incomplete?'pgd-note':'pgd-warn')+'">'+hint+
+          (manual[0].q.book==='sleeper'?' Sleeper returns are capped at 100×.':'')+'</p>';
+      }
+      remember(proof.until);
+      const chance=proof.outcomes?mini('All hit · Model',pct(proof.outcomes[0])):'';
+      return '<div class="pgd-shop-summary">'+mini('Break-even per pick',pct(proof.threshold),'is-accent')+chance+'</div>'+
+        '<p class="pgd-note">Break-even assumes equal chances per pick. All results assume independent games with no ties or voids.'+
+        (proof.outcomes?'':' This worksheet has no complete set of model chances.')+'</p>';
+    }
+    function worksheet(){
+      const n=manual.length,flex=kind==='flex',app=manual[0]?.q;
+      const fieldCount=flex?n+1:1;
+      const body=manual.map(({g,q,side},i)=>'<div class="pgd-line"><span><b>'+e(g.name)+'</b> · '+sideName(side)+' '+
+        short(g.line)+' '+e(subtitle(g))+'<small>'+e(g.game)+(q.held||q.side&&q.side!==side?' · 0U':'')+'</small></span>'+
+        button('sheet-drop',icon('close'),'Remove '+g.name,i,'pgd-icon')+'</div>').join('');
+      return '<article class="pgd-card pgd-ticket pgd-worksheet"><div class="pgd-line"><h3>Payout worksheet</h3>'+
+        button('worksheet',icon('close'),'Close worksheet','','pgd-icon')+'</div>'+
+        (app?'<div class="pgd-line">'+bookmaker(app)+button('sheet-clear','Clear','Clear worksheet','','pgd-text')+'</div>':'')+
+        body+(n<2?'':'<div class="pgd-shop-mode">'+tabs('schedule',[['straight','All must hit'],['flex','Flex tiers']],kind,'Payout format')+'</div>'+
+          '<p class="pgd-note">Copy the final return from '+e(app.label)+' for these '+n+' picks. Include the original entry.</p>'+
+          '<div class="pgd-tier-inputs">'+Array.from({length:fieldCount},(_,i)=>
+            moneyInput('tier'+i,returns[i]||'',tierName(n,i)+' ×','autocomplete="off"')).join('')+'</div>')+
+        '<div class="pgd-user-return" aria-live="polite">'+results()+'</div>'+
+        '<p class="pgd-note">Manual comparison only. Held picks stay at 0U. This adds nothing to a slip.</p></article>';
+    }
+    function shopDetail(r,list){
+      const g=r.g;
+      const rows=r.apps.map(({q,over,under},i)=>{
+        const pick=(side,proof)=>{
+          if(!proof)return '<span class="pgd-unlisted">Closed</span>';
+          const text=sideName(side)+(proof.implied!=null?' '+pct(proof.implied):proof.modifier!=null?' '+tierLabel(proof.modifier):'');
+          if(!proof.canStudy)return '<span class="pgd-unlisted">'+e(text)+'</span>';
+          const selected=manual.some(l=>l.q.id===q.id&&l.g.id===g.id&&l.side===side);
+          return toggle('sheet-pick',(selected?icon('check',14):'')+e(text),selected,
+            (selected?'Remove ':'Check ')+q.label+' '+text+' for '+g.name,i+'|'+side,'pgd-soft');
+        };
+        const status=[q.promo?'Promo':legible(q.variant),ago(now(),q.seen),q.held?'0U':''].filter(Boolean).join(' · ');
+        return '<div class="pgd-app-offer"><div class="pgd-line">'+bookmaker(q)+'<small>'+e(status)+'</small></div>'+
+          '<div class="pgd-app-sides">'+pick('over',over)+pick('under',under)+'</div>'+
+          (q.book==='splash'?'<small>Splash implied chance · App quote only</small>':
+            over?.canStudy||under?.canStudy?'':'<small>Available line only. Check the contest terms in the app.</small>')+'</div>';
+      }).join('');
+      ladderItems=list.filter(x=>x.g.event===g.event&&x.g.start===g.start&&x.g.player===g.player&&
+        x.g.pid===g.pid&&x.g.period===g.period&&x.g.stat===g.stat).sort((a,b)=>a.g.line-b.g.line);
+      const gaps=ladderItems.length<2?[]:w.PGDeskGaps.rows({sport:S.sport,now:read().now,
+        groups:ladderItems.map(v=>({...v.g,quotes:v.apps.map(a=>a.q)}))},cfg().now)
+        .filter(d=>(!f().side||d.side===f().side)&&[d.better,d.other].every(x=>
+          ladderItems.some(v=>v.g.id===x.g.id&&v.apps.some(a=>a.q===x.q&&a[d.side]))));
+      const match=!gaps.length?'':'<div class="pgd-shop-compare"><small>Standard lines · threshold only</small>'+gaps.map(d=>{
+        remember(d.until);
+        const x=d.better,num=ladderItems.findIndex(v=>v.g.id===x.g.id);
+        const title=(d.side==='over'?'Lower Over':'Higher Under')+' '+short(x.line);
+        const label=title+' on '+x.q.label;
+        return button('shop-line','<b>'+e(title)+'</b>'+bookmaker(x.q)+icon('go',13),label,num,'pgd-soft');
+      }).join('')+'</div>';
+      const more=ladderItems.length<2?'':'<div class="pgd-shop-ladder" data-scroll="shop-lines">'+
+        ladderItems.map((v,i)=>{
+          const sources=v.apps.length===1?bookmaker(v.apps[0].q):'<small>'+v.apps.length+' apps</small>';
+          const title='Show line '+short(v.g.line)+' on '+v.apps.map(a=>a.q.label).join(', ');
+          return toggle('shop-line','<b>'+short(v.g.line)+'</b>'+sources,v.g.id===g.id,title,i,'pgd-soft');
+        }).join('')+'</div>';
+      const pin=toggle('pin',icon('star',19,pins.has(g.id)),pins.has(g.id),'Pin this line','','pgd-icon');
+      return '<div class="pgd-line"><div class="pgd-focus-id">'+face(g.sport,g,48)+'<div><h2>'+e(g.name)+'</h2><p>'+e(g.team)+'</p></div></div>'+pin+'</div>'+
+        '<p class="pgd-fixture">'+e(g.game)+' · '+e(fmtDate(g.start))+'</p><div class="pgd-hero"><div><strong>'+short(g.line)+
+        '</strong><span>'+e(g.label)+'<small>'+e(g.periodLabel)+'</small></span></div></div>'+match+more+rows+
+        (r.apps.some(x=>x.over?.canStudy||x.under?.canStudy)?
+          '<p class="pgd-note">Select an offered side to check a payout. Multipliers belong to individual picks. Final payouts and settlement can differ by app.</p>':'');
+    }
+    function pickForSheet(key){
+      const [where,side]=key.split('|'),g=selected?.g,q=selected?.apps?.[Number(where)]?.q;
+      if(!g||!q||!entry.listing(g,q,side,{...cfg(),now:now()})?.canStudy)return;
+      const index=manual.findIndex(l=>l.q.id===q.id&&l.side===side&&l.g.id===g.id);
+      if(index>=0)manual.splice(index,1);
+      else{
+        if(manual.length>=8){notify('Remove a pick before adding another.');return;}
+        if(manual.length&&manual[0].q.book!==q.book){notify('Choose picks from '+manual[0].q.label+' or clear the worksheet.');return;}
+        if(manual.some(l=>l.g.event===g.event||l.g.player===g.player||l.g.pid===g.pid)){notify('Choose a different player and game.');return;}
+        manual.push({q,g,side,identity:identity(g,q,side)});
+      }
+      returns=[];sheetOpen=true;S.panelOpen=false;draw();
+      const box=document.querySelector('#v3-tool-section .pgd-worksheet');
+      if(box)box.scrollIntoView({block:'center',inline:'nearest'});
+    }
     const lineOk=(q,choice)=>choice==='all'||(choice==='normal'?q.variant==='standard':choice==='alt'?q.variant!=='standard':choice==='easy'?['goblin','easier'].includes(q.variant):['demon','harder'].includes(q.variant));
     function quoteSet(g,ff){
       let v=filtered(g);
@@ -265,14 +427,15 @@
     }
     function rankRows(){
       const ff=f(),p=S.panel,t=cfg().now,m=Number(ff.min)/100;
-      const cacheKey=JSON.stringify([p,ff,[...excluded],basis,total,step,caps,opts().method,opts().zone,plan,gross,type,near]);
+      const cacheKey=JSON.stringify([p,ff,[...excluded],basis,total,step,caps,opts().method,opts().zone,plan,gross,type,near,shop]);
       if(cache?.key===cacheKey&&cache.until>t){remember(cache.until);return cache.rows;}
       let rows=[];
       targets=[];watchRows=[];monitorTotal=0;
       const params={total:amount(total),step:Number(step),caps:Object.fromEntries(Object.entries(caps).filter(([,v])=>v!=='').map(([k,v])=>[k,amount(v)]))};
       const keys=ff.query.toLowerCase().trim().split(/\s+/),choice=choosePlan();
       const users=ff.day?new Set([...read().games.values()].filter(g=>when(g.start,opts().zone,'day')===ff.day).map(g=>g.id)):null;
-      let end=read().expires;
+      const appList=shopping()?catalog():null;
+      let end=Math.min(read().expires,appList?.until??Infinity);
       if(byLine()){
         rows=differences.rows(read(),t,excluded,{...ff,saved:ff.saved?pins:null},users,x=>{end=Math.min(end,x);});
       }else for(const raw of read().groups){
@@ -282,7 +445,13 @@
         const g=quoteSet(raw,ff);if(!g)continue;
         const std=g.quotes.some(q=>q.variant==='standard');
         const base={g,key:g.id,std,score:g.quotes.length};
-        if(p==='odds'){
+        if(appList){
+          const offers=appList.lines.get(g.id);
+          if(!offers)continue;
+          const apps=offers.filter(x=>g.quotes.includes(x.q)&&(!ff.book||x.q.book===ff.book)&&(!ff.side||x[ff.side]));
+          if(apps.length)rows.push({...base,apps,std:apps.some(x=>x.q.variant==='standard'),score:apps.length,
+            seen:Math.max(...apps.map(x=>x.q.seen))});
+        }else if(p==='odds'){
           const over=best(g,'over'),under=best(g,'under');
           rows.push({...base,over,under,score:(over?3:0)+(under?3:0)+g.quotes.length});
         }else if(p==='arbs'){
@@ -341,7 +510,7 @@
         targets=targets.sort((a,b)=>a.r.excess-b.r.excess||a.g.start-b.g.start).slice(0,3);
       }
       // Recalculate when any voting price expires, even if it was a losing quote.
-      if(!byLine()&&['arbs','outliers','pickem'].includes(p)){
+      if(!appList&&!byLine()&&['arbs','outliers','pickem'].includes(p)){
         const ttl=p==='arbs'?cfg().arbMs:cfg().fairMs;
         for(const g of read().groups)for(const q of g.quotes)if(q.kind==='book'&&q.seen+ttl>t)end=Math.min(end,q.seen+ttl);
       }
@@ -353,6 +522,12 @@
         else if(ff.sort==='new')primary=(b.seen??b.g.seen)-(a.seen??a.g.seen);
         return primary||Number(b.std)-Number(a.std)||b.score-a.score||a.g.start-b.g.start||alpha(a.g.name,b.g.name)||alpha(a.key,b.key);
       });
+      // Opening the highlighted pair must leave its actual row visible,
+      // even if the natural rank lies beyond the first page of results.
+      if(appList&&raised){
+        const at=rows.findIndex(v=>v.key===raised);
+        if(at>0)rows.unshift(rows.splice(at,1)[0]);
+      }
       cache={key:cacheKey,rows,until:end};remember(end);return rows;
     }
 
@@ -361,8 +536,12 @@
     }
     function pairLabel(q,key){
       if(q.kind==='pickem'){
+        if(q.book==='splash'){
+          const value=key==='over'?q.sourceOver:q.sourceUnder;
+          return q[key]&&finite(value)?pct(value):'Closed';
+        }
         const mult=key==='over'?q.multiplierOver:q.multiplierUnder;
-        return q[key]?(finite(mult)&&mult!==1?short(mult)+'×':sideName(key)):'Closed';
+        return q[key]?(q.book!=='dabble'&&finite(mult)&&mult!==1?short(mult)+'×':sideName(key)):'Closed';
       }
       if(!finite(q[key]))return 'Closed';
       return q.kind==='exchange'?short(q[key]*100)+'¢':priced(q[key]);
@@ -373,7 +552,12 @@
       const cell=(value,caption='',cls='')=>'<span class="pgd-cell '+cls+'"><b>'+value+'</b>'+(caption?'<small>'+caption+'</small>':'')+'</span>';
       const bestCell=(side,q)=>q?cell(logo(q.book,q.label)+e(priced(q[side])),e(q.label)):'';
       let right='';
-      if(p==='odds'){
+      if(v.apps){
+        const icons=v.apps.slice(0,3).map(x=>logo(x.q.book,x.q.label)).join('');
+        const available=v.apps.some(x=>x.over)&&v.apps.some(x=>x.under)?'Over & Under':v.apps.some(x=>x.over)?'Over only':'Under only';
+        right='<span class="pgd-shop-brands">'+icons+'</span>'+cell(e(available),'','pgd-count')+
+          cell(num(v.apps.length,0),v.apps.length===1?'App':'Apps');
+      }else if(p==='odds'){
         const first=g.quotes[0],other=g.quotes.filter(x=>x!==first);
         if(v.over||v.under)right=(bestCell('over',v.over)||cell('None'))+(bestCell('under',v.under)||cell('None'));
         else if(first.kind==='exchange')right=cell(logo(first.book,first.label)+e(pairLabel(first,'over')),e(first.label))+cell(e(pairLabel(first,'under')),'Ask');
@@ -399,6 +583,7 @@
     }
     function summary(r,list){
       const {g}=r;
+      if(r.apps)return shopDetail(r,list);
       if(r.diff)return differences.detail(r,toggle('pin',icon('star',19,pins.has(g.id)),pins.has(g.id),'Pin this line','','pgd-icon'),fmtDate);
       const stamp=q=>'<small>'+e(q.unconfirmed?'Board only':ago(now(),q.seen))+'</small>';
       const eligible=g.quotes.filter(q=>q.kind==='book'&&finite(q.over)&&finite(q.under)&&cfg().books[q.book]?.known).length;
@@ -413,7 +598,7 @@
         const a=g.quotes.filter(q=>q.kind===set);
         if(!a.length)return '';
         return '<div class="pgd-prices"><div class="pgd-price"><b>'+e(title)+'</b><span>'+e(h1)+'</span><span>'+e(h2)+'</span></div>'+
-          a.map(q=>'<div class="pgd-price"><div>'+bookmaker(q)+stamp(q)+(q.moved!=null?'<small>From '+short(q.moved)+'</small>':'')+
+          a.map(q=>'<div class="pgd-price"><div>'+bookmaker(q)+stamp(q)+(q.book==='splash'?'<small>App implied chance</small>':'')+(q.moved!=null?'<small>From '+short(q.moved)+'</small>':'')+
             (q.variant!=='standard'?'<small>'+e(legible(q.variant))+'</small>':'')+
             (cfg().books[q.book]?.compareOnly&&set==='book'?'<small>Reference only</small>':'')+'</div>'+sides(q)+'</div>').join('')+
           (note?'<p class="pgd-note">'+note+'</p>':'')+'</div>';
@@ -483,7 +668,7 @@
       const check=players.length?C.gameCheck?.():null;
       if(Number.isFinite(check)&&check>0)remember(check);
       const checkBar=check==null?'':'<div class="pgd-line pgd-game-status" role="status">'+
-        (check===Infinity?'Checking another league…':check?'No current game prices. Allow two minutes between checks.':
+        (check===Infinity?'Checking another league…':check?(S.settings.refresh==='0'?'Allow two minutes between checks.':'Allow two minutes for the next automatic check.'):
         '<span>Player lines available</span>'+button('check-games','Check game prices','','','pgd-soft'))+'</div>';
       const fixtures=players.filter(x=>words.every(k=>x.label.toLowerCase().includes(k)));
       const shelf=fixtures.length?'<div class="pgd-list-meta"><b>Player markets</b><span>'+fixtures.length+' '+(fixtures.length===1?'matchup':'matchups')+'</span></div>'+
@@ -543,6 +728,7 @@
         title=basis==='pinnacle'?'No exact Pinnacle comparison':'No qualifying price gaps';
         why=basis==='next'?'A price gap needs two independent books quoting this exact line.':'The selected reference needs current, matching prices for the exact market.';
       }
+      if(shopping())return empty('No open pick’em lines','Check another sport or return to the price table.',button('browse','Browse prices','','','pgd-soft'));
       if(p==='pickem'){
         title='No lines for that entry';
         why='Try a different app or see the full price table for this sport.';
@@ -573,7 +759,7 @@
         pendingTarget='';
       }
       const note=p==='arbs'?'Within '+num(cfg().arbMs/60000,0)+' min · Pregame':byLine()?'Standard lines · Same side':p==='outliers'?'Pregame · Same line':
-        p==='pickem'?'Excludes pushes':'Pregame · '+num(read().books.size,0)+' sources';
+        shopping()?'Pregame · Offered sides':p==='pickem'?'Excludes pushes':'Pregame · '+num(read().books.size,0)+' sources';
       const info='<div class="pgd-list-meta"><b>'+num(list.length,0)+' '+(p==='arbs'?'pairs':p==='outliers'?'gaps':'lines')+'</b><span>'+e(note)+'</span></div>';
       if(!list.length){
         selected=null;S.panelOpen=false;
@@ -590,16 +776,27 @@
         if(S.panelOpen&&detail)S.panelOpen=false;
         detail='';selected=list[0];
       }
-      const labels=p==='odds'?['Over','Under','Books']:p==='arbs'?['<span class="pgd-header-over">Over</span><span class="pgd-header-both">O / U</span>','Under','Net gap']:p==='outliers'?['Price','Reference','Gap']:['Chance','Target','Gap'];
+      const labels=shopping()?['Apps','Offered','Count']:p==='odds'?['Over','Under','Books']:p==='arbs'?['<span class="pgd-header-over">Over</span><span class="pgd-header-both">O / U</span>','Under','Net gap']:p==='outliers'?['Price','Reference','Gap']:['Chance','Target','Gap'];
       const columns=byLine()?differences.columns:'<div class="pgd-cols pgd-market-grid"><span>Player · Stat</span>'+(p==='odds'?'<span class="pgd-forecast">Projection</span>':'')+'<span>Line</span><span>'+labels[0]+'</span><span class="'+(['outliers','pickem'].includes(p)?'pgd-count':'')+'">'+labels[1]+'</span><span class="'+(p==='odds'?'pgd-count':'')+'">'+labels[2]+'</span><span></span></div>';
       const rows=active.map((v,i)=>(f().sort==='game'&&active[i-1]?.g.event!==v.g.event?'<h3 class="pgd-match">'+e(v.g.game)+' · '+e(fmtDate(v.g.start))+'</h3>':'')+row(v,i)).join('');
       const more=limit<list.length?button('more','Show '+Math.min(32,list.length-limit)+' more '+icon('down'),'Show more results','','pgd-full pgd-text'):'';
       const sheet='<aside class="pgd-focus pgd-card" data-scroll="focus">'+(S.panelOpen?'<div class="pgd-sheet-top"><strong>Line detail</strong>'+button('hide',icon('close'),'Close line details','','pgd-icon')+'</div>':'')+summary(selected,list)+'</aside>';
-      return toolbar+info+'<div class="pgd-main pgd-'+p+'"><div class="pgd-results pgd-card">'+columns+rows+more+'</div>'+
+      return toolbar+info+'<div class="pgd-main pgd-'+p+(shopping()?' pgd-shopping':'')+'"><div class="pgd-results pgd-card">'+columns+rows+more+'</div>'+
         (S.panelOpen?'<div class="pgd-overlay" role="dialog" aria-modal="true" aria-label="Line detail"><button type="button" aria-label="Dismiss" data-desk="hide" class="pgd-backdrop" tabindex="-1"></button>'+sheet+'</div>':sheet)+'</div>';
     }
     function fieldAction(k,v){
       if(k==='q'){if(f().query===v)return;f().query=v;}
+      else if(k==='app-list'&&shopping()){
+        if(v&&manual.length&&v!==manual[0].q.book){manual=[];returns=[];sheetOpen=false;notify('Worksheet cleared for the new app.');}
+        f().book=v;if(v)excluded.delete(v);
+      }
+      else if(/^tier[0-8]$/.test(k)&&shopping()){
+        const index=Number(k.slice(4));
+        if(manual.length<2||index>(kind==='flex'?manual.length:0)||returns[index]===v.trim())return;
+        returns[index]=v.trim();S.cfg.now=now();
+        C.fragment('.pgd-user-return',results());
+        return;
+      }
       else if(k==='basis'){basis=v;f().line='all';f().min='0';}
       else if(k==='game'&&S.panel==='odds'&&eventLink){const event=read().games.get(v);return C.openURL(playersURL()+(event?'&event='+encodeURIComponent(event.id)+'&start='+event.start:''));}
       else if(k==='plan'){plan=v;ticket=[];gross='';}
@@ -627,6 +824,36 @@
       draw();
     }
     function act(k,key,el){
+      if(k==='auto-shop'&&S.panel==='pickem'&&spot?.until>now()){
+        const x=spot.better;
+        modeSet=shop=true;S.pop='';filters.pickem=flat();
+        reset();detail=raised=x.g.id;
+        if(el.closest('.pgd')?.clientWidth<900)return C.showDrawer('pick-mode','shop');
+        draw();document.querySelector('.pgd-focus')?.scrollIntoView({block:'nearest'});return;
+      }
+      if(k==='pick-mode'&&S.panel==='pickem'){
+        if(shop===(key==='shop'))return;
+        shop=key==='shop';S.pop='';f().book='';f().min='0';f().sort='';
+        reset();draw();return;
+      }
+      if(shopping()){
+        if(k==='sheet-pick')return pickForSheet(key);
+        if(k==='shop-line'){
+          const target=ladderItems[Number(key)];
+          if(!target)return;
+          if(raised){raised=target.key;cache=null;}
+          detail=target.key;draw();return;
+        }
+        if(k==='worksheet'){sheetOpen=!sheetOpen;draw();return;}
+        if(k==='sheet-drop'||k==='sheet-clear'){
+          if(k==='sheet-clear')manual=[];else manual.splice(Number(key),1);
+          returns=[];draw();return;
+        }
+        if(k==='schedule'){
+          if(kind!==key){kind=key;returns=[];draw();}
+          return;
+        }
+      }
       if(byLine()&&differences.action(k,key,selected))return;
       if(k==='line-gaps'||k==='gap-preview'){
         const gap=k==='gap-preview'?gapSuggestions[Number(key)]:null;
@@ -657,6 +884,9 @@
       else if(k==='book-toggle'){
         if(excluded.has(key))excluded.delete(key);else excluded.add(key);
         if(f().book===key)f().book='';
+        if(excluded.has(key)&&manual[0]?.q.book===key){
+          manual=[];returns=[];sheetOpen=false;notify('Worksheet cleared because this app was excluded.');
+        }
         if(excluded.has(key)&&choosePlan()?.book===key){
           if(ticket.length)notify('Entry cleared because this app was excluded.');
           ticket=[];gross='';showTicket=false;

@@ -110,11 +110,12 @@ def fetch_events(session=None, days_back=1):
 
 
 def fetch_books(token_ids, session=None):
+    from workspace_desk_poly import moneyline_books
     post = (session or requests).post
     books = {}
     ids = list(dict.fromkeys(t for t in token_ids if t))
     for i in range(0, len(ids), BOOK_BATCH):
-        r = post(f"{CLOB}/books", json=[{"token_id": t} for t in ids[i:i + BOOK_BATCH]],
+        r = moneyline_books(post, json=[{"token_id": t} for t in ids[i:i + BOOK_BATCH]],
                  headers=HEADERS, timeout=TIMEOUT)
         r.raise_for_status()
         for b in r.json() or []:
