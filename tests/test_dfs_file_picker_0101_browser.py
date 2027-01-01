@@ -38,6 +38,11 @@ def test_picker_survives_a_solver_redraw_only_for_the_same_import(env, monkeypat
         assert received.value.status == 200
         field.wait_for(state="detached")
         assert sum(m == 'POST' and path.endswith('/desk') for m, path, *_ in requests) == before+1
+        # A manual solve can bring up the mobile lineup detail behind the chooser.
+        # Dismiss it before using the import control in the page beneath.
+        close = page.locator(".pgd-sheet-top [data-desk=hide]")
+        if close.is_visible():
+            close.click()
         page.locator(".pgd-dfs-head [data-desk=import]").click()
         current = field.element_handle()
         assert current.evaluate("el=>el.files.length===0")
