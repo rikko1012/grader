@@ -1471,6 +1471,7 @@ class Scheduler:
         self._load_carry()
         self._load_next()
         self._load_table()
+        self._resume_archive(t)
         self._member_until = 0.
         self._member_boot_until = 0.
         self._member_turns = {}
@@ -2988,6 +2989,20 @@ class Scheduler:
         st["rescue_starts"] = st.get("rescue_starts", 0) + 1
         self.start(name)
         return True
+
+    def _resume_archive(self, t):
+        """A cleanup pass that ended with work left goes on ARCHIVE_CONTINUE_S after it, over a restart too: the start
+        kept from before may be the 6 h one of a version without that rule (live 2027-01-01: 0 passes in 72 min). Only
+        ever earlier, never within 2 min of the boot; the gates and the collectors' first reads are unchanged."""
+        st = JOBS.get("archive") or {}
+        ok = st.get("last_ok_at")
+        if not st.get("enabled") or not ok or not archive_batch_0101_on() or not self._archive_more_pending(None):
+            return
+        due = max(t + 120.0, ok + ARCHIVE_CONTINUE_S)
+        if due < st["next_start"]:
+            st["next_start"] = due
+            if st.get("next_carry"):
+                st["next_carry"] = due
 
     def _archive_more_pending(self, last_start):
         """True when the just-finished archive pass reported more_pending=True with rows_moved>0."""

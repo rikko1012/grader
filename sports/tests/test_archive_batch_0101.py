@@ -195,3 +195,33 @@ def test_one_small_part_per_commit_unless_asked(monkeypatch):
     monkeypatch.setenv("SPORTS_ARCHIVE_BATCH_PARTS", "x")
     assert archive._batch_parts() == 1
     assert archive.PART_ROWS <= 2500
+
+
+def test_a_restart_does_not_keep_the_old_six_hour_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr(sched, "_service_draining", lambda: False)
+    clock = [sim.T0]
+    runs_path = tmp_path / "scheduler_runs.json"
+    records = tmp_path / "archive" / "records"
+    records.mkdir(parents=True)
+
+    def boot(more, flag, ok_ago, kept_in):
+        monkeypatch.setenv("SPORTS_ARCHIVE_BATCH_0101", flag)
+        ok = clock[0] - ok_ago
+        (records / "last_pass.json").write_text(json.dumps(
+            {"finished": True, "more_pending": more, "rows_moved": 41547, "written_at": ok}), encoding="utf-8")
+        real = sched.Scheduler._load_table
+
+        def table(self):                # what the version before left behind: the last good pass and its next start
+            real(self)
+            sched.JOBS["archive"].update(last_ok_at=ok, next_start=clock[0] + kept_in, next_carry=clock[0] + kept_in)
+        with monkeypatch.context() as m:
+            m.setattr(sched.Scheduler, "_load_table", table)
+            sched.Scheduler(jobs=sched.default_jobs(), now=lambda: clock[0], runs_path=runs_path)
+        return sched.JOBS["archive"]["next_start"] - clock[0]
+
+    monkeypatch.setenv("SPORTS_INGEST", "1")
+    assert boot(True, "1", 6000, 13000) == 120                  # overdue: soon after the boot
+    assert boot(True, "1", 600, 20000) == sched.ARCHIVE_CONTINUE_S - 600
+    assert boot(True, "1", 600, 300) == 300                     # never later than the kept start
+    assert boot(False, "1", 6000, 13000) == 13000               # nothing left to move
+    assert boot(True, "0", 6000, 13000) == 13000                # switch off: as before
