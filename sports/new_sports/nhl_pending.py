@@ -361,14 +361,19 @@ class Pending:
             for key in ("research_logs", "prices_underdog_expected", "awaiting_analysis"):
                 counts[key] = counts.get(key, 0) + len(kept)
         # References come last. A price or a pending log always wins a tight byte budget.
+        import os
         from offer_contracts import nhl_position
         packets, split_packets = [], []
         for row, data in self.position_forms:
             target = split_packets if data[1][0] == nhl_position.SPLIT else packets
             target.append(("nhl_position_form", row, data))
+        prev_prio = os.getenv("SPORTS_NHL_PREV_PRIORITY_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+        if prev_prio:
+            packets.extend(split_packets)
         if (doc.get("research_prices") or {}).get("prizepicks"):
             packets.extend(("nhl_peer", row, data) for row, data in self.peers)
-        packets.extend(split_packets)
+        if not prev_prio:
+            packets.extend(split_packets)
         for field, row, packet in packets:
             if time.monotonic() >= stop or free < 256:
                 break
