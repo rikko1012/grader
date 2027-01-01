@@ -5567,7 +5567,7 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             # The grade or feed can change without a body replacement.
             # Never stamp an old search with that newer publication.
             grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
-            if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
+            if selected != (grade, _gen_feeds(snap), _pool_rules()):
                 if parts is not None:
                     _gen_stop("pool", sport)
                 return None

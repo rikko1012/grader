@@ -351,7 +351,7 @@ def _revision(srv, key, now):
         # A verified starter withdrawal can replace the local index and hold
         # picks without changing the external ETags, clock or number of rows.
         # A 304 only updates 'at'. Avoid a miss until an age boundary crosses.
-        eligibility = (api.sq.source_holds_on(), tuple(
+        eligibility = (api._pool_rules(), tuple(
             (lg, id(snap.get("index")), api._gen_aged(lg, snap, now),
              api.grade_every.mark(lg) if api.gen_sports.board_on() else "off")
             for lg in sports if lg in api.AGED_SPORTS and (snap := ws._SNAP.get(lg))))
