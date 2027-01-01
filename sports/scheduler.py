@@ -422,6 +422,39 @@ KALSHI_TURN_RUN_MAX_S = 120.0
 CORE_FIRST_MAX_S = 1800.0
 
 
+# report-turn-0101 (SPORTS_REPORT_TURN_0101, DEFAULT ON; "0" = every start exactly as before). Live 2027-01-01 05:53Z:
+# model-report, last finished 02:20Z, was deferred by 'yield' on every tick: settle, settle-post or history is nearly always
+# due, or falls due within its own ~300 s run, so the yield never aged out and the service's 10,800 s alarm rang. From
+# REPORT_TURN_S after its last success it no longer yields and stands ahead of the jobs it yielded to, whenever
+# _report_room says that no board job would be late because of it.
+REPORT_JOB = "model-report"
+REPORT_TURN_S = 8400.0
+# Its 450 MB seldom fit beside the rest, so between these two ages no run of REPORT_AFTER starts before it (one that runs
+# goes on). Only work no member waits for: never a board, a collector, a price reader, settle, model-forward or
+# new-sports-shadow (the hockey / college board drops a forecast that job has not confirmed in time).
+REPORT_HOLD_S = (9000.0, 10200.0)
+REPORT_AFTER = frozenset(("settle-post", "history", "results-public", "results-ledger", "mapping-audit", "player-context",
+                          "archive"))
+# board / pick'em collector -> its age limit, seconds (boards and collectors always come first;
+# collectors keep 1150 s cap so a ~500 s model-report never pushes ingest-nba/nfl past 1800 s)
+REPORT_BOARDS = {"ui-snapshots-nba": 1800.0, "ui-snapshots-nfl": 1800.0,
+                 "ingest-nba": 1150.0, "ingest-nfl": 1150.0}
+# Replayed for 48 h and NOT shipped (the boards' longest ages grew): a turn from 6,000 s with a 1,200 s board limit; never
+# when model-forward falls due during the run (the report then runs right behind it and the builds wait for both).
+
+
+def member_boot_first_on(env=None):
+    """SPORTS_MEMBER_BOOT_FIRST_0101 (default ON): after a restart, reserve new-sports-member's
+    cap and give its first turn priority ahead of heavy jobs so it never waits >20 s on budget."""
+    return _flag_on("SPORTS_MEMBER_BOOT_FIRST_0101", True, env)
+
+
+def member_cpu_priority_on(env=None):
+    """SPORTS_MEMBER_CPU_PRIORITY_0101 (default ON): give member builders and live quote collectors
+    higher OS CPU priority (nice 5) than every other job (nice 10; BG_NICE for heavy background jobs)."""
+    return _flag_on("SPORTS_MEMBER_CPU_PRIORITY_0101", True, env)
+
+
 def lock_handoff_on(env=None):
     """SPORTS_SCHED_LOCK_HANDOFF (sched-sweep-1212, default ON): "0" / "off" = no hand-off (the scheduler as before)."""
     return _flag_on("SPORTS_SCHED_LOCK_HANDOFF", True, env)
@@ -1133,9 +1166,59 @@ def _child_env(spec):
     return e
 
 
-def _posix_child_setup():                               # runs in the child before exec (Linux)
+_NICE_MEMBER_MODULES = frozenset(("sports.new_sports.member", "sports.new_sports.quotes",
+                                    "sports.expansion_board"))
+# The CPU is full most of the day. At nice 18 a job gets a few per cent of it: results-public (73 s of CPU, 900 s limit),
+# model-forward (900 s) and archive-verify (200 s of CPU, 1,800 s) would be stopped before they end, hold their memory and
+# locks longer, and a late new-sports-shadow drops hockey and college forecasts. Builders at 5 get three times their share.
+BG_NICE = 10
+_NICE_BG_MODULES = frozenset(("sports.archive", "sports.sheets", "sports.model.daily", "sports.model.report",
+                              "sports.model.fwd", "sports.lab.runner", "sports.player_context",
+                              "sports.mapping_audit", "sports.new_sports.shadow",
+                              "sports.new_sports.source_archive"))
+
+
+def child_nice(spec, env=None):
+    """POSIX nice increment for a spawned child (0 = web/API parent).
+
+    Member builders and live quote collectors get nice 5 (CFS weight 335);
+    ordinary operational jobs (settle, ingest) stay at nice 10 (weight 110);
+    heavy background/maintenance jobs (archive-verify, results-public,
+    results-ledger, grades-daily, model-report, history, prebuilt, sheets,
+    shadow, etc.) run at BG_NICE.
+    With SPORTS_MEMBER_CPU_PRIORITY_0101=0, every child stays at nice 10.
+    """
+    if not member_cpu_priority_on(env):
+        return 10
+    argv = tuple(str(x) for x in ((spec or {}).get("argv") or ()))
+    mod = sub = ""
+    for i, tok in enumerate(argv):
+        if tok == "-m" and i + 1 < len(argv):
+            mod = argv[i + 1]
+            sub = argv[i + 2] if i + 2 < len(argv) else ""
+            break
+    if mod in _NICE_MEMBER_MODULES:
+        return 5
+    if mod == "sports.snapshots" and sub == "build":
+        return 5
+    if mod == "sports.worker" and sub == "books":
+        return 5
+    if mod in ("sports.picks", "sports.slips") and sub == "ingest":
+        return 5
+    if mod in _NICE_BG_MODULES:
+        return BG_NICE
+    if mod == "sports.worker" and sub in ("results-ledger", "train"):
+        return BG_NICE
+    if mod == "sports.snapshots" and sub in ("history", "prebuilt"):
+        return BG_NICE
+    if mod == "sports.service" and sub == "snapshots":
+        return BG_NICE
+    return 10
+
+
+def _posix_child_setup(nice_delta=10):                  # runs in the child before exec (Linux)
     try:
-        os.nice(10)
+        os.nice(int(nice_delta))
     except OSError:
         pass
     try:
@@ -1147,10 +1230,18 @@ def _posix_child_setup():                               # runs in the child befo
 
 def spawn(spec):
     kw = dict(stdin=subprocess.DEVNULL, env=_child_env(spec))
+    nice_delta = child_nice(spec)
     if os.name == "posix":
-        kw["preexec_fn"] = _posix_child_setup
+        if nice_delta == 10:
+            kw["preexec_fn"] = _posix_child_setup
+        else:
+            kw["preexec_fn"] = lambda d=nice_delta: _posix_child_setup(d)
     else:
-        kw["creationflags"] = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        if nice_delta >= 15:
+            kw["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS",
+                                          getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+        else:
+            kw["creationflags"] = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
     return subprocess.Popen(spec["argv"], **kw)
 
 
@@ -1266,6 +1357,7 @@ def cadence_every(cadence, now_ts, snap_root=None):
 
 # ---------------------------------------------------------------------------------------------------- scheduler
 class Scheduler:
+    report_turn = False         # report-turn-0101 (set in __init__)
     lane = frozenset()          # r9-1204: the collector-lane jobs (set in __init__; empty = lane off)
     lane_on = False
     _member_until = 0.0  # No active reservation before startup, including capacity-only schedulers.
@@ -1294,6 +1386,8 @@ class Scheduler:
         self.triggers = triggers or TRIGGERS
         self._hold_pass = {}                            # sched-launch-1210: job -> exclusive wait it passed (hold_max_s)
         self.launch = launch_1210_on()                  # sched-launch-1210: due() turn for a build owing a fresh read
+        self.report_turn = _flag_on("SPORTS_REPORT_TURN_0101", True) and self.yield_aging and self.launch
+        self.member_boot_first = member_boot_first_on()
         # hist-starve-1211 (CARRY_* above): starve anchors carried over a restart, written beside the run-times file
         self.carry_on = starve_carry_on()
         self.due_path = (Path(runs_path).with_name(DUE_FILE) if (runs_path and self.carry_on) else None)
@@ -1361,6 +1455,7 @@ class Scheduler:
         self._load_next()
         self._load_table()
         self._member_until = 0.
+        self._member_boot_until = 0.
         self._member_turns = {}
         self._recover_member_start(t)
 
@@ -1373,13 +1468,48 @@ class Scheduler:
         name = "new-sports-member"
         st = JOBS.get(name, {})
         if (not self.runs_path or not st.get("enabled") or not self.lane.intersection(
-                {"new-sports-quotes", "new-sports-underdog"}) or st.get("next_carry")
+                {"new-sports-quotes", "new-sports-underdog"})
                 or not _flag_on("SPORTS_MEMBER_FIRST_1213", True)):
+            return
+        if st.get("next_carry"):
+            if not self.member_boot_first:
+                return
+            sport = self._member_receipt(t, st["every_s"], 900, boot=st)
+            if sport:
+                st["next_start"] = min(st["next_start"], t)
+                st["member_resume"] = sport
+                self._member_boot_until = t + 90.0
+            elif (st.get("member_tie_until")
+                  or (self._member_receipt(t, 0, st["every_s"]) and st["next_start"] <= t + 30.0)):
+                self._member_boot_until = max(t, st["next_start"]) + 60.0
             return
         sport = self._member_receipt(t, st["every_s"], 900, boot=st)
         if sport:
             st["next_start"] = t
             st["member_resume"] = sport
+            if self.member_boot_first:
+                self._member_boot_until = t + 90.0
+        elif self.member_boot_first and st.get("member_tie_until"):
+            self._member_boot_until = t + 90.0
+
+    def _member_boot_reserve(self, name, t):
+        """SPORTS_MEMBER_BOOT_FIRST_0101: after a restart with a live nonempty new-sports board,
+        reserve new-sports-member's cap ahead of heavy jobs until its first post-boot run starts
+        (bounded to 90 s from boot so a broken job can never hold the budget)."""
+        member = "new-sports-member"
+        if not self.member_boot_first or not self._member_boot_until or t >= self._member_boot_until:
+            return False
+        if name == member or name in self.lane or member not in self.specs or member in self.running:
+            return False
+        st = JOBS.get(member) or {}
+        if not st.get("enabled") or st.get("starts") or st.get("failures_in_a_row"):
+            return False
+        ns = st.get("next_start")
+        if ns is None or ns > t + 30.0:
+            return False
+        if ns <= t and self.specs[name]["cls"] != LIGHT:
+            return True
+        return self.reserved() + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget
 
     def _member_receipt(self, t, min_age, max_age, *, boot=None):
         import json
@@ -1819,7 +1949,7 @@ class Scheduler:
     def _save_carry(self, t, force=False):
         """Write the anchor (_starve_ns) of every carried job that is due, not running and CARRY_MIN_S overdue or more
         - when they changed and at most every CARRY_SAVE_S (force: at shutdown)."""
-        if not self.due_path:
+        if not self.due_path or (not force and self._carry_saved_at is not None and t - self._carry_saved_at < CARRY_SAVE_S):
             return
         cur = {}
         for name in self.specs:
@@ -1829,8 +1959,6 @@ class Scheduler:
             if a is not None and t - a >= CARRY_MIN_S:
                 cur[name] = round(a, 3)
         if cur == self._carry_saved:
-            return
-        if not force and self._carry_saved_at is not None and t - self._carry_saved_at < CARRY_SAVE_S:
             return
         try:
             import json
@@ -1914,6 +2042,8 @@ class Scheduler:
         others = [n for n in self.running if not self._beside(self.specs[n])]
         if any(self.specs[n]["cls"] == EXCLUSIVE for n in self.running) and not self._beside(spec):
             return "exclusive_running"
+        if self._member_boot_reserve(name, self.now()):
+            return "budget"
         if spec["cls"] == EXCLUSIVE:
             if others:
                 return "excl_waits"
@@ -2385,6 +2515,54 @@ class Scheduler:
         ns = JOBS[name]["next_start"]
         return 0.0 if ns is None else max(0.0, t - ns)
 
+    def _report_boards_ok(self, t):
+        """True when each NBA / NFL board build and pick'em collector would stay inside its age limit
+        even if it waited for the whole model-report run plus two of its own runs."""
+        run = max(JOBS[REPORT_JOB].get("recent_ran_s") or [self.specs[REPORT_JOB]["timeout_s"]])
+        for n, limit in REPORT_BOARDS.items():
+            st = JOBS.get(n) or {}
+            if n not in self.specs or not st.get("enabled") or n in self.running:
+                continue
+            if (n.startswith("ui-snapshots-") and st.get("next_start") is not None
+                    and st["next_start"] <= t and self._build_owed(n, t)):
+                return False
+            own = max(st.get("recent_ran_s") or [self.specs[n].get("timeout_s") or 0])
+            if t - (st.get("last_ok_at") or self.boot_t) + run + 2 * own > limit:
+                return False                            # (its rows are as old as the start of its last good run)
+        mf = JOBS.get("model-forward") or {}
+        if mf.get("enabled") and mf.get("next_start") is not None:
+            mrec = mf.get("recent_ran_s") or ()
+            if mrec and max(mrec) >= 600 and mf["next_start"] <= t + run + 600:
+                return False
+        return True
+
+    def _report_room(self, t, *, boards_ok=False):
+        """May model-report start now? Each NBA / NFL board build and pick'em collector, were it to wait for
+        the whole run, would still publish inside its age limit; and the hockey / college board job is running,
+        so that this start never comes just before its turn and the memory for its next turn stays free."""
+        if (JOBS.get("new-sports-member") or {}).get("enabled") and "new-sports-member" not in self.running:
+            return False
+        if not boards_ok and not self._report_boards_ok(t):
+            return False
+        return self.reserved() + self.specs[REPORT_JOB]["cap_mb"] <= self.budget
+
+    def _report_age(self, due, t):
+        """Seconds since model-report's last success while it is due and boards/collectors have room
+        (0 = not due, flag off, yield_aging off, or a board/collector would exceed its limit)."""
+        if not self.report_turn or REPORT_JOB not in due:
+            return 0.0
+        age = t - (JOBS[REPORT_JOB].get("last_ok_at") or self.boot_t)
+        if age < min(REPORT_TURN_S, REPORT_HOLD_S[0]):
+            return 0.0
+        if not self._report_boards_ok(t):
+            return 0.0
+        return age
+
+    def _report_turn(self, due, t):
+        """report-turn-0101: is it model-report's turn? Then it no longer yields to settle / settle-post /
+        history while keeping its normal queue order (never jumps ahead of boards, collectors or settlement)."""
+        return self._report_age(due, t) >= REPORT_TURN_S and self._report_room(t, boards_ok=True)
+
     def _yield_blocked(self, name, waiting, t=None):
         """`name` gives way to a due job in its yields_to (settle-post -> settle: they share the model-daily lock).
         sched-1204 yield aging (SPORTS_SCHED_YIELD_AGING, default on): not to a due job that has itself waited
@@ -2526,7 +2704,12 @@ class Scheduler:
         # All three readers normally fall due together 23 s after boot.
         # Use only an exact nonurgent tie on the first turn, before expiry.
         member = "new-sports-member"
-        if (member in priorities and t < JOBS[member].get("member_tie_until", 0)
+        if (self.member_boot_first and member in priorities and t < self._member_boot_until
+                and JOBS[member].get("member_resume") and not JOBS[member]["starts"]
+                and not JOBS[member]["failures_in_a_row"]):
+            out.insert(0, out.pop(out.index(member)))
+            self._due_urgent.add(member)
+        elif (member in priorities and t < JOBS[member].get("member_tie_until", 0)
                 and not JOBS[member]["starts"] and not JOBS[member]["failures_in_a_row"]
                 and member not in self._due_urgent):
             i = out.index(member)
@@ -2701,6 +2884,8 @@ class Scheduler:
         ns = st["next_start"] if spec["every_s"] is not None else st["queued_since"]
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
+        if name == "new-sports-member":
+            self._member_boot_until = 0.
         st.pop("cpu_s", None)
         if self.table_path and self._next_carries(name):        # turns-1223: what this run was due for, if it is cut
             self._table.setdefault(name, {})["run_due"] = min(self._starve_ns(name), self._next_drain.get(name, t),
@@ -2770,6 +2955,7 @@ class Scheduler:
             self._borrowed_quote = None
             JOBS[name]["lane"] = False
         if name == "new-sports-member":
+            self._member_boot_until = 0.
             self._track_member_window(rc)
         spec, st = self.specs[name], JOBS[name]
         if spec["cls"] == EXCLUSIVE and ran > 0:
@@ -2885,6 +3071,9 @@ class Scheduler:
         settlement = self._settlement_turn(waiting, t)
         if settlement:
             due.sort(key=lambda n: n not in ("settle", "settle-post"))
+        report_age = self._report_age(waiting, t)       # report-turn-0101: 0 with the flag off
+        report = report_age >= REPORT_TURN_S and self._report_room(t, boards_ok=True)
+        report_hold = REPORT_HOLD_S[0] <= report_age < REPORT_HOLD_S[1]
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
@@ -2927,7 +3116,8 @@ class Scheduler:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "stopping")
                 continue
-            if self._yield_blocked(name, waiting, t):
+            if (name in REPORT_AFTER and report_hold and REPORT_JOB not in self.running) or (
+                    not (report and name == REPORT_JOB) and self._yield_blocked(name, waiting, t)):
                 # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due (an aged
                 # yield, SPORTS_SCHED_YIELD_AGING, never expires into a due / soon-due member-facing job either: settle
                 # on Standard, where it has urgent_after_s)

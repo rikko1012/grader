@@ -887,8 +887,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     if check_val and why == "quote_differs" and latest and platform == "underdog":
                         from . import vlr_shift
                         vlr_shift.stage(rescheduled, rid, o, latest, now)
-                    if pending_hockey is not None and why == "quote_differs" and latest and platform == "underdog":
-                        pending_hockey.stage(rid, o, latest)
+                    if pending_hockey is not None and why == "quote_differs" and (latest_ok or latest) and platform == "underdog":
+                        use_rec = (latest_ok or latest) if (
+                            env.get("SPORTS_NHL_PENDING_CARRY_0101", "1") != "0"
+                            and os.environ.get("SPORTS_NHL_PENDING_CARRY_0101", "1") != "0"
+                        ) else latest
+                        if use_rec:
+                            pending_hockey.stage(rid, o, use_rec)
                     if (pending_hockey is not None and pending_hockey.pp_enabled
                             and why == "quote_differs" and (latest_ok or latest) and platform == "prizepicks"):
                         pending_hockey.stage_pp(rid, o, latest_ok or latest, stale=False)
@@ -930,7 +935,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     continue
                 if latest is None and (check_val or pending_hockey is not None or pending_cbb is not None):
                     latest = r
-                if latest_ok is None and pending_hockey is not None and pending_hockey.pp_enabled and r.get("status") == "ok":
+                if latest_ok is None and pending_hockey is not None and r.get("status") == "ok":
                     latest_ok = r
                 if not quote_matches(o, r):
                     why = "quote_differs"
@@ -1126,7 +1131,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         research_scope["cfb_pages"] = cfb_pages
     if nhl_pages:
         research_scope["nhl_pages"] = nhl_pages
-    if src_ok and (rows or pending_cbb and pending_cbb.wait) and (root / sport / "history.db").exists():
+    pending_hockey_work = (pending_hockey and env.get("SPORTS_NHL_PENDING_CARRY_0101", "1") != "0"
+                           and os.environ.get("SPORTS_NHL_PENDING_CARRY_0101", "1") != "0"
+                           and (pending_hockey.wait or pending_hockey._later or pending_hockey._stale_carry))
+    if src_ok and (rows or pending_cbb and pending_cbb.wait or pending_hockey_work) and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
@@ -1347,7 +1355,8 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     # Only use spare time early in this 90 s job. Leave at least 48 s for
     # remaining sports, writes and the independent listed-research pass.
     form_deadline = time.monotonic() + 42 if env.get("SCOUT_FORM_WAIT_1221", "1") == "1" else None
-    order = tuple(sports or NEW_SPORTS)
+    nhl_first = sports is None and env.get("SPORTS_NHL_BUILD_FIRST_0101", "1") == "1"
+    order = (("nhl", *(s for s in NEW_SPORTS if s != "nhl")) if nhl_first else tuple(sports or NEW_SPORTS))
     stages = None
     if "nhl" in order:
         from . import nhl_pp_clock
@@ -1364,9 +1373,18 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             now = fixed or datetime.now(timezone.utc)
             deadline = form_deadline
             if deadline is not None and sport == "nhl" and "cfb" in order[index+1:]:
-                # NHL before CFB must never take the added finish allowance.
-                # Reserve CFB's ordinary 11 s even in a late custom order.
-                deadline = min(deadline - 11.0, time.monotonic() + 17.0)
+                if nhl_first:
+                    cfb_dir = root / "cfb"
+                    cfb_active = cfb_dir.is_dir() and any(
+                        (cfb_dir / fn).exists() for _, fn in SNAPSHOTS
+                    )
+                    if cfb_active:
+                        # Reserve CFB's ordinary 11 s while giving NHL its full fresh share first.
+                        deadline = min(deadline - 11.0, time.monotonic() + 26.0)
+                else:
+                    # NHL before CFB must never take the added finish allowance.
+                    # Reserve CFB's ordinary 11 s even in a late custom order.
+                    deadline = min(deadline - 11.0, time.monotonic() + 17.0)
             proofs = None
             cbb_proofs = None
             college_proofs = None

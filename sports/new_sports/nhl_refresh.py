@@ -22,6 +22,8 @@ SWITCH = "SCOUT_NHL_HISTORY_1228"
 CARRY_SWITCH = "SPORTS_NHL_DEFERRED_CARRY_0101"
 MARK_SWITCH = "SPORTS_NHL_CARRY_MARK_0101"
 RESTART_SWITCH = "SPORTS_NHL_RESTART_0101"
+PENDING_CARRY_SWITCH = "SPORTS_NHL_PENDING_CARRY_0101"
+_TRANSIENT_MISSING_REASONS = frozenset(("quote_differs", "forecast_stale", "other_model"))
 LIMIT = 3 * 1024 * 1024
 MARK_LIMIT = 64 * 1024
 MAX_NEW_ROWS = 20_000
@@ -42,6 +44,16 @@ def restart_enabled(env=None):
     src = os.environ if env is None else env
     return (src.get(RESTART_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
             and os.getenv(RESTART_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no"))
+
+
+def pending_carry_enabled(env=None):
+    """SPORTS_NHL_PENDING_CARRY_0101 (default ON): carry verified histories on wall-time cutoffs
+    for withheld pending rows (un shots_on_goal, points/goals/assists, pr shots_on_goal) and
+    non-refusal transient missing_reason rows, keeping original read_at/stop and facts only."""
+    src = os.environ if env is None else env
+    return (src.get(PENDING_CARRY_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and os.getenv(PENDING_CARRY_SWITCH, "1").strip().lower() not in ("0", "false", "off", "no")
+            and mark_enabled(env))
 
 
 def _role_ok(o, role, *, broad=True):
@@ -256,15 +268,18 @@ def _games(row, link, at, *, carried_at=None):
     else:
         raw = row["research_log"]
         # A pending quote is eligible only when this very worker resolved
-        # today's skater and read the games himself (nhl_pending.observe).
-        pending = row["quote"].get("missing_reason") == "refresh_pending"
+        # today's skater and read the games himself (nhl_pending.observe), or
+        # when carried_at verifies a delta-checked carry of that pending row.
+        reason = row["quote"].get("missing_reason")
+        pending = reason == "refresh_pending"
+        transient_ok = pending_carry_enabled() and reason in _TRANSIENT_MISSING_REASONS
         if carried_at is not None:
-            if (pending or row["quote"].get("missing_reason")
+            if (not (reason is None or pending or transient_ok)
                     or raw.get("history_at") != carried_at or wire.ts(carried_at) > at):
                 return
             at = wire.ts(carried_at)
         elif ((pending and wire.ts(raw["history_at"]) != at)
-                or (not pending and (row["quote"].get("missing_reason") or raw.get("history_at")))):
+                or (not pending and ((reason is not None and not transient_ok) or raw.get("history_at")))):
             return
         if (any(raw[k] != link[k] for k in IDS)
                 or any(raw[k] != o[k] for k in ("stat", "scope"))
@@ -408,7 +423,10 @@ class Proofs:
                 if carried_entry is not None:
                     orig_read_at, orig_stop, orig_log, orig_linked = carried_entry
                     orig_read_ts = wire.ts(orig_read_at)
-                    if ("forecast" in row or row["quote"].get("missing_reason")
+                    reason = row["quote"].get("missing_reason")
+                    reason_ok = (reason is None or (pending_carry_enabled()
+                                                    and (reason == "refresh_pending" or reason in _TRANSIENT_MISSING_REASONS)))
+                    if ("forecast" in row or not reason_ok
                             or not orig_read_ts <= at < wire.ts(meta["expires_at"]) < orig_stop <= orig_read_ts + LIFE
                             or orig_stop > min(oldest, source_at) + m.SOURCE_MAX_AGE_S):
                         continue
@@ -927,7 +945,9 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
                 refused["skip_quote"] += 1
                 continue
             o, q = row["offer"], row.get("quote")
-            if (not isinstance(q, dict) or q.get("fresh") is not True or q.get("missing_reason")
+            reason = q.get("missing_reason") if isinstance(q, dict) else None
+            reason_ok = reason is None or (pending_carry_enabled() and reason in _TRANSIENT_MISSING_REASONS)
+            if (not isinstance(q, dict) or q.get("fresh") is not True or not reason_ok
                     or q.get("history_requirement") or q.get("evaluated_at") != as_of
                     or q.get("observed_at") != o.get("observed_at")
                     or o.get("variant") != "standard" or rid != wire.rid(o) or not wire.valid(o)
@@ -1114,6 +1134,194 @@ def carry_deferred(directory, deferred_rows, as_of, room, events, players, memo,
         except BAD:
             continue
     record_stats(total_candidates, refused)
+    return carried, room
+
+
+def carry_pending_unresolved(directory, pending_hockey, as_of, room, events, players, memo,
+                             history, path, proofs, locks, failed_pids, *,
+                             deadline=None, form_deadline=None, cpu_left=None, cpu_clock=None,
+                             stale_only=False):
+    """SPORTS_NHL_PENDING_CARRY_0101: carry verified saved histories for withheld pending
+    or forecast-stale NHL rows (un shots_on_goal, points/goals/assists full_game, pr shots_on_goal)
+    left unseen in pending_hockey.wait / _later / _stale_carry (wall-time cutoff or on-time build
+    without a sibling box read).
+
+    Facts only (missing_reason='refresh_pending', original history_at & orig_stop);
+    never carries forecast, chance, letter, stake, projection, point, or old price,
+    and requires an O(log N) append-only delta-mark check confirming zero new rows.
+    """
+    if (not pending_carry_enabled() or pending_hockey is None or proofs is None
+            or not proofs.mark_on() or room < 200):
+        return 0, room
+    if stale_only:
+        if not getattr(pending_hockey, "_stale_carry", None):
+            return 0, room
+    elif not pending_hockey.wait and not pending_hockey._later and not getattr(pending_hockey, "_timed_out", None):
+        return 0, room
+    if proofs.carry_context is not None:
+        source_at, feeds, enabled = proofs.carry_context
+        if not enabled:
+            return 0, room
+    else:
+        if not carry_enabled() or not proofs.board_source:
+            return 0, room
+        source_at, ud_feed = proofs.board_source
+        feeds = {wire.UD: ud_feed} if isinstance(ud_feed, dict) else {}
+    t_start = time.monotonic()
+    cpu_fn = cpu_clock or time.process_time
+    cpu_start = cpu_fn()
+    cpu_budget = CARRY_CPU_S if cpu_left is None else min(CARRY_CPU_S, max(0.0, cpu_left))
+    cpu_deadline = cpu_start + cpu_budget
+    try:
+        at = wire.ts(as_of)
+        evaluated = m._instant(as_of)
+    except BAD:
+        return 0, room
+    if source_at is None or not 0 <= at - source_at < m.SOURCE_MAX_AGE_S:
+        return 0, room
+    checked, saved = load_saved(directory)
+    if not checked or not saved:
+        return 0, room
+    if deadline is not None:
+        stop_clock = deadline
+    else:
+        stop_clock = t_start + CARRY_BUDGET_S
+        if form_deadline is not None:
+            stop_clock = min(stop_clock, max(form_deadline, t_start + CARRY_OWN_S))
+    if time.monotonic() >= stop_clock or cpu_budget <= 0.0 or cpu_fn() >= cpu_deadline:
+        return 0, room
+    from . import identity, nhl_pending
+    from .settle import identity_problem
+
+    max_pending_done = 192
+    slots_left = max(0, max_pending_done - len(pending_hockey.done))
+    if not slots_left:
+        return 0, room
+    existing_rids = {r.get("row_id") for r in pending_hockey.done}
+    if stale_only:
+        existing_rids.update(getattr(pending_hockey, "reverified", ()))
+    roster_idx = _roster_index(players, events)
+    work_items = []
+    if stale_only:
+        for pid, bindings in list(pending_hockey._stale_carry.items()):
+            for binding in bindings:
+                work_items.append(("stale", pid, binding))
+    else:
+        for tag, bucket in ((False, pending_hockey.wait), (True, pending_hockey._later),
+                            ("timed_out", getattr(pending_hockey, "_timed_out", {}))):
+            for pid, bindings in list(bucket.items()):
+                for binding in bindings:
+                    work_items.append((tag, pid, binding))
+    candidates = []
+    box_by_read = {}
+    for is_later, pid_hint, binding in work_items:
+        if time.monotonic() >= stop_clock or cpu_fn() >= cpu_deadline:
+            break
+        try:
+            rid, o, prior = binding
+            if rid in existing_rids or rid not in saved:
+                continue
+            if o.get("variant") != "standard" or rid != wire.rid(o) or not wire.valid(o):
+                continue
+            if (o["platform"], o["event_id"]) in locks:
+                continue
+            feed = feeds.get(o["platform"])
+            seen = wire.ts(o["observed_at"])
+            start_ts = wire.ts(o["start"])
+            exp = min(start_ts, seen + m.QUOTE_MAX_AGE_S)
+            if (not isinstance(feed, dict) or feed.get("state") != "ok" or wire.ts(feed["at"]) != seen
+                    or not m._offer_ok("nhl", o["platform"], o, evaluated, {})):
+                continue
+            unpacked = _unpack_record(checked, saved[rid])
+            if not unpacked:
+                continue
+            key, previous, stop, revision, price, linked, log, orig_read_at, orig_read_ts = unpacked
+            same = price == wire.digest([o["line"], o["sides"]])
+            if (key != _key(o) or not orig_read_ts <= at < exp < stop <= orig_read_ts + LIFE
+                    or not previous <= seen <= at or exp > min(start_ts, seen + m.QUOTE_MAX_AGE_S)
+                    or stop > source_at + m.SOURCE_MAX_AGE_S
+                    or same != (revision == wire.digest(o["revision"])) or (not same and previous == seen)
+                    or not _valid_saved_log(log, o, orig_read_ts)):
+                continue
+            pid, eid = log["player_id"], log["event_id"]
+            if pid in failed_pids or pid != pid_hint or eid != prior[0] or pid != prior[1]:
+                continue
+            if log.get("verified_splits"):
+                continue  # pending_hockey only stages full-game box-backed markets
+            proof = identity.resolve(o, events, players, now=as_of, memo=memo)
+            if not proof.get("resolved"):
+                continue
+            facts = proof["proof"]
+            if (tuple(proof[k] for k in nhl_pending._FIELDS) != prior
+                    or proof["source"] != "nhl" or proof.get("checked_at") != as_of
+                    or identity_problem(o, proof, at=as_of)
+                    or facts.get("roster_basis") or facts.get("delayed_slot")
+                    or proof["player_id"] != pid or proof["event_id"] != eid
+                    or wire.ts(proof["source_start"]) != start_ts
+                    or not proof["team_id"] or not proof["opponent_id"]
+                    or str(proof["team_id"]) == str(proof["opponent_id"])
+                    or any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS)
+                    or not _unique_roster_indexed(o, proof, roster_idx)):
+                continue
+            oldest = min(wire.ts(facts[k]) for k in ("event_observed_at", "player_observed_at"))
+            if not 0 <= at - oldest < m.SOURCE_MAX_AGE_S or stop > oldest + m.SOURCE_MAX_AGE_S:
+                continue
+            box_by_read.setdefault(orig_read_at, set()).add(pid)
+            candidates.append((is_later, pid_hint, binding, rid, o, proof, orig_read_at, stop, log, linked))
+        except BAD:
+            continue
+    if not candidates:
+        return 0, room
+    now_mono = time.monotonic()
+    db_deadline = (stop_clock - 0.04) if (stop_clock - now_mono) > 0.08 else stop_clock
+    marks = load_marks(directory)
+    confirmed_box, _ = _check_store_marks(
+        history, path, "box", box_by_read, marks, db_deadline, cpu_deadline, cpu_fn,
+    )
+    carried = 0
+    for is_later, pid_hint, binding, rid, o, proof, orig_read_at, stop, log, linked in candidates:
+        if room < 200 or len(pending_hockey.done) >= max_pending_done:
+            break
+        if time.monotonic() >= stop_clock or cpu_fn() >= cpu_deadline:
+            break
+        try:
+            pid = log["player_id"]
+            if orig_read_at not in confirmed_box or pid not in confirmed_box[orig_read_at]:
+                continue
+            if any(proofs.links.get((k, o[k]), proof[k]) != proof[k] for k in IDS):
+                continue
+            pending_row = m._bare_row("nhl", rid, o, evaluated, pending=True)
+            is_pp = o["platform"] == wire.PP
+            add_link = {k: log[k] for k in IDS} if is_pp else ({k: log[k] for k in linked} if linked else None)
+            if add_link:
+                pending_row["link"] = add_link
+            pending_row["research_log"] = dict(log, history_at=orig_read_at)
+            needed = len(m._canon(pending_row).encode()) + 16
+            if needed > room:
+                continue
+            if is_later in (True, "stale", "timed_out"):
+                pending_hockey.done.append(pending_row)
+            else:
+                pending_hockey.done.insert(pending_hockey._primary, pending_row)
+                pending_hockey._primary += 1
+                del pending_hockey.done[max_pending_done:]
+            bucket = (pending_hockey._stale_carry if is_later == "stale"
+                      else pending_hockey._timed_out if is_later == "timed_out"
+                      else pending_hockey._later if is_later else pending_hockey.wait)
+            rem = [b for b in bucket.get(pid_hint, ()) if b is not binding]
+            if rem:
+                bucket[pid_hint] = rem
+            else:
+                bucket.pop(pid_hint, None)
+            proofs.observe_carried(
+                pending_row, proof, orig_read_at, stop, log,
+                [k for k in IDS if k in pending_row.get("link", {})],
+            )
+            existing_rids.add(rid)
+            room -= needed
+            carried += 1
+        except BAD:
+            continue
     return carried, room
 
 

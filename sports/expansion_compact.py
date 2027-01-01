@@ -218,8 +218,30 @@ SIDE_STORES = (("quotes", "quotes.db", "archive/quotes"), ("learning", "learning
                ("forecasts", "forecasts.db", "archive/forecasts"))
 
 
-def _verify_one(sport_dir, name):
-    """Re-read every archive file of one store (a competition's result archive or a side store's). -> result dict."""
+# verify-resume-0101 (SPORTS_VERIFY_RESUME_0101, DEFAULT ON; "0" = as before). Live 2027-01-01: every soccer archive fell due
+# again at 00:46:45Z. One store was read whole whatever the time left, and the result was written only after it, so the
+# history job was killed at its 180 s and the next run began the same store again, five times in a row. Now a check stops
+# between two files when its time is up and the next run goes on after the last file read; the store counts as verified,
+# as of the moment the check began, only when every file has been read.
+def resume_on():
+    return os.getenv("SPORTS_VERIFY_RESUME_0101", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _add_part(part, result, now):
+    """Join one part's result to the check so far. -> (the whole so far, files are left)."""
+    more, last = bool(result.pop("more", False)), result.pop("last", None)
+    part = part or {"began": now.strftime(TS), "files": 0, "rows": 0, "bad": [], "n_bad": 0, "seconds": 0.0, "runs": 0}
+    out = dict(part, last=last if last is not None else part.get("last"), runs=part["runs"] + 1,
+               bad=(part["bad"] + result["bad"])[:5], n_bad=part["n_bad"] + result["n_bad"],
+               seconds=round(part["seconds"] + result["seconds"], 2))
+    for k in ("files", "rows"):
+        out[k] += result[k]
+    return out, more
+
+
+def _verify_one(sport_dir, name, **part):
+    """Re-read every archive file of one store (a competition's result archive or a side store's). -> result dict.
+    part: after / until = only a part of them (verify-resume-0101)."""
     from . import archive, expansion_archive as xa
     t0 = time.monotonic()
     side = {n: (db, sub) for n, db, sub in SIDE_STORES}
@@ -242,15 +264,16 @@ def _verify_one(sport_dir, name):
             return {"empty": True, "manifest": bool(exists)}
         if not any(adir.glob("*.jsonl.xz")):
             return {"error": "missing_expected_archive", "n_bad": 1, "expected": True}
-        r = xa.verify(con, adir, stamp=False) if is_side else archive.verify(con, adir)
-        if not r["files"] and not r["bad"]:
+        r = xa.verify(con, adir, stamp=False, **part) if is_side else archive.verify(con, adir, **part)
+        if not r["files"] and not r["bad"] and not part.get("after"):
             # A populated manifest with no verified files is not a clean pass
             # (e.g. canonical index tables inaccessible during verification).
             r["bad"].append({"error": "manifest_unreadable"})
     finally:
         con.close()
-    return {"at": datetime.now(timezone.utc).strftime(TS), "files": r["files"], "rows": r["rows"],
-            "bad": r["bad"][:5], "n_bad": len(r["bad"]), "seconds": round(time.monotonic() - t0, 2)}
+    out = {"at": datetime.now(timezone.utc).strftime(TS), "files": r["files"], "rows": r["rows"],
+           "bad": r["bad"][:5], "n_bad": len(r["bad"]), "seconds": round(time.monotonic() - t0, 2)}
+    return dict(out, more=r.get("more"), last=r.get("last")) if part else out
 
 
 def stores_with_archives(sport_dir):
@@ -285,6 +308,9 @@ def verify_round(sport_dir, budget_s, now=None, every_h=VERIFY_EVERY_H):
     stores = {k: v for k, v in stores.items() if isinstance(v, dict)}
     empty = {n: t for n, t in empty.items() if n in dbs and n not in segments and n not in stores}
     candidates = segments | dbs | set(stores)
+    resume = resume_on()
+    parts = state.get("parts") if resume and isinstance(state.get("parts"), dict) else {}
+    parts = {n: p for n, p in parts.items() if n in dbs and isinstance(p, dict)}
 
     def age_h(n):
         prev = stores.get(n) or {}
@@ -293,7 +319,7 @@ def verify_round(sport_dir, budget_s, now=None, every_h=VERIFY_EVERY_H):
         at = _parse(prev.get("at") or empty.get(n))
         return float("inf") if at is None else (now - at).total_seconds() / 3600
     due = sorted((n for n in candidates if age_h(n) >= every_h),
-                 key=lambda n: (n not in stores and n not in segments, -age_h(n), n))
+                 key=lambda n: (n not in parts, n not in stores and n not in segments, -age_h(n), n))
     done, slowest = [], 0.0
     for n in due:
         if time.monotonic() - t0 + slowest >= budget_s:
@@ -301,7 +327,8 @@ def verify_round(sport_dir, budget_s, now=None, every_h=VERIFY_EVERY_H):
         expected = n in segments or bool(stores.get(n, {}).get("expected", n in stores))
         try:
             # A stale report alone must never supply a filesystem path.
-            result = _verify_one(sport_dir, n) if n in dbs else {"error": "archive_database_missing", "n_bad": 1}
+            kw = {"after": (parts.get(n) or {}).get("last"), "until": t0 + budget_s} if resume else {}
+            result = _verify_one(sport_dir, n, **kw) if n in dbs else {"error": "archive_database_missing", "n_bad": 1}
         except (OSError, sqlite3.Error, ValueError, EOFError) as e:
             result = {"error": "manifest_unreadable: " + type(e).__name__, "n_bad": 1}
         done.append(n)
@@ -315,14 +342,29 @@ def verify_round(sport_dir, budget_s, now=None, every_h=VERIFY_EVERY_H):
                 empty[n] = now.strftime(TS)
                 continue
         empty.pop(n, None)
-        stores[n] = dict(result, at=now.strftime(TS), expected=expected or bool(result.get("files") or result.get("expected")))
-        slowest = max(slowest, result.get("seconds") or 0.0)
+        began, took = now.strftime(TS), result.get("seconds") or 0.0
+        if resume and "more" in result:
+            whole, more = _add_part(parts.pop(n, None), result, now)
+            if more:
+                parts[n] = whole
+                done.pop()
+                if whole["n_bad"]:                      # a damaged file pages at once; the store stays due
+                    stores[n] = dict(stores.get(n) or {}, bad=whole["bad"], n_bad=whole["n_bad"], expected=True)
+                break
+            began = whole.pop("began")
+            result = {k: v for k, v in whole.items() if k != "last"}
+        else:
+            parts.pop(n, None)
+        stores[n] = dict(result, at=began, expected=expected or bool(result.get("files") or result.get("expected")))
+        slowest = max(slowest, took)
     names = sorted(set(stores) | (segments - set(empty)))
     summary = {"at": now.strftime(TS), "stores": stores, "archived_stores": len(names),
                "empty_checked": empty,
                "n_bad": sum(int(v.get("n_bad") or 0) for v in stores.values()),
                "never_verified": [n for n in names if n not in stores],
                "oldest_at": min((v.get("at") for v in stores.values() if v.get("at")), default=None)}
+    if parts:
+        summary["parts"] = parts
     from .expansion_history import atomic_json
     atomic_json(path, summary)
     return {"verified": [n for n in done if n in stores], "n_bad": summary["n_bad"], "pending": max(0, len(due) - len(done)),

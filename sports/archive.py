@@ -1736,11 +1736,16 @@ def _drain_room(con, now, deadline, max_parts, out, prog, do_part, save, stage, 
     return stopped
 
 
-def verify(con=None, adir=None, *, fresh_for_s=0):
+PART_FILES = 200        # verify-resume-0101: files whose index rows one part of a check counts, at most
+
+
+def verify(con=None, adir=None, *, fresh_for_s=0, after=None, until=None):
     """Re-read every manifest-listed file: rows, sha256 and the archive_rows count per file must match. adir: the
     store's archive directory (default: the NBA / NFL store's; a soccer / tennis store passes its own).
     Scheduled runs may reuse successful verification for at most one day; manual
-    calls default to a full check. Future/invalid timestamps are never fresh."""
+    calls default to a full check. Future/invalid timestamps are never fresh.
+    after / until (verify-resume-0101, sports/expansion_compact.py): one part of a check, the files with an id above `after`
+    until the clock (time.monotonic) passes `until`, one file at least -> also "last" (id) and "more" (files are left)."""
     if not 0 <= fresh_for_s <= 86400:
         raise ValueError('verification freshness must be between 0 and 86400 seconds')
     from . import store
@@ -1752,6 +1757,10 @@ def verify(con=None, adir=None, *, fresh_for_s=0):
         if not _has_tables(con):
             return out
         manifest = con.execute("SELECT id,file,rows,sha256,verified_at FROM archive_files").fetchall()
+        if until is not None:
+            manifest = sorted(row for row in manifest if row[0] > (after or 0))
+            out["more"] = len(manifest) > PART_FILES
+            manifest = manifest[:PART_FILES]
         if fresh_for_s:
             now = datetime.now(timezone.utc)
             def fresh(stamp):
@@ -1770,7 +1779,7 @@ def verify(con=None, adir=None, *, fresh_for_s=0):
         # Scheduled rechecks still count actual index rows. A narrow list
         # avoids grouping an entire archive for one newly written part.
         fast = bool(fresh_for_s and _speed_on())
-        narrow = fast and len(manifest) <= 500
+        narrow = (fast or until is not None) and len(manifest) <= 500
         binds = tuple(r[0] for r in manifest) if narrow else ()
         subset = " WHERE file IN (" + ",".join("?" for _ in binds) + ")" if narrow else ""
         indexed = dict(con.execute("SELECT file, COUNT(*) FROM archive_rows" + subset + " GROUP BY file", binds))
@@ -1785,7 +1794,12 @@ def verify(con=None, adir=None, *, fresh_for_s=0):
                          + subset + " GROUP BY g.file")
             for fid, count in con.execute(query, binds):
                 indexed[fid] = indexed.get(fid, 0) + count
-        for fid, name, rows, sha, prior in manifest:
+        for i, (fid, name, rows, sha, prior) in enumerate(manifest):
+            if until is not None:
+                if i and time.monotonic() >= until:
+                    out["more"], manifest = True, manifest[:i]
+                    break
+                out["last"] = fid
             try:
                 # A previous full parse validated the JSON and rids. Only
                 # byte-identical content may reuse that proof. Keep manual,

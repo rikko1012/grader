@@ -228,7 +228,10 @@ class Board:
                 # Do not skip a read needed by pending or position siblings.
                 o = row["offer"]
                 key = o["event_id"], o["player_id"]
-                if (row["link"]["player_id"] in pending.wait
+                pid = row["link"]["player_id"]
+                if (pid in pending.wait
+                        or (os.getenv("SPORTS_NHL_PENDING_CARRY_0101", "1").strip().lower() not in ("0", "false", "off", "no")
+                            and (pid in pending._stale or pid in pending._later))
                         or siblings and (key in siblings.wanted or key in siblings.first)):
                     continue
                 if primary and encoded.startswith(primary + b"M"):

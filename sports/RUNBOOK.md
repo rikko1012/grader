@@ -378,6 +378,16 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   stops its scorecards between events (per-event marks keep the progress; shadow's closing mark is not advanced), then
   the ledger runs; timeout 1,500 s. Its first production run held model-daily - and so settle - for the whole 2,400 s
   kill; that kill lost no scorecard work (marks commit per event) but the ledger never ran.
+- report-turn-0101 (`SPORTS_REPORT_TURN_0101`, default ON; `0` = every start as before): model-report gave way to settle /
+  settle-post / history on nearly every tick and passed its 10,800 s alarm (live 2027-01-01). From 6,600 s after its last
+  success it no longer gives way, if each NBA / NFL build would still publish inside 1,800 s and the hockey / college job is
+  running (never just before its turn); from 7,200 to 10,200 s settle-post, history, results, mapping, player-context and
+  archive do not start before it. Replay, 48 h, 12 seeds: longest gap 11,490-15,372 -> 8,698-10,016
+  s; the boards' average ages unchanged.
+- verify-resume-0101 (`SPORTS_VERIFY_RESUME_0101`, default ON; `0` = a store read whole as before): the daily archive check in
+  soccer-history / tennis-history stops between two files when its seconds are over, saves the last file read under `parts`
+  in `archive-verify.json` and goes on there in the next run. Before, one store was read whole and nothing was saved until
+  then: the job was killed at 180 s five times in a row from 00:46Z on 2027-01-01.
 - sched-1204 yield aging (`SPORTS_SCHED_YIELD_AGING`, default ON; rollback `0` = the plain yield; limit
   `SPORTS_JOB_YIELD_MAX_S`, 600 s, `0` also restores the plain yield): a yield expires once the yielding job and the due
   job it yields to have both waited 600 s (live 2026-12-04: model-report 0-1 starts in 82 min - 2.7 h, deferred only by

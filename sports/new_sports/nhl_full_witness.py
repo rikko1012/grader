@@ -15,11 +15,14 @@ from offer_contracts import new_sports_prices as wire, nhl_full as contract
 
 
 SWITCH = "SCOUT_NHL_FULL_TWO_UPDATES_1231"
+GAP_SWITCH = "SPORTS_NHL_GAP_HISTORY_0101"
 FIELD = "nhl_pp_continuity_v1"  # local inventory only, outside research_prices
 MARKER = json.dumps(FIELD).encode("ascii")
 BEFORE = "nhl_preceding_file"
 MAX_INPUT = 2 * 1024 * 1024
 MAX_PACKET = 1280
+MAX_CHAIN = 6
+MAX_PACKET_CHAIN = 8192
 PEAK_LIMIT = 110 * 1024 * 1024
 # Reuse the collector's group limits. Serialized bytes, expanded prices,
 # proof size and CPU are independently bounded even on a full slate.
@@ -48,6 +51,12 @@ def enabled():
     # Keep desktop importers on the existing path by default.
     default = "1" if sys.platform == "linux" else "0"
     return os.getenv(SWITCH, default) == "1" and contract.enabled()
+
+
+def gap_enabled():
+    """SPORTS_NHL_GAP_HISTORY_0101 (default ON): preserve cryptographic multi-hop continuity
+    across 3+ collector captures inside the 300 s window when a worker publication is >3 min old."""
+    return os.getenv(GAP_SWITCH, "1") == "1" and enabled()
 
 
 def _peak_bytes():
@@ -236,7 +245,41 @@ def _intersection(raw, doc, current, stop):
         if o and old_prices[0] == wire.seal(o, old_prices[1]):
             bits[i // 8] |= 1 << (i % 8)
     if any(bits):
-        return [old["research_prices"][BEFORE], middle, bits.hex()]
+        result = [old["research_prices"][BEFORE], middle, bits.hex()]
+        if gap_enabled() and isinstance(prior, list) and len(prior) in (3, 4):
+            ancestors = [prior[:3]]
+            if len(prior) == 4 and isinstance(prior[3], list):
+                ancestors.extend(prior[3])
+            old_mask_len = 2 * ((len(old["research_prices"]["other"]) + 7) // 8)
+            now_ts, mid_ts = wire.ts(doc["built_at"]), wire.ts(middle)
+            chain = []
+            for hop in ancestors[:MAX_CHAIN]:
+                _check(stop)
+                if not isinstance(hop, list) or len(hop) != 3:
+                    continue
+                anc_parent, anc_mid, anc_mask = hop
+                if (not isinstance(anc_parent, str) or len(anc_parent) != 64
+                        or bytes.fromhex(anc_parent).hex() != anc_parent
+                        or not isinstance(anc_mid, str) or not isinstance(anc_mask, str)
+                        or len(anc_mask) != old_mask_len):
+                    continue
+                anc_ts = wire.ts(anc_mid)
+                if not (0 < now_ts - anc_ts < wire.LIFE and anc_ts < mid_ts):
+                    continue
+                anc_bits = bytes.fromhex(anc_mask)
+                if anc_bits.hex() != anc_mask:
+                    continue
+                hop_bits = bytearray(len(bits))
+                for oid, (i, _, _) in current.items():
+                    if bits[i // 8] & (1 << (i % 8)):
+                        old_i = previous[oid][0]
+                        if anc_bits[old_i // 8] & (1 << (old_i % 8)):
+                            hop_bits[i // 8] |= 1 << (i % 8)
+                if any(hop_bits):
+                    chain.append([anc_parent, anc_mid, hop_bits.hex()])
+            if chain:
+                result.append(chain)
+        return result
 
 
 def record(doc, raw):
@@ -260,7 +303,8 @@ def record(doc, raw):
         stamp, size = _fingerprint(doc, proof, stop)
         packet = [stamp, proof]
         extra = len(json.dumps({FIELD: packet}))  # "{}" replaces ", " in a nonempty object
-        if extra > MAX_PACKET or size + extra > min(MAX_INPUT, wire.MAX_WIRE):
+        pkt_limit = 0 if MAX_PACKET == 0 else (MAX_PACKET_CHAIN if isinstance(proof, list) and len(proof) == 4 else MAX_PACKET)
+        if extra > pkt_limit or size + extra > min(MAX_INPUT, wire.MAX_WIRE):
             return "size"
         _check(stop)
         doc[FIELD] = packet
@@ -284,20 +328,35 @@ def read(doc, size, origin, checked, source, read_wall=None):
             return
         stop = budget(READ_SECONDS, renewal_limits()[2] if read_wall is None else read_wall)
         stamp, proof = doc[FIELD]
-        parent, middle, mask = proof
+        if not isinstance(proof, list) or len(proof) not in (3, 4):
+            return
+        parent, middle, mask = proof[:3]
         rows = doc["research_prices"]["other"]
         count = len(rows)
-        if (parent != origin or not wire.ts(checked) < wire.ts(middle) < wire.ts(doc["built_at"])
-                or not MIN_FULL <= count <= MAX_TOTAL
-                or not isinstance(mask, str) or len(mask) != 2 * ((count + 7) // 8)
+        want_len = 2 * ((count + 7) // 8)
+        if not MIN_FULL <= count <= MAX_TOTAL:
+            return
+        checked_ts, middle_ts, doc_ts = wire.ts(checked), wire.ts(middle), wire.ts(doc["built_at"])
+        chosen_mask = None
+        if parent == origin and checked_ts < middle_ts < doc_ts:
+            chosen_mask = mask
+        elif gap_enabled() and len(proof) == 4 and isinstance(proof[3], list):
+            for hop in proof[3][:MAX_CHAIN]:
+                if not isinstance(hop, list) or len(hop) != 3:
+                    continue
+                anc_parent, anc_mid, anc_mask = hop
+                if anc_parent == origin and checked_ts < wire.ts(anc_mid) < middle_ts < doc_ts:
+                    chosen_mask = anc_mask
+                    break
+        if (not isinstance(chosen_mask, str) or len(chosen_mask) != want_len
                 or stamp != _fingerprint(doc, proof, stop)[0]):
             return
         _check(stop)
-        bits = bytes.fromhex(mask)
+        bits = bytes.fromhex(chosen_mask)
         full = _catalog(doc, stop)
         valid = {oid for oid, (i, _, _) in full.items() if bits[i // 8] & (1 << (i % 8))}
         _check(stop)
-        if valid and bits.hex() == mask and len(valid) == sum(b.bit_count() for b in bits):
+        if valid and bits.hex() == chosen_mask and len(valid) == sum(b.bit_count() for b in bits):
             return valid
     except BAD:
         return
