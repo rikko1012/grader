@@ -90,7 +90,7 @@
     const s = r.scout || {}, look = B() ? B().look(r) : {}, off = look.kind === 'fact', std = typeOf(r) === 'standard';
     return {rec: r, key: keyOf(r), pid: r.player.id, name: r.player.name, team: r.player.team, opp: r.player.opponent, role: r.player.role, start: r.event.start_utc, bo: r.event.best_of, event: r.event.competition,
       stat: r.market.stat, scope: r.market.period_label, line: r.offer.line, type: typeOf(r), app: r.offer.platform, side: off ? null : s.side, p: s.side ? s.p_side : null, push: s.p_push,
-      letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, funded: look.funded, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
+      letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, funded: std && look.funded, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
       l10: ten(B()?.tallies?.(r)?.l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
   }
   const ten = (h, side) => (h && h.n && side ? h[side] + ' of ' + h.n : '–');
