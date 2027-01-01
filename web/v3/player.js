@@ -3909,7 +3909,7 @@
     var hid = head.querySelector(':scope > .h-card-id'), h3 = hid && hid.querySelector('h3');
     if (h3) {
       /* tennis feeds send role "Player" and the player's own name as his team: neither is said under his name */
-      var nm = String(r.player.name || '').trim(), rl = String(r.player.role || '').trim(), tm = String(r.player.team || '').trim();
+      var nm = String(r.player.name || '').trim(), rl = String(window.scoutCardPosition?.(r) ?? r.player.role ?? '').trim(), tm = String(r.player.team || '').trim();
       var who = [/^player$/i.test(rl) ? '' : rl, tm === nm ? '' : tm].filter(Boolean).join(', ');
       var mv = r.offer.moved_from != null ? 'Line moved from ' + r.offer.moved_from : '';
       var wh = esc(who) + (who && mv ? ' · ' : '') + esc(mv), wn = hid.querySelector(':scope > .v3p-who');

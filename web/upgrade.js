@@ -980,6 +980,75 @@
     // The board, Auto-build sport counts and saved results share the service clock.
     return lock.at <= serverNow();
   };
+  // The position badge is presentation only. Index one accepted board at a time.
+  // Never write back to the player, the offer, or a role used by research or DFS.
+  const positionBoards = new WeakMap();
+  function positionKey(r) {
+    const p = r?.player, e = r?.event, o = r?.offer;
+    if (r?.sport !== "nhl" || r.extra || r.exchange_only || r.inventory_only || r.state?.kind !== "ok" ||
+        e?.id_kind !== "canonical" || e.competition !== "NHL" || e.status !== "scheduled" || e.started || e.locked ||
+        !/^nhl:nhl:[1-9]\d{0,19}$/.test(e.id) || !/^nhl:nhl:[1-9]\d{0,19}$/.test(p?.id) ||
+        p.key !== p.id || p.id === e.id || !p.team || !p.opponent || p.team === p.opponent ||
+        !Array.isArray(e.teams) || e.teams.length !== 2 || !e.teams.includes(p.team) || !e.teams.includes(p.opponent) ||
+        !o?.platform || !o.offer_id || o.revision_kind !== "exact" || !/^[a-f0-9]{64}$/.test(o.revision) ||
+        o.closed || o.locked || o.suspended || o.withdrawn || o.over?.offered !== true && o.under?.offered !== true) return "";
+    return JSON.stringify([e.id, p.id, p.team, p.opponent, Date.parse(e.start_utc)]);
+  }
+  function positionEnd(r) {
+    return Math.min(Date.parse(r.offer.expires_at), Date.parse(r.event.start_utc), Date.parse(r.event.lock_utc || r.event.start_utc));
+  }
+  function positionIndex(b, now) {
+    const groups = new Map(), badges = new WeakMap();
+    let next = b.at ? b.at + SKEW + 240000 : Infinity;
+    for (const row of b.recs.values()) {
+      const k = positionKey(row);
+      if (!k) continue;
+      const o = row.offer;
+      if (b.feeds?.[o.platform]?.state !== "ok") continue;
+      const seen = Date.parse(o.seen_at);
+      const end = positionEnd(row);
+      if (!(seen < end && now < end)) continue;
+      if (now < seen) { next = Math.min(next, seen); continue; }
+      next = Math.min(next, end);
+      const role = String(row.player.role || "").trim();
+      if (role === "F") { badges.set(row, k); continue; }
+      if (!role) continue;
+      const a = groups.get(k);
+      if (!a) groups.set(k, {role, source:o.platform, mixed:false});
+      else {
+        if (a.role !== role) a.role = "";  // conflicting positions, including a goalie or defender
+        if (a.source !== o.platform) a.mixed = true;
+      }
+    }
+    const index = {groups, badges, next, at:now};
+    positionBoards.set(b.recs, index);
+    return index;
+  }
+  function cardPosition(r) {
+    const role = r?.player?.role || "";
+    if (r?.sport !== "nhl" || role !== "F") return role;
+    const b = R.boards.nhl;
+    if (!b?.recs || b.early || b.error || b.refreshFailed) return role;
+    const now = serverNow();
+    if (b.at && now >= b.at + SKEW + 240000) return role;
+    let index = positionBoards.get(b.recs);
+    if (!index || now >= index.next || now < index.at) index = positionIndex(b, now);
+    HUB?.noteDeadline?.(index.next);
+    const o = r.offer;
+    let k = index.badges.get(r);
+    if (!k) {
+      // A detail response is a copy. Require its own live exact receipt on this board.
+      k = positionKey(r);
+      if (!k || !(Date.parse(o.seen_at) <= now && now < positionEnd(r))) return role;
+      const record = b.recs.get(offerKey(o.platform, o.offer_id));
+      if (!record || record.offer.revision !== o.revision || index.badges.get(record) !== k) return role;
+    }
+    const a = index.groups.get(k);
+    if (!a || !/^(C|LW|RW)$/.test(a.role) || (a.source === o.platform && !a.mixed)) return role;
+    return a.role;
+  }
+  window.scoutCardPosition = cardPosition;
+
   const startWord = (r) => {
     const event = r.event, label = r.sport === "nba" || r.sport === "nfl" ? "Game" : "Match";
     if (event.status === "postponed") return label + " postponed";
@@ -3122,7 +3191,7 @@
        toast raised just before a repaint (padd: say() then paintDrawer()) stays on screen */
     let toast = box.querySelector(".u-toast");
     if (!toast) { toast = document.createElement("div"); toast.className = "u-toast"; toast.setAttribute("role", "status"); toast.setAttribute("aria-live", "polite"); }
-    keepFocus(box, () => { box.innerHTML = `<div class="u-d-head"><div><h2 id="u-drawer-title">${esc(rec.player.name)}</h2>${picker}<p>${esc(SPORTS[rec.sport])} · ${esc(rec.market.stat_label)} · ${esc(rec.market.period_label)} · ${esc(rec.offer.platform_label)}</p><p>${esc(rec.player.team)}${rec.player.role ? " " + esc(rec.player.role) : ""} · ${esc(rec.event.label)}${rec.event.competition ? " · " + esc(rec.event.competition_label || rec.event.competition) : ""} · ${esc(when(rec.event.start_utc))}${rec.event.best_of ? ` · BO${esc(rec.event.best_of)}` : ""}${rec.offer.moved_from != null ? ` · Moved from ${esc(rec.offer.moved_from)}` : ""}</p></div><button class="u-x" type="button" aria-label="Close research" data-u="pclose">${X_ICON}</button></div>
+    keepFocus(box, () => { box.innerHTML = `<div class="u-d-head"><div><h2 id="u-drawer-title">${esc(rec.player.name)}</h2>${picker}<p>${esc(SPORTS[rec.sport])} · ${esc(rec.market.stat_label)} · ${esc(rec.market.period_label)} · ${esc(rec.offer.platform_label)}</p><p>${esc(rec.player.team)}${rec.player.role ? " " + esc(cardPosition(rec)) : ""} · ${esc(rec.event.label)}${rec.event.competition ? " · " + esc(rec.event.competition_label || rec.event.competition) : ""} · ${esc(when(rec.event.start_utc))}${rec.event.best_of ? ` · BO${esc(rec.event.best_of)}` : ""}${rec.offer.moved_from != null ? ` · Moved from ${esc(rec.offer.moved_from)}` : ""}</p></div><button class="u-x" type="button" aria-label="Close research" data-u="pclose">${X_ICON}</button></div>
       <div class="u-tabs" role="tablist" aria-label="Research sections">${tabs}</div><div class="u-d-body" id="u-drawer-body" tabindex="0">${note}${body}</div>
       <div class="u-d-foot">${refusal && !inSlip ? `<p class="u-dim" role="status">${esc(refusal)}</p>` : ""}<div class="u-acts">${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(rec.sport)||rec.offer.has_entry_link===true)&&rec.offer.platform==='underdog'&&!refusal?'<button class="u-btn" type="button" data-u="open-line">Open in Underdog</button>':''}<button class="u-btn" type="button" data-u="tray">Slip tray · ${T.legs.length}</button><button class="u-btn u-gold" type="button" ${refusal && !inSlip ? 'aria-disabled="true"' : ""} data-u="padd">${inSlip ? "Remove from slip tray" : `Add ${cap(side)} ${esc(rec.offer.line)} on ${esc(rec.offer.platform_label)}`}</button></div></div>`; });
     box.appendChild(toast);

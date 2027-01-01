@@ -3044,7 +3044,7 @@ export function mount(C) {
   /* qa-boards-1210 (boards-15): tennis feeds send role "Player" and the player's own name as his team; a soccer record's event label
      already starts with his team ("Hoffenheim · Anderlecht"). The card header said "Hoffenheim · Hoffenheim · Anderlecht",
      "Martin Landaluce | Player | Martin Landaluce" and, with no team, began with a bare " · ". Each fact once, nothing empty. */
-  const cardRole = r => {const t=String(r.player.role||'').trim();return /^player$/i.test(t)?'':t;};
+  const cardRole = r => {const t=String(window.scoutCardPosition?.(r) ?? r.player.role ?? '').trim();return /^player$/i.test(t)?'':t;};
   const cardMatch = r => {const nm=String(r.player.name||'').trim(), tm0=String(r.player.team||'').trim(), tm=tm0===nm?'':tm0, op=String(r.player.opponent||'').trim(), lb=String(r.event.label||'').trim();
     if(r.inventory_only&&r.market.stat.startsWith("pp_combo_")&&lb)return lb;
     if(tm&&op&&op!==nm)return `${tm} vs ${op}`;
