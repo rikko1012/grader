@@ -451,7 +451,7 @@ def member_boot_first_on(env=None):
 
 def member_cpu_priority_on(env=None):
     """SPORTS_MEMBER_CPU_PRIORITY_0101 (default ON): give member builders and live quote collectors
-    higher OS CPU priority (nice 5) than ordinary ops (nice 10) and heavy background jobs (nice 18)."""
+    higher OS CPU priority (nice 5) than every other job (nice 10; BG_NICE for heavy background jobs)."""
     return _flag_on("SPORTS_MEMBER_CPU_PRIORITY_0101", True, env)
 
 
@@ -1168,6 +1168,10 @@ def _child_env(spec):
 
 _NICE_MEMBER_MODULES = frozenset(("sports.new_sports.member", "sports.new_sports.quotes",
                                     "sports.expansion_board"))
+# The CPU is full most of the day. At nice 18 a job gets a few per cent of it: results-public (73 s of CPU, 900 s limit),
+# model-forward (900 s) and archive-verify (200 s of CPU, 1,800 s) would be stopped before they end, hold their memory and
+# locks longer, and a late new-sports-shadow drops hockey and college forecasts. Builders at 5 get three times their share.
+BG_NICE = 10
 _NICE_BG_MODULES = frozenset(("sports.archive", "sports.sheets", "sports.model.daily", "sports.model.report",
                               "sports.model.fwd", "sports.lab.runner", "sports.player_context",
                               "sports.mapping_audit", "sports.new_sports.shadow",
@@ -1181,7 +1185,7 @@ def child_nice(spec, env=None):
     ordinary operational jobs (settle, ingest) stay at nice 10 (weight 110);
     heavy background/maintenance jobs (archive-verify, results-public,
     results-ledger, grades-daily, model-report, history, prebuilt, sheets,
-    shadow, etc.) yield CPU at nice 18 (weight 18 -> ~95% CPU to builders).
+    shadow, etc.) run at BG_NICE.
     With SPORTS_MEMBER_CPU_PRIORITY_0101=0, every child stays at nice 10.
     """
     if not member_cpu_priority_on(env):
@@ -1202,13 +1206,13 @@ def child_nice(spec, env=None):
     if mod in ("sports.picks", "sports.slips") and sub == "ingest":
         return 5
     if mod in _NICE_BG_MODULES:
-        return 18
+        return BG_NICE
     if mod == "sports.worker" and sub in ("results-ledger", "train"):
-        return 18
+        return BG_NICE
     if mod == "sports.snapshots" and sub in ("history", "prebuilt"):
-        return 18
+        return BG_NICE
     if mod == "sports.service" and sub == "snapshots":
-        return 18
+        return BG_NICE
     return 10
 
 

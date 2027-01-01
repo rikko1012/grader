@@ -2,7 +2,7 @@
 1. SPORTS_MEMBER_BOOT_FIRST_0101: after a restart new-sports-member gets its
    memory and turn first, ahead of heavy jobs, and never waits >20 s on budget.
 2. SPORTS_MEMBER_CPU_PRIORITY_0101: heavy background jobs yield OS CPU priority
-   (nice 18) to member builders / live quote collectors (nice 5) vs ordinary
+   (BG_NICE) to member builders / live quote collectors (nice 5) vs ordinary
    operational jobs (nice 10).
 3. SPORTS_NHL_BUILD_FIRST_0101: default new-sports-member pass builds NHL before
    CBB/CFB inputs so hockey gets its build share first.
@@ -179,7 +179,7 @@ def test_restart_with_next_carry_and_overdue_member_starts_first_ahead_of_heavie
 # 2. SPORTS_MEMBER_CPU_PRIORITY_0101: OS nice priority tiers
 # -----------------------------------------------------------------------------
 
-def test_cpu_priority_gives_builders_nice_5_and_heavy_background_nice_18(monkeypatch):
+def test_cpu_priority_gives_builders_nice_5_and_heavy_background_bg_nice(monkeypatch):
     env_on = sim.prod_env(dict(BOOT_ENV, SPORTS_MEMBER_CPU_PRIORITY_0101="1"))
     with sim._Patched(sched, env_on, 101, CADENCE):
         jobs = sched.default_jobs()
@@ -191,7 +191,7 @@ def test_cpu_priority_gives_builders_nice_5_and_heavy_background_nice_18(monkeyp
                      "grades-daily", "model-report", "model-forward", "history",
                      "prebuilt", "sheets", "player-context", "mapping-audit",
                      "new-sports-shadow"):
-            assert sched.child_nice(jobs[name]) == 18, name
+            assert sched.child_nice(jobs[name]) == sched.BG_NICE == 10, name
         for name in ("settle", "settle-post", "ingest-nba", "ingest-nfl", "ingest-kalshi",
                      "picks-settle", "slips-settle", "new-sports-import", "new-sports-history"):
             assert sched.child_nice(jobs[name]) == 10, name
