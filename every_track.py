@@ -303,7 +303,7 @@ def picked(srv, leg, now):
     # A zero-unit decision often means check() has no every-line record.
     # Do not fall through to a sport whose own letter still allows the leg.
     sc = (rec or {}).get("scout") or {}
-    if sc.get("sizing") and sc.get("no_stake"):
+    if sc.get("sizing") and sc.get("no_stake") and not sq.price_zero(sc):
         return {"ok": False, "problems": [wa._pr(2, "not_gradable", sc.get("stake_reason") or NOT_NOW)], "current": None}
     if res is None:
         return None
@@ -352,7 +352,7 @@ def board_pick(srv, leg, snap, feeds, now):
         # A previously eligible leg can have a changed payout without
         # moving its line or losing its letter. Check the same offer again.
         import offer_sizing
-        if offer_sizing.selection_enabled():
+        if sq.priced():
             current = grade_every.member_row(sport, raw)
             s = (offer_sizing.for_selection(current, raw) or {}).get("scout") or {}
             if s.get("sizing") and s.get("no_stake"):

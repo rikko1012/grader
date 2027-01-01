@@ -106,7 +106,8 @@ def decided_return(masses, rates):
 
 
 def screen(book, kind, size, legs):
-    if not offer_sizing.selection_enabled():
+    import slip_quality
+    if not slip_quality.priced():
         return None
     return Screen(book, kind or ("power" if book == "prizepicks" else "standard"), size, legs)
 
@@ -120,7 +121,8 @@ def audit_inputs(slips, book, kind, size, screen=None, *, linked=False):
     if not slips:
         return
     try:
-        enabled = offer_sizing.selection_enabled()
+        import slip_quality
+        enabled = slip_quality.priced()
         if not linked and enabled != (screen is not None):
             return  # settings changed during search, so omit ambiguous evidence
         kind = kind or ("power" if book == "prizepicks" else "standard")

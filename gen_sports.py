@@ -78,7 +78,7 @@ def row_of(sport, x):
         return dict(rec, gen_why=why, pick_ok=False, result_ok=False)
     sc = rec.get("scout") or {}
     if sc.get("ga"):
-        ok = sc["ga"] == grade_every.MARK and (sc.get("units") or 0) > 0 and every_track.on()
+        ok = sc["ga"] == grade_every.MARK and ((sc.get("units") or 0) > 0 or sq.price_zero(sc)) and every_track.on()
     else:
         ok = raw.get("slip_ok") is True
     side = sc.get("side")
@@ -126,7 +126,7 @@ def letter_ok(rec, *, generated=True):
         return False
     sc, o = rec.get("scout") or {}, rec.get("offer") or {}
     units = sc.get("units")
-    return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and units > 0 and sc.get("side") in ("over", "under")
+    return (sc.get("grade") in sq.NEWER_GRADES and sq._num(units) and (units > 0 or sq.price_zero(sc)) and sc.get("side") in ("over", "under")
             and bool((o.get(sc["side"]) or {}).get("offered")) and (rec.get("state") or {}).get("kind") == "ok"
             and (not generated or (sc.get("no_stake") != "grade_only" and not sq.source_exclusion(rec))) and not any(sc.get(k) for k in ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability")))
 

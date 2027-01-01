@@ -136,6 +136,52 @@ def fill_empty_on():
     return os.environ.get("SLIP_FILL_EMPTY", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+def letters_on():
+    """SCOUT_AB_LETTERS_0101 (default on, read per build; exactly "0" = the rule of Dec 28 - 31). Auto-build builds from the letters the
+    board shows: a standard line whose offered side has a B or better is a leg whether or not a stake above 0 is printed. The offered-price
+    rules that came in on Dec 26 - 28 (offer_sizing.for_selection, the supported-rank test, the 50% books floor, the base payout screen of
+    autobuild_entry) are not applied to the pool, its final check or its slips. Every hold stays: see price_zero and stake_denied. No board,
+    card, grade, chance or printed stake reads this switch."""
+    import os
+    return os.environ.get("SCOUT_AB_LETTERS_0101", "1").strip() != "0"
+
+
+def priced():
+    """Auto-build applies the offered-price selection rules: the selection switches are on and the letters rule is off."""
+    import offer_sizing
+    return offer_sizing.selection_enabled() and not letters_on()
+
+
+# the no_stake reasons the offered-price check alone writes on a line whose model forecast and letter stand
+PRICE_ZERO = ("price_pending", "entry_price", "model_hold")
+_HELD_KEYS = ("hold", "std", "letter_held", "chance_withheld", "source_hold", "reliability", "uncalibrated", "unavailable",
+              "side_unavailable", "shadow", "hltv_retry", "pb")
+
+
+def price_zero(sc):
+    """The board prints 0U on this line only because of the offered-price check (offer_sizing): its letter rests on the sport's own
+    forecast and nothing holds it. True only with the letters rule on. Never true for a hold, a withheld chance, a contained letter, a
+    research or comparison estimate (ap), a line with no forecast behind its letter (grade_only, unmatched_forecast, missing_history,
+    pair_research), a CS2 zero (model_zero, cs2_history) or a forecast that favors the other side."""
+    if not letters_on() or not isinstance(sc, dict):
+        return False
+    import offer_sizing
+    reason, z = sc.get("no_stake"), sc.get("sizing")
+    if (reason not in PRICE_ZERO or not isinstance(z, dict) or z.get("version") != offer_sizing.VERSION or z.get("reason") != reason
+            or z.get("side") != sc.get("side") or sc.get("ap") or sc.get("pe") is False or any(sc.get(k) for k in _HELD_KEYS)
+            or (sc.get("offer_fact") or {}).get("actionable") is False):
+        return False
+    text = sc.get("stake_reason")
+    if not isinstance(text, str):
+        return False
+    text = text.removesuffix("Stake 0U.").strip()
+    if reason == "model_hold":                      # the same reason is written for a held offer and for the other side: only the plain 0U passes
+        return text == offer_sizing.ALLOCATED_ZERO
+    if reason == "price_pending":
+        return text == offer_sizing.PRICE_PENDING
+    return " needs " in text or " does not clear " in text      # entry_price: the sentence made from this offer's own price
+
+
 def research_grades():
     """The NBA / NFL letters a leg may have."""
     return RESEARCH_GRADES_V2 if part_on("c") else RESEARCH_GRADES
@@ -153,7 +199,7 @@ def book_floor(sport, book, line_type="standard"):
     """The lowest books' chance a leg of this sport and app may have."""
     import offer_sizing
     need = SHARP_NEED.get((sport, book)) if (line_type or "standard") == "standard" else None
-    floor = 0.5 if offer_sizing.selection_enabled() else SHARP_DISAGREE_FAIR_P
+    floor = 0.5 if priced() else SHARP_DISAGREE_FAIR_P
     return max(floor, need - SHARP_DISAGREE_PTS) if need else floor
 
 
@@ -167,7 +213,7 @@ def book_disagrees(rec, relaxed=False):
         return False
     # a whole-number line carries the push in what is left of 1 (0.4648 / 0.3815 = 54.9% of decided results): a push is returned
     import offer_sizing
-    if relaxed and not offer_sizing.selection_enabled():
+    if relaxed and not priced():
         return p / (p + other) < SHARP_DISAGREE_FAIR_P
     return p / (p + other) < book_floor(rec.get("sport"), (rec.get("offer") or {}).get("platform"), (rec.get("market") or {}).get("line_type"))
 
@@ -424,8 +470,8 @@ def stake_denied(rec):
             # price cannot remove an evidence hold, even on an old pool copy.
             or (rec.get("sport") in EXPANSION_SPORTS and sc.get("ga") == "ga-1" and not sc.get("ap"))
             or (reason == "grade_only" and rec.get("gen_board") is True)
-            or bool(reason and sc.get("sizing"))
-            or (rec.get("gen_board") is True and not units_all.positive(sc.get("units"))))
+            or bool(reason and sc.get("sizing") and not price_zero(sc))
+            or (rec.get("gen_board") is True and not units_all.positive(sc.get("units")) and not price_zero(sc)))
 
 
 def source_exclusion(rec, x=None):
@@ -644,7 +690,7 @@ def exclusion(rec, now, feeds=None, research_ok=False, relaxed=False):
     else:
         if grade not in (RESEARCH_GRADES if relaxed else research_grades()) and not (relaxed and sc.get("paid_from") in RESEARCH_GRADES):
             return "grade"                          # std-1 paid_from: a letter that fell only because the side pays less stays in the reserve
-        if sc.get("no_stake"):
+        if sc.get("no_stake") and not price_zero(sc):
             return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
         if not research_ok:
             return "research"
@@ -768,7 +814,7 @@ def make_leg(rec, table):
         anchor = q
         # Zero-push offers skip the three-outcome conversion above but
         # still use the same independent prior, with all outcomes decided.
-        if offer_sizing.selection_enabled() and (typed or sc.get("p_push") == 0):
+        if priced() and (typed or sc.get("p_push") == 0):
             anchor = (0.5 + (p_rank - 0.5) * RESEARCH_WEIGHT) * (decided if typed else 1.0)
         selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, anchor, PRIOR_K)
     if newer:                                       # its place counts what the side pays: 60% at 0.8x is not a 60% pick
@@ -833,7 +879,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
     reserve: optional candidates for a short batch, counted as excluded until used. With selection pricing on,
     only weaker letters that also clear the adjusted price check qualify. Legacy replays can relax the book floor."""
     import offer_sizing
-    price_guard = offer_sizing.selection_enabled()
+    price_guard = priced()
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}

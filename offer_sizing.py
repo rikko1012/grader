@@ -239,6 +239,7 @@ def grade_reference(rec):
 
 PRICE_PENDING = "Check the exact entry payout before sizing this pick."
 COMPARISON = "Research estimate. The sport model has no stake for this line."
+ALLOCATED_ZERO = "The model allocated 0U to this line."      # slip_quality.price_zero reads these very words
 _NAMES_A_STAKE = re.compile(r"(?<![\d.])(?!0(?:\.0+)?U)\d+(?:\.\d+)?U\b|smallest stake", re.I)
 
 
@@ -348,7 +349,7 @@ def _apply(rec, original, *, strict=False, board=False):
     elif any(not _number(v) or v <= 0 for x in (raw, s) for v in (x.get("units"), x.get("units_model", x.get("units")))):
         # The sport can publish a research-only prediction or withhold an
         # allocation. Neither a fresh letter nor a second book creates one.
-        why, detail = "model_hold", "The model allocated 0U to this line."
+        why, detail = "model_hold", ALLOCATED_ZERO
     if not why:
         cap = min(v for x in (raw, s) for v in (x["units"], x.get("units_model", x["units"])))
         if s["units"] > cap:
