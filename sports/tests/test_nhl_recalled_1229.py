@@ -99,7 +99,7 @@ def test_requires_two_fresh_sources_and_actual_game(case, monkeypatch, bad):
     path = root/rec.FILENAME
     page = rec._read(root)[0]
     if bad == "old":
-        page["at"] = wire.iso(NOW.timestamp()-3300)
+        page["at"] = wire.iso(NOW.timestamp()-21300)
     if bad == "future":
         page["at"] = wire.iso(NOW.timestamp()+4)
     if bad == "wrong-score":

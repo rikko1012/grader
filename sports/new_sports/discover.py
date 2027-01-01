@@ -364,6 +364,9 @@ def batch(sport,day,root,max_details=4,client=None):
     if client is None:
         client=Client(max_details+2)
         client.remaining+=roster_turn-max_details       # not a larger budget from the start: that one has no retry slot
+        if sport=="nhl" and pp:
+            from .nhl_price_rosters import roomy
+            client.remaining+=4 if roomy() else 0       # the goals-only games' own sends
     spare_deadline = time.monotonic() + 90 if pp else None
     had_retry = bool(pp and getattr(client, "retry_slot", False))
     now=datetime.now(timezone.utc)
@@ -371,7 +374,12 @@ def batch(sport,day,root,max_details=4,client=None):
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
     priority = os.environ.get("SPORTS_ACTIVE_CALENDAR","1")!="0" and sport in ("cbb","cfb","nhl")
     if priority:
-        dates,offset,extra,followup = _calendar_queue(offers, now, state)
+        listed = offers
+        if sport == "nhl" and pp and offers:
+            from . import nhl_price_rosters
+            if nhl_price_rosters.roomy():               # a game with only goals lines is a new game too
+                listed = offers + nhl_price_rosters.seeds(pp, now.timestamp())
+        dates,offset,extra,followup = _calendar_queue(listed, now, state)
     else:
         dates=sorted({d for o in offers for d in (datetime.fromisoformat(o['start']).date(),datetime.fromisoformat(o['start']).date()-timedelta(days=1)) if d>=now.date()-timedelta(days=1)})
         offset=int(state.get('date_index',0))%max(len(dates),1)
@@ -483,9 +491,10 @@ def batch(sport,day,root,max_details=4,client=None):
         # An unfinished primary roster or unseen primary date can still revalidate local
         # evidence, but it never gives up a send or borrows the collector's retry.
         spare = max(0, min(max_details, 4)-completed) if fresh and not followup else 0
+        own = 4 if fresh and not followup and max_details == 4 and nhl_price_rosters.roomy() else spare
         nhl_added, fetched = nhl_price_rosters.collect(
             directory, pp, stamp, raw, slate, events, at, calendar/(str(date)+'.json'), client,
-            spare, spare_deadline, lambda: datetime.now(timezone.utc))
+            own, spare_deadline, lambda: datetime.now(timezone.utc))
         completed += fetched
         # Keep a late team roster from blanking an otherwise proven game
         # log. Only unspent official discovery turns, after price rosters.

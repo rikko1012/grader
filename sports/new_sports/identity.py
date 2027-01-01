@@ -506,9 +506,15 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                     abbr_owner.get(v,set())-{str(teams[other].get('id'))} for v in pair-own-sets[index])
                 if nj and e.get('source')=='nhl' and e['id'].startswith('nhl:nhl:'):
                     rival = teams[other]
+                    code, tag = (team.get('aliases') or [''])[0], offer.get('team')
+                    club = _NHL_CLUBS.get(code)
+                    # PrizePicks writes LA, SJ and TB where the NHL writes LAK, SJS and TBL.
+                    # Only those verified short codes, for that very club ID.
+                    short = bool(club and str(team.get('id'))==club[0] and tag and tag==_NHL_SHORT.get(code)
+                                 and not abbr_owner.get(key(tag),set())-{club[0]})
                     named = (str(rival.get('id'))=='1' and (rival.get('aliases') or [''])[0]=='NJD'
                              and 'devils' in sets[other]
-                             and key(offer.get('team'))==key((team.get('aliases') or [''])[0]))
+                             and (key(tag)==key(code) or short))
                 if vlr_names and e.get('source')=='vlr':
                     tags = [(key(offer.get('team')),index),(opponent,other)]
                     full = [(key(offer.get('team_name')),index),(opponent_name,other)]

@@ -25,6 +25,19 @@ def enabled():
     return os.getenv("SPORTS_NHL_PP_ROSTERS_1229", "1") == "1" and wire.enabled(wire.PP)
 
 
+def roomy():
+    """Live 2027-01-01: each hockey date has its turn about once an hour, and a goals-only game could read its two rosters
+    only in a turn that had sends left. Those rosters then ran out after one hour, before the date came round again: all
+    of OTT @ WSH and CGY @ WPG stood without a game log. Now these games have four sends of their own, and a roster holds
+    as long as an ordinary game's does (six hours), while one over an hour old is still read again at every turn.
+    SPORTS_NHL_PP_ROSTER_ROOM_0101=0: as before."""
+    return os.getenv("SPORTS_NHL_PP_ROSTER_ROOM_0101", "1") == "1"
+
+
+def _life():
+    return 21600 if roomy() else 3600
+
+
 def _fixture(o):
     if (o["sport"] != "nhl" or o["platform"] != wire.PP or o["scope"] not in ("full_game", "first_period")
             or o["role"] not in ("F", "D") or not re.fullmatch("nhl:prizepicks:[1-9][0-9]{0,11}", o["player_id"])
@@ -114,9 +127,9 @@ def _read(root, day):
     return {}
 
 
-def _valid(doc, team, now):
+def _valid(doc, team, now, life=3600):
     players, at = doc["players"], doc["observed_at"]
-    return (doc["team"] == team and 0 <= now - wire.ts(at) < 3600 and 0 < len(players) <= 64
+    return (doc["team"] == team and 0 <= now - wire.ts(at) < life and 0 < len(players) <= 64
             and len({p["id"] for p in players}) == len(players)
             and all(p["team_id"] == team["id"] and p["sport"] == "nhl" and p["observed_at"] == at
                     and re.fullmatch("nhl:nhl:[1-9][0-9]{0,11}", p["id"]) and p["name"].strip()
@@ -132,10 +145,25 @@ def _version(root, team):
 
 
 def _active(root, game, now):
-    event = game["event"]
-    return (0 <= now - wire.ts(event["observed_at"]) < 3600 and now < wire.ts(event["start"])
-            and len(game["teams"]) == 2 and all(_valid(d, t, now) and d["origin"] == _version(root, t)
+    event, life = game["event"], _life()
+    return (0 <= now - wire.ts(event["observed_at"]) < life and now < wire.ts(event["start"])
+            and len(game["teams"]) == 2 and all(_valid(d, t, now, life) and d["origin"] == _version(root, t)
                                                 for d, t in zip(game["teams"], event["teams"])))
+
+
+def _renewed(root, game, now):
+    """The same game with the club's own newer roster, when another date has read that club since."""
+    if not roomy():
+        return game
+    teams = []
+    for doc, team in zip(game["teams"], game["event"]["teams"]):
+        marker = _version(root, team)
+        if marker and doc["origin"] != marker:
+            newer = json.loads(_roster(root, team).read_bytes())
+            if wire.ts(newer["observed_at"]) >= wire.ts(doc["observed_at"]) and _valid(newer, team, now, _life()):
+                doc = dict(newer, origin=marker)
+        teams.append(doc)
+    return dict(game, teams=teams)
 
 
 def _turns(marker, now):
@@ -178,7 +206,7 @@ def collect(root, board, version, raw, slate, primary, at, calendar, client, spa
                 for alias in identity.team_keys(event, team):
                     owners[alias].add(str(team["id"]))
         prior = {game["event"]["id"]: game for game in _read(root, calendar.name).get("games", [])}
-        pending, hints, ready = [], {}, []
+        pending, hints, ready, held = [], {}, [], {}
         for event in slate:
             eid = event["id"]
             if eid not in allowed or any(t["id"] in active or uses[t["id"]] != 1 for t in event["teams"]):
@@ -188,10 +216,16 @@ def collect(root, board, version, raw, slate, primary, at, calendar, client, spa
                 continue
             hints[eid] = matches[0]["event_id"]
             old, teams, missing = prior.get(eid), {}, []
+            try:
+                old = _renewed(root, old, clock().timestamp()) if old else old
+            except BAD:
+                pass
             if (old and old["book"] == hints[eid] and _matches(old["event"], _fixture(matches[0]))
                     and _active(root, old, clock().timestamp())):
-                ready.append(dict(old, event=event))
-                continue
+                if all(_valid(d, t, clock().timestamp()) for d, t in zip(old["teams"], event["teams"])):
+                    ready.append(dict(old, event=event))
+                    continue
+                held[eid] = dict(old, event=event)      # over an hour old: read again, and kept if that fails
             for team in event["teams"]:
                 marker = _version(root, team)
                 doc, seen = _recent(_roster(root, team), "players", clock())
@@ -244,6 +278,8 @@ def collect(root, board, version, raw, slate, primary, at, calendar, client, spa
                     raise
         if changed and time.monotonic() < deadline:
             save(marker, dict(sorted(turns.items(), key=lambda it: it[1])[-64:]))
+        have = {g["event"]["id"] for g in ready}
+        ready.extend(g for eid, g in held.items() if eid not in have)
         games = [g for g in ready if current(g["event"]) and _active(root, g, clock().timestamp())]
         packet = dict(calendar=list(current_calendar), games=games, date=calendar.name)
         packet["seal"] = wire.digest(packet)
@@ -289,7 +325,13 @@ def prices(root, rows, regular, at, end, tick):
             for game in games:
                 book, event = game["book"], game["event"]
                 listed = groups.get(book)
-                if not listed or counts[book] != 1 or not _active(root, game, now):
+                if not listed or counts[book] != 1:
+                    continue
+                try:
+                    game = _renewed(root, game, now)
+                except BAD:
+                    continue
+                if not _active(root, game, now):
                     continue
                 first = listed[0]["offer"]
                 fixture = _fixture(first)

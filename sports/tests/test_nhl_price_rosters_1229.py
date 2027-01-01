@@ -289,7 +289,7 @@ def test_even_saved_games_need_a_current_roster_and_quote(tmp_path, monkeypatch,
     elif case == "disabled":
         monkeypatch.setenv("SPORTS_NHL_PP_ROSTERS_1229", "0")
     elif case == "age":
-        now += timedelta(seconds=3600)
+        now += timedelta(seconds=21600)
         board = captured(now=now)
     elif case == "role":
         board["research_prices"]["other"][-1] = item(dict(line("NJD", period=True), role="F"))
@@ -338,6 +338,7 @@ def test_another_primary_date_keeps_its_turn(tmp_path):
 
 
 def test_new_pair_goes_before_retry_and_renewal_preserves_primary_cursor(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_PP_ROSTER_ROOM_0101", "0")      # the order within the shared four sends
     pair = ("PIT", "BOS")
     for index, tag in enumerate(pair):
         monkeypatch.setitem(PEOPLE, tag, (20+index, f"Spare Player{index}"))
@@ -405,3 +406,69 @@ def test_optional_game_cannot_displace_a_regular_log_at_the_wire_cap(tmp_path, m
     assert [entry[0] for entry in packed] == [entry[0] for entry in groups]
     assert [i for i, entry in enumerate(packed) if entry[2]] == [1]
     assert "_nhl_price_tail" not in json.dumps(packed)
+
+
+def test_a_goals_only_game_keeps_its_logs_after_the_first_hour(tmp_path, monkeypatch):
+    """Live 2027-01-01: a date comes round about once an hour, so a one-hour roster was gone before it could be read again."""
+    directory, _, _ = run(tmp_path, captured())
+    later = NOW + timedelta(seconds=3700)
+    board = captured(now=later)
+    assert all(r.get("research_log") for r in publish(directory, board, later))
+    monkeypatch.setenv("SPORTS_NHL_PP_ROSTER_ROOM_0101", "0")
+    assert "research_log" not in publish(directory, board, later)[-1]
+
+
+def test_a_newer_roster_of_the_same_club_is_used_and_a_broken_one_is_not(tmp_path):
+    """Another date may read the same club. The saved game then goes on with that newer roster."""
+    board = captured()
+    directory, _, _ = run(tmp_path, board)
+    packet = json.loads(spare._slot(directory, DAY + ".json").read_text())
+    doc = {k: v for k, v in packet["games"][0]["teams"][0].items() if k != "origin"}
+    path = directory / "rosters" / (str(doc["team"]["id"]) + ".json")
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(doc))
+    assert all(r.get("research_log") for r in publish(directory, board))
+    path.write_text(json.dumps(dict(doc, team=dict(doc["team"], id=99))))
+    assert "research_log" not in publish(directory, board)[-1]
+
+
+@pytest.mark.parametrize("room,asked", [("1", True), ("0", False)])
+def test_goals_only_games_do_not_depend_on_what_the_ordinary_rosters_left(tmp_path, monkeypatch, room, asked):
+    """Four ordinary rosters in the turn used to leave nothing for the goals-only game."""
+    monkeypatch.setenv("SPORTS_NHL_PP_ROSTER_ROOM_0101", room)
+    board, teams = captured(), ("PIT", "BOS")
+    for index, tag in enumerate(teams):
+        monkeypatch.setitem(PEOPLE, tag, (20 + index, f"Spare Player{index}"))
+    first = dict(line(REGULAR[0]), team="PIT", opponent="BOS", teams=list(teams), match="PIT @ BOS", player="Spare Player0",
+                 player_id="nhl:prizepicks:20", event_id="nhl:prizepicks:303", offer_id="34567", team_name="Penguins",
+                 opponent_name="Boston Bruins")
+    board["offers"].append(first)
+    board["received"] += 1
+    board["inventory_rows"] += 1
+    directory = tmp_path / "nhl"
+    directory.mkdir()
+    (directory / "offers.json").write_text(json.dumps(board))
+    asked_for = []
+
+    class Client:
+        retry_slot = False
+
+        def get(self, url):
+            if "/score/" in url:
+                return json.dumps(dict(games=[game(), game(REGULAR, 2025020422), game(teams, 2025020423)]))
+            asked_for.append(url.split("/")[-2])
+            return json.dumps(roster(asked_for[-1]))
+
+    report = discover.batch("nhl", NOW.date(), tmp_path, client=Client())
+    assert set(asked_for[:4]) == {*REGULAR, *teams} and report["cycle_complete"]
+    assert asked_for[4:] == (list(PRICE) if asked else []) and bool(report.get("nhl_pp_events")) is asked
+
+
+def test_a_date_without_a_coming_game_does_not_hold_the_next_one_back(tmp_path):
+    def collector(*_, **__):
+        return dict(sport="nhl", cycle_complete=True, events=collector.events)
+    for collector.events, wait in ((0, 300), (3, 900)):
+        root = tmp_path / str(wait)
+        automatic.tick(root, now=NOW.timestamp(), sport="nhl", kind="entities", entity_collector=collector)
+        due = [j["due"] for j in automatic.status(root, now=NOW.timestamp())["jobs"] if (j["sport"], j["kind"]) == ("nhl", "entities")]
+        assert due == [NOW.timestamp() + wait]
