@@ -364,6 +364,10 @@ def met(item, eid, sport):
             **({"home": home} if type(home) is bool else {})}
 
 
+def _cold_fast_on():
+    return os.environ.get("SCOUT_COLD_BOARD_FAST_0101", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _past_games(row, sport):
     """Only the exact market in the verified snapshot. Never read a chance from a game log."""
     log = row.get("_nhl_reference") if sport == "nhl" and "_nhl_reference" in row else row.get("research_log")
@@ -389,15 +393,27 @@ def _past_games(row, sport):
             if not str(log[k]).startswith(sport + ":") or (k in link and log[k] != link[k]):
                 return []
         out, seen = [], set()
+        fast = _cold_fast_on()
+        eval_ts = _ts(row["quote"]["evaluated_at"]) if fast else None
+        active_val = sport == "valorant" and log.get("active_series")
+        pregame_ts = _ts(log.get("pregame_at")) if (fast and active_val) else None
+        if fast and active_val and (not pregame_ts or not eval_ts or pregame_ts > eval_ts):
+            return []
+        prefix = sport + ":"
         for eid, date, opp, value in log["games"][:20]:
-            if not str(eid).startswith(sport + ":") or eid == log["event_id"] or eid in seen or not _num(value):
+            if not str(eid).startswith(prefix) or eid == log["event_id"] or eid in seen or not _num(value):
                 return []
-            if sport=="valorant" and log.get("active_series"):
-                if (not _ts(log.get("pregame_at")) or not _ts(date) or _ts(date)>=_ts(log["pregame_at"])
-                        or _ts(log["pregame_at"])>_ts(row["quote"]["evaluated_at"])):
+            if fast:
+                dts = _ts(date)
+                if not dts or not eval_ts or dts >= eval_ts or (active_val and dts >= pregame_ts):
                     return []
-            if not _ts(date) or _ts(date) >= _ts(row["quote"]["evaluated_at"]):
-                return []
+            else:
+                if active_val:
+                    if (not _ts(log.get("pregame_at")) or not _ts(date) or _ts(date)>=_ts(log["pregame_at"])
+                            or _ts(log["pregame_at"])>_ts(row["quote"]["evaluated_at"])):
+                        return []
+                if not _ts(date) or _ts(date) >= _ts(row["quote"]["evaluated_at"]):
+                    return []
             seen.add(eid)
             out.append({"date": game_day(date, sport), "opponent": _past_club(sport, opp), "value": value, "source": eid.split(":")[1]})
         return out
@@ -946,6 +962,10 @@ def _over(row, now):
         return False
 
 
+_CFB_PP_RE = re.compile(r"cfb:prizepicks:[1-9]\d*")
+_CFB_ESPN_RE = re.compile(r"cfb:espn:[1-9]\d*")
+
+
 def _cfb_card_pairs(index, feed, now):
     """Only the card can link a PP-only standard to an ESPN-bound alternate.
     No identity, grade, routing key or history changes. Require independent
@@ -954,7 +974,8 @@ def _cfb_card_pairs(index, feed, now):
     if not prices.enabled(prices.PP) or not isinstance(feed, dict) or feed.get("state") != "ok":
         return
     seen = feed.get("at")
-    if not _ts(seen) or not 0 <= now - _ts(seen) < prices.LIFE:
+    seen_ts = _ts(seen)
+    if not seen_ts or not 0 <= now - seen_ts < prices.LIFE:
         return
     groups, owners, bad = {}, {}, set()
     for (app, _), entry in index.items():
@@ -962,7 +983,7 @@ def _cfb_card_pairs(index, feed, now):
             continue
         o, row, r = entry["offer"], entry["row"], entry["rec"]
         k = o["event_id"], o["player_id"]
-        if not all(re.fullmatch(r"cfb:prizepicks:[1-9]\d*", item) for item in k):
+        if not all(_CFB_PP_RE.fullmatch(item) for item in k):
             continue
         link, log = row.get("link") or {}, row.get("research_log") or {}
         ev, pl = r["event"], r["player"]
@@ -970,7 +991,7 @@ def _cfb_card_pairs(index, feed, now):
             bad.add(k)
             continue
         ids = {v for v in (link.get("player_id"), log.get("player_id"), pl.get("id"))
-               if isinstance(v, str) and re.fullmatch(r"cfb:espn:[1-9]\d*", v)}
+               if isinstance(v, str) and _CFB_ESPN_RE.fullmatch(v)}
         for pid in ids:
             owner = owners.setdefault((ev["id"], pid), k)
             if owner != k:
@@ -982,7 +1003,7 @@ def _cfb_card_pairs(index, feed, now):
                 and o.get("observed_at") == seen and ev["start_utc"] == o.get("start")
                 and pl.get("name") == o.get("player") and pl.get("team") == o.get("team")
                 and pl.get("opponent") == o.get("opponent") and pl.get("key") == pl.get("id")
-                and re.fullmatch(r"cfb:espn:[1-9]\d*", str(ev["id"]))
+                and _CFB_ESPN_RE.fullmatch(str(ev["id"]))
                 and link.get("event_id") == ev["id"] and prices.valid(o)):
             bad.add(k)
             continue
@@ -1063,7 +1084,7 @@ def _price_rows(doc, sport, index, now):
                 row = workspace_nhl_return.attach(row, prior, doc["feeds"], now)
             try:
                 rec = _ladder_record(row, sport, len(opts[1]), now=now)
-                size = len(json.dumps(rec, separators=(",", ":"), allow_nan=False)) + 1
+                size = len(json.dumps(rec, separators=(",", ":"), allow_nan=False, check_circular=not _cold_fast_on())) + 1
                 room -= size
             except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
                 continue
@@ -1320,7 +1341,7 @@ def _period_coverage(doc, sport, records, left, now):
 def _board_bytes(sport, records, feeds, coverage):
     return json.dumps({"sport": sport, "records": records, "feeds": feeds, "coverage": coverage,
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
-                      separators=(",", ":")).encode()
+                      separators=(",", ":"), check_circular=not _cold_fast_on()).encode()
 
 
 def _bind_research(previous, publication):

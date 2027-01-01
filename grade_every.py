@@ -83,7 +83,29 @@ HALF = ("cfb",)                      # off: SCOUT_CFB_HALF=0
 RANK = ("A+", "A", "A-", "B+", "B", "B-", "C", "Lean", "D")
 
 
+_ENV_CACHE = threading.local()
+_COLD_FAST_SWITCH = "SCOUT_COLD_BOARD_FAST_0101"
+
+
+def cold_fast_on():
+    """G9 (SCOUT_COLD_BOARD_FAST_0101, default on; "0" = exact prior behavior): cache env flags per build(),
+    cache +00:00 timestamps in _utc_epoch, reuse single-pass decoded rows on <=8 MB boards, and avoid
+    re-grading/re-encoding standard-line pointer rows on non-primary boards."""
+    flags = getattr(_ENV_CACHE, "flags", None)
+    if flags is not None:
+        return True
+    return os.environ.get(_COLD_FAST_SWITCH, "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _on(name):
+    flags = getattr(_ENV_CACHE, "flags", None)
+    if flags is not None:
+        hit = flags.get(name)
+        if hit is not None:
+            return hit
+        val = os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
+        flags[name] = val
+        return val
     return os.environ.get(name, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
@@ -212,6 +234,14 @@ LONGEST = {"longest_reception": .85, "longest_rush": .83, "longest_completion": 
 
 
 def enabled():
+    flags = getattr(_ENV_CACHE, "flags", None)
+    if flags is not None:
+        hit = flags.get("__enabled__")
+        if hit is not None:
+            return hit
+        val = os.environ.get("SCOUT_GRADE_EVERY", "").strip().lower() in ("1", "true", "yes", "on")
+        flags["__enabled__"] = val
+        return val
     return os.environ.get("SCOUT_GRADE_EVERY", "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -220,7 +250,7 @@ RESEARCH_ONLY_REASONS = ("missing_history", "pair_research", "unmatched_forecast
 
 def _zero_unsupported():
     """Missing samples, unconfirmed events and unjoined forecasts are research."""
-    return os.environ.get("SCOUT_ZERO_UNSUPPORTED_HISTORY", "1").strip().lower() not in ("0", "false", "no", "off")
+    return _on("SCOUT_ZERO_UNSUPPORTED_HISTORY")
 
 
 def _supported_stake(rec, original):
@@ -576,7 +606,7 @@ def typical(mean, line, sport, stat, label):
 
 
 # ------------------------------------------------------------------------------------------------------------ one row's facts
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=4096)
 def _utc_epoch(s):
     """A board repeats a few explicit UTC times across thousands of offers."""
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
@@ -584,7 +614,7 @@ def _utc_epoch(s):
 
 def _epoch(s):
     try:
-        if type(s) is str and len(s) <= 48 and s.endswith("Z"):
+        if type(s) is str and len(s) <= 48 and (s.endswith("Z") or (cold_fast_on() and s.endswith("+00:00"))):
             return _utc_epoch(s)
         return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
     except (TypeError, ValueError):
@@ -3859,11 +3889,17 @@ def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=T
     board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
     now = time.time() if now is None else now
     bindings = {}
-    result = _build(sport, body, base, now, drop, bindings, False, funding, report, checkpoint)
-    # A namesake found late must not let an earlier provider-only row inherit
-    # either athlete. Only ambiguous boards repeat the read pass, after its
-    # first allocations have been released. No snapshot is kept for retries.
-    return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint)
+    prev_flags = getattr(_ENV_CACHE, "flags", None)
+    if prev_flags is None and cold_fast_on():
+        _ENV_CACHE.flags = {}
+    try:
+        result = _build(sport, body, base, now, drop, bindings, False, funding, report, checkpoint)
+        # A namesake found late must not let an earlier provider-only row inherit
+        # either athlete. Only ambiguous boards repeat the read pass, after its
+        # first allocations have been released. No snapshot is kept for retries.
+        return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint)
+    finally:
+        _ENV_CACHE.flags = prev_flags
 
 
 def _complete_reference(row, given):
@@ -3900,19 +3936,21 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     exchange_until = alternate_until = own_until = math.inf
     pair_clocks = {}
     found = {} if standard_line.on() else None               # std-1: {read: what the rule needs of each of its rows}
+    fast = cold_fast_on()
     primary = sport in ("nba", "nfl") and base is None
-    reuse_entry = drop and (primary or (sport == "nhl" and base is None))
+    reuse_entry = drop and (primary or (sport == "nhl" and base is None) or (fast and base is None))
+    keep_raw = fast and len(body) <= 8_000_000
     observations = {} if primary and drop else None
     n = len(text)
     while i < n and text[i] != "]":
-        rec, j = dec(text, i)
+        raw_rec, j = dec(text, i)
         # A confirmed pull can arrive during either long pass. A bare None
         # means a namesake retry, so distinguish a cancelled board explicitly.
         if checkpoint and spans and len(spans) % 512 == 0 and not checkpoint():
             return None, {}, {}
         matched = entry = None
         observed = None
-        rec = as_offered(rec) if isinstance(rec, dict) else rec
+        rec = as_offered(raw_rec) if isinstance(raw_rec, dict) else raw_rec
         if horizon is not None and isinstance(rec, dict):
             try:
                 if observations is not None:
@@ -3962,7 +4000,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         # joined it. A row skipped above can still match a later donor.
         # The same JSON span is decoded again with the same clock. An entry
         # exists only after this exact row passed closed() and shared add().
-        spans.append((i, j, matched, entry))
+        spans.append((i, j, matched, entry, raw_rec if keep_raw else None))
         i = j
         while i < n and text[i] in ", \n\r\t":
             i += 1
@@ -3989,10 +4027,12 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     seen = {}                                                # sm-1p: the printed numbers of the players with a new quarter or half
     # JSON input and the fields copied into the response form acyclic trees.
     dump = json.JSONEncoder(separators=(",", ":"), ensure_ascii=True, check_circular=False).encode
-    for index, (a, b, matched, entry) in enumerate(spans):
+    for index, (a, b, matched, entry, cached_rec) in enumerate(spans):
         if checkpoint and index % 512 == 0 and not checkpoint():
             return None, {}, {}
-        rec, _ = dec(text, a)
+        if keep_raw:
+            spans[index] = None
+        rec = cached_rec if cached_rec is not None else dec(text, a)[0]
         new = rec
         pending = False
         try:
@@ -4021,7 +4061,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 # On the primary board the donors and prices are already final. Only finish the
                 # freshly created pointer. Keep the full replay for repricing, existing pointers, point
                 # holds, and NBA curve checks that could still see a sibling's first read on this line.
-                pending = (primary and read.exact is None and sc["std"] is not (rec.get("scout") or {}).get("std")
+                pending = ((primary or (fast and base is None and drop)) and read.exact is None and sc["std"] is not (rec.get("scout") or {}).get("std")
                            and not sc.get("point_hold") and (sc.get("hold") or {}).get("code") == "std_line"
                            and sc["std"].get("line") is not None
                            and (sport != "nba" or sc.get("ap") not in ("model+books", "books")
