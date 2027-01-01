@@ -12,7 +12,7 @@ const web=new Function('env',String.raw`
 const {document,$,api,serverNow,R,C,now,DESKTOP,H}=env,FAST=true,window=env,locks=new WeakMap(),MAIN={underdog:1},PLATFORMS={},esc=String;
 const CLASSIC=false,own=()=>true,sportKey=(...p)=>p.join('|'),isExchange=()=>false,disp=s=>s,num=Number.isFinite;
 let nextGameExpiry=Infinity, nextPriceExpiry=Infinity; const armExpiry=()=>{};
-const markOpen=()=>true,paintDetail=()=>{},clearPendingLine=()=>{},hubTitle=()=>{},noteDeadline=()=>{},setTimeout=()=>{},offFact=()=>false,layerLeg=()=>false,notOffered=()=>false;
+const afterFrame=()=>{};const markOpen=()=>true,paintDetail=()=>{},clearPendingLine=()=>{},hubTitle=()=>{},noteDeadline=()=>{},setTimeout=()=>{},offFact=()=>false,layerLeg=()=>false,notOffered=()=>false;
 const cardsReady=()=>true,BOARD_KEEP=10000,HOLD_SHORT_OF={},CARD_TABS=[['overview','Overview']];
 ${fn(U,'stakeExpired')}
 ${lines(U,'offerKey','propKey','gaGuards','gaRow','gaBlocked','newerGen','adviceBlocked','autoBlocked')}
