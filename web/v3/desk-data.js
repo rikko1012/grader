@@ -215,7 +215,8 @@
           g.locks.set(book,Math.min(g.locks.get(book)??Infinity,o.locked?0:parse(o.lock_utc)));
         }
       }
-      const seen=parse(o.seen_at),prev=g.offers.get(book);
+      const seen=parse(o.seen_at);
+      let prev=g.offers.get(book);
       // The latest observation is authoritative even when it says closed.
       // At equal times, disagreeing sides cannot be combined across sources.
       if(prev&&prev.seen>seen)return;
@@ -234,6 +235,8 @@
       const until=Math.min(start,chanceOnly?g.lock:Infinity,deadline(e.lock_utc,e.expires_at,o.lock_utc,o.expires_at,r.inventory_until,r.expires_at),seen+cfg.maxAgeMs,
         a==null||kind==='pickem'?Infinity:sideExpiry(o.over),b==null||kind==='pickem'?Infinity:sideExpiry(o.under));
       const proof=deadline(s.exchange_until,s.donor_until,s.alternate_until);
+      const promo=!!(kind==='pickem'&&(r.promo||m.promo||o.promo||o.discounted||r.discounted||o.boosted||o.promotional||
+          o.over?.promo||o.under?.promo||s.pays_less===true));
       const open=active(r)&&seen<=now&&now<until&&(!o.source_period||o.source_period===m.period)&&
         !o.stale&&!r.stale&&!paused.has(book)&&(!chanceOnly||splashProof(r,g))&&
         (a!=null||b!=null);
@@ -246,6 +249,16 @@
            prev.variant!==pick(m.line_type,'standard').toLowerCase()||prev.multiplierOver!==payment(o.over)||prev.multiplierUnder!==payment(o.under)){
           prev.open=false; return;
         }
+        // CS2 PrizePicks may list a promo beside a distinct standard offer
+        // at the same price. Keep the standard receipt intact in either order.
+        if(sport==='cs2'&&book==='prizepicks'&&!extra&&!prev.extra&&prev.variant==='standard'&&!!prev.promo!==promo){
+          const prior=prev.row?.offer?.offer_id;
+          if(!ok(prior)||!ok(o.offer_id)||prior===o.offer_id){prev.open=false;return;}
+          if(promo)return;
+          prev=null;
+        }
+      }
+      if(prev&&prev.seen===seen){
         prev.until=Math.min(prev.until,until);
         if(chanceOnly){
           if(a&&finite(sideExpiry(o.over)))prev.overUntil=Math.min(prev.overUntil??Infinity,sideExpiry(o.over));
@@ -283,8 +296,7 @@
         if(a&&finite(sideExpiry(o.over)))q.overUntil=sideExpiry(o.over);
         if(b&&finite(sideExpiry(o.under)))q.underUntil=sideExpiry(o.under);
       }
-      if(kind==='pickem'&&(r.promo||m.promo||o.promo||o.discounted||r.discounted||o.boosted||o.promotional||
-          o.over?.promo||o.under?.promo||s.pays_less===true))q.promo=true;
+      if(promo)q.promo=true;
       if(now<proof&&!extra&&!r.comparison_only){
         Object.assign(q,chance(r));
         if(q.modelSideOnly&&sport!=='cs2')q.held=true;

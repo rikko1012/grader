@@ -308,3 +308,50 @@ for(const sport of ['nba','nfl','lol']) {
 for(const bad of [read('soccer',.6,null),read('soccer',.6,.4,1),read('soccer',.6,.4,null)])
   assert.equal(bad.pOver,undefined);
 """)
+
+
+def test_cs2_standard_and_promo_same_clock_keep_the_standard_offer():
+    from datetime import datetime, timezone
+
+    import prizepicks
+    from workspace_api import record_of
+
+    player = dict(type="new_player", id="one")
+    body = {"included": [dict(player, attributes=dict(name="Example", team="A"))], "data": [
+        dict(type="projection", id=oid, relationships={"new_player": {"data": player}},
+             attributes=dict(description="B", line_score=20.5, stat_display_name="MAPS 1-2 Headshots",
+                             start_time="2027-01-15T10:00:00Z", is_promo=promo, odds_type="standard"))
+        for oid, promo in (("111", False), ("222", True))]}
+    rows = prizepicks.rows_from(prizepicks.parse_direct(body, datetime.fromtimestamp(1800000000, timezone.utc)))
+    records = [record_of(dict(x, nick="Example", player_id=123, match_id="game", grade="B+",
+                              units=1, proj=22.4, p=.612, side="More")) for x in rows]
+    up = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
+    index = up[up.index("  const offerKey ="):up.index("  /* a board read sends back")]
+    index += up[up.index("  function indexBoard(sport, doc)"):up.index("  // Notify subscribers")]
+    run(index + """
+const {build}=require('./web/v3/desk-data.js'), [normal,promo]=cases;
+Object.assign(cfg,{sport:'cs2',maxAgeMs:60000});
+const pick=records=>build(indexBoard('cs2',{records}),cfg).groups[0]?.quotes[0];
+const regular=pick([normal]), special=pick([promo]);
+assert.equal(regular.id,'cs2|prizepicks|pp:111');
+close(evaluate(regular,'over',pp,'model',cfg).edge,.612-pp.be);
+held(evaluate(special,'over',pp,'model',cfg));
+for(const pair of [[normal,promo],[promo,normal]])assert.deepEqual(pick(pair),regular);
+const closed={...normal,offer:{...normal.offer,offer_id:'pp:333',revision:'withdrawn',closed:true}};
+for(const [a,b] of [[normal,promo],[promo,normal]]){
+  for(const records of [[closed,a,b],[a,closed,b],[a,b,closed]])assert.equal(pick(records),undefined);
+}
+const unfunded={...normal,scout:{...normal.scout,units:0}};
+const changed={...promo,offer:{...promo.offer,expires_at:now+20},scout:{...promo.scout,p_over:.82,p_side:.82,stake_until:now+10}};
+for(const pair of [[normal,changed],[changed,normal]])assert.deepEqual(pick(pair),regular);
+held(evaluate(pick([promo,unfunded]),'over',pp,'model',cfg));
+const short={...normal,scout:{...normal.scout,stake_until:now+10}};
+assert.equal(evaluate(pick([promo,short]),'over',pp,'model',{...cfg,now:now+10}),null);
+const freshPromo={...promo,offer:{...promo.offer,seen_at:now}};
+for(const pair of [[normal,freshPromo],[freshPromo,normal]])held(evaluate(pick(pair),'over',pp,'model',cfg));
+const newer={...promo,offer:{...freshPromo.offer,offer_id:normal.offer.offer_id}};
+held(evaluate(pick([normal,newer]),'over',pp,'model',cfg));
+assert.equal(pick([normal,{...newer,offer:{...newer.offer,closed:true}}]),undefined);
+const conflict={...promo,offer:{...promo.offer,offer_id:normal.offer.offer_id}};
+for(const records of [[normal,conflict],[conflict,normal]])assert.equal(build({records},cfg).count,0);
+""", records)
