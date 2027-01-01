@@ -4814,6 +4814,8 @@ def _lag_pool(srv, sport, snap, table, books):
         return None                                       # nothing finished to read: this member makes the pool, as before
     current = _pool_matches(hit, snap, sport) and hit[1] is table
     if not current:
+        if hit[1] is not table and table is not _slip_table(srv):
+            return None                                   # a table that is not the shared one now: its pool is made for it, as before
         ev = _lag_kick(srv, sport)
         until = getattr(_LAG_TL, "until", None)
         left = _lag_grace() if until is None else min(_lag_grace(), until - time.monotonic())
@@ -5799,6 +5801,7 @@ def _gen_changed(before, after):
                                       "age", "price_due"), 1):
                 if a[i] != b[i]:
                     return _gen_stop(name, a[0])
+            return _gen_stop("board", a[0])               # ab-lag-0101: only the newest board behind a batch read from the last pool moved
     return _gen_stop("publication")
 
 

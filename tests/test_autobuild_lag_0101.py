@@ -190,6 +190,19 @@ def test_outside_its_bounds_the_last_pool_is_not_read_and_the_member_waits(gate,
         assert out[0][0] == 200 and out[0][1]["pool"]["eligible"]["legs"] == 10, out[0]
 
 
+def test_a_table_that_is_not_the_shared_one_gets_its_own_pool_as_before(gate):
+    """Which legs stand in a pool depends on its table (tests/test_generate_waiter_1231.py). Only the shared table's next pool is waited
+    out on the last one; a caller holding any other table is never handed a pool made with a different one."""
+    fx, go, made = gate
+    put(fx, rows(6))
+    assert make(fx)[0] == 200 and len(made) == 1
+    other = {"sport_bands": {"nba": [dict(lo=.6, hi=.65, n=800, observed=.7, printed=.62, name="60-65")]}}
+    go.set()
+    got = wa._slip_pool(server, "nba", other)
+    assert got is not None and wa._SLIP_POOL["nba"][1] is other and len(made) == 2 and made[1] != "autobuild-pools"
+    assert wa.LAG_STATS["served"] == 0 and wa.LAG_STATS["made"] == 0
+
+
 def test_the_warm_thread_starts_the_next_pool_of_a_sport_members_build_from(nba):  # noqa: F811
     base = rows(6)
     put(nba, base)
