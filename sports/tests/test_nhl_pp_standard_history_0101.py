@@ -395,3 +395,21 @@ def test_unsafe_pp_bindings_are_vetoed(fault):
         assert len(doc["rows"]) == 1
     else:
         assert not task.done
+
+
+def test_many_stale_prizepicks_quotes_never_push_out_underdog():
+    """Both apps share 64 places. PrizePicks may use 16 of them."""
+    from sports.new_sports import nhl_pending
+    task = nhl_pending.Pending(NOW)
+    task.pp_enabled = True
+    asked = []
+
+    def place(rid, offer, receipt, *rest):
+        asked.append(rid)
+        task.n += 1
+        task._pp_n += 1
+    task._stage_pp = place
+    for i in range(200):
+        task.stage_pp(f"n-{i}", {}, {"ok": 1}, stale=True)
+    assert len(asked) == nhl_pending._PP_SLOTS == 16
+    assert nhl_pending._SLOTS - task.n == 48

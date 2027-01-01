@@ -20,6 +20,7 @@ _PP_LABELS = {"points": "Points", "goals": "Goals", "assists": "Assists",
               "blocked_shots": "Blocked Shots", "shots_on_goal": "Shots On Goal"}
 _ERRORS = (TypeError, KeyError, ValueError, IndexError, AttributeError, OverflowError)
 _SLOTS = 64
+_PP_SLOTS = 16         # of those 64: many stale PrizePicks quotes at once may not push Underdog's out
 
 
 def _same_forward_goals(offer, old, role):
@@ -62,7 +63,7 @@ class Pending:
         # Keep only validated bindings, never a page, forecast or old price.
         self.observed_enabled = True
         self.pp_enabled = False
-        self._pp_pids = set()
+        self._pp_pids, self._pp_n = set(), 0
         self._later = defaultdict(list)
         self._later_n = self._checked = self._seen = self._primary = 0
         self._later_left = .018  # part of, not in addition to, the existing 80 ms
@@ -126,19 +127,10 @@ class Pending:
         and exact fixture check using already-read games in this same build."""
         if not self.pp_enabled or not receipt:
             return
-        if self.n < _SLOTS:
-            self._stage_pp(rid, offer, receipt, False, stale)
-            return
-        if not self.observed_enabled or self._checked >= 128 or self._later_left <= .008:
-            return
-        start = perf_counter()
-        self._checked += 1
-        self._stage_pp(rid, offer, receipt, True, stale)
-        elapsed = perf_counter() - start
-        self.remaining -= elapsed
-        self._later_left -= elapsed
+        if self.n < _SLOTS and self._pp_n < _PP_SLOTS:
+            self._stage_pp(rid, offer, receipt, stale)
 
-    def _stage_pp(self, rid, offer, receipt, later, stale):
+    def _stage_pp(self, rid, offer, receipt, stale):
         try:
             from offer_contracts import nhl_period
             old, proof = receipt["shadow"]["offer"], receipt["identity"]
@@ -176,12 +168,9 @@ class Pending:
                     return
             # Receipt vetoes skater/event drift only; never carry forecast, tally, odds, stake or clock.
             binding = rid, offer, tuple(proof[k] for k in _FIELDS)
-            if later:
-                self._later[proof["player_id"]].append(binding)
-                self._later_n += 1
-            else:
-                self.wait[proof["player_id"]].append(binding)
-                self.n += 1
+            self.wait[proof["player_id"]].append(binding)
+            self.n += 1
+            self._pp_n += 1
             self._pp_pids.add(proof["player_id"])
         except _ERRORS:
             pass
