@@ -358,6 +358,7 @@ def reset():
             ev.set()
         _LAG_FLIGHT.clear()
         _LAG_DUE.clear()
+        _LAG_HAND.clear()
     _LAG.clear()
     _LAG_WANT.clear()
     LAG_STATS.update(served=0, made=0, errors=0, waited=0, dropped=0, last={})
@@ -1428,8 +1429,26 @@ def _expire_checked(deadlines, entries, at):
             entry.pop("slip_header", None)
 
 
-def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
-    """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all."""
+def _track_generated(srv, l, snap, feeds, now, allowed):
+    """Letters rule (SCOUT_AB_LETTERS_0101): Track of a pick Auto-build made on a letter the price check alone put at 0U. A member's own
+    check keeps no such line (it has no stake of its own) and answered "No graded forecast" after the slip was built and shown.
+    -> Auto-build's own final check of this leg when it passes and the board prints exactly such a letter (the receipt keeps the
+    board's 0U), else None: the member's own check stands, as before. Never asked with the switch at 0."""
+    if not sq.letters_on() or not (l["sport"] in NEW_SPORTS or gen_sports.board_on()):
+        return None
+    try:
+        got = _check_one(srv, l, snap, feeds, now, allowed, automated=True, generated=True)
+    except (LookupError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    x = got.get("_x") if isinstance(got, dict) else None
+    if not x or not got.get("ok") or "_every" not in got or not isinstance(x, dict) or not sq.price_zero(x.get("scout")):
+        return None
+    return got
+
+
+def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False, track=False):
+    """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all.
+    track: the member pressed Track (post_track): see _track_generated."""
     # Replay an explicitly supplied clock while still counting time spent checking.
     offset = now.timestamp() - time.time() if now is not None else 0
     now = now or datetime.now(timezone.utc)
@@ -1445,6 +1464,8 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
                                           **({"generated": True} if l["sport"] in NEW_SPORTS or gen_sports.board_on() else {}))
         else:
             results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
+            if track and not results[l["id"]].get("ok"):
+                results[l["id"]] = _track_generated(srv, l, snap, feeds, now, allowed) or results[l["id"]]
     _dup_checks(legs, results, st, member)
     entries = {}
     deadlines = list(_entry_deadlines(legs, results))
@@ -4693,6 +4714,7 @@ LAG_AGE_S = 120                         # = POOL_MAX_AGE_S: a last pool whose sn
 LAG_WANT_S = 900                        # a sport a member built from within this time is kept current by the warm thread
 _LAG = {}                               # sport: {"snap": the snapshot its pool in memory was made from, "hit": that pool, "mark", "new_at"}
 _LAG_FLIGHT, _LAG_DUE, _LAG_WANT = {}, deque(), {}
+_LAG_HAND = {}                          # sport: the board the member who started the next pool has just read (no second board read for it)
 _LAG_LOCK, _LAG_TL, _LAG_RUN = threading.Lock(), threading.local(), [None]
 LAG_STATS = {"served": 0, "made": 0, "errors": 0, "waited": 0, "dropped": 0, "last": {}}      # /admin/timings
 
@@ -4758,13 +4780,19 @@ def _lag_same(legs, was, now_):
     return kept
 
 
-def _lag_kick(srv, sport):
-    """One background build of this sport's pool from its newest board -> the event set when it is done. One sport at a time."""
+def _lag_kick(srv, sport, snap=None):
+    """One background build of this sport's pool from its newest board -> the event set when it is done. One sport at a time.
+    snap: the board the asking member has just read (through its adapter, so with every freshness rule applied): the pool is made from
+    it and the board is not read a second time (tests/test_generate_publication_1226.py). The warm thread passes none: the board is read."""
     with _LAG_LOCK:
         ev = _LAG_FLIGHT.get(sport)
         if ev is None:
             ev = _LAG_FLIGHT[sport] = threading.Event()
             _LAG_DUE.append(sport)
+            if snap is not None:
+                _LAG_HAND[sport] = {k: v for k, v in snap.items() if not k.startswith("_")}
+            else:
+                _LAG_HAND.pop(sport, None)
             if _LAG_RUN[0] is None:
                 t = threading.Thread(target=_lag_run, args=(srv,), name="autobuild-pools", daemon=True)
                 _LAG_RUN[0] = t
@@ -4773,6 +4801,7 @@ def _lag_kick(srv, sport):
                 except (RuntimeError, OSError):            # no thread to be had: the member makes the pool, as before
                     _LAG_RUN[0] = None
                     _LAG_DUE.clear()
+                    _LAG_HAND.clear()
                     del _LAG_FLIGHT[sport]
                     LAG_STATS["errors"] += 1
                     ev.set()
@@ -4786,9 +4815,11 @@ def _lag_run(srv):
                 _LAG_RUN[0] = None
                 return
             sport = _LAG_DUE.popleft()
+            snap = _LAG_HAND.pop(sport, None)
         t = time.perf_counter()
         try:
-            snap = _sport_snap(srv, sport)
+            if snap is None:
+                snap = _sport_snap(srv, sport)
             if snap is not None:
                 table = _slip_table(srv)
                 hit = _SLIP_POOL.get(sport)
@@ -4819,7 +4850,7 @@ def _lag_pool(srv, sport, snap, table, books):
     if not current:
         if hit[1] is not table and table is not _slip_table(srv):
             return None                                   # a table that is not the shared one now: its pool is made for it, as before
-        ev = _lag_kick(srv, sport)
+        ev = _lag_kick(srv, sport, snap)
         until = getattr(_LAG_TL, "until", None)
         left = _lag_grace() if until is None else min(_lag_grace(), until - time.monotonic())
         if left > 0 and not ev.is_set():
@@ -6662,7 +6693,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         return h.send(200, {"ok": True, "slip_id": slip_id, "receipts": prev})
     et = d.get("entry_type")
     try:
-        res = run_check(srv, member, legs, {key: et if isinstance(et, str) else None}, allowed=access(h, srv, q))
+        res = run_check(srv, member, legs, {key: et if isinstance(et, str) else None}, allowed=access(h, srv, q), track=True)
     except LookupError:
         return h.send(503, {"error": "check_unavailable"})
     e = res["entries"].get(key) or {}

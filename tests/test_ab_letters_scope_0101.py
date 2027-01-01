@@ -190,3 +190,39 @@ def test_no_board_row_changes_with_the_switch(gen, monkeypatch, sport):  # noqa:
     # not an empty proof: the board's funding check ran, passed the plain lines and refused the ones between the floors at today's 50%
     assert any(out is None for i, _, out in reached if i not in mid), reached[:12]
     assert any(out == "sharp_disagree" for i, _, out in reached if i in mid), reached[:12]
+
+
+# --------------------------------------------------------------------------------------------------------------- Track
+def test_track_takes_auto_builds_own_check_only_for_a_letter_the_price_check_alone_put_at_0u(monkeypatch):
+    """A built and shown slip was refused at Track ("No graded forecast"): a member's own check keeps no 0U line of the every-line layer.
+    Track now asks Auto-build's own final check for such a leg, and only for such a leg; with the switch at 0 it asks nothing."""
+    zero = dict(side="over", grade="B", units=0., units_model=0., p_side=.6, no_stake="price_pending",
+                stake_reason=offer_sizing.PRICE_PENDING + " Stake 0U.", sizing=dict(version=offer_sizing.VERSION, reason="price_pending", side="over"))
+    leg = {"id": "a", "sport": "nhl", "book": "prizepicks", "row_id": "o1", "side": "over", "line": 1.5}
+    good = {"ok": True, "problems": [], "current": {}, "_every": {"kind": "forecast"}, "_x": {"sport": "nhl", "scout": zero}}
+    reply, calls = [good], []
+
+    def final_check(srv, l, snap, feeds, now, allowed, **kw):
+        calls.append(kw)
+        return reply[0]
+
+    monkeypatch.setattr(api, "_check_one", final_check)
+    monkeypatch.setenv(SWITCH, "1")
+    assert sq.price_zero(zero)
+    assert api._track_generated(None, leg, None, {}, AT, None) is good and calls == [{"automated": True, "generated": True}]
+    for bad in (dict(good, ok=False, problems=[{"code": "moved"}]),                              # Auto-build's own check refuses it
+                {k: v for k, v in good.items() if k != "_every"},                               # not a line the board graded
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, hold={"label": "Held"})}),    # held
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, letter_held=True)}),
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, chance_withheld=True)}),
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, no_stake="unmatched_forecast")}),   # no forecast behind the letter
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, no_stake="grade_only")}),
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, ap="books")}),                # a comparison estimate
+                dict(good, _x={"sport": "nhl", "scout": dict(zero, units=1., no_stake=None)})):  # a staked line: the member's own check decides
+        reply[0] = bad
+        assert api._track_generated(None, leg, None, {}, AT, None) is None, bad
+    reply[0] = good
+    del calls[:]
+    monkeypatch.setenv(SWITCH, "0")
+    assert api._track_generated(None, leg, None, {}, AT, None) is None and not calls
+    assert inspect.signature(api.run_check).parameters["track"].default is False
