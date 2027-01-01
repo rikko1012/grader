@@ -104,6 +104,45 @@ def test_late_proof_never_reloads_p1_and_expires_from_shared_answers(pair, reque
     assert ready(request_calls) == cold and len(joins) == 1
 
 
+@pytest.mark.parametrize("change", [
+    {}, {"hltv_match": MID+1}, {"hltv_match": str(MID)}, {"headshot_sources": ["unknown", "hltv"]},
+    {"headshot_sources": ["hltv", "hltv"]}, {"headshot_sources": ["cito"]},
+    {"per_map": [[16, 8], [15, 9]]}, {"per_map": [[15, 9], [16, 8]]},
+    {"per_map": [[16, 9], [15, 8.0]]}, {"per_map": [[16, 9], [15, None]]},
+    {"rule_pending": True}, {"forfeited_maps": [1]}, {"source": "hltv"},
+])
+def test_delayed_headshots_need_two_exact_official_maps(pair, request_calls, change):
+    srv, ids, _, put = pair
+    with sqlite3.connect(srv.picklog.DB) as db:
+        where = " WHERE match_slug='hltv-8100000'"
+        receipt = json.loads(db.execute("SELECT result FROM picks" + where).fetchone()[0])
+        receipt.update(hltv_match=MID, headshot_sources=["cito", "hltv"], per_map=[[16,9], [15,8]])
+        receipt.update(change)
+        db.execute("UPDATE picks SET result=?" + where, (json.dumps(receipt),))
+    db.close()
+    assert [r["forecast_id"] for r in ready(request_calls)["calls"]] == ids[1:]
+    put(_game())
+    doc = ready(request_calls)
+    if change:
+        assert [r["forecast_id"] for r in doc["calls"]] == ids[1:]
+    else:
+        verify(doc, ids)
+        assert not any(f in json.dumps(doc) for f in ("per_map", "headshot_sources", "cito", "schedule"))
+
+
+@pytest.mark.parametrize("margin,accepted", [(1800, True), (1799, False), (-1, False)])
+def test_revision_must_clear_original_as_well_as_actual_start(pair, request_calls, margin, accepted):
+    srv, ids, _, put = pair
+    logged = START - timedelta(hours=6)
+    original = logged + timedelta(seconds=margin)
+    with sqlite3.connect(srv.picklog.DB) as db:
+        db.execute("UPDATE picks SET logged_at=?,result=json_set(result,'$.schedule.original',?) "
+                   "WHERE match_slug='hltv-8100000'", (_iso(logged-timedelta(hours=2)), _iso(original)))
+    db.close()
+    put(_game())
+    assert [r["forecast_id"] for r in ready(request_calls)["calls"]] == (ids if accepted else ids[1:])
+
+
 def test_budget_exhaustion_preserves_direct_calls_only(pair, request_calls, monkeypatch):
     import archive_cs2_pairs as pairs
     _, ids, _, put = pair

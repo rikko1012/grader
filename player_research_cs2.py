@@ -360,11 +360,17 @@ def _moneyline_rows(db, ids):
     """
     if not db or not ids or len(ids) > PLAYER_GAMES + 2 * TEAM_GAMES:
         return []
+    # A baseline row without a quote can still move kickoff earlier. Look up
+    # that match's cutoff once, never once per candidate quote or across the log.
+    cutoff_sql = """SELECT min(julianday(start))
+        FROM ml_forecasts INDEXED BY sqlite_autoindex_ml_forecasts_1
+        WHERE match_id=? AND model_version='ml-baseline-1'"""
     sql = """SELECT team_a,team_b,start,logged_ts,prob_a
         FROM ml_forecasts INDEXED BY sqlite_autoindex_ml_forecasts_1
         WHERE match_id=? AND model_version=? AND available=1 AND prob_a>0 AND prob_a<1
           AND platform IN ('polymarket','kalshi','thunderpick')
           AND julianday(logged_ts)<julianday(start)
+          AND (?3 IS NULL OR julianday(logged_ts) < ?3)
         ORDER BY logged_ts DESC LIMIT 1"""
     try:
         with closing(sqlite_ro.ro_connect(db, timeout=.05)) as con:
@@ -375,11 +381,15 @@ def _moneyline_rows(db, ids):
             for mid in ids:
                 if time.monotonic() > deadline:
                     return []
+                key = f"hltv:{mid}"
+                cutoff = con.execute(cutoff_sql, (key,)).fetchone()[0]
                 for model in ("ml-baseline-1", "ml-sides-2"):
-                    row = con.execute(sql, (f"hltv:{mid}", model)).fetchone()
+                    if time.monotonic() > deadline:
+                        return []
+                    row = con.execute(sql, (key, model, cutoff)).fetchone()
                     if row:
                         out.append((mid, model, *row))
-            return out
+            return out if time.monotonic() <= deadline else []
     except (sqlite3.Error, OSError):
         return []
 

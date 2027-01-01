@@ -52,6 +52,19 @@ def test_the_first_start_waits_a_moment_then_answers_without_prices(log):
     assert R.prices() == WANT and len(log.reads) == 1 and json.loads(log.file.read_text())["rows"][0] == [7, "A", "B", .6]
 
 
+@pytest.mark.parametrize("stamp", [{}, {"cutoff": "priced-rows-only"}])
+def test_restart_cannot_serve_a_copy_with_the_previous_start_rule(log, stamp, monkeypatch):
+    old = dict(model=moneyline.MODEL_VERSION, rows=[[7, "A", "B", .91]], **stamp)
+    log.file.write_text(json.dumps(old))
+    monkeypatch.setattr(cache, "WAIT", .05)
+    assert R._prices_file() is None
+    assert R.prices() == {}
+    log.go.set()
+    settle()
+    assert R.prices() == R._prices_file() == WANT
+    assert len(log.reads) == 1
+
+
 def test_after_a_restart_the_saved_copy_answers_at_once(log):
     R._prices_file(WANT)
     got, s = took(R.prices)

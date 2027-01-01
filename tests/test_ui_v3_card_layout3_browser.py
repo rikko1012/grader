@@ -34,11 +34,15 @@ def flags(monkeypatch):
 
 
 def l3_page(browser, env, size, theme="dark"):
-    c, p = page(browser, env, size, theme)
-    # Reopening the member card from the board, after first-visit onboarding.
-    p.evaluate("localStorage.setItem('scout-tour-v1', 'seen')")
-    p.evaluate(L3_ON)
-    p.reload()
+    # Seed the returning member before navigation. Reloading an active board
+    # cancels its queued reads while WebKit is tearing down the first page.
+    c = context(browser, env, size)
+    p = c.new_page()
+    p.add_init_script(f"localStorage.setItem('scout-theme',{json.dumps(theme)});"
+                      f"{L3_ON};localStorage.setItem('scout-tour-v1','seen')")
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    p.goto(env.url + "/#all-sports")
     p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
     p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
     return c, p
@@ -583,6 +587,55 @@ def test_layout3_loading_error_missing_image_old_price(browser, env, monkeypatch
         no_h_scroll(p)
         shot(p, f"l3-state-missing-image-cs2-{w}")
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("has_scene", [True, False])
+def test_layout3_cs2_map_photo_failure_keeps_pick_and_focus(browser, env, monkeypatch, has_scene):
+    setup(env, monkeypatch, "dark")
+    c, p = l3_page(browser, env, {"width": 320, "height": 640})
+    requests = []
+
+    def photo_failure(route):
+        requests.append(route.request.url)
+        route.fulfill(status=404, body="")
+
+    try:
+        p.route("**/v3/photo/map-*.webp", photo_failure)
+        if not has_scene:
+            p.route("**/v3/art/*.svg", lambda route: route.fulfill(status=404, body=""))
+        open3(p, "cs2", WANT["cs2"][0])
+        tab3(p, "maps")
+        tile = p.locator('#hub-detail .v3p-t3:enabled').first
+        tile.scroll_into_view_if_needed()
+        media = tile.locator('.v3p-t3__scene')
+        key = tile.get_attribute("data-v3p-map")
+        assert media.get_attribute("data-v3p-art") == key
+        media.locator("img").wait_for(state="detached")
+        if has_scene:
+            media.locator("svg").wait_for(state="visible")
+        else:
+            assert tile.locator('.v3p-t3__img').evaluate("""e=>getComputedStyle(e,'::before').content.includes(e.dataset.mapName)""")
+        photos = lambda: sum("/map-" + key + "-" in url for url in requests)
+        assert photos() == 1
+        size = media.bounding_box()
+        assert size["width"] > 90 and abs(size["width"] / size["height"] - 16 / 9) < .05
+        chosen = tile.get_attribute("aria-pressed") == "true"
+        tile.focus()
+        for pressed in (not chosen, chosen):
+            p.keyboard.press("Enter")
+            p.wait_for_function("""([k, value]) => {
+                const b = document.querySelector('#hub-detail [data-v3p-map="' + k + '"]');
+                return b && b.getAttribute('aria-pressed') === String(value) &&
+                  b.querySelector('.v3p-t3__ck').textContent === (value ? '✓' : '');
+            }""", arg=[key, pressed], timeout=5000)
+            assert tile.evaluate("e=>document.activeElement===e")
+            assert media.locator("img").count() == 0
+            assert media.locator("svg").count() == int(has_scene)
+            box = media.bounding_box()
+            assert all(abs(box[k] - size[k]) < 1 for k in ("width", "height"))
+        assert photos() == 1
     finally:
         c.close()
 

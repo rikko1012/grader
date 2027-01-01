@@ -1,4 +1,4 @@
-"""Recheck native schedule-only calls against existing completed player-card batches."""
+"""Recheck native two-map receipts against existing completed player-card batches."""
 import json
 import logging
 import os
@@ -7,6 +7,35 @@ import os
 # payload and a conservative allowance for the list, keys and indexes.
 PAIR_BYTES = 8 * 1024 * 1024
 _log = logging.getLogger(__name__)
+
+
+def pair_receipt(detail, stat, event):
+    """Recognize the two native receipt formats. Neither proves a result by itself."""
+    from cs2_peer_legacy import unique
+    try:
+        doc = json.loads(detail, object_pairs_hook=unique)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("schedule"), dict):
+        return None
+    if set(doc) == {"schedule"}:
+        return doc
+    # picklog._settle_hltv attaches extra evidence on a delayed HS settlement.
+    # Never use a secondary feed as history. Every count must be independently
+    # available on the final HLTV boards and match in order at display time.
+    if (stat != "hs" or set(doc) != {"schedule", "hltv_match", "headshot_sources", "per_map"}
+            or type(doc["hltv_match"]) is not int or str(doc["hltv_match"]) != str(event)):
+        return None
+    sources, pairs = doc["headshot_sources"], doc["per_map"]
+    if (not isinstance(sources, list) or len(sources) != 2
+            or any(s not in ("hltv", "cito", "cs2observer") for s in sources)
+            or sources == ["hltv", "hltv"] or not isinstance(pairs, list) or len(pairs) != 2):
+        return None
+    for pair in pairs:
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(v) is not int for v in pair)
+                or not 0 <= pair[1] <= pair[0] < 10**8):
+            return None
+    return doc
 
 
 class Index(dict):
@@ -33,12 +62,11 @@ class Index(dict):
     def defer(self, r, push, m, event):
         if self.room < 0 or os.getenv("SCOUT_CS2_PAIR_CALLS", "1") != "1":
             return
-        from cs2_peer_legacy import unique
         try:
             if (m["on_board"] != 1 or m["scope"] != "12" or m["book"] not in ("underdog", "prizepicks")
                     or not m["actual_maps"] or len(m["actual_maps"]) > 512
                     or not m["detail"] or len(m["detail"]) > 2048
-                    or set(json.loads(m["detail"], object_pairs_hook=unique)) != {"schedule"}):
+                    or pair_receipt(m["detail"], m["stat"], event) is None):
                 return
             # A compact copy of the thin joined public row, never a full export or game.
             keys = ("match", "p", "p_raw", "cal_v", "over", "actual", "line", "prop", "scope", "start",
@@ -115,7 +143,9 @@ def confirmed(m, event, game, at):
             checks.append(dict(number=n, kills=kills, headshots=hs))
         if len(maps) != 2 or scope_total(checks, "12", m["stat"]) != (m["actual"], [1, 2]):
             return None
-        p = dict(m, logged_at=m["first_logged"], result=m["detail"])
+        # The revision being shown must predate both advertised starts.
+        # _call already bounds first_logged <= logged < the actual start.
+        p = dict(m, logged_at=m["logged"], result=m["detail"])
         if F._pair_evidence(R, p, event, {"maps": maps}, m["stat"], start):
             return m["actual"]
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, OverflowError, RecursionError):

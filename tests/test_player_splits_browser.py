@@ -353,6 +353,38 @@ def test_player_research_picker_and_role_shortcut(browser, env, monkeypatch, wid
         c.close()
 
 
+def test_evidence_line_history_refits_without_changing_its_own_resize_pass(browser, env, monkeypatch):
+    c, p = open_fixture(browser, env, monkeypatch, {'width': 390, 'height': 850}, mode='map-labels')
+    try:
+        picker = p.get_by_role('combobox', name='All research tabs')
+        picker.select_option('evidence')
+        chart = p.locator('#hub-detail [data-hub-lh]')
+        chart.wait_for()
+        # The chart was initially drawn in a closed tab. Two frames allow
+        # one notification and the next paint, even without a native resize.
+        samples = chart.evaluate("""async el => {
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            async function measure() {
+                await frame(); await frame();
+                const svg = el.querySelector('svg');
+                return [el.clientWidth, svg.viewBox.baseVal.width,
+                        [...svg.querySelectorAll('.lh-pt title')].map(t => t.textContent)];
+            }
+            const initial = await measure();
+            el.style.width = '310px';
+            el.style.width = '300px';
+            const narrow = await measure();
+            el.style.removeProperty('width');
+            return [initial, narrow, await measure()];
+        }""")
+        initial, narrow, restored = samples
+        assert initial == restored and initial[0] > narrow[0] == 300
+        assert initial[2] and all(w == view and labels == initial[2] for w, view, labels in samples)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 def test_player_picker_reflows_and_keeps_native_action(browser, env, monkeypatch):
     import research_focus as focus
     monkeypatch.setattr(focus, 'enabled', lambda: False)
@@ -514,14 +546,27 @@ def test_verified_rank_coverage_and_thin_price_bins(browser, env, monkeypatch, s
         tab3(p,'odds')
         buckets=panel.locator('.v3s-buckets button')
         assert buckets.count()==5
-        assert buckets.nth(0).locator('b').inner_text()=='—'
+        if sport=='cs2':
+            assert buckets.nth(0).locator('b').count()==0
+            assert 'Actual 30, 30' in buckets.nth(0).get_attribute('aria-label')
+            assert 'Actual 40' in buckets.nth(3).get_attribute('aria-label')
+            actual=panel.locator('.v3s-odds tbody td.v3s-actual')
+            assert actual.count()==2
+            assert actual.first.inner_text().split()==['Actual','30,','30']
+            assert actual.last.inner_text().split()==['Actual','40']
+            assert '—' not in panel.locator('.v3s-odds').inner_text()
+            labels=buckets.evaluate_all("bs=>bs.map(b=>b.querySelector('small').getBoundingClientRect().top)")
+            assert max(labels)-min(labels)<1
+        else:
+            assert buckets.nth(0).locator('b').inner_text()=='—'
         assert buckets.nth(0).locator('em').inner_text()=='n=2'
         assert buckets.nth(1).locator('b').inner_text()=='30.0'
         assert buckets.nth(1).locator('em').count()==0
         assert buckets.nth(2).is_disabled()
         assert buckets.nth(2).locator('em').inner_text()=='n=0'
         assert buckets.nth(3).get_attribute('class')=='is-now'
-        assert '—' in buckets.nth(3).inner_text()
+        if sport=='lol':
+            assert '—' in buckets.nth(3).inner_text()
         assert panel.locator('.v3s-odds tbody tr').nth(1).locator('td').nth(2).inner_text()=='-20.9%'
         assert buckets.evaluate_all("""bs=>bs.every(b=>b.offsetWidth>=44&&b.offsetHeight>=44&&b.scrollWidth<=b.clientWidth+1)""")
         panel.evaluate("e=>e.scrollIntoView({block:'start'})")

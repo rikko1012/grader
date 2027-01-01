@@ -413,6 +413,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span em{position:
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button{grid-template-rows:32px auto}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button b{display:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button>span{box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-series button{grid-template-rows:22px 70px auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-series button>span{grid-row:2}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-series button>small{grid-row:3;align-self:start}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds td.v3s-actual{text-align:center;font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds td.v3s-actual small{display:block;line-height:1.25;color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds{display:grid;gap:8px;align-items:center}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table{margin:0 0 10px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td{padding:3px 6px}

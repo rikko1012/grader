@@ -1988,10 +1988,18 @@
      helpers (LX) and none of its styles (class v3p-l3, web/v3/player3.css). Off by default: ?card=3. */
   var L2 = LAY === '2', L3 = LAY === '3', LX = L2 || L3;
   var CHN = {}, CHSEL = {};
-  /* cl-4: maps with an official photo on file (web/v3/photo/manifest.json); a map without one keeps the drawn art, and a photo that
-     fails to load is removed so the tile falls back to its plain surface */
+  /* A failed map photo can use the matching illustration. Only change
+     the media layer, never the member's selection or its checkmark. */
   var PHOTO = {dust2: 1, mirage: 1, inferno: 1, nuke: 1, ancient: 1, anubis: 1, train: 1, overpass: 1, cache: 1, vertigo: 1};
-  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.closest && (t.closest('.v3p-map2__art') || t.closest('.v3p-art'))) t.remove(); }, true);
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'IMG' || !t.closest || !t.closest('.v3p-map2__art,.v3p-art')) return;
+    var scene = t.closest('.v3p-t3__scene');
+    t.remove();
+    if (scene && scene.dataset.v3pArt) {
+      V.mountArt(scene, scene.dataset.v3pArt).catch(function () { /* tile keeps its map name */ });
+    }
+  }, true);
   /* cl-6: official champion (LoL) / hero (Dota 2) art beside what he PLAYED. A name with no picture on file shows its initials; a
      picture is never guessed. Everything here is past games: nothing says what will be drafted tonight. */
   var POOLSEL = {};
@@ -3388,7 +3396,10 @@
       var conf = m.conf ? 'Confirmed: ' + (m.conf.slot || 'in this series') + (m.conf.by ? ' · ' + m.conf.by + ' pick' : '') : '';
       return '<button type="button" class="v3p-t3' + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled')
         + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', no maps here in the last 12 months') + past.label) + '">'
-        + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true"' + (PHOTO[m.key] ? '' : ' data-v3p-art="' + esc(a) + '"') + '>' + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '') + '<i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
+        + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true" data-map-name="' + esc(m.name) + '">'
+        + '<span class="v3p-t3__scene" data-v3p-art="' + esc(a) + '"' + (PHOTO[m.key] ? ' data-v3p-in="1"' : '') + '>'
+        + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '')
+        + '</span><i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
         + '<span class="v3p-t3__nm"><b class="v3p-mapname">' + esc(m.name) + '</b>' + (on >= 0 ? '<em>Pick ' + (on + 1) + '</em>' : '') + '</span>'
         + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'No maps here in 12 months') + '</span>'
         + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + past.html + '</button>';
@@ -3667,7 +3678,13 @@
     anchor = put(box, 'v3p-res3', grid + summaryHtml(r, doc), anchor);
     if (r.sport === 'cs2' && !r.cs2_research_only) {
       var mh = maps3Html(r, doc, id, study);
-      if (mh) { anchor = put(box, 'v3p-maps', mh, anchor); mountArts(anchor); } else drop(box, 'v3p-maps');
+      if (mh) {
+        anchor = put(box, 'v3p-maps', mh, anchor);
+        mountArts(anchor);
+        // Only promote the first visible row, never photos on hidden tabs.
+        if (cur === 'maps') anchor.querySelectorAll('.v3p-t3:nth-child(-n+2) .v3p-t3__scene img[loading="lazy"]')
+          .forEach(function (img) { img.loading = 'eager'; });
+      } else drop(box, 'v3p-maps');
       var th = mh ? tmhHtml(r, doc, id) : '';
       if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
     } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }

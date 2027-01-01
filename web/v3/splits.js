@@ -1311,7 +1311,8 @@
       const past = known.filter(g => bucket(g.win_pct) === i);
       const mean = past.length >= 3 ? avg(past.map(g => g.value)) : null;
       const change = num(mean) && overall > 0 ? Math.round(1000 * (mean / overall - 1)) / 10 : null;
-      return {label, n:past.length, mean, change, now:i === bucket(tonight)};
+      return {label, n:past.length, mean, change, now:i === bucket(tonight),
+        actuals:past.length < 3 ? past.map(g => fmt(g.value)) : []};
     });
     const top = Math.max(0, ...groups.map(g => g.mean || 0));
     const base = Math.min(0, ...groups.map(g => g.mean || 0));
@@ -1320,20 +1321,27 @@
     const short = ['<20%', '20–40%', '40–60%', '60–80%', '80%+'];
     const countsOnly = !groups.some(g => num(g.mean));
     const cs2 = c.r.sport === 'cs2', showChange = !cs2 || groups.some(g => num(g.change));
-    const chart = '<div class="v3s-buckets' + (countsOnly ? ' is-counts' : '') + '" role="group" aria-label="Results by pregame win chance">'
-      + groups.map(({label, n, mean, now},i) => {
+    const mixed = cs2 && !countsOnly && groups.some(g => g.actuals.length);
+    const chart = '<div class="v3s-buckets' + (countsOnly ? ' is-counts' : cs2 ? ' is-series' : '') + '" role="group" aria-label="Results by pregame win chance">'
+      + groups.map(({label, n, mean, now, actuals},i) => {
+        const low = cs2 ? (n ? ' · Actual ' + actuals.join(', ') : '') : ' · Fewer than three results';
         const tip = (now ? 'Tonight · ' : '') + label + ' · ' + n + (n === 1 ? ' result' : ' results')
-          + (num(mean) ? ' · Average ' + one(mean) : ' · Fewer than three results');
+          + (num(mean) ? ' · Average ' + one(mean) : low);
         const fill = num(mean) ? '<i style="height:' + height(mean) + ';bottom:' + height(Math.min(0,mean)-base) + '"></i>'
           : '<em>n=' + n + '</em>';
-        return button('odds', (cs2 && countsOnly ? '' : '<b>' + one(mean) + '</b>') + '<span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
+        return button('odds', (cs2 && !num(mean) ? '' : '<b>' + one(mean) + '</b>') + '<span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
           'data-split-bin="' + i + '" class="' + (now ? 'is-now' : '') + '" aria-label="' + (n ? 'Show ' : '')
           + esc(tip) + '" title="' + esc(tip) + '"' + (n ? '' : ' disabled'));
       }).join('') + '</div>';
-    const rows = groups.map(({label,n,mean,now,change}, i) => {
+    const rows = groups.map(({label,n,mean,now,change,actuals}, i) => {
       if (cs2 && !n) return '';
+      // For one or two priced series show the exact scores together, with
+      // no average or comparison to a larger sample implied by the columns.
+      const score = mixed && actuals.length
+        ? '<td class="v3s-actual" colspan="' + (showChange ? 2 : 1) + '"><small>Actual</small>' + actuals.join(', ') + '</td>'
+        : '<td>' + one(mean) + '</td>' + (showChange ? '<td>' + deltaLabel(change) + '</td>' : '');
       return '<tr' + (now ? ' class="is-now"' : '') + '><th scope="row">' + esc(label) + (now ? '<small>Tonight</small>' : '')
-        + '</th><td>' + n + '</td><td>' + one(mean) + '</td>' + (showChange ? '<td>' + deltaLabel(change) + '</td>' : '')
+        + '</th><td>' + n + '</td>' + score
         + '<td>' + (n ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + n + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
     }).join('');
     const note = c.stat + ' by pregame win chance. Odds recorded for ' + known.length + ' of ' + c.rows.length + ' ' + c.unit + '.';
@@ -1346,11 +1354,11 @@
       + known.map(g => '<tr><th scope="row">' + esc(niceDay(g.date)) + (plain(g.opponent) ? '<small>' + esc(g.opponent) + '</small>' : '')
         + '</th><td>' + one(g.win_pct) + '%</td><td>' + fmt(g.value) + '</td></tr>').join('')
       : '<thead><tr><th>Win chance</th><th>Count</th><th>Avg</th>' + (showChange ? '<th>vs avg</th>' : '') + '<th><span class="v3s-sr">Results</span></th></tr></thead><tbody>' + rows;
-    return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>Overall average</small><b>' + one(overall) + '</b></div>'
+    return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>' + (cs2 ? 'Average across all ' + c.rows.length + ' series' : 'Overall average') + '</small><b>' + one(overall) + '</b></div>'
       + (num(tonight) ? '<div><small>' + (cs2 ? 'Win chance now' : 'Tonight’s win chance') + '</small><b>' + one(tonight) + '%</b>'
         + (source ? '<small>' + esc(source) + '</small>' : '') + '</div>' : '') + '</div>'
       + '<div class="v3s-odds">' + chart + '<div class="v3s-table"><table>' + table + '</tbody></table></div></div>'
-      + '<p>' + (sparse ? 'Each group has fewer than three results, so individual series are shown.' : 'Averages need three results.'
+      + '<p>' + (sparse ? 'Each group has fewer than three results, so individual series are shown.' : (mixed ? 'Groups with fewer than three series show actual results.' : 'Averages need three results.')
         + (showChange ? ' Percentages compare each group with the overall average.' : '')) + ' Choose a group to replace the active split.</p>');
   }
   function ratio(rows, a, b, scale = 1) {
