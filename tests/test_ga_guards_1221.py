@@ -294,6 +294,8 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        "league_cut.py",
                        # handoff-0101: asks only when a finished hockey answer ends (cache_limits, origin) before a restart carries it over
                        "board_handoff.py",
+                       # G8c (boot-boards-0101): rebuilds first display board after a web restart (board_body only, never selects picks)
+                       "boot_boards.py",
                        # 2026-12-25: Ask Genie names a board's props with the letters members read on it; it picks and saves nothing
                        "genie_board.py",
                        # Exact form evidence and held alternate lines are member displays.

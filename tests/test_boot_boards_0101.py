@@ -183,10 +183,12 @@ def test_nfl_web_restart_serves_saved_board_at_once_up_to_5min_across_code_deplo
     monkeypatch.setattr(ws, "snapshot", lambda srv, lg: None)
 
     gate = threading.Event()
+    started = threading.Event()
     calls = []
 
     def slow_make(srv, sport):
         calls.append(sport)
+        started.set()
         assert gate.wait(20)
         ws._SNAP[sport] = dict(ws._SNAP[sport], body=b'{"live":1}', gen=1, at=time.time())
         return b'{"sport":"nfl","live":1,"records":[]}', ws._SNAP[sport], None
@@ -196,6 +198,7 @@ def test_nfl_web_restart_serves_saved_board_at_once_up_to_5min_across_code_deplo
         results = list(pool.map(lambda _: wr.answer(_Srv, "nfl", slow_make), range(200)))
     elapsed = time.monotonic() - t0
     assert elapsed < 3.0, f"expected instant boot board, waited {elapsed:.2f}s"
+    assert started.wait(5.0)
     assert calls == ["nfl"]
     assert all(r and r["body"] == results[0]["body"] for r in results)
     doc = json.loads(results[0]["body"])
