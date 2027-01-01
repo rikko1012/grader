@@ -895,8 +895,11 @@ def _inputs(fill, now):
             now.replace("Z", "+00:00")).astimezone(ZoneInfo("America/Chicago")).date().isoformat(),
             sorted((k, v) for k, v in os.environ.items() if not k.startswith(RUN_ENV))],
             sort_keys=True, default=str).encode())
+        skip_parts = {"tests", "research"}
+        if os.environ.get("SPORTS_CPU_TRIM_0101", "1").strip().lower() not in ("0", "false", "off", "no"):
+            skip_parts.add("new_sports")
         files = [f for d in (config.PKG_DIR, Path(gradecore.__file__).parent) for f in d.rglob("*")
-                 if f.suffix in (".py", ".json") and "tests" not in f.parts and "research" not in f.parts]
+                 if f.suffix in (".py", ".json") and not (skip_parts & set(f.parts))]
         # Display identities are shared with the member service, outside both
         # trees above. Recheck the private selection proof on any new fit.
         files.append(Path(ab_display.__file__))
