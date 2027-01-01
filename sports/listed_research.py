@@ -458,11 +458,11 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 opponent = labels[players[pid]["opp_id"]]
                 if opponent:
                     for view in profiles[pid]:
-                        log = lines[pid, view]
-                        if len(log) < 10:
+                        played = lines[pid, view]
+                        if len(played) < 10:
                             game = nfl_context.row(view, boxes[pid], context_facts[pid], g["start"][:10], opponent)
                             if game:
-                                log.append(game)
+                                played.append(game)
             boxes = {k: v for k, v in boxes.items() if k in players}
         need_pbp = any(
             any(scope != "full_game" or stat not in bx for scope, stat in wanted[pid])
@@ -807,7 +807,49 @@ def _first(pending, recent):
     return max(waiting, key=lambda lg: (not recent[lg][1], recent[lg][0]))
 
 
-def run(root, at=None, seconds=11):
+LONG_S, LONG_AFTER_S = 34.0, 900
+
+
+def _long_on():
+    """SPORTS_RESEARCH_LONG_0101=0: every pass keeps the ordinary seconds, and a league that needs more never publishes."""
+    return os.environ.get("SPORTS_RESEARCH_LONG_0101", "1").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _noted(root):
+    """{league: the last pass's own counters}, for scheduling only."""
+    try:
+        path = root / "period-research.json"
+        if path.stat().st_size > 16384:
+            return {}
+        doc = json.loads(path.read_bytes())["leagues"]
+        return {lg: doc[lg] for lg in listed.LEAGUES if isinstance(doc.get(lg), dict)}
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        return {}
+
+
+def _where(exc):
+    """The last steps before an unexpected error as "file:line". Never its text: that can hold a name or a line."""
+    steps, tb = [], exc.__traceback__
+    while tb is not None:
+        steps.append(f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}")
+        tb = tb.tb_next
+    return steps[-4:]
+
+
+def _file_age(final, lg, at):
+    """Seconds since the league's last complete publication, or None."""
+    try:
+        with final.open("rb") as file:
+            head = json.loads(file.read(210).split(b',"series":', 1)[0] + b"}")
+        age = at - head["at"]
+        return age if head["league"] == lg and age >= 0 else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def run(root, at=None, seconds=11, spare=None):
+    """`spare`: the seconds the caller can give in all. A slate too large for the ordinary pass gets them at most once per LONG_AFTER_S;
+    between two of those it rests instead of spending every pass on a read that cannot finish."""
     from . import research_periods
 
     if not listed.enabled():
@@ -819,6 +861,8 @@ def run(root, at=None, seconds=11):
     at = int(time.time() if at is None else at)
     end = time.monotonic() + seconds
     recent = _recent(root, at)
+    noted = _noted(root) if _long_on() and spare is not None and spare > seconds else {}
+    behind = []
     report, metrics = {}, {}
     pending = {}
     punters = []
@@ -834,8 +878,18 @@ def run(root, at=None, seconds=11):
             plan = _prepare(root, lg, at, stats, final, photo_rows, punters, key_of)
             if plan in ("current", "roster_deferred"):
                 report[lg] = plan
+                if (noted.get(lg) or {}).get("slow") is True:
+                    stats["slow"] = True
             elif plan:
-                pending[lg] = plan, photo_rows
+                before = noted.get(lg) or {}
+                misses = before.get("misses")
+                age = _file_age(final, lg, at)
+                if before.get("slow") is True and age is not None and age < LONG_AFTER_S:
+                    report[lg], stats["slow"], stats["age"] = "resting", True, age
+                else:
+                    pending[lg] = plan, photo_rows
+                    if before.get("slow") is True or type(misses) is int and misses >= 2 and (age is None or age >= LONG_AFTER_S):
+                        behind.append((age is None, age or 0, lg))
         except Exception as exc:
             report[lg] = type(exc).__name__
         stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
@@ -843,6 +897,10 @@ def run(root, at=None, seconds=11):
     # Reserve NFL's share if both need work. Otherwise the sole pending
     # league gets the unused time within the original combined budget.
     priority = _first(pending, recent)
+    longer = max(behind)[2] if behind else None
+    if longer:
+        priority = longer
+        end = max(end, min(end - seconds + spare, time.monotonic() + LONG_S))
     for lg in sorted(pending, key=lambda name: name != priority):
         (inputs, active, token, rosters, nba_cache), photo_rows = pending.pop(lg)
         final = root / ("listed-" + lg + "-stats.json")
@@ -856,7 +914,7 @@ def run(root, at=None, seconds=11):
             # the window, no work was attempted. Never infer this from a
             # rounded budget: a sub-millisecond attempt still rotates.
             if begin >= deadline:
-                stats["deferred_catchup_at"] = recent[lg][2] or at
+                stats["deferred_catchup_at"] = (recent.get(lg) or (0, False, None))[2] or at
             else:
                 stats["catchup"] = True
         elif pending or not _share():
@@ -1012,6 +1070,8 @@ def run(root, at=None, seconds=11):
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
+            if longer == lg and time.monotonic() - begin > seconds:
+                stats["slow"] = True
             report[lg] = len(out)
         except Exception as exc:
             # sqlite3 reports an interrupted progress handler as OperationalError.
@@ -1021,8 +1081,12 @@ def run(root, at=None, seconds=11):
                 stats["sqlite_code"] = sql_code
             exhausted = sql_code == "SQLITE_INTERRUPT" and time.monotonic() >= deadline
             report[lg] = "TimeoutError" if exhausted else type(exc).__name__
+            if report[lg] not in ("TimeoutError", "OperationalError"):
+                stats["where"] = _where(exc)
             if report[lg] in ("TimeoutError", "OperationalError"):
                 stats["misses"] = min(1000, recent.get(lg, (0, False, None))[0] + 1)
+                if (noted.get(lg) or {}).get("slow") is True:
+                    stats["slow"] = True
         finally:
             stats.update(state=report.get(lg), seconds=round(stats["seconds"] + time.monotonic() - begin, 3))
             if periods is not None:

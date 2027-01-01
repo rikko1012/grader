@@ -274,6 +274,7 @@ def test_a_line_graded_for_display_never_becomes_an_automatic_pick(monkeypatch):
                        # cards-1222: the finished copies of the cards members open
                        "card_ready.py",
                        # et-1: the slip check and receipt of a member's own pick, and (gen-1) of a pick they generated in a newer sport
+                       "units_all.py",                       # everystake-0101: the size the page prints, for one sentence of the assistant (as_printed)
                        "cs2_personal.py",                    # cs2-personal-1231: that same check for a member's own 0U CS2 pick
                        "every_track.py", "league_ready.py", "spent.py", "landing_multi2.py",
                        # gen-1, on purpose: slips a member generates in the newer sports, and the check of those picks. Pick of the day,

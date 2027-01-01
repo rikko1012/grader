@@ -219,10 +219,10 @@
         else if (side) lines.push('<li><b>' + esc(side) + '</b> Open the player card to check the evidence for this side.</li>');
         if (band) {
           lines.push('<li><b>Model estimate ' + esc(txt(band)) + '</b> The letter groups similar probabilities. Use it for research only.</li>');
-          lines.push('<li><b>Stake 0U</b> This estimate carries no stake and stays out of Auto-build.</li>');
+          if (!(window.scoutSize && scoutSize.on())) lines.push('<li><b>Stake 0U</b> This estimate carries no stake and stays out of Auto-build.</li>');
         } else if (g || st) {
           lines.push('<li><b>' + esc(txt(g) || 'Grade') + '</b> Higher letters mean higher estimates. <b>Lean Over</b> and <b>Lean Under</b> show a side without a letter.</li>');
-          if (st) lines.push('<li><b>' + esc(txt(st)) + '</b> Units show the suggested stake. A grade can still have 0U. The card explains why.</li>');
+          if (st) lines.push('<li><b>' + esc(txt(st)) + '</b> Units show the suggested stake.' + (window.scoutSize && scoutSize.on() ? '' : ' A grade can still have 0U. The card explains why.') + '</li>');
         } else {
           lines.push('<li><b>Research</b> Open the player card to see what data is available for this line.</li>');
         }
@@ -831,10 +831,10 @@
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
-      ev ? ['Every prop is graded at its standard line', 'Goblins, demons and alternate lines show their own chance and name the standard line and its grade, such as Graded at 6.5 \u00b7 C. They carry no letter or stake of their own. When a side pays less than a standard pick, its letter counts that.'] : null,
+      ev ? ['Every prop is graded at its standard line', 'Goblins, demons and alternate lines show their own chance and name the standard line and its grade, such as Graded at 6.5 \u00b7 C. ' + (f.every_stake ? 'They read Lean Over or Lean Under with a stake, or D when the side is less likely than not.' : 'They carry no letter or stake of their own.') + ' When a side pays less than a standard pick, its letter counts that.'] : null,
       ev ? ['Where a grade comes from', 'A prop the sport\u2019s own model leaves open still gets a grade: from the sportsbook prices on that prop, the player\u2019s own results and what the line pays. The card says which, and shows the stake. ' + (f.every_track === true ? 'You can add them to a slip and track them. ' + (late.length ? 'Auto-build uses them in ' + esc(list(late)) + '; in the other sports they stay out of it.' : 'They stay out of Auto-build.') : 'These lines stay out of Auto-build and tracked slips.')]
-        : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. These grades carry 0U and stay out of Auto-build.'],
-      ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
+        : ['Model grade', 'A letter marked Model estimate describes the estimated chance at this line. ' + (f.every_stake ? 'They' : 'These grades carry 0U and') + ' stay out of Auto-build.'],
+      ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. ' + (ev ? 'The lower the grade or the longer the payout, the smaller the stake.' : f.every_stake ? 'The lower the grade, the smaller the stake.' : 'A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.')],
       ev ? ['D', 'The app offers one side of this line only, and that side is less likely than not. The stake is the smallest one, 0.1U.'] : null,
       ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range or does not clear what the entry needs, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
       ['Held lines', 'When Grader holds a line, a few words in place of the letter say why, and the card gives the full reason. When Grader withholds the chance itself, no number shows. Rows marked Form only or No grade show recent form, not a graded pick.'],

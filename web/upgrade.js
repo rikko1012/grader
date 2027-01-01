@@ -1083,12 +1083,57 @@
       r.offer?.[d]?.offered===true&&r.offer?.[f.model_side]?.offered===false&&
       s.p_side>0&&s.p_side<1&&s.p_side===s['p_'+d]&&layerLeg(r));
   }
+  /* everystake-0101 (owner, Jan 1, 2027: every prop has a unit and a grade). What the page PRINTS for a line. scout.units and every
+     rule that picks, adds or checks keep the model's own number. Rollback SCOUT_EVERY_STAKE_0101=0. Sizes = grade_every.stake. */
+  const SIZES = { sports: { "A+": 1, A: 1, "A-": 1, B: .5, C: .5 }, other: { "A+": 3, A: 2, "A-": 1.5, "B+": 1, B: .5, "B-": .5 } };
+  const sizesOn = () => R.me?.features?.every_stake === true;
+  /* everystake-0101: a line the models give no pick on still has a chance, a projection or finished games. The reading is that
+     number against the line: a Lean, or a D where the only side on offer is the worse one. Never a letter, never above 0.5U. */
+  function spareRead(r) {
+    const s = r.scout, o = r.offer || {}, f = s.offer_fact || {}, out = /^Ruled out/.test(s.hold?.short || s.hold?.label || "");
+    const open = ["over", "under"].filter((d) => o[d]?.offered === true), line = o.line;
+    if (out || !open.length || !isNum(line)) return null;
+    const h = r.history || {}, t = [h.l20, h.l10, h.l5].find((x) => x && x.n >= 5 && isNum(x.over) && isNum(x.under));
+    const proj = [s.projection, r.point_estimate?.projection, r.form_projection?.projection].find(isNum);
+    let best = null, basis = "";
+    if (!s.chance_withheld && isNum(s.p_over) && isNum(s.p_under) && s.p_over !== s.p_under) [best, basis] = [s.p_over > s.p_under ? "over" : "under", "chance"];
+    else if (!s.chance_withheld && !f.chance_withheld && ["over", "under"].includes(f.model_side)) [best, basis] = [f.model_side, "model"];
+    else if (proj != null && proj !== line) [best, basis] = [proj > line ? "over" : "under", "projection"];
+    else if (t && t.over !== t.under) [best, basis] = [t.over > t.under ? "over" : "under", "games"];
+    if (!best) return null;
+    const side = open.includes(best) ? best : open[0], low = side !== best, x = o[side];
+    const pay = o.platform === "prizepicks" ? 1 : o.platform === "underdog" ? x.payout : (x.ask > 0 && x.ask < 1 ? 1 / x.ask : x.price > 1 ? x.price : x.payout > 1 ? x.payout : 1.87) / 1.87;
+    return { side, letter: low ? "D" : "Lean", units: low || pay >= 3 ? .1 : pay >= 1.5 ? .25 : .5, basis, proj, games: basis === "games" ? t : null };
+  }
+  function sizeRead(r) {                                    // the side, letter and units a line prints, or null where no side can be taken
+    const s = r?.scout;
+    if (!sizesOn() || !s) return null;
+    const v = offeredRead(r), side = v ? v.side : s.side, o = r.offer || {};
+    if ((side !== "over" && side !== "under") || o[side]?.offered !== true || oneSided(r) || (!v && s.offer_fact?.actionable === false && !personalSide(r))) return spareRead(r);
+    const p = v ? v.p : s.p_side, std = (r.market?.line_type || "standard") === "standard" && !s.std, low = isNum(p) && p < .5;
+    const letter = low ? "D" : std && !s.letter_held && /^[ABCD][+-]?$/.test(s.grade || "") ? s.grade : "Lean";
+    if (s.units > 0) {                                      // the model's own stake, while its price is current
+      if (s.stake_until != null && !(isNum(s.stake_until) && serverNow() < s.stake_until * 1000)) return { side, letter, units: null };
+      return { side, letter, units: s.units };
+    }
+    let u = letter === "D" ? .1 : (["nba", "nfl"].includes(r.sport) ? SIZES.sports : SIZES.other)[letter] ?? .5;
+    if (r.sport === "cfb" || s.pe === false || ["no_edge", "push_basis", "price_old", "missing_history", "pair_research", "unmatched_forecast"].includes(s.no_stake)) u = Math.min(u, .5);
+    const x = o[side], pay = o.platform === "prizepicks" ? 1 : o.platform === "underdog" ? x.payout : (x.ask > 0 && x.ask < 1 ? 1 / x.ask : x.price > 1 ? x.price : x.payout > 1 ? x.payout : 1.87) / 1.87;
+    return { side, letter, units: pay >= 3 ? Math.min(u, .1) : pay >= 1.5 ? Math.min(u, .25) : u };
+  }
+  const plainWord = (r) => { const x = sizeRead(r); return !x ? "" : x.letter === "Lean" ? "Lean " + cap(x.side) : x.letter + " " + cap(x.side); };
+  const sizeOf = (r) => sizeRead(r)?.units ?? null;
+  const ZERO_WORDS = [[/(?:The sport model (?:allocated|assigned) 0U\.|The sport model has no stake for this line\.|The model (?:allocated 0U|assigned no stake)(?: to this line)?\.|(?:The|This) (?:offer|(?:soccer |tennis )?line) (?:has no stake|is shown without a stake)\.|No qualifying stake for this Lean\.|No stake is recommended(?: on this line)?\.|No stake on this grade\.|Board stake 0U\.|For your own slip only\. Stake 0U\.|Stake 0U\.?)/g, ""],
+    [/No stake or Auto-build\./g, "Not in Auto-build."], [/No slip allocation\./g, "Not in Auto-build."], [/No pick or stake\./g, ""], [/, so there is no pick\./g, "."], [/: no pick on this line\./g, "."], [/No pick on this line\./g, ""], [/No grade or stake\./g, "No grade."],
+    [/No stake: ([a-z])/g, (_, c) => c.toUpperCase()], [/Research only\.|No stake\./g, ""], [/ {2,}/g, " "]];
+  const sizeWords = (t) => sizesOn() && typeof t === "string" ? ZERO_WORDS.reduce((a, [x, y]) => a.replace(x, y), t) : t;
+  window.scoutSize = { on: sizesOn, read: sizeRead, of: sizeOf, words: sizeWords };
   function verdictText(rec, side) {
     const offered = offeredRead(rec);
     const alt = /^(?:goblin|demon|alternate|alt)$/.test(rec.market?.line_type || "");     /* letters stand on standard lines only */
-    if (offered && (!side || side === offered.side)) return alt ? "Over only (0U)" : "Over only (" + offered.model_grade + ", 0U)";
+    if (offered && (!side || side === offered.side)) return sizesOn() ? "Over only (" + sizeRead(rec)?.letter + ")" : alt ? "Over only (0U)" : "Over only (" + offered.model_grade + ", 0U)";
     const band = formBand(rec), s = rec.scout, sd = side || s.side;
-    if (band && s.side === sd) return alt ? "No grade · " + cap(sd) + " (0U)" : (s.ap === "history" ? "Form " : "Model ") + band + " " + cap(sd) + " (0U)";
+    if (band && s.side === sd) return alt ? (sizesOn() ? plainWord(rec) : "No grade · " + cap(sd) + " (0U)") : (s.ap === "history" ? "Form " : "Model ") + band + " " + cap(sd) + (sizesOn() ? "" : " (0U)");
     if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
     if (s.personal_side && sd === s.personal_side && personalSide(rec)) return "Model estimate " + cap(sd);
@@ -1096,6 +1141,7 @@
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
     if (s.chance_withheld && s.grade) return `${s.grade} ${cap(sd)}${s.hold && s.hold.short ? ` · ${s.hold.short}` : ""}`;     /* ecw-1: a held soccer / tennis Lean names its hold (= workspace_genie._verdict) */
+    if (s.hold && sizeOf(rec) != null) return plainWord(rec);
     if (s.std && s.hold) return s.hold.short;     /* std-1: "Graded at 6.5 · C" */
     if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Model estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */
     if (s.line_chance) return `Grader's chance at this line: ${cap(sd)}`;      /* another book's line, read from the saved distribution: no letter */
@@ -2161,7 +2207,7 @@
     T.copyBusy = false;
     paintTray();
     if (launched("slip") && sig() !== before) { say("Your slip changed. Press Copy again."); return; }
-    if (!c || !c.ok || c.personal) { say(c?.personal ? "A 0U pick stays on your own slip." : `The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
+    if (!c || !c.ok || c.personal) { say(c?.personal ? (sizesOn() ? "This pick stays on your own slip." : "A 0U pick stays on your own slip.") : `The check did not pass. Nothing from the ${e.label} entry is on your clipboard.`); return; }
     const text = entryText(e), copied = () => say(`Copied ${e.label} entry as text`);
     try { await navigator.clipboard.writeText(text); copied(); } catch (err) {
       /* a phone lets a page copy only right after a tap: when the check took longer, one more tap copies the checked picks */
@@ -2641,9 +2687,10 @@
     const read = personal ? `${esc(label)} ${pct(current.shown.p)}` : against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const zeroRow = info ? info.row : R.boards[l.sport]?.recs.get(offerKey(l.book, l.row_id));
     const zero = !refused && (!c || c.ok) && zeroRow?.event.id === l.event_id && zeroRow.offer.revision === l.rev && zeroRow.scout?.side === l.side && zeroRow.personal_0u === true && personal0u(zeroRow);
-    const seen = info ? null : layerShown(l), stake = personal || zero ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null;
-    const boardStake = stake > 0 && info?.row?.scout?.stake_basis === "board";
-    const stakeUntil = stake > 0 && isNum(info?.row?.scout?.stake_until) ? Math.min(info.until, info.row.scout.stake_until * 1000) : null;
+    const seen = info ? null : layerShown(l), owned = personal || zero ? 0 : info ? (refused ? null : info.stake) : seen && !against && seen.units ? seen.units : null,
+      stake = owned > 0 || refused || against || !sizesOn() || zeroRow?.offer.revision !== l.rev || sizeRead(zeroRow)?.side !== l.side ? (sizesOn() && !owned ? null : owned) : sizeOf(zeroRow);
+    const boardStake = owned > 0 && info?.row?.scout?.stake_basis === "board";
+    const stakeUntil = owned > 0 && isNum(info?.row?.scout?.stake_until) ? Math.min(info.until, info.row.scout.stake_until * 1000) : null;
     if (stakeUntil != null) HUB?.noteDeadline?.(stakeUntil);
     const plain = stake != null && !document.documentElement.dataset.uiV3 ? ` · ${boardStake ? "Board stake" : "Stake"} ${esc(stake)}U` : "";     /* the v3 slip draws the stake itself (slips.js legStake) */
     const term = !refused && info?.term ? " · " + esc(info.term) : "";
@@ -2837,7 +2884,7 @@
     const st = noScore(r) ? "none" : r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
     const read = r.std && r.std.text ? r.std.text : `${r.grade || (r.hold === "Research estimate" ? "Model estimate" : r.hold) || (r.research ? "Model estimate" : "Lean")} ${scoutSide}`.trim();   /* sweep-1212: a receipt frozen before it keeps the old hold label; printed in the approved wording */
     const kv = [[r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
-      ...("units_model" in r && r.units != null && scoutSide ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
+      ...("units_model" in r && r.units != null && scoutSide && (r.units > 0 || !sizesOn()) ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
       ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label], ...(r.no_result ? [["Result", r.no_result]] : []), ["Tracked", when(r.tracked_at)], ["Receipt", r.id]];
     const body = open ? `<div class="u-pick-body"><dl class="u-kv">${kv.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl><ol class="u-time">${(r.timeline || []).map((t) => `<li><time>${esc(when(t.at))}</time>${esc(t.text)}</li>`).join("")}</ol></div>` : "";
@@ -3005,8 +3052,9 @@
     const board = s.stake_basis === "board";
     const funded = (!board && s.stake_until == null) || (!s.no_stake && isNum(s.stake_until) && serverNow() < s.stake_until * 1000);
     if (funded && isNum(s.stake_until)) HUB?.noteDeadline?.(s.stake_until * 1000);
-    const method = board ? (funded ? s.stake_reason : "Board stake expired. Refresh this line. Stake 0U.") : val.detail || s.stake_reason;
-    const stake = side === s.side && funded && (!s.hold || "units_model" in s) && s.units > 0 ? ` · ${board ? "Board stake" : "Stake"} ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
+    const method = board ? (funded ? s.stake_reason : "Board stake expired. Refresh this line. Stake 0U.") : sizeWords(val.detail || s.stake_reason);
+    const size = sizesOn() && side === sizeRead(rec)?.side ? sizeOf(rec) : null;
+    const stake = size != null ? ` · Stake ${esc(size)}U` : !sizesOn() && side === s.side && funded && (!s.hold || "units_model" in s) && s.units > 0 ? ` · ${board ? "Board stake" : "Stake"} ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
     return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${range ? `<p class="u-dim">80% range ${esc(range[0])} to ${esc(range[1])}</p>` : ""}${method ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(method)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {

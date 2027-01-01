@@ -1,9 +1,15 @@
 """Cold worker replay with 450 proven and 1,160 unchecked NHL markets."""
+import pytest
 from sports.new_sports import nhl_pp_keep as keep, price_options, store
 from sports.tests.test_nhl_pp_keep_1227 import sql
 from sports.tests.test_nhl_pp_marks_1231 import observe
 from sports.tests.test_nhl_pp_spare_1231 import run
 from sports.tests.test_nhl_pp_turns_1230 import NOW, board, clock, db  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _three_second_turn(monkeypatch):
+    monkeypatch.setenv("SPORTS_NHL_PP_LONG_0101", "0")      # these counts are what fits in the turn of before
 
 SWITCH = "SPORTS_NHL_PP_COLD_DUE_1231"
 

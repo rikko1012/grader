@@ -1973,7 +1973,7 @@ def main(argv=None):
                 directory = a.root or pp_slate.location().parent
                 seconds = min(11.0, listed_end - time.monotonic())
                 if seconds >= 2.0:  # Leave an existing complete cache alone on very late passes.
-                    result = listed_research.run(directory, None, seconds)
+                    result = listed_research.run(directory, None, seconds, spare=listed_end - time.monotonic())
                     if result:
                         print(json.dumps({"period_research": result}, sort_keys=True))
         except Exception as exc:

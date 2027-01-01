@@ -60,7 +60,8 @@
     return !!(s && (s.side === 'over' || s.side === 'under') && !s.grade && s.hold && s.hold.short === 'No grade yet' && !r.extra);
   }
   function stakeOf(r, tr) {
-    var s = r && r.scout;
+    var s = r && r.scout, size = window.scoutSize;
+    if (size && size.on()) { var u = s ? size.of(r) : null; return u == null || tr && tr.querySelector('.h-one-sided, .h-not-offered') ? null : String(u); }   /* everystake-0101 */
     if (!s || !s.side || (r.extra && !r.extra.graded)) return null;   /* dfs-1: a graded Sleeper / Dabble row carries its stake */
     if (tr && tr.querySelector('.h-scout-nf, .h-one-sided, .h-not-offered')) return null;
     if ((s.stake_basis === 'board' || s.stake_until != null) && (s.no_stake || !Number.isFinite(s.stake_until)
@@ -75,6 +76,7 @@
   // This is display provenance only. Callers must first apply their existing
   // expiry, selected side and entry checks to the amount being shown.
   V.stakeLabel = function (s, amount) {
+    if (window.scoutSize && window.scoutSize.on()) return 'Stake';
     if (!s || !(Number(amount) > 0) || s.units_model !== 0) return 'Stake';
     return s.stake_basis === 'board' ? 'Board' : 'Guide';
   };

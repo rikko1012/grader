@@ -84,11 +84,13 @@
      A listed line: the record the board draws (chance, letter, stake). A typed line of a prop that is listed at another number: its own
      chance only, as the board reads a side line. A typed line of a prop nobody lists: the grade as it was sent. A goblin or a demon never has a
      letter or a stake, whatever its record holds. */
+  /* everystake-0101: every line prints a stake; these tools still choose by the model's own */
+  const paid = (a) => (a.funded == null ? Number(a.stake) > 0 : a.funded);
   function ofRecord(r) {
     const s = r.scout || {}, look = B() ? B().look(r) : {}, off = look.kind === 'fact', std = typeOf(r) === 'standard';
     return {rec: r, key: keyOf(r), pid: r.player.id, name: r.player.name, team: r.player.team, opp: r.player.opponent, role: r.player.role, start: r.event.start_utc, bo: r.event.best_of, event: r.event.competition,
       stat: r.market.stat, scope: r.market.period_label, line: r.offer.line, type: typeOf(r), app: r.offer.platform, side: off ? null : s.side, p: s.side ? s.p_side : null, push: s.p_push,
-      letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
+      letter: std && !off && LETTER.test(s.grade || '') ? s.grade : '', stake: !std || look.stake == null ? null : look.stake, funded: look.funded, proj: s.projection, refuse: B() ? B().refuse(r) : 'not offered',
       l10: ten(B()?.tallies?.(r)?.l10, off ? null : s.side), note: off && s.side ? Side(s.side) + ' is not offered on this line.' : !s.side ? 'This line is being graded. Look again in a minute.' : ''};
   }
   const ten = (h, side) => (h && h.n && side ? h[side] + ' of ' + h.n : '–');
@@ -298,7 +300,7 @@
       fig('Proj', f1(a.proj)) + fig('Vs line', signed(gap(a)), gap(a) == null ? '' : gap(a) > 0 === (a.side === 'over') ? 'is-good' : 'is-poor') + fig('Last 10', a.l10) + '</div>' +
       (num(over) ? '<div class="c2-two" role="img" aria-label="Over ' + pc(over) + ', Under ' + pc(1 - over) + '"><i style="width:' + (100 * over).toFixed(1) + '%"></i><i></i></div><p class="c2-two-l"><span><b>Over</b> ' + pc(over) + '</span>' + '<span><b>Under</b> ' + pc(1 - over) + '</span></p>' : '') +
       (lines.some(Boolean) ? '<ul class="c2-say">' + lines.filter(Boolean).map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
-      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On slip' : own ? 'Add 0U' : 'Add to slip', (own ? ' data-own-0u aria-label="' + esc(own) + '"' : '') + (can && !onSlip ? '' : ' disabled'), 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
+      '<div class="c2-acts">' + (a.rec ? btn('add', onSlip ? 'On slip' : own && !(window.scoutSize && window.scoutSize.on()) ? 'Add 0U' : 'Add to slip', (own ? ' data-own-0u aria-label="' + esc(own) + '"' : '') + (can && !onSlip ? '' : ' disabled'), 'is-main') + openCard(a.key) : '') + btn('copy-pick', 'Copy pick') + btn('copy-link', 'Copy link') + btn('compare', inTray(a) ? 'In compare' : 'Compare', ' aria-pressed="' + inTray(a) + '"') + '</div>';
   }
   function paintAnswer() {
     const el = $('#c2-out'), a = G.a, d = G.d;
@@ -425,7 +427,7 @@
     const empty = !(x.doc.teams || []).some((t) => (t.players || []).length);
     return h + '<div class="c2-filters c2-in2">' + pick('App', 'm.bk', M.bk, [['underdog', 'Underdog'], ['prizepicks', 'PrizePicks']]) + pick('Stat', 'm.prop', M.prop, [['both', 'Both stats'], ['kills', 'Kills'], ['hs', 'Headshots']]) + pick('Side', 'm.side', M.side, [['both', 'Both sides'], ['over', 'Over'], ['under', 'Under']]) + pick('Sort', 'm.sort', M.sort, [['chance', 'Chance'], ['name', 'Name']]) + '</div>' +
       (empty ? '<p class="c2-hint">No projections for these teams yet.</p>' : x.doc.teams.map((t) => {
-        const ps = (t.players || []).slice().sort((p, q) => (M.sort === 'name' ? p.nick.localeCompare(q.nick) : best(q) - best(p))), s = t.summary || {}, picks = ps.filter((e) => !e.benched).flatMap((e) => props.map((p) => read1(e, p))).filter((a) => show(a) && Number(a.stake) > 0);
+        const ps = (t.players || []).slice().sort((p, q) => (M.sort === 'name' ? p.nick.localeCompare(q.nick) : best(q) - best(p))), s = t.summary || {}, picks = ps.filter((e) => !e.benched).flatMap((e) => props.map((p) => read1(e, p))).filter((a) => show(a) && paid(a));
         return '<h4 class="c2-team">' + mark(t.team) + esc(t.team) + (s.complete ? '<small>' + props.map((p) => f1(s[p]) + ' ' + STAT[p].toLowerCase()).join(', ') + ' expected</small>' : '') + '</h4>' + wide(t.team, ['Player'].concat(props.flatMap((p) => [p === 'hs' ? 'HS proj' : 'Kills proj', 'Line', 'Pick'])), ps.map((e) => { const r = [esc(e.nick) + (e.benched ? '<small>Benched</small>' : '')].concat(props.flatMap((p) => cell(read1(e, p)))); if (low(e.nick) === low(G.a && G.a.name)) r.cls = 'is-now'; return r; })) +
           (picks.length ? '<p class="c2-sub">' + picks.length + (picks.length === 1 ? ' pick' : ' picks') + ' on one team: ' + picks.filter((a) => a.side === 'over').length + ' Over, ' + picks.filter((a) => a.side === 'under').length + ' Under, ' + +picks.reduce((n, a) => n + Number(a.stake), 0).toFixed(2) + 'U in all.</p>' : '');
       }).join('') + '<p class="c2-sub">Picks from one match tend to win or lose together.</p>');
@@ -545,7 +547,7 @@
     const v = (x) => (S.sort === 'name' ? 0 : S.sort === 'start' ? -(Date.parse(x.a.start) || 9e15) : S.sort === 'stake' ? Number(x.a.stake) || 0 : S.sort === 'proj' ? (num(x.a.proj) ? x.a.proj : -1) : num(x.a.p) ? x.a.p : -1), last = (x) => (x.wait ? 1 : x.a && x.a.side ? (x.a.nomatch ? 2 : 0) : 3);
     return S.rows.slice().sort((x, y) => last(x) - last(y) || (last(x) ? 0 : S.sort === 'name' ? x.a.name.localeCompare(y.a.name) : v(y) - v(x)));
   }
-  const usable = () => S.rows.filter((x) => x.a && x.a.side && Number(x.a.stake) > 0 && !x.a.nomatch).map((x) => x.a);
+  const usable = () => S.rows.filter((x) => x.a && x.a.side && paid(x.a) && !x.a.nomatch).map((x) => x.a);
   function slateOut() {
     const el = $('#c2-out');
     if (!el || tool !== 'slate') return;
@@ -610,11 +612,11 @@
     all.forEach((r) => { if (typeOf(r) === 'standard') (lines[prop(r)] = lines[prop(r)] || new Set()).add(Number(r.offer.line)); });
     all.forEach((r) => {
       const a = ofRecord(r);
-      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.m && r.market.period !== SCOPE[R.m][0] || R.g && !(R.g === 'u' ? a.side && Number(a.stake) > 0 : Number(R.g) ? a.side && a.p >= R.g / 100 : a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null || R.x === 'new' && !(Date.now() - Date.parse(r.offer.new_at) < 36e5) ||
+      if (R.bk && r.offer.platform !== R.bk || R.t && r.market.stat !== R.t || R.sd && a.side !== R.sd || R.m && r.market.period !== SCOPE[R.m][0] || R.g && !(R.g === 'u' ? a.side && paid(a) : Number(R.g) ? a.side && a.p >= R.g / 100 : a.letter && RANK.indexOf(a.letter) <= RANK.indexOf(R.g)) || R.x === 'moved' && r.offer.moved_from == null || R.x === 'new' && !(Date.now() - Date.parse(r.offer.new_at) < 36e5) ||
         R.x === 'differ' && (lines[prop(r)] || {size: 0}).size < 2 || R.x === 'ready' && !(a.side && (r.state || {}).kind === 'ok') || w && !w.has(low(r.player.key)) && !w.has(low(r.player.name)) || q && ![r.player.name, r.player.team, r.player.opponent, r.event.label, r.event.competition].some((t) => flat(t).includes(q))) return;
       (by[r.event.id] = by[r.event.id] || {id: r.event.id, e: r.event, rows: []}).rows.push(a);
     });
-    const top = (m) => Math.max.apply(null, m.rows.map((a) => (a.side && Number(a.stake) > 0 && num(a.p) ? a.p : 0)));
+    const top = (m) => Math.max.apply(null, m.rows.map((a) => (a.side && paid(a) && num(a.p) ? a.p : 0)));
     return {n: all.length, list: Object.values(by).sort((x, y) => (R.o === 'chance' ? top(y) - top(x) : R.o === 'lines' ? y.rows.length - x.rows.length : 0) || Date.parse(x.e.start_utc) - Date.parse(y.e.start_utc))};
   }
   function matches() {
@@ -629,7 +631,7 @@
     pictures(); if (R.open) loadVeto(R.open);
   }
   function game(m) {
-    const e = m.e, open = R.open === m.id, t = e.teams || [], seen = {}, lines = m.rows.length, best = m.rows.filter((a) => a.side && Number(a.stake) > 0 && !a.refuse).sort((a, b) => b.p - a.p).filter((a) => !seen[low(a.name)] && (seen[low(a.name)] = 1)).slice(0, 3);
+    const e = m.e, open = R.open === m.id, t = e.teams || [], seen = {}, lines = m.rows.length, best = m.rows.filter((a) => a.side && paid(a) && !a.refuse).sort((a, b) => b.p - a.p).filter((a) => !seen[low(a.name)] && (seen[low(a.name)] = 1)).slice(0, 3);
     const head = '<button type="button" class="c2-game" data-c2="game" data-id="' + esc(m.id) + '" aria-expanded="' + open + '"><span class="c2-vs">' + t.slice(0, 2).map((n) => '<span>' + mark(n) + '<b>' + esc(n) + '</b></span>').join('') + '</span><span class="c2-when"><b>' + esc(when(e.start_utc)) + '</b><small>' + (e.best_of ? 'Best of ' + e.best_of + ' · ' : '') + lines + (lines === 1 ? ' line' : ' lines') + '</small></span></button>';
     if (!open) return '<section class="c2-card c2-match">' + head + (best[0] ? '<button type="button" class="c2-best" data-hub="expand" data-id="' + esc(best[0].key) + '"><small>Best chance</small><b>' + esc(best[0].name) + '</b> ' + esc(lean(best[0])) + ' ' + STAT[best[0].stat] + ' <em>' + pc(best[0].p) + (best[0].letter ? ' ' + best[0].letter : '') + '</em></button>' : '') + '</section>';
     const starts = {}; m.rows.forEach((a) => { starts[a.rec.offer.platform_label] = a.start; });

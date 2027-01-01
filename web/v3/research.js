@@ -1384,7 +1384,7 @@
      if(r.sport==='cs2'&&s?.letter_held===true&&!s.grade&&s.side===m.side&&m.side&&s.units===0&&
        !s.hold&&!s.chance_withheld&&!s.uncalibrated&&!r.extra&&!unavailable(r)&&M.quoteUntil(r,currentTime)){
        const model=C.printedChanceOf?.(r,m.side);
-       if(finite(model)&&model>=0&&model<=1&&model===s.p_side)return text(pct(model),'Lean · 0U');
+       if(finite(model)&&model>=0&&model<=1&&model===s.p_side)return text(pct(model),W.scoutSize?.on()?'Lean · '+W.scoutSize.of(r)+'U':'Lean · 0U');
      }
      return '—';
    }
@@ -1798,7 +1798,7 @@
    if(slips){bar.dataset.community='';if(slips.opened)pane='community';}
    const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
    /* the stake the board prints for the line (board.js stakeOf), so one line never shows two stakes */
-   const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
+   const stakeNote=r=>{const u=W.ScoutV3?.stakeOf?.(r);return u!=null?u+'U':W.scoutSize?.on()?'':r?.scout?.units===0||r?.scout?.no_stake?'0U':'';};
    function crowdView(){
      request('community',90000);
      const d=data('community');

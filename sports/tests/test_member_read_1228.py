@@ -133,7 +133,7 @@ def test_late_optional_research_respects_remaining_time(tmp_path, monkeypatch, e
         tick[0] += elapsed
         return {"status": "ok", "sports": {}}
 
-    def research(directory, at=None, seconds=11):
+    def research(directory, at=None, seconds=11, spare=None):
         calls.append((directory, at, seconds))
         tick[0] += seconds
         cache.write_text("{}")

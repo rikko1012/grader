@@ -61,6 +61,85 @@ def key():
             (() if elig_component_stake_on() else (("e1c", False),)))
 
 
+def every_stake_on():
+    """everystake-0101 (owner, Jan 1, 2027: every prop has a unit and a grade): the page prints a size on every line with a side
+    (web/upgrade.js sizeRead). Words only here: rows, picks and sizes of the model do not read it. Off: SCOUT_EVERY_STAKE_0101=0."""
+    return os.environ.get("SCOUT_EVERY_STAKE_0101", "1").strip() != "0"
+
+
+_ZERO = ((re.compile(r"(?:The sport model (?:allocated|assigned) 0U\.|The sport model has no stake for this line\.|The model (?:allocated 0U|assigned no stake)(?: to this line)?\.|(?:The|This) (?:offer|(?:soccer |tennis )?line) "
+                     r"(?:has no stake|is shown without a stake)\.|No qualifying stake for this Lean\.|No stake is recommended(?: on this line)?\.|No stake on this grade\.|Research only\.|No stake\.|Stake 0U\.?)"), ""),
+         (re.compile(r"No stake: ([a-z])"), lambda m: m[1].upper()), (re.compile(r" {2,}"), " "))
+_BY_PRICE = ("entry_price", "price_pending", "source_only", "no_edge")
+
+
+def printed_words(text):
+    """A stake sentence without its zero (web/upgrade.js sizeWords)."""
+    if not every_stake_on() or not isinstance(text, str):
+        return text
+    for find, put in _ZERO:
+        text = find.sub(put, text)
+    return text.strip()
+
+
+def as_printed(rec):
+    """A copy of one row with the size the page prints on it (web/upgrade.js sizeRead), for a sentence about that row. Never for a
+    pick: Auto-build, alerts, posts and tracking read the row itself."""
+    import grade_every as ge
+    s = (rec or {}).get("scout") or {}
+    side, offer = s.get("side"), (rec or {}).get("offer") or {}
+    if every_stake_on() and ge.enabled() and side not in ("over", "under"):
+        return _spare(rec, s, offer) or rec
+    if (not every_stake_on() or not ge.enabled() or side not in ("over", "under") or (offer.get(side) or {}).get("offered") is not True
+            or (s.get("offer_fact") or {}).get("actionable") is False or (isinstance(s.get("units"), (int, float)) and s["units"] > 0)):
+        return rec
+    low = isinstance(s.get("p_side"), (int, float)) and s["p_side"] < .5
+    own = ((rec.get("market") or {}).get("line_type") or "standard") == "standard" and not s.get("std") and not s.get("letter_held")
+    small = s.get("pe") is False or s.get("no_stake") in ("no_edge", "push_basis", "price_old", "missing_history", "pair_research", "unmatched_forecast")
+    u = ge.stake(rec.get("sport"), "D" if low else s.get("grade") if own else "Lean", ge.ratio(rec, side), ge.LEAN_STAKE if small else None)
+    new = dict(s, units=u, stake_reason=printed_words(s.get("stake_reason")) or None)
+    if not low and s.get("no_stake") not in _BY_PRICE:
+        new.pop("no_stake", None)
+    return dict(rec, scout=new)
+
+
+def _spare(rec, s, offer):
+    """A line without a model pick as the page prints it (web/upgrade.js spareRead): a Lean, or a D where only the worse side is offered."""
+    import grade_every as ge
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    hold, fact, line = s.get("hold") or {}, s.get("offer_fact") or {}, num(offer.get("line"))
+    sides = [d for d in ("over", "under") if (offer.get(d) or {}).get("offered") is True]
+    if str(hold.get("short") or hold.get("label") or "").startswith("Ruled out") or not sides or line is None:
+        return None
+    over, under, held = num(s.get("p_over")), num(s.get("p_under")), bool(s.get("chance_withheld"))
+    proj = next((v for v in (num(s.get("projection")), num((rec.get("point_estimate") or {}).get("projection")),
+                             num((rec.get("form_projection") or {}).get("projection"))) if v is not None), None)
+    log = next((x for x in ((rec.get("history") or {}).get(k) for k in ("l20", "l10", "l5"))
+                if x and (x.get("n") or 0) >= 5 and num(x.get("over")) is not None and num(x.get("under")) is not None), None)
+    if not held and over is not None and under is not None and over != under:
+        best = "over" if over > under else "under"
+    elif not held and not fact.get("chance_withheld") and fact.get("model_side") in ("over", "under"):
+        best = fact["model_side"]
+    elif proj is not None and proj != line:
+        best = "over" if proj > line else "under"
+    elif log and log["over"] != log["under"]:
+        best = "over" if log["over"] > log["under"] else "under"
+    else:
+        return None
+    side = best if best in sides else sides[0]
+    new = dict(s, side=side, units=ge.stake(rec.get("sport"), "D" if side != best else "Lean", ge.ratio(rec, side), ge.LEAN_STAKE),
+               stake_reason=printed_words(s.get("stake_reason")) or None)
+    if side == best and s.get("no_stake") not in _BY_PRICE:
+        new.pop("no_stake", None)
+    return dict(rec, scout=new)
+
+
+def printed_doc(doc):
+    rec = (doc or {}).get("record")
+    new = as_printed(rec) if isinstance(rec, dict) else rec
+    return doc if new is rec else dict(doc, record=new)
+
+
 def _ga_key():
     """ga-1 (gradecore/open_grades): the grade-all switches join the key only when one is set away from its default (open),
     so the key at the defaults reads as before and any toggle rebuilds every cached body once."""

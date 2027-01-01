@@ -276,7 +276,7 @@
             var g = r.scout.grade && !r.scout.letter_held ? '<span class="sc-grade sc-grade--sm">' + esc(r.scout.grade) + '</span>' : '';
             var own = window.scoutOwnAdd ? window.scoutOwnAdd(r) : '';               /* a pick for the member's own slip at 0U says so before the tap */
             return '<li><span class="sb-check__m"><b>' + esc(side + ' ' + r.offer.line + ' ' + (r.market.stat_label || r.market.stat)) + '</b><small>' + esc(plat + ' · ' + (r.market.period_label || r.market.period) + p) + '</small></span>' + g +
-              '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '"' + (own ? ' data-own-0u' : '') + ' aria-label="' + esc(own || 'Add ' + r.player.name + ' ' + side + ' ' + r.offer.line) + '">' + (own ? 'Add 0U' : '+ Add') + '</button></li>';
+              '<button type="button" class="sb-check__add" data-hub="add" data-id="' + esc(x.k) + '"' + (own ? ' data-own-0u' : '') + ' aria-label="' + esc(own || 'Add ' + r.player.name + ' ' + side + ' ' + r.offer.line) + '">' + (own && !(window.scoutSize && window.scoutSize.on()) ? 'Add 0U' : '+ Add') + '</button></li>';
           }).join('') + '</ul></div>';
         }).join('') + (who.length > 4 ? '<p class="sb-check__none">' + (who.length === 5 ? '1 more player matches “' : (who.length - 4) + ' more players match “') + esc(raw) + '”. Type the full name.</p>' : '');
       }).join('');

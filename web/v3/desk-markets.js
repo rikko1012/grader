@@ -269,7 +269,7 @@
         (study.payouts?study.payouts.map(r=>'<div class="pgd-line"><span>'+e(custom()===null?'Plan':'Entered')+' · '+(r.losses===0?'All hit':r.losses+' miss'+(r.losses===1?'':'es')+' · '+pct(r.chance))+'</span><b>'+short(r.gross)+'×</b></div>').join(''):
          '<p class="pgd-note">'+(p.type==='flex'?'This entry needs an adjusted payout for every tier.':'Enter the full return shown by the app.')+'</p>')+'</div>':'';
       if(proof)remember(proof.until);
-      const message=study?(held?'Payout comparison only. Held picks stay at 0U.':'Comparison only. Confirm the final payout.'):ready?(proof?.why||(!proof?'A leg expired. Check the current entry.':'')):'Select '+(p.n-ticket.length)+' more '+(p.n-ticket.length===1?'line':'lines')+' from different games.';
+      const message=study?(held?'Payout comparison only. '+(window.scoutSize?.on()?'':'Held picks stay at 0U.'):'Comparison only. Confirm the final payout.'):ready?(proof?.why||(!proof?'A leg expired. Check the current entry.':'')):'Select '+(p.n-ticket.length)+' more '+(p.n-ticket.length===1?'line':'lines')+' from different games.';
       return facts+(message?'<p class="pgd-note">'+e(message)+'</p>':'<div class="pgd-breakdown">'+mini('All hit',pct(proof.allWin))+mini('Return per $1',money(proof.expectedReturn,3))+mini('Modeled ROI',sign(100*proof.roi)+'%',positive(proof.roi))+'</div>');
     }
     function ticketView(p){
@@ -348,7 +348,7 @@
       const n=manual.length,flex=kind==='flex',app=manual[0]?.q;
       const fieldCount=flex?n+1:1;
       const body=manual.map(({g,q,side},i)=>'<div class="pgd-line"><span><b>'+e(g.name)+'</b> · '+sideName(side)+' '+
-        short(g.line)+' '+e(subtitle(g))+'<small>'+e(g.game)+(q.held||q.side&&q.side!==side?' · 0U':'')+'</small></span>'+
+        short(g.line)+' '+e(subtitle(g))+'<small>'+e(g.game)+(q.held||q.side&&q.side!==side?(window.scoutSize?.on()?'':' · 0U'):'')+'</small></span>'+
         button('sheet-drop',icon('close'),'Remove '+g.name,i,'pgd-icon')+'</div>').join('');
       return '<article class="pgd-card pgd-ticket pgd-worksheet"><div class="pgd-line"><h3>Payout worksheet</h3>'+
         button('worksheet',icon('close'),'Close worksheet','','pgd-icon')+'</div>'+
@@ -358,7 +358,7 @@
           '<div class="pgd-tier-inputs">'+Array.from({length:fieldCount},(_,i)=>
             moneyInput('tier'+i,returns[i]||'',tierName(n,i)+' ×','autocomplete="off"')).join('')+'</div>')+
         '<div class="pgd-user-return" aria-live="polite">'+results()+'</div>'+
-        '<p class="pgd-note">Manual comparison only. Held picks stay at 0U. This adds nothing to a slip.</p></article>';
+        '<p class="pgd-note">Manual comparison only. '+(window.scoutSize?.on()?'':'Held picks stay at 0U. ')+'This adds nothing to a slip.</p></article>';
     }
     function shopDetail(r,list){
       const g=r.g;
@@ -371,7 +371,7 @@
           return toggle('sheet-pick',(selected?icon('check',14):'')+e(text),selected,
             (selected?'Remove ':'Check ')+q.label+' '+text+' for '+g.name,i+'|'+side,'pgd-soft');
         };
-        const status=[q.promo?'Promo':legible(q.variant),ago(now(),q.seen),q.held?'0U':''].filter(Boolean).join(' · ');
+        const status=[q.promo?'Promo':legible(q.variant),ago(now(),q.seen),q.held&&!window.scoutSize?.on()?'0U':''].filter(Boolean).join(' · ');
         return '<div class="pgd-app-offer"><div class="pgd-line">'+bookmaker(q)+'<small>'+e(status)+'</small></div>'+
           '<div class="pgd-app-sides">'+pick('over',over)+pick('under',under)+'</div>'+
           (q.book==='splash'?'<small>Splash implied chance · App quote only</small>':
@@ -572,7 +572,7 @@
         right=(finite(prob)?cell(e(arrow(a)+' '+pct(prob)),e(sideName(a))):cell('No match',type==='model'?'Model':'Market'))+
           cell(finite(ev.be)?e(pct(ev.be)):'N/A',type==='model'?'Model':'Market','pgd-count')+
           (finite(ev.edge)?cell(e(fmtMove(ev.edge)),e(q.label),positive(ev.edge)):
-            q.held||q.side&&a!==q.side?cell('0U'):!finite(prob)?cell('No price','Compare'):cell('View','Terms'));
+            q.held||q.side&&a!==q.side?cell(window.scoutSize?.on()?'View':'0U'):!finite(prob)?cell('No price','Compare'):cell('View','Terms'));
       }
       const line=cell(e(short(g.line)),!v.std?'Alt':'','pgd-mark');
       const model=p==='odds'&&modelFor(g);
@@ -650,13 +650,13 @@
     }
     function pickProof(r){
       const p=choosePlan();
-      return '<section class="pgd-proof"><div class="pgd-line">'+bookmaker(r.q)+pill(r.q.held||r.q.side&&r.q.side!==r.a?'0U · '+holdInfo(r.q,r.a)[0]:legible(p.type))+'</div>'+
+      return '<section class="pgd-proof"><div class="pgd-line">'+bookmaker(r.q)+pill(r.q.held||r.q.side&&r.q.side!==r.a?(window.scoutSize?.on()?'':'0U · ')+holdInfo(r.q,r.a)[0]:legible(p.type))+'</div>'+
         [r,r.other].filter(Boolean).map((x,i)=>{
           const included=ticket.some(l=>l.key===x.key),v=x.ev;
           return '<div class="pgd-line"><b>'+sideName(x.a)+'</b><span>'+pct(x.prob)+'</span><b class="'+positive(v.edge)+'">'+(finite(v.edge)?e(fmtMove(v.edge)):'')+'</b>'+
             (finite(v.chance)?toggle(finite(v.edge)?'add':'study',included?icon('check')+'Added':icon('plus')+(finite(v.edge)?'Compare':'Check'),included,(finite(v.edge)?'Compare ':'Check payout for ')+x.a,i,'pgd-soft'):'')+'</div>';
         }).join('')+
-        '<p class="pgd-note">'+e(r.q.held||r.q.side&&r.q.side!==r.a?holdInfo(r.q,r.a)[1]+' The payout check leaves this at 0U.':r.ev.why||'Gap measures the assigned side against the base plan. The entry check uses your complete payout.')+'</p>'+
+        '<p class="pgd-note">'+e(r.q.held||r.q.side&&r.q.side!==r.a?holdInfo(r.q,r.a)[1]+(window.scoutSize?.on()?'':' The payout check leaves this at 0U.'):r.ev.why||'Gap measures the assigned side against the base plan. The entry check uses your complete payout.')+'</p>'+
         (p.source&&/^https:\/\/(?:www\.prizepicks\.com|help\.underdogsports\.com)\//.test(p.source)?'<a href="'+e(p.source)+'" rel="noopener noreferrer" target="_blank">Payout terms ↗</a>':'')+'</section>';
     }
     function showGames(){

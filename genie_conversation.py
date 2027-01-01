@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 
+import units_all
 import workspace_genie as g
 
 _LABELS = {"team": "on this team", "match": "in this match", "board_top": "on the board"}
@@ -184,7 +185,8 @@ def response(turn, doc, topic, out):
                 measure = g._pct(other["chance"]) if bc.get("order") == "chance" else other["grade"]
                 lines.append(f"Next is {other['player']} at {measure}.")
     if r.get("restriction"):
-        lines.append("That line is for research only." if r["restriction"] == "Research only" else "Grader assigns no stake to that line.")
+        if not units_all.every_stake_on():
+            lines.append("That line is for research only." if r["restriction"] == "Research only" else "Grader assigns no stake to that line.")
     elif turn.detail == "check":
         lines.append("Open that line to recheck the side and entry terms.")
     checked, removed = g.verify(lines, g.allowed_numbers(doc))

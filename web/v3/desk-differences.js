@@ -87,7 +87,7 @@
           '<strong class="'+(verdict==='Clears'?'is-good':verdict==='Misses'?'is-poor':'')+'">'+verdict+'</strong>'+
           (hasModifier?'<small>'+e(term||'Standard line')+'</small>':'')+(Number.isFinite(prob)?'<small>Grader '+pct(prob)+'</small>':'')+
           (past?'<small>Last '+past.n+' · '+past[pick]+'/'+past.n+' hits'+(past.push?' · '+past.push+' tied':'')+'</small>':'')+
-          '<small>'+e(ago(t,q.seen))+(q.held||q.side&&q.side!==pick?' · 0U':'')+'</small></div>';
+          '<small>'+e(ago(t,q.seen))+(q.held||q.side&&q.side!==pick?(window.scoutSize?.on()?'':' · 0U'):'')+'</small></div>';
       }).join('');
       const actions=lines.map(({q,line},i)=>card(q)?button('gap-card',bookmaker(q)+'<span>'+n(line)+' '+icon('go',14)+'</span>','Open '+g.name+' on '+q.label+' at '+short(line),i,'pgd-full pgd-open-app'):'').join('');
       const difference=pick==='over'?Math.floor(high)-Math.floor(low):Math.ceil(high)-Math.ceil(low);

@@ -20,6 +20,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import units_all
+
 QUESTION_MAX = 300
 DAILY_DEFAULT = 25
 PER_MIN = 10
@@ -1096,6 +1098,7 @@ def persona_on():
 def answer(doc, question, side, topics=None):
     """{"sentences", "topics", "matched", "removed_numbers"}: composed from `doc` only and checked against it. `topics`: which of
     TOPICS to write about when the caller already knows (workspace_api.post_genie); None = the keyword rules, [] = the help text."""
+    doc = units_all.printed_doc(doc)
     topics = ["unit"] if _UNIT.fullmatch(_plain(question)) else topics_of(question) if topics is None else list(topics)
     others, line = _others(question)[0], [t for t in topics if t not in _BOARD_TOPIC_NAMES]
     if others == "none" or others is None and line:      # who is out or starts is not in the saved data, and "when is this match" asks for

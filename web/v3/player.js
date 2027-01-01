@@ -1603,7 +1603,7 @@
       var own = hub && !on && hub.hasAttribute('data-own-0u');
       var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
       if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small>' + dockPick(r, st) + '</div>' + dockSlip()
-        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="' + esc('Add 0U: ' + r.player.name + ' ' + hub.textContent.trim().replace(/^Add | at 0U$/g, '') + ', own slip only') + '"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>On slip' : own ? 'Add 0U' : 'Add') + '</span></button>';
+        + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (own ? ' data-own-0u aria-label="' + esc((window.scoutSize && scoutSize.on() ? 'Add ' : 'Add 0U: ') + r.player.name + ' ' + hub.textContent.trim().replace(/^Add | at 0U$/g, '') + ', own slip only') + '"' : '') + (hub.disabled ? ' disabled' : '') + '><span class="v3p-dock-l">' + esc(on ? 'On slip ✓' : own && !(window.scoutSize && scoutSize.on()) ? 'Add 0U' : hub.textContent.trim()) + '</span><span class="v3p-dock-s" aria-hidden="true">' + (on ? '<svg viewBox="0 0 16 16"><path d="m3.5 8.4 3 3 6-6.6"/></svg>On slip' : own ? 'Add 0U' : 'Add') + '</span></button>';
       return '<div class="sc-dock__ctx">' + who + (note && note.textContent.trim() ? '<small class="v3p-dock-why">' + esc(note.textContent.trim()) + '</small>' : '') + '</div>' + slip;
     }
     return '<div class="sc-dock__ctx">' + who + (sub ? '<small data-v3p-combo>' + esc(sub) + '</small>' : '') + '</div>' + slip;
@@ -3311,7 +3311,7 @@
       '%</dd></div></dl><small>' + note + '</small></div>';
   }
   /* The server keeps its own sentence: Auto-build reads it word for word. Here a soccer or tennis line only says that it has no stake. */
-  function zeroWords(r,text){const name={soccer:'soccer',tennis:'tennis'}[r&&r.sport];return name?String(text).replace('The model allocated 0U to this line.','This '+name+' line is shown without a stake.'):text;}
+  function zeroWords(r,text){if(window.scoutSize&&scoutSize.on())return scoutSize.words(String(text)).trim();const name={soccer:'soccer',tennis:'tennis'}[r&&r.sport];return name?String(text).replace('The model allocated 0U to this line.','This '+name+' line is shown without a stake.'):text;}
   function gradeRead(r, side, ref) {
     var sc = r.scout || {}, o = r.offer || {}, v = sc.validation || {}, z = sc.sizing || {};
     // Native CS2 can publish a grade or Lean without an allocation. Those
@@ -3335,6 +3335,7 @@
     var priceExplained = price && z.reason === 'entry_price' && ref.decided <= ref.be + .0000005;
     var status = sized || research ? '0U' : '';
     if (price && sc.units === 0) status = '0U';
+    if (window.scoutSize && scoutSize.on()) { status = ''; message = scoutSize.words(message).trim(); }
     return '<div class="v3p-basis"><div><b>' + esc(price ? 'Price check' : source) + '</b>' +
       (status ? '<b class="sc-num">' + status + '</b>' : '') + '</div>' + (message ? '<p>' + esc(message) + '</p>' : '') +
       (sized && sc.stake_reason && !priceExplained ? '<p>' + esc(zeroWords(r, sc.stake_reason).replace(/\s*Stake 0U\.$/, '')) + '</p>' : '') +

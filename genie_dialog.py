@@ -14,6 +14,7 @@ from datetime import datetime
 
 import genie_conversation
 import genie_scoring
+import units_all
 import workspace_genie as g
 
 _SIDES = ("over", "under")
@@ -633,6 +634,7 @@ class Turn:
                 return self.free(doc, reason or "I don’t have matching game results for the app and period on this line. I can check the saved forecast instead.")
         if topic in ("pick", "grade") and self.focus == "risk" and self.prev.get("topic") == "history" and self.prev.get("n"):
             doc, _ = _history_window(doc, "history", self.prev["n"])
+        doc = units_all.printed_doc(doc)            # a sentence about the line names the size its card prints
         out = g.answer(doc, self.board_question if topic in _BOARD else self.question, self.side, self.topics)
         if not out["matched"]:
             out["reply"] = out["sentences"]
@@ -847,7 +849,7 @@ def _distance(proj, line):
 
 
 def _pick(doc, turn, sources):
-    rec = doc["record"]
+    rec = units_all.as_printed(doc["record"])
     name, stat = _subject(rec)
     s, offer = rec.get("scout") or {}, rec.get("offer") or {}
     own, line, side = s.get("side"), offer.get("line"), turn.side
@@ -874,7 +876,7 @@ def _pick(doc, turn, sources):
             # when present, and keep the exact sizing explanation with it.
             reason = str(s.get("stake_reason") or "")
             verdict = f"I’d pass on {name} at {at}."
-            if not re.search(r"\bstakes?\b", reason, re.I):
+            if not units_all.every_stake_on() and not re.search(r"\bstakes?\b", reason, re.I):
                 verdict += " There’s no stake on this line."
             reply = [verdict]
             if proj:

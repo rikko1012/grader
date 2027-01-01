@@ -8,6 +8,7 @@ os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless
 os.environ.setdefault("SCOUT_CLASSIC_BOARD", "1")   # the older tests read the old board (live: gone since Dec 24 2026, tests/test_no_classic_1224.py)
 os.environ.setdefault("SCOUT_RECORD_PAGE", "1")   # the older tests read the Public Record (live: gone since Dec 24 2026, tests/test_no_record_1224.py)
 os.environ.setdefault("SCOUT_BOARD_NOWAIT_1231", "0")   # the older tests pin "a withdrawal, a hold or a new panel retires the whole board" (live default is ON: tests/test_board_nowait_1231.py)
+os.environ.setdefault("SCOUT_EVERY_STAKE_0101", "0")   # the older tests pin "0U" and "no pick" words (live default is ON: tests/test_every_stake_0101.py)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os
 import sys

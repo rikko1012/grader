@@ -2183,6 +2183,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **(card_books.features() if card_books.on() else {}),   # bl-1222: rollback SCOUT_BOOKS_ON_CARDS=0
                                      **({"grade_every": True} if grade_every.enabled() else {}),     # ap-1: rollback SCOUT_GRADE_EVERY=0
+                                     **({"every_stake": True} if grade_every.enabled() and units_all.every_stake_on() else {}),   # everystake-0101 (owner Jan 1, 2027: every prop a unit and a grade): what the page prints; selection keeps the model stake
                                      **({"price_guard": True} if offer_sizing.enabled() else {}),
                                      **({"selection_price": True} if offer_sizing.selection_enabled() else {}),
                                      **({"ab_letters": True} if sq.letters_on() else {}),            # ab-page-0101: rollback SCOUT_AB_LETTERS_0101=0
