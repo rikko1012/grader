@@ -143,7 +143,7 @@ def answer(srv, sport, make):
     """-> the kept answer (send() sends it), or None = there is no board. make(srv, sport) -> (body, snapshot).
     cut-1231: where that would be "board_starting" or no board at all, the finished answer without what changed since (league_cut)."""
     import board_handoff
-    before, t0 = _READY.get(sport), time.monotonic()
+    before, t0 = _READY.get(sport), time.monotonic() if league_cut.on(sport) else None
     try:
         got, pending = _answer(srv, sport, make), None
     except board_handoff.NotYet as e:
