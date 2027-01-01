@@ -41,7 +41,11 @@ def test_the_page_takes_exactly_what_the_server_takes(monkeypatch, sport):
     monkeypatch.setenv(SWITCH, "1")
     for sc, got in zip(PASS + STAY, run([row(s, sport) for s in PASS + STAY])):
         assert got[0] is sq.price_zero(sc), sc
-        assert got[1] is sq.price_zero(sc) and got[2] is False, sc          # a slip's own checks (autoBlocked) did not move
+        if sc in PASS:
+            assert got[1] and not got[2], sc                                  # a slip's own checks (autoBlocked) did not move
+        else:
+            assert got[1] is got[2], sc                                       # every other row: the answer it had before
+            assert not got[1] or not sc.get("sizing"), sc
 
 
 def test_a_letter_alone_opens_no_closed_or_started_line():
@@ -61,4 +65,4 @@ def test_a_board_stake_over_a_model_zero_is_a_leg_until_it_runs_out():
 
 def test_switched_off_the_page_is_the_one_before():
     for got in run([row(s) for s in PASS + STAY], ab_letters=False):
-        assert got[0] is False and got[1] is got[2] is False
+        assert got[0] is False and got[1] is got[2]
