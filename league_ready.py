@@ -70,13 +70,8 @@ def _pub_changed(e, snap):
     """True when `snap` carries a newer NHL publication than prepared answer `e`."""
     if not e or not snap or snap.get("body") is None or snap.get("at", 0) < e["snap_at"]:
         return False
-    if snap.get("hold_rev", 0) != e.get("hold_rev", 0) or hash(snap["body"]) != e["src"]:
-        return True
-    if snap.get("built_at") is not None and e.get("built_at") is not None and snap["built_at"] != e["built_at"]:
-        return True
-    if snap.get("etag") and e.get("pub_etag") and snap["etag"] != e["pub_etag"]:
-        return True
-    return False
+    # Same bytes under a newer time stamp are no new board: the unchanged path renews its clocks.
+    return snap.get("hold_rev", 0) != e.get("hold_rev", 0) or hash(snap["body"]) != e["src"]
 
 
 def reset():
@@ -756,7 +751,7 @@ def _keep(srv, sport, body, snap, src, checked=None):
     if sport == "nhl":
         e.update(comparisons_end=comparisons_end, unknown_prices=unknown_prices)
         if follow_pub_on(sport):
-            e.update(built_at=snap.get("built_at"), pub_etag=snap.get("etag"), price_at=now)
+            e.update(price_at=now)
         if (comparison_snap and snap.get("price_due") and base
                 and base.endswith(b"}") and body.startswith(memoryview(base)[:-1])
                 and body[len(base)-1:len(base)+1] == b',"'):
@@ -973,10 +968,6 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
             now, e = time.time(), _READY.get(sport)
-            if follow_pub_on(sport):
-                latest_snap = _slot(sport)
-                if latest_snap and latest_snap.get("body") is not None and latest_snap.get("at", 0) > snap["at"]:
-                    snap = latest_snap
             # A member can finish newer hockey research while this warmer waits
             # for ONE. Never stamp the earlier snapshot onto that answer.
             older = sport == "nhl" and e is not None and snap["at"] < e["snap_at"]

@@ -1378,10 +1378,8 @@ def _publish_snapshot(sport, publication):
         import league_ready
         changed = previous.get("hold_rev", 0) != publication.get("hold_rev", 0)
         if not changed and league_ready.follow_pub_on("nhl"):
-            changed = (previous.get("built_at") != publication.get("built_at")
-                       or previous.get("etag") != publication.get("etag")
-                       or (previous.get("body") is not publication.get("body")
-                           and hash(previous.get("body")) != hash(publication.get("body"))))
+            changed = (previous.get("body") is not publication.get("body")
+                       and hash(previous.get("body")) != hash(publication.get("body")))
         if changed:
             league_ready.hockey_published(publication)
 
