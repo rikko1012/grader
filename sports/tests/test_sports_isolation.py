@@ -24,6 +24,8 @@ def _imports(path):
 _BOX_ADAPTERS = {"workspace_newsports", "player_research"}
 _GAME_PRICES = {"sports.game_books", "sports.games.store"}
 _CONTRACTS = {
+    "sports/tests/test_dfs_history_0101.py": {"workspace_newsports", "workspace_api"},
+    "sports/tests/test_dfs_rotation_rescue_0101.py": {"workspace_newsports"},
     # These fixtures independently verify the NHL wire and its member view.
     "tests/test_nhl_reverified_view_0101.py": {
         "sports.new_sports.current_quotes", "sports.new_sports.identity", "sports.new_sports.member",

@@ -557,6 +557,8 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
         if sport == "nhl" and nhl_named is not None:
             metrics["_nhl_named"] = doc["rows"], nhl_named
         seal_until = deadline
+        column_window = sport == "nhl" and os.getenv("SPORTS_NHL_PP_COLUMN_WINDOW_0101", "1") == "1"
+        compact_period = column_window and os.getenv("SPORTS_NHL_PP_PERIOD_SEAL_1231", "1") == "1"
         if remember and period_count and previous is None:
             metrics["_nhl_pp_compact"] = spare_periods
         if (reuse and nhl_finish is not None and len(bare) >= 400
@@ -629,18 +631,24 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                         if not log or not row.get("_games_matched") or any(log.get(k) for k in excluded):
                             continue
                         if time.monotonic() >= seal_until:
-                            if counts is not None and row.get("_nhl_full_finish"):
-                                counts["nhl_pp_full_seal_before"] = 1
+                            if counts is not None and (row.get("_nhl_full_finish") or compact_period):
+                                counts["nhl_pp_full_seal_before" if row.get("_nhl_full_finish")
+                                       else "nhl_pp_1p_seal_before"] = 1
                             break
-                        if compact_full and row.get("_nhl_full_finish"):
+                        # Both scopes use the same [stamp, at, lock, log] envelope.
+                        # Count the original serialized bytes once, retaining all
+                        # split evidence and the same two deadline checks.
+                        single_pass = compact_full if row.get("_nhl_full_finish") else compact_period
+                        if single_pass:
                             extra, size = _full_receipt(sport, at, entry[0], checked, log)
                         else:
                             stamp = wire.digest([sport, at, entry[0], checked, None, log])
                             extra = [stamp, checked, None, log]
                             size = _size(extra) - _size(None)
                         if time.monotonic() >= seal_until:
-                            if counts is not None and row.get("_nhl_full_finish"):
-                                counts["nhl_pp_full_seal_during"] = 1
+                            if counts is not None and (row.get("_nhl_full_finish") or compact_period):
+                                counts["nhl_pp_full_seal_during" if row.get("_nhl_full_finish")
+                                       else "nhl_pp_1p_seal_during"] = 1
                             break
                         sealed_pinned[id(row)] = extra, size
                         period_sealed |= bool(row.get("_nhl_period_finish"))
@@ -695,7 +703,9 @@ def _extras(doc, block, room, now, previous, directory, deadline, max_rows, lock
                 try:
                     columns.extend(nhl_pp_columns.batch(inputs, refs, bare, at, member._iso(now),
                                                        column_end, time.monotonic, _size,
-                                                       ordinary=nhl_finish is None, eligible=eligible))
+                                                       ordinary=nhl_finish is None, eligible=eligible,
+                                                       seal_until=seal_until if column_window else None,
+                                                       period_receipt=_full_receipt if compact_period else None))
                 except nhl_pp_columns.BAD:
                     columns.clear()
                 return {id(row) for _, _, _, row, _ in columns}

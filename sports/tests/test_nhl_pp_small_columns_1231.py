@@ -78,6 +78,9 @@ def test_no_columns_after_pin_loss_deadline_or_lock(board, monkeypatch, clock):
 
 def test_existing_batch_threshold_for_shorter_tails_and_larger_slates(board, monkeypatch):
     replay, offers, _ = board
+    # Exercise the small-slate rule in isolation. The separate large-slate
+    # period tail has its own full-coverage and deadline regressions.
+    monkeypatch.setenv("SPORTS_NHL_PP_PERIOD_TAIL_1231", "0")
     for size, offset in ((400, 169.5), (370, 199.5)):
         del offers[948 + size:]
         args = dict(ARGS, cut=747 + offset)

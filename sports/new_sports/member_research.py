@@ -1317,7 +1317,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                 seal = metrics.pop("_nhl_pp_columns")
                 ready_columns = seal(nhl_pp_columns.remaining(archived_games, waited, nhl_tail, events, players, memo),
                                      batch)
-                tick = time.monotonic()  # the batch may itself have consumed the remaining wall time
+            tick = time.monotonic()  # even a rejected prefix scan can consume the remaining time
         # Unproved rows retain their turn. Never reread an already proved
         # column. An earlier sibling lock still wins at publication.
         if ready_columns and not warm and id(row) in ready_columns and not row.get("source_lock"):

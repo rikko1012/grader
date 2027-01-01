@@ -1065,10 +1065,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             cfb_role.attach(root, doc, now, env, free_bytes() - 256, budget_s - (clock() - t0) - 1)
         except Exception as exc:                        # optional: ns-base-3's rows stand
             counts["cfb_role_unavailable"] = type(exc).__name__
+    dfs_private = None
+    if (rotation and env.get("SPORTS_CBB_DFS_BOXES_0101", "1") == "1"
+            and env.get("SCOUT_RESEARCH_1220") != "0"):
+        try:
+            from . import dfs_history
+            dfs_private = dfs_history.RotationBoxes(env)
+        except Exception:
+            pass
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
-                                free_bytes() - 256, budget_s - (clock() - t0))
+                                free_bytes() - 256, budget_s - (clock() - t0),
+                                **({"dfs": dfs_private} if dfs_private is not None else {}))
         except Exception as exc:
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
@@ -1247,6 +1256,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     if (reverified and not counts.get("research_unavailable") and not counts.get("history_read_errors")
             and budget_s - (clock() - t0) > .5):
         _append_reverified(doc, reverified, max_bytes, spare=lambda: budget_s - (clock() - t0) > .25, used=last_size)
+    # Fantasy-only and last of all. Only the original in-memory boxes can
+    # prove participation and knowledge time. No quota from a price or log.
+    if (sport == "cbb" and doc.get("research_boxes") and env.get("SPORTS_CBB_DFS_BOXES_0101", "1") == "1"
+            and budget_s - (elapsed := clock() - t0) > .25):
+        try:
+            from . import dfs_history
+            deadline = time.perf_counter() + .035 - (dfs_private.cost if dfs_private else 0)
+            instant = now + timedelta(seconds=elapsed)
+            dfs_history.publish(doc, box_logs, instant, max_bytes, measure, deadline=deadline)
+            if dfs_private is not None:
+                dfs_private.supplement(doc, box_logs, instant, max_bytes, measure, deadline)
+        except Exception:
+            pass  # No optional fantasy component may delay the existing board.
     return doc
 
 
@@ -1566,6 +1588,11 @@ def board(root, sport, env=None, now=None):
     bands = env.get("SCOUT_MODEL_BANDS", "1") == "1" and gate.grades_on(sport, env)
     price_faces = research_on and player_images.price_photos_on(env)
     key += (player_images.stamp(Path(root) / sport), bands, price_faces)
+    if sport == "cbb":
+        dfs_on = research_on and env.get("SPORTS_CBB_DFS_BOXES_0101", "1") == "1"
+        dfs_apps = tuple(p for p in ("prizepicks", "underdog") if dfs_on and
+                         env.get("SPORTS_CBB_ROTATION", "1") == "1" and gate._platform_on(p, env))
+        key += (dfs_on, dfs_apps)
     hit = _BOARD.get(sport)
     esports_key = valcod_board_key(root, sport, env)
     key += esports_key           # valcod-1220: a new / changed / expired cohort artifact re-gates
@@ -1583,6 +1610,20 @@ def board(root, sport, env=None, now=None):
         return 200, hit[1]
     public = regate(doc, env)
     public.pop("_nhl_full_pass", None)  # detached worker seals belong to the quote reader alone
+    if sport == "cbb" and not dfs_on:
+        public.pop("dfs_blocks", None)
+    elif sport == "cbb" and len(dfs_apps) < 2 and isinstance(public.get("dfs_blocks"), dict):
+        # Disabling a source also covers a retained pre-rollback document.
+        packet = public.pop("dfs_blocks")
+        try:
+            omitted = packet.get("rotation", {})
+            hidden = set(omitted) - {r["row_id"] for r in public["rows"] if r["offer"]["platform"] in dfs_apps}
+            keep = {k: v for k, v in packet["rows"].items() if k not in hidden}
+            if keep:
+                public["dfs_blocks"] = dict(packet, rows=keep,
+                    rotation={k: v for k, v in omitted.items() if k in keep}) if omitted else packet
+        except (KeyError, TypeError, AttributeError):
+            pass  # A malformed optional component must never take down a board.
     if sport == "nhl" and not named_on:
         public.pop("nhl_named_games", None)
     if sport == "nhl" and not reverified_on:
@@ -1641,9 +1682,13 @@ def validate(root, sport, q, env=None, now=None):
     rid, side = q.get("id"), q.get("side")
     if not isinstance(rid, str) or not _ID_RE.match(rid) or side not in ("over", "under"):
         return 400, {"error": "bad leg"}
+    live_nhl = sport == "nhl" and now is None
     now = now or datetime.now(timezone.utc)
     from .current_quotes import current
-    doc = current(root, sport, env, now)
+    doc = current(root, sport, env, None if live_nhl else now)
+    if live_nhl:
+        # A leg can lock while this request waits for the current hockey file.
+        now = datetime.now(timezone.utc)
     if doc is None:
         return 200, {"ok": False, "problems": ["stale"], "current": None}
     row = _find(doc, rid)

@@ -388,6 +388,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
     doc.pop("research_maps", None)
     doc.pop("research_boxes", None)
+    doc.pop("dfs_blocks", None)  # No fantasy estimate is renewed by a newer quote.
     doc.pop("game_teams", None)
     doc.pop("research_prices", None)
     doc.pop("nhl_named_games", None)  # Always give existing offers, prices and logs first claim.
@@ -438,6 +439,7 @@ def _cbb_base(base, captures, enabled, now):
 
 
 def current(root, sport, env, now=None):
+    live_nhl = sport == "nhl" and now is None
     now = m._instant(now) if now is not None else datetime.now(timezone.utc)
     numbers = sport != "cbb" or (env.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1"
                                  and os.environ.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1")
@@ -449,6 +451,10 @@ def current(root, sport, env, now=None):
         return base if numbers else _cbb_base(base, {}, False, now)
     directory = Path(root) / sport
     with _LOCKS[sport]:
+        # A waiting caller must evaluate the current generation after the
+        # previous reader finishes. Explicit replay clocks stay deterministic.
+        if live_nhl:
+            now = datetime.now(timezone.utc)
         prior = m._load_snapshot(root, sport)
         base = prior if m._fresh(prior, now) else None
         stamps = tuple((p, name, _stamp(directory / name)) for p, name in m.SNAPSHOTS)
@@ -551,7 +557,9 @@ def current(root, sport, env, now=None):
             if through and through.get("renew_cut") and not retrying:
                 # Never loop on a busy service. A second cut leaves a
                 # complete price-only board until the next generation.
-                cutoff = now.timestamp() + 1
+                # Start the cooldown at completion, not when the caller first
+                # queued. Otherwise the next waiter could retry immediately.
+                cutoff = (datetime.now(timezone.utc) if live_nhl else now).timestamp() + 1
         if cbb_file and result and result["counts"].get("awaiting_analysis"):
             result = cbb_refresh.restore(directory, result, prior, now)
         if college_file and captures and result and result["counts"].get("awaiting_analysis"):
