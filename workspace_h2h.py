@@ -95,8 +95,16 @@ def board_season(series, line, year=None):
     """{over, under, push, n, season} over this calendar year's results (CS2 and LoL seasons run by calendar year), or None."""
     if not isinstance(line, (int, float)):
         return None
+    fixed = year is not None
     year = str(year or datetime.now(timezone.utc).year)
-    vals = [s["value"] for s in series or [] if str(s.get("date") or "")[:4] == year and isinstance(s.get("value"), (int, float))]
+    def of(y):
+        return [s["value"] for s in series or [] if str(s.get("date") or "")[:4] == y and isinstance(s.get("value"), (int, float))]
+    vals = of(year)
+    if not vals and not fixed:
+        # New calendar year, nobody has played yet: keep the season that just ended, under its own year, until
+        # this player's first result of the new year.  Never mixes two years.
+        last = str(int(year) - 1)
+        vals, year = of(last), last
     t = _count(vals, line)
     return dict(t, season=year) if t else None
 

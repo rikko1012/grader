@@ -252,3 +252,16 @@ def test_hub_edge_cell_requires_the_slip_gate_and_the_empty_state_names_no_statu
     empty = js[js.index("function emptyReasons()"):js.index("function installCols()")]
     for banned in ("Board refresh failed", "Source not updated", "'Held'", "unavailableReason"):
         assert banned not in empty
+
+
+def test_a_new_year_keeps_last_season_until_the_first_result(monkeypatch):
+    import datetime as real
+    class Jan(real.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 1, 2, 0, tzinfo=tz)
+    monkeypatch.setattr(workspace_h2h, "datetime", Jan)
+    assert workspace_h2h.board_season(SER, 38.5) == {"over": 2, "under": 2, "push": 0, "n": 4, "season": "2026"}
+    played = SER + [{"date": "2027-01-01", "opponent": "Other", "value": 44}]
+    assert workspace_h2h.board_season(played, 38.5) == {"over": 1, "under": 0, "push": 0, "n": 1, "season": "2027"}
+    assert workspace_h2h.board_season(SER, 38.5, year=2027) is None
