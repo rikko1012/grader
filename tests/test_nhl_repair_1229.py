@@ -149,7 +149,10 @@ def test_normal_nhl_refresh_grace_does_not_start_a_worker(site, monkeypatch):
     assert not lr._RUNS and site["n"] == 1
 
 
-def test_cold_answer_superseded_during_first_pass_never_waits_twice(site, monkeypatch):
+@pytest.mark.parametrize("cut", ["1", "0"])
+def test_cold_answer_superseded_during_first_pass_never_waits_twice(site, monkeypatch, cut):
+    """cut-1231: the next board is made within the one wait of this reader (13 s, the page gives up at 15). "0" = refused at once, as before."""
+    monkeypatch.setenv("SCOUT_LEAGUE_CUT_1231", cut)
     monkeypatch.setenv("SCOUT_BOARD_HANDOFF", "1")
     monkeypatch.setattr(board_handoff, "first", lambda *_: None)
     monkeypatch.setattr(lr, "_RUNS", {})
@@ -161,6 +164,10 @@ def test_cold_answer_superseded_during_first_pass_never_waits_twice(site, monkey
         return answer
 
     monkeypatch.setattr(lr, "_keep", supersede)
+    if cut == "1":
+        got = site["get"]("nhl")
+        assert got is lr._READY["nhl"] and got["hold_rev"] == 2 and site["n"] == 2 and not lr._RUNS
+        return
     with pytest.raises(board_handoff.NotYet):
         site["get"]("nhl")
     assert site["n"] == 1 and not lr._RUNS

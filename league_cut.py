@@ -244,8 +244,10 @@ def _changes(before, after, sport=None):
         touched += both
         if x is not None:
             moved.append(game)
+    _skipped(bad, len(before))
     if len(out) > MOST * len(before):
         return None
+    bad = 0
     for k, x in after.items():
         if k in before:
             continue
@@ -270,7 +272,7 @@ def _changes(before, after, sport=None):
                 now.discard(_game(x))
         except Exception:                                    # noqa: BLE001 - counted above, unless it is the same unread line as ever
             continue
-    _skipped(bad, len(before) + len(after))
+    _skipped(bad, len(after))
     return frozenset(out), frozenset(people), frozenset(games | {g[0] for g in now})
 
 
