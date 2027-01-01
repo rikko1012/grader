@@ -23,6 +23,7 @@ _ACTOR = ("player_id", "event_id", "player", "team", "opponent", "role", "start"
 _OFFICIAL = ("event_id", "player_id")
 _WAITING = {("full_game", "goals"): ("Anytime Goalscorer", "Goals"),
             ("full_game", "assists"): ("Assists", "Assists"),
+            ("full_game", "blocked_shots"): ("Blocked Shots", "Blocked Shots"),
             ("full_game", "points"): ("Points", "Points"),
             ("full_game", "shots_on_goal"): ("Shots on Goal", "Shots On Goal")}
 
