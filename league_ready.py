@@ -169,6 +169,15 @@ def _instead(srv, sport, make, before, pending, t0):
     import board_handoff
     import board_nowait
     got = _overtaken(srv, sport, before) or league_cut.serve(srv, sport, (before,))
+    if got is not None and before is None and pending is not None and sport not in _RUNS:
+        # The first board after a start goes out short: the complete one is begun now, not when the next reader comes.
+        try:
+            with board_nowait.within(0):
+                _first(srv, sport, make, time.time(), repair=True)
+        except board_handoff.NotYet:
+            pass
+        except Exception:                                           # noqa: BLE001 - this reader has his board
+            STATS["errors"] += 1
     if got is not None or pending is None:
         return got
     # Nothing of it can be sent. The page waits 15 s: so does its reader, nearly, for the board that is being made.

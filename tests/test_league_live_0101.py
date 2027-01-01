@@ -259,7 +259,9 @@ def test_the_first_board_after_a_start_was_overtaken(live_waits, what):  # noqa:
     status, doc, took = timed(e)
     assert status == 200 and took < 9
     if what == "a line left":
-        assert gone not in set(map(key, doc["records"]))
+        assert gone not in set(map(key, doc["records"])) and doc["partial"] == 1 and e.sport in lr._RUNS     # the complete one is being made
+        status, doc, took = timed(e)
+        assert status == 200 and took < 1.5 and "partial" not in doc and gone not in set(map(key, doc["records"]))
     else:
         assert "partial" not in doc
 
