@@ -157,6 +157,11 @@ def stop(srv, folder, end=os._exit, nap=time.sleep):
             print(f"stop: saved {[r['sport'] for r in done]} in {time.monotonic() - t0:.2f} s", flush=True)
         except Exception:                                # noqa: BLE001 - the next start is then as before
             traceback.print_exc()
+        try:
+            import boot_boards
+            boot_boards.flush(max(0.1, SAVE_S - (time.monotonic() - t0)))
+        except Exception:                                # noqa: BLE001
+            pass
     try:
         t = threading.Thread(target=work, name="stop-save", daemon=True)
         t.start()

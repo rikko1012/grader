@@ -9487,6 +9487,11 @@ if __name__ == "__main__":
     threading.Thread(target=_serve, daemon=True, name="http").start()
     print(f"cs2_scout running on {HOST}:{PORT} - open http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
     board_handoff.load(DATA_DIR)                      # the boards of the process before this one, while they are honest
+    try:
+        import boot_boards
+        boot_boards.configure(DATA_DIR)
+    except Exception:
+        pass
     # sw-1 (SCOUT_SITE_WATCH, on unless "0"): the watch over both services: judges what they report about themselves every 5 minutes,
     # repairs a hung LoL / Dota worker or a missed settling run (SCOUT_SITE_WATCH_REPAIR), keeps what is wrong in site_watch.json.
     # Not one of the steps in `later`: it writes this start down now, and a site that keeps restarting never gets to the end of them
