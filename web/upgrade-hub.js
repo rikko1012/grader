@@ -6381,7 +6381,10 @@ export function mount(C) {
       const kept=!!H.batch?.slips?.length;
       const said=e.status===503&&e.doc?.code==='lines_changed'?'Lines changed during the final check. Tap Generate slips for current lines.'
         :e.status===429?'You have built a lot of batches in the last minute. Wait a minute, then try again.'
-        :e.status||['TypeError','AbortError','TimeoutError'].includes(e.name)?'Could not verify current offers. Your draft was kept. Try again.':e.message;
+        /* the server's own sentence when it gave one; a build that ran past the wait says that, not that offers could not be verified */
+        :e.status&&typeof e.doc?.error==='string'&&e.doc.error.length<=160&&/^[A-Z]/.test(e.doc.error)?e.doc.error+' Your draft was kept.'
+        :['AbortError','TimeoutError'].includes(e.name)?'The build took longer than 45 seconds, so Grader stopped waiting. Nothing was built and your draft was kept. Try again in a moment.'
+        :e.status||e.name==='TypeError'?'Could not verify current offers. Your draft was kept. Try again.':e.message;
       status.textContent=said+(kept?' Your earlier batch stays below with its status.':'');
       /* a phone's bar shows one line of it: the whole reason is in the form too */
       const why=$('hub-generation-why');if(why&&!why.querySelector('.h-elig-short'))why.insertAdjacentHTML('afterbegin',`<p class="h-elig-short h-gen-said">${esc(said)}</p>`);

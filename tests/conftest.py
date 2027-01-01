@@ -43,6 +43,7 @@ def no_live_prizepicks(monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_DOTA_PP_DIRECT", "0")
     import card_ready                                  # slow-1231: a test's slow reads never reach the repo folder
     monkeypatch.setattr(card_ready, "_slow_path", lambda: tmp_path / "slow_cards.json")
+    monkeypatch.setenv("SCOUT_AB_LETTERS_0101", "0")   # Auto-build's letters rule (live default ON): tests/test_ab_letters_0101.py turns it on
     monkeypatch.setenv("SPORTS_SEL1", "0")      # sel-1 (live default ON): sports/tests/test_sel1_1217.py turns it on
     for k in ("SPORTS_SETTLE_CURRENT_REVISION", "SPORTS_FIX_PRIOR_GAMES", "SPORTS_FIX_PROJ_MEAN", "SPORTS_FIX_POS_ORDER",
               "SPORTS_FIX_CRAWL_RETRY", "SPORTS_NFL_SNAPS_KEEP", "SPORTS_ATTACH_IDENTITY", "SPORTS_POOL_BOARD_MODEL",

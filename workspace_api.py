@@ -350,6 +350,18 @@ def reset():
     _SNAP.update(at=0.0, body=None, hold_rev=0, held_stats=0, index={}, props={}, research_cards={}, personal=frozenset(), last={}, doc=None, gen=0, feeds={})
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
+    t = _LAG_RUN[0]
+    if t is not None and t is not threading.current_thread():
+        t.join(20)                                    # tests: a pool in the making never lands in the next test
+    with _LAG_LOCK:
+        for ev in _LAG_FLIGHT.values():
+            ev.set()
+        _LAG_FLIGHT.clear()
+        _LAG_DUE.clear()
+        _LAG_HAND.clear()
+    _LAG.clear()
+    _LAG_WANT.clear()
+    LAG_STATS.update(served=0, made=0, errors=0, waited=0, dropped=0, last={})
     _SLIP_POOL.clear()
     _SLIP_RESERVE.clear()
     _LAST_BANDS.clear()
@@ -1289,7 +1301,7 @@ def _recommendation_scout(sport, raw, side, now):
     return sc if research or units_all.approved(sc) else None
 
 
-def _expansion_model_hold(sport, raw):
+def _expansion_model_hold(sport, raw, *, letters=False):
     """A native letter can have an explicit model hold only on its member copy.
     Rolling back the optional selection check must not reopen that offer. A
     zero alone is not a hold under the independent letter and reserve rules.
@@ -1302,8 +1314,8 @@ def _expansion_model_hold(sport, raw):
     if (not offer_sizing.value_enabled() or s.get("ga") or s.get("ap")
             or s.get("grade") not in sq.EXPANSION_GRADES):
         return False
-    member = grade_every.member_row(sport, raw)
-    return (member.get("scout") or {}).get("no_stake") == "model_hold"
+    member = (grade_every.member_row(sport, raw).get("scout") or {})
+    return member.get("no_stake") == "model_hold" and not (letters and sq.price_zero(member))
 
 
 def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=False):
@@ -1312,14 +1324,16 @@ def _check_one(srv, l, snap, feeds, now, allowed, *, automated=False, generated=
     if not automated:
         return result
     import offer_sizing
-    priced = offer_sizing.selection_enabled()
+    # Only a leg the slip generator made follows its letters rule (SCOUT_AB_LETTERS_0101). Prop of the Day (automated, never generated)
+    # and every other automated check keep the offered-price decision and its _recommendation_units exactly as before.
+    priced = sq.priced(letters=True) if generated else offer_sizing.selection_enabled()
     if (not priced and l["sport"] not in sq.EXPANSION_SPORTS) or not result.get("ok"):
         return result
     x = result.get("_x")
     try:
         rec = x if "_every" in result else _leg_record(l["sport"], x)
         if not priced:
-            if not _expansion_model_hold(l["sport"], rec):
+            if not _expansion_model_hold(l["sport"], rec, letters=generated):
                 return result
             sc = None
         else:
@@ -1415,8 +1429,26 @@ def _expire_checked(deadlines, entries, at):
             entry.pop("slip_header", None)
 
 
-def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False):
-    """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all."""
+def _track_generated(srv, l, snap, feeds, now, allowed):
+    """Letters rule (SCOUT_AB_LETTERS_0101): Track of a pick Auto-build made on a letter the price check alone put at 0U. A member's own
+    check keeps no such line (it has no stake of its own) and answered "No graded forecast" after the slip was built and shown.
+    -> Auto-build's own final check of this leg when it passes and the board prints exactly such a letter (the receipt keeps the
+    board's 0U), else None: the member's own check stands, as before. Never asked with the switch at 0."""
+    if not sq.letters_on() or not (l["sport"] in NEW_SPORTS or gen_sports.board_on()):
+        return None
+    try:
+        got = _check_one(srv, l, snap, feeds, now, allowed, automated=True, generated=True)
+    except (LookupError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+    x = got.get("_x") if isinstance(got, dict) else None
+    if not x or not got.get("ok") or "_every" not in got or not isinstance(x, dict) or not sq.price_zero(x.get("scout")):
+        return None
+    return got
+
+
+def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automated=False, track=False):
+    """The five checks for every leg and entry, each leg by its own sport. Raises LookupError when a CS2 leg has no board at all.
+    track: the member pressed Track (post_track): see _track_generated."""
     # Replay an explicitly supplied clock while still counting time spent checking.
     offset = now.timestamp() - time.time() if now is not None else 0
     now = now or datetime.now(timezone.utc)
@@ -1432,6 +1464,8 @@ def run_check(srv, member, legs, entry_types, now=None, allowed=None, *, automat
                                           **({"generated": True} if l["sport"] in NEW_SPORTS or gen_sports.board_on() else {}))
         else:
             results[l["id"]] = _check_one(srv, l, snap, feeds, now, allowed)
+            if track and not results[l["id"]].get("ok"):
+                results[l["id"]] = _track_generated(srv, l, snap, feeds, now, allowed) or results[l["id"]]
     _dup_checks(legs, results, st, member)
     entries = {}
     deadlines = list(_entry_deadlines(legs, results))
@@ -4663,6 +4697,246 @@ class _MixedSources(dict):
     """Private cuts for one top build, before the first leg is selected."""
 
 
+# ab-lag-0101 (AUTOBUILD_LAG, default on; "0" = every member waits for the new pool, as before). Live Jan 1: a new NFL board or a new
+# grading of it (29 MB, about 7,800 PrizePicks + Underdog rows, every 1-2 minutes) cost the member who pressed Generate next the whole
+# pool, 26-34 s, while the page gave up after 15 s; a build that did finish was then refused (503 lines_changed) because the board had
+# moved on meanwhile. Now the last finished pool of a sport stays the one members read while ONE background thread makes the next
+# (one sport at a time, so a crowd never starts more than one), and only inside these bounds: it is still the pool in memory, its
+# snapshot is inside the sport's own age rule, its apps answer as they did, the new pool has been in the making for less than
+# LAG_MAX_S, and every one of its legs stands unchanged on the newest board (a leg whose line or read moved is left out; none left =
+# the member waits as before). A member first waits LAG_GRACE_S for the new pool, so a small board is read exactly as before. The
+# answer is the one a member got a moment earlier from that same pool; the page rechecks every line before it shows a slip, as always.
+# CS2, LoL and Dota keep the old path (small boards; the CS2 pool keeps no earlier board).
+LAG_SPORTS = ("nba", "nfl", "soccer", "tennis") + NEW_SPORTS
+LAG_GRACE_S = 1.0                       # a member's build waits at most this long, all its sports together, for pools being made
+LAG_MAX_S = 90                          # the next pool in the making for longer than this: members wait for it, as before
+LAG_AGE_S = 120                         # = POOL_MAX_AGE_S: a last pool whose snapshot was last seen current longer ago is never read
+LAG_WANT_S = 900                        # a sport a member built from within this time is kept current by the warm thread
+_LAG = {}                               # sport: {"snap": the snapshot its pool in memory was made from, "hit": that pool, "mark", "new_at"}
+_LAG_FLIGHT, _LAG_DUE, _LAG_WANT = {}, deque(), {}
+_LAG_HAND = {}                          # sport: the board the member who started the next pool has just read (no second board read for it)
+_LAG_LOCK, _LAG_TL, _LAG_RUN = threading.Lock(), threading.local(), [None]
+LAG_STATS = {"served": 0, "made": 0, "errors": 0, "waited": 0, "dropped": 0, "last": {}}      # /admin/timings
+
+
+def lag_on():
+    return os.environ.get("AUTOBUILD_LAG", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _lag_grace():
+    try:
+        return max(0.0, float(os.environ.get("AUTOBUILD_LAG_GRACE_S", LAG_GRACE_S)))
+    except ValueError:
+        return LAG_GRACE_S
+
+
+def _lag_note(sport, snap, hit):
+    """A pool was made: it and the snapshot it came from are what members read until the next one is finished."""
+    if sport in LAG_SPORTS and lag_on():
+        _LAG[sport] = {"snap": {k: v for k, v in snap.items() if k not in ("_selection", "_pool_table", "_joined_receipt")}, "hit": hit,
+                       "mark": grade_every.mark(sport), "new_at": None}
+    else:
+        _LAG.pop(sport, None)
+
+
+def _lag_ok(sport, old, live, now):
+    hit, snap = old["hit"], old["snap"]
+    if hit is not _SLIP_POOL.get(sport) or hit[-1] != sq.source_holds_on():
+        return False
+    at = snap.get("at")
+    if not isinstance(at, (int, float)) or now - at > LAG_AGE_S or _gen_aged(sport, snap, now):
+        return False
+    if old["new_at"] is not None and now - old["new_at"] > LAG_MAX_S:
+        return False
+    return _gen_feeds(snap) == _gen_feeds(live) and snap.get("ua") == live.get("ua", snap.get("ua"))
+
+
+def _lag_sig(x):
+    """What a leg was picked from, as far as its index row says: the offer's revision, its line and sides, and the read behind it."""
+    if not isinstance(x, dict):
+        return x
+    rec = x.get("rec")
+    if isinstance(rec, (bytes, str)):
+        return (x.get("rev"), x.get("read_rev"), x.get("fid"), x.get("g")) if x.get("rev") else rec
+    if isinstance(rec, dict):
+        o, sc = rec.get("offer") or {}, rec.get("scout") or {}
+        return (o.get("revision"), o.get("line"), tuple((o.get(k) or {}).get(f) for k in ("over", "under") for f in ("offered", "payout", "price")),
+                sc.get("read_rev"), sc.get("side"), sc.get("grade"), sc.get("units"), sc.get("no_stake"), (rec.get("state") or {}).get("kind"),
+                rec.get("slip_ok"), (rec.get("event") or {}).get("start"))
+    return x
+
+
+def _lag_same(legs, was, now_):
+    """The legs of the last pool that stand unchanged on the newest board. A line only the apps' newest lists have is in neither index:
+    workspace_listings.drop_legs reads it live (_held_legs)."""
+    if was is now_ or not legs:
+        return legs
+    kept = []
+    for l in legs:
+        k = (l["book"], l["row_id"])
+        a, b = was.get(k), now_.get(k)
+        if a is b or (a is not None and b is not None and _lag_sig(a) == _lag_sig(b)):
+            kept.append(l)
+    return kept
+
+
+def _lag_kick(srv, sport, snap=None):
+    """One background build of this sport's pool from its newest board -> the event set when it is done. One sport at a time.
+    snap: the board the asking member has just read (through its adapter, so with every freshness rule applied): the pool is made from
+    it and the board is not read a second time (tests/test_generate_publication_1226.py). The warm thread passes none: the board is read."""
+    with _LAG_LOCK:
+        ev = _LAG_FLIGHT.get(sport)
+        if ev is None:
+            ev = _LAG_FLIGHT[sport] = threading.Event()
+            _LAG_DUE.append(sport)
+            if snap is not None:
+                _LAG_HAND[sport] = {k: v for k, v in snap.items() if not k.startswith("_")}
+            else:
+                _LAG_HAND.pop(sport, None)
+            if _LAG_RUN[0] is None:
+                t = threading.Thread(target=_lag_run, args=(srv,), name="autobuild-pools", daemon=True)
+                _LAG_RUN[0] = t
+                try:
+                    t.start()
+                except (RuntimeError, OSError):            # no thread to be had: the member makes the pool, as before
+                    _LAG_RUN[0] = None
+                    _LAG_DUE.clear()
+                    _LAG_HAND.clear()
+                    del _LAG_FLIGHT[sport]
+                    LAG_STATS["errors"] += 1
+                    ev.set()
+    return ev
+
+
+def _lag_run(srv):
+    while True:
+        with _LAG_LOCK:
+            if not _LAG_DUE:
+                _LAG_RUN[0] = None
+                return
+            sport = _LAG_DUE.popleft()
+            snap = _LAG_HAND.pop(sport, None)
+        t = time.perf_counter()
+        try:
+            if snap is None:
+                snap = _sport_snap(srv, sport)
+            if snap is not None:
+                table = _slip_table(srv)
+                hit = _SLIP_POOL.get(sport)
+                if not (_pool_matches(hit, snap, sport) and hit[1] is table):
+                    _slip_pool_of(dict(snap), sport, table, None, srv)
+                    LAG_STATS["made"] += 1
+                    LAG_STATS["last"][sport] = round(time.perf_counter() - t, 3)
+        except Exception as e:                            # noqa: BLE001 - members wait for their own build, as before
+            LAG_STATS["errors"] += 1
+            print("[ab-lag]", sport, "pool not made:", type(e).__name__, str(e)[:120], flush=True)
+        finally:
+            with _LAG_LOCK:
+                ev = _LAG_FLIGHT.pop(sport, None)
+            if ev is not None:
+                ev.set()
+
+
+def _lag_pool(srv, sport, snap, table, books):
+    """(legs, why) read from the last finished pool without waiting for the one in the making (snap then names that pool's own
+    snapshot), or None: the usual path, which finds the pool current or makes it."""
+    if sport not in LAG_SPORTS or not lag_on():
+        return None
+    _LAG_WANT[sport] = time.time()
+    old, hit = _LAG.get(sport), _SLIP_POOL.get(sport)
+    if not old or old["hit"] is not hit:
+        return None                                       # nothing finished to read: this member makes the pool, as before
+    current = _pool_matches(hit, snap, sport) and hit[1] is table
+    if not current:
+        if hit[1] is not table and table is not _slip_table(srv):
+            return None                                   # a table that is not the shared one now: its pool is made for it, as before
+        ev = _lag_kick(srv, sport, snap)
+        until = getattr(_LAG_TL, "until", None)
+        left = _lag_grace() if until is None else min(_lag_grace(), until - time.monotonic())
+        if left > 0 and not ev.is_set():
+            LAG_STATS["waited"] += 1
+            ev.wait(left)
+        old, hit = _LAG.get(sport), _SLIP_POOL.get(sport)
+        if not old or old["hit"] is not hit:
+            return None
+        current = _pool_matches(hit, snap, sport) and hit[1] is table
+    if current:
+        at = snap.get("at")
+        if isinstance(at, (int, float)) and at > (old["snap"].get("at") or 0):
+            old["snap"]["at"] = at                        # the board of this pool was seen current again just now
+        if not _SLIP_LOCKS[sport].locked():
+            return None                                   # the usual path answers at once
+        books.update(hit[4])                              # a newer pool is in the making: this one is read beside it
+        return _pool_result(sport, snap, hit)
+    now = time.time()
+    if old["new_at"] is None:
+        old["new_at"] = now
+    if not _lag_ok(sport, old, snap, now):
+        return None
+    # the newest board goes into the batch's stamp: a batch read from the last pool is retired by every newer board, and one made
+    # before this board came in (its legs never compared with it) is never handed on as if it had been
+    was, live, mark, new = old["snap"], snap.get("index") or {}, old["mark"], _gen_revision(snap)
+    newest = _gen_slot(sport)
+    if newest and newest.get("body") is not None and _pool_matches(hit, newest, sport):
+        live, mark, new = was.get("index") or {}, grade_every.mark(sport), None      # this pool is the newest board's own (only the table is newer, or this member's copy older)
+    legs = _held_legs(sport, hit[2])
+    same = _lag_same(legs, was.get("index") or {}, live)
+    if legs and not same:
+        return None                                       # every pick moved: nothing to read from the last pool
+    keep = {k: snap[k] for k in ("_selection",) if k in snap}
+    snap.clear()
+    snap.update(was, _ab_lag=hit, _ab_mark=mark, _ab_live=live, _ab_new=new, **keep)
+    books.update(hit[4])
+    why = _pool_result(sport, snap, hit)[1]
+    LAG_STATS["served"] += 1
+    if len(same) != len(legs):
+        LAG_STATS["dropped"] += len(legs) - len(same)
+        why = dict(why, stale=why.get("stale", 0) + len(legs) - len(same))
+    return same, why
+
+
+def _lag_slot(sport):
+    """The publication a cached batch of this sport is checked against: the newest board, or - while its pool is still in the making -
+    the board of the last finished pool (the very one _lag_pool reads)."""
+    live = _gen_slot(sport)
+    if sport not in LAG_SPORTS or not lag_on():
+        return live
+    old, hit = _LAG.get(sport), _SLIP_POOL.get(sport)
+    if not old or old["hit"] is not hit or not live or live.get("body") is None:
+        return live
+    try:
+        if _pool_matches(hit, live, sport) or not _lag_ok(sport, old, live, time.time()):
+            return live
+    except (KeyError, TypeError, IndexError):
+        return live
+    return dict(old["snap"], _ab_lag=hit, _ab_mark=old["mark"], _ab_new=_gen_revision(live))
+
+
+def keep_lag_pools(srv):
+    """The warm thread's look: a sport members built from lately whose board or grades moved on gets its next pool started now, before
+    a member asks. Reads no board and waits for nothing. -> the sports started."""
+    if not lag_on():
+        return []
+    now, table, out = time.time(), None, []
+    for sport in LAG_SPORTS:
+        if now - _LAG_WANT.get(sport, 0) > LAG_WANT_S:
+            old = _LAG.get(sport)
+            if old and (_gen_slot(sport) or {}).get("body") is not old["snap"].get("body"):
+                _LAG.pop(sport, None)                     # nobody builds from it any more: its earlier board is not kept
+            continue
+        try:
+            snap, hit = _gen_slot(sport), _SLIP_POOL.get(sport)
+            if not snap or snap.get("body") is None or not hit or _gen_aged(sport, snap, now):
+                continue
+            table = table or _slip_table(srv)
+            if not (_pool_matches(hit, snap, sport) and hit[1] is table):
+                _lag_kick(srv, sport)
+                out.append(sport)
+        except Exception:                                 # noqa: BLE001 - left to a member's build
+            LAG_STATS["errors"] += 1
+    return out
+
+
 def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, view_cuts=None):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
     snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30).
@@ -4680,7 +4954,9 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
         sources[sport] = snap
     books, aged = {}, {}
     staged = isinstance(sources, _MixedSources) and view_cuts is None and sport in AGED_SPORTS
-    got = _slip_pool_of(snap, sport, table, books, srv, staged=staged)
+    got = _lag_pool(srv, sport, snap, table, books) if view_cuts is None else None
+    if got is None:
+        got = _slip_pool_of(snap, sport, table, books, srv, staged=staged)
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
     if sport in AGED_SPORTS and aged_out_on():
@@ -4825,10 +5101,12 @@ def _pool_matches(hit, snap, sport, grades=True):
     board, so nothing old stays in memory. A build that already holds the pool's legs asks without them (_reserve_legs)."""
     if not hit or hit[0] is not snap["body"] or hit[-1] != sq.source_holds_on() or hit[-2] != _gen_feeds(snap):
         return False
+    if snap.get("_ab_lag") is hit:                  # ab-lag-0101: the last finished pool, read with the grades it was made from
+        grades = False
     if grades and sport not in NEW_SPORTS and len(hit) > 6 and hit[6] != (grade_every.mark(sport) if gen_sports.board_on() else "off"):
         return False
     if sport in NEW_SPORTS:                         # gen-1: made from the board as members read it, so also from these very grades
-        return len(hit) > 5 and hit[5] == grade_every.mark(sport)
+        return len(hit) > 5 and (snap.get("_ab_lag") is hit or hit[5] == grade_every.mark(sport))
     # Private version proofs may change while the displayed bytes are reused.
     if sport == "cs2":
         return len(hit) > 5 and hit[5] == (snap.get("gen"), id(snap.get("index")))
@@ -4950,7 +5228,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 if (sport == "cs2" and rec["state"]["kind"] == "ok" and rec["scout"].get("side")
                         and not gen_sports.readable(sport, x, raw, rec)):
                     rec = dict(rec, gen_why="no_forecast")
-                if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x)):
+                if sport in ("nba", "nfl") and (why := sq.source_exclusion(rec, x, letters=True)):
                     rec = dict(rec, gen_why=why)
                 if sport in ("nba", "nfl") and x.get("ab_profile"):
                     rec = dict(rec, _ab_profile=x["ab_profile"])
@@ -4974,7 +5252,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 if laid:                                   # and the lines only the apps' newest lists have
                     more, extra = gen_sports.listed(sport, laid, now)
                     recs = recs + more
-        if offer_sizing.selection_enabled():
+        if sq.priced(letters=True):
             # Do this after the shared and listing-only rows have been added.
             # The presentation layer also serves cards, saved views and manual
             # receipts. It must never inherit this more restrictive pool.
@@ -4986,7 +5264,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                 recs[i] = offer_sizing.for_selection(candidate, original)
         elif sport in sq.EXPANSION_SPORTS:
             for i, (_, raw) in enumerate(rows):
-                if _expansion_model_hold(sport, raw):
+                if _expansion_model_hold(sport, raw, letters=True):
                     recs[i] = dict(recs[i], gen_why="no_stake")
         del rows
         feed_states = _gen_feeds(snap)
@@ -5025,6 +5303,7 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
                  else snap.get("index") if sport in ("nba", "nfl") else None)
         _SLIP_POOL[sport] = (body, table, legs, why, books, proof,
                              *(() if sport in NEW_SPORTS else (made if gen_sports.board_on() else "off",)), feed_states, sq.source_holds_on())
+        _lag_note(sport, snap, _SLIP_POOL[sport])
         _pool_time(sport, laps + [time.perf_counter()])
         if books_out is not None:
             books_out.update(books)
@@ -5089,6 +5368,8 @@ def _reserve_legs(sources):
         if "_joined_receipt" in snap and (len(spare) != 3 or spare[2] is not snap["_joined_receipt"]):
             continue
         got = _held_legs(sport, spare[1])
+        if "_ab_lag" in snap:
+            got = _lag_same(got, snap.get("index") or {}, snap.get("_ab_live") or {})
         out += _aged_out(snap, sport, got, {})[0] if aged_out_on() else got
     return out
 
@@ -5100,7 +5381,10 @@ def _fill_legs(sources):
         snap, hit, spare = sources.get(sport), _SLIP_POOL.get(sport), _SLIP_RESERVE.get(sport)
         if (snap is not None and spare and _pool_matches(hit, snap, sport)
                 and hit[2] is spare[0] and snap.get("_pool_table", hit[1]) is hit[1]):
-            out += _aged_out(snap, sport, _held_legs(sport, spare[1]), {}, max_age=gen_sports.MAX_AGE_S)[0]
+            got = _held_legs(sport, spare[1])
+            if "_ab_lag" in snap:
+                got = _lag_same(got, snap.get("index") or {}, snap.get("_ab_live") or {})
+            out += _aged_out(snap, sport, got, {}, max_age=gen_sports.MAX_AGE_S)[0]
     return out
 
 
@@ -5463,13 +5747,13 @@ def _why_not_leg(snap, sport, book, rid):
         rec = raw or (gen_sports.row_of(sport, x) if sport in NEW_SPORTS else record_of(x) if sport == "cs2" else x if sport == "dota"
                       else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
         now = datetime.now(timezone.utc)
-        code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True)
+        code = sq.exclusion(rec, now, feeds=snap.get("feeds") or {}, research_ok=True, letters=True)
         if code is None and sport == "cs2" and x is not None and not gen_sports.readable(sport, x, rec, rec):
             return "no_forecast"
         if code in gen_sports.OWN and sport not in NEW_SPORTS and gen_sports.board_on():          # gen-2: what the board shows for it is the reason
             new, why = gen_sports.board_row(sport, x, rec, snap)
             if new:
-                return sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True) or "stale"
+                return sq.exclusion(new, now, feeds=snap.get("feeds") or {}, research_ok=True, letters=True) or "stale"
             code = why or code
     except (KeyError, TypeError, ValueError, AttributeError):
         return "invalid"
@@ -5518,7 +5802,7 @@ def _gen_publication(sports, sources=None, parts=None):
         if sources is not None and sport in sources:
             snap = sources[sport]
         else:
-            snap = _gen_slot(sport)
+            snap = _lag_slot(sport)
         snap = snap or {}
         aged = _gen_aged(sport, snap, now)
         due = snap.get("price_due")
@@ -5527,7 +5811,8 @@ def _gen_publication(sports, sources=None, parts=None):
                view.get("full_at"), now < (view.get("stop") or 0)) if view else None
         feeds = _gen_feeds(snap)
         stamp.append((sport, *_gen_revision(snap),
-                      grade_every.mark(sport), feeds, app, aged, due is not None and now >= due))
+                      snap["_ab_mark"] if "_ab_lag" in snap else grade_every.mark(sport), feeds, app, aged, due is not None and now >= due,
+                      *((snap["_ab_new"],) if snap.get("_ab_new") is not None else ())))
     if parts is not None:
         parts.extend(stamp)
     return hashlib.sha256(repr(stamp).encode()).digest()
@@ -5550,6 +5835,7 @@ def _gen_changed(before, after):
                                       "age", "price_due"), 1):
                 if a[i] != b[i]:
                     return _gen_stop(name, a[0])
+            return _gen_stop("board", a[0])               # ab-lag-0101: only the newest board behind a batch read from the last pool moved
     return _gen_stop("publication")
 
 
@@ -5563,6 +5849,8 @@ def _gen_batch(doc, sports, sources, *, selected_slips=None, valid_until=None, p
             # The grade or feed can change without a body replacement.
             # Never stamp an old search with that newer publication.
             grade = grade_every.mark(sport) if sport in NEW_SPORTS or gen_sports.board_on() else "off"
+            if "_ab_lag" in snap:                         # ab-lag-0101: the grades that pool was made from
+                grade = snap["_ab_lag"][-3]
             if selected != (grade, _gen_feeds(snap), sq.source_holds_on()):
                 if parts is not None:
                     _gen_stop("pool", sport)
@@ -5697,6 +5985,15 @@ def _gen_read_order(sports, table):
 
 def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None, private=False):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
+    was = getattr(_LAG_TL, "until", None)
+    _LAG_TL.until = time.monotonic() + _lag_grace()      # ab-lag-0101: one short wait for pools in the making, all sports together
+    try:
+        return _generate_now(srv, o, ev_doc, log, mode, view, view_cuts=view_cuts, private=private)
+    finally:
+        _LAG_TL.until = was
+
+
+def _generate_now(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None, private=False):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
     legs, why, missing, filtered, snaps, stages, sources = [], {}, [], {}, {}, {}, {}
@@ -6203,7 +6500,7 @@ def gen_timings(n=60):
         return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
     return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
             "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")},
-            "pools": dict(POOL_TIMES), "selection_stops": list(GEN_STOPS)}
+            "pools": dict(POOL_TIMES), "selection_stops": list(GEN_STOPS), "lag": dict(LAG_STATS, on=lag_on(), last=dict(LAG_STATS["last"]))}
 
 
 def _advice_legs(d):
@@ -6396,7 +6693,7 @@ def post_track(h, srv, q, member, scratch, name, n):
         return h.send(200, {"ok": True, "slip_id": slip_id, "receipts": prev})
     et = d.get("entry_type")
     try:
-        res = run_check(srv, member, legs, {key: et if isinstance(et, str) else None}, allowed=access(h, srv, q))
+        res = run_check(srv, member, legs, {key: et if isinstance(et, str) else None}, allowed=access(h, srv, q), track=True)
     except LookupError:
         return h.send(503, {"error": "check_unavailable"})
     e = res["entries"].get(key) or {}
@@ -7267,6 +7564,7 @@ _WARM_OPTS = {"platform": "prizepicks", "type": "power", "slips": "2", "picks": 
 
 
 WARM_MORE = ("nba", "nfl", "lol")        # the other sports ticked by default on the page; CS2 is warmed first
+WARM_LAST = ("soccer", "tennis")         # ab-lag-0101: asked once at the end of the boot pass
 WARM_MORE_WAIT_S = 60                   # ... each asked again for at most this long while its board is not there yet
 WARM_YIELD_S = 60                       # a later stage waits at most this long for members' own builds to finish
 
@@ -7317,6 +7615,12 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
             asked += AUTOBUILD_WARM_POLL_S            # in 0.0 s), so asking once warmed nothing
     if gen_sports.on():
         stage("pool_newer", lambda: keep_pools(srv, read=True))
+    if lag_on():                                      # ab-lag-0101: soccer and tennis were left to the first member after every restart
+        for sport in WARM_LAST:
+            try:
+                stage("pool_" + sport, lambda s=sport: _slip_pool(srv, s, table))
+            except Exception:                         # noqa: BLE001 - left to a member's build
+                pass
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
     reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())
@@ -7375,6 +7679,7 @@ def autobuild_warm_forever(srv, sleep=time.sleep):
                     _POOLS_DUE.clear()                # before the look: a board that comes in meanwhile sets it again
                     autobuild_warm_refresh(srv)
                     keep_pools(srv)
+                    keep_lag_pools(srv)
                     community_keep(srv)
             except Exception:                         # noqa: BLE001 - the next pass tries again
                 AUTOBUILD_WARM["errors"] += 1

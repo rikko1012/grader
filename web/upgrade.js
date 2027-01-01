@@ -150,7 +150,10 @@
     // board refreshes. Keep its first request open, without slowing pages,
     // quick hints, account actions or any writes.
     const fullBook = body === undefined && path.startsWith("book-board?") && !/[?&]cursor=/.test(path);
-    const timeout = path.startsWith("sport-lines?") ? 7000 : (priceRead || fullBook) ? 30000 : 15000;
+    // An Auto-build answer can wait for one shared build of a large board (live Jan 1: 26-34 s, given up on here after 15 s and shown
+    // as offers that could not be verified). The build itself says when it is slow (generateBatch); nothing is asked twice.
+    const slipBuild = /^(?:generate|ev-slips)\?/.test(path) || path.startsWith("generate-view?");
+    const timeout = path.startsWith("sport-lines?") ? 7000 : slipBuild ? 45000 : (priceRead || fullBook) ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
@@ -1510,6 +1513,9 @@
       if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 200).join(","));   /* member market filter */
       if (opts.mode) { q.set("mode", opts.mode); for (const k of ["window", "game", "around"]) if (opts[k]) q.set(k, String(opts[k])); }   /* bm-1 */
       let doc;
+      /* a build that is still running says so, and says for how long it will be waited for (api: 45 s), instead of ending as an error */
+      const slow = progress ? [setTimeout(() => progress("Still building from the current lines…"), 6000),
+        setTimeout(() => progress("Still building. A large board is being read; Grader waits up to 45 seconds for it."), 18000)] : [];
       try { if (opts.source === 'ev') {
         for (const [k,v] of new URLSearchParams(opts.evQuery || '')) q.set(k,v);
         q.set('app',platform);q.set('entry',entryType);q.set('n',String(size));
@@ -1524,9 +1530,11 @@
           throw new Error('One or more lines have changed. Refresh the board to build again.');
       } else doc = await api((opts.source === 'ev' ? 'ev-slips?' : 'generate?') + q.toString()); }
       catch (e) {
+        slow.forEach(clearTimeout);
         if (picked.length) { stopped = e.status === 429 ? "Grader builds a limited number of batches a minute. Generate again in a minute for the rest." : "Grader could not build the rest just now. Generate again for the rest."; break; }
         if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e;
       }
+      slow.forEach(clearTimeout);
       /* bm-1: an answer that is not this build's is never shown as if it were */
       if (opts.mode && doc.mode?.id !== opts.mode && picked.length) { stopped = "That build is not available right now."; break; }
       if (opts.mode && doc.mode?.id !== opts.mode) throw new Error("That build is not available right now, so nothing was built. " + (IN_APP ? "Choose another build." : "Refresh the page or choose another build."));
