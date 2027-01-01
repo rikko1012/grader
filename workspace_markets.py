@@ -1170,39 +1170,8 @@ def shared(srv, view=False):
     import background_turn as bt
     prior = getattr(bt.LOCAL, "sheet_view", False)
     bt.LOCAL.sheet_view = bool(view and callable(getattr(_REQUEST, "scope", None)))
-    def _last_good_sheet(now):
-        if not (view and on and getattr(srv, "tab_last_good_on", lambda: False)()):
-            return None
-        rg = getattr(srv, "_RG", None)
-        res = getattr(srv, "_RESULTS", None)
-        if rg is None or res is None:
-            return None
-        import smoke_ns
-        prefix = smoke_ns.shared_key(("ws_market_sheet",))
-        best = None
-        with rg:
-            for k, v in res.items():
-                if (isinstance(k, tuple) and k[:len(prefix)] == prefix
-                        and len(v) >= 4 and v[1] == 200 and isinstance(v[2], bytes)
-                        and now < v[3]):
-                    if best is None or v[0] > best[0]:
-                        best = v
-        return (200, best[2]) if best is not None else None
-
     try:
-        try:
-            reply = srv.shared(("ws_market_sheet",) + live + source, compute, ttl=TTL, **quick)
-        except Exception:
-            fb = _last_good_sheet(time.time())
-            if fb is not None:
-                return fb
-            raise
-        if (reply and reply[0] == 503
-                and reply[1] not in (b'{"error":"sheet_revised"}',)):
-            fb = _last_good_sheet(time.time())
-            if fb is not None:
-                return fb
-        return reply
+        return srv.shared(("ws_market_sheet",) + live + source, compute, ttl=TTL, **quick)
     finally:
         bt.LOCAL.sheet_view = prior
 

@@ -218,33 +218,6 @@ def test_market_edge_last_good_survives_dabble_poll_and_capacity_refusal(clean_c
     assert st3 == 503
 
 
-def test_market_tools_last_good_serves_previous_valid_sheet_across_key_change_on_busy(clean_cache, monkeypatch):
-    now = time.time()
-    monkeypatch.setenv("SCOUT_EDGE_OPEN", "1")
-    good_sheet = b'{"sports":{"nba":{"ev":[]}}}'
-
-    # Existing valid sheet under an earlier live+source key inside its strict _lifetime (now + 120)
-    old_key = ("ws_market_sheet", "live-1", "src-1")
-    with server._RG:
-        server._store_result(old_key, 200, good_sheet, ttl=60, keep=120)
-
-    # New key arrives because live prices ticked, and admission refuses (650 MB busy!)
-    monkeypatch.setattr("workspace_live_prices.suffix", lambda srv, ts: ("live-2",))
-    monkeypatch.setattr(wm, "_published", lambda: ("src-2",))
-    monkeypatch.setattr(server, "_build_shared", lambda *a, **k: server._ADMISSION_BUSY)
-
-    st, body = wm.shared(server, view=True)
-    assert st == 200 and body == good_sheet
-
-    # Once old sheet passes its strict _lifetime -> FAILS CLOSED (503)!
-    with server._RG:
-        e = server._RESULTS[old_key]
-        server._RESULTS[old_key] = (e[0], e[1], e[2], now - 1.0, e[4])
-        server._RESULTS.pop(("!fail", ("ws_market_sheet", "live-2", "src-2")), None)
-    st_exp, _ = wm.shared(server, view=True)
-    assert st_exp == 503
-
-
 def test_a_new_answer_never_inherits_the_limit_of_a_removed_one(monkeypatch):
     """Other code removes answers from _RESULTS itself; a later answer can get the same address."""
     import server

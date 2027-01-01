@@ -590,7 +590,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None, hard_until=None)
             try:
                 refresh = _discover_quietly if background_turn.discovering() else _lead_quietly
                 threading.Thread(target=ctx.run, args=(refresh, key, compute, ttl, bg, stale),
-                                 kwargs={"hard_until": hard_until},
+                                 kwargs={"hard_until": hard_until} if hard_until is not None else {},
                                  name="shared-refresh", daemon=True).start()
             except BaseException:                       # rel-1210b review: no thread (e.g. "can't start new thread" under load)
                 with _RG:                               # -> give the key back, or no refresh ever starts and callers past the
@@ -759,7 +759,7 @@ def _discover_quietly(key, compute, ttl, ev, stale, *, hard_until=None):
     # refresh must still leave the last slot for a foreground board.
     try:
         with background_turn.discovery():
-            _lead_quietly(key, compute, ttl, ev, stale, hard_until=hard_until)
+            _lead_quietly(key, compute, ttl, ev, stale, **({} if hard_until is None else {"hard_until": hard_until}))
     finally:
         # The failed refresh frame also points back to this caller.
         ev = None
