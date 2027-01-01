@@ -35,7 +35,8 @@ def add(doc, path, sport, known, as_of, max_bytes, seconds):
                 box = json.loads(got[0]) if got else {}
                 if box.get("opponent"):
                     known.setdefault(p, {})[e] = [str(box["opponent"]), (box.get("context") or {}).get("home")]
-    out, left = {}, min(MAX_BYTES, max_bytes - size_of(doc) - 128)
+    before = size_of(doc)
+    out, left = {}, min(MAX_BYTES, max_bytes - before - 128)
     for p, games in want.items():                                # graded players first; the rest as far as the spare bytes go
         got = {e: [known[p][e][0], known[p][e][1] if type(known[p][e][1]) is bool else None] for e in games if e in known.get(p, {})}
         size = size_of({p: got}) if got else 0
@@ -43,3 +44,4 @@ def add(doc, path, sport, known, as_of, max_bytes, seconds):
             out[p], left = got, left - size
     if out:
         doc["game_teams"] = out
+    return before  # Caller may charge this one new key without re-encoding the entire snapshot.

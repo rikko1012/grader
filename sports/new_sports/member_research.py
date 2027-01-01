@@ -945,7 +945,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
         # A day-ahead UD tab can add a full batch of period-only skaters
         # below 1,000 standard offers, on either side of 400 history rows.
         # Reuse the larger slate's pinned pages without changing either clock.
-        middle_pages = (middle_enabled and hockey_rows >= 200 and len(ordered) < 1000 and split_ready
+        # A 432-row board can have 248 joined forecasts and still need
+        # 184 history turns. Only reuse the existing pinned page reader.
+        # Keep the separate 200-row finish and progress gates unchanged.
+        mid_pages = (160 <= hockey_rows < 200 and check_primed
+                     and os.getenv("SPORTS_NHL_MID_PAGES_0101", "1") == "1"
+                     and os.getenv("SPORTS_NHL_PERIOD_HINTS_1227", "1") == "1"
+                     and os.getenv("SPORTS_NHL_UD_PRIMED_1230", "1") == "1")
+        middle_pages = (middle_enabled and (hockey_rows >= 200 or mid_pages) and len(ordered) < 1000 and split_ready
                         and os.getenv("SPORTS_NHL_MIDDLE_PAGES_1230", "1") == "1" and _period_batch(ordered))
         if middle or (len(ordered) >= 1000 and hockey_rows >= 400):
             # Finish only a productive pass waiting on I/O. Keep the same
@@ -1852,4 +1859,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                                         prior_games, split_games, tick + .05)
             except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
                 named.clear()
+    if sport == "nhl" and not nhl_prices and getattr(pending_hockey, "has_stale", False):
+        # Release held page references even when the normal reader used all of its time.
+        spare = room > 512 and time.monotonic() < end and process_time() - cpu_start < 10.9
+        pending_hockey.finish_stale(end if spare else 0.)
     return attached

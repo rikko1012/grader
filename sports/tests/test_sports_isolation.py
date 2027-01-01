@@ -29,6 +29,13 @@ _CONTRACTS = {
         "sports.new_sports.current_quotes", "sports.new_sports.identity", "sports.new_sports.member",
         "sports.tests.test_nhl_pending_form_1226.NOW", "sports.tests.test_nhl_pending_form_1226.at",
         "sports.tests.test_nhl_pending_form_1226.facts", "sports.tests.test_nhl_position_1227.seal"},
+    # Verify withheld NHL forecasts from the sports store through the web card.
+    "tests/test_nhl_reverified_member_0101.py": {
+        "sports.new_sports.current_quotes", "sports.new_sports.forecast", "sports.new_sports.member",
+        "sports.new_sports.member_research", "sports.new_sports.store",
+        "sports.tests.test_nhl_position_1227.seal", "sports.tests.test_nhl_reverified_0101.case",
+        "sports.tests.test_nhl_reverified_0101.NOW", "sports.tests.test_nhl_reverified_0101.UD",
+        "sports.tests.test_nhl_reverified_0101.at"},
     "tests/test_nhl_reverified_wire_0101.py": {
         "sports.new_sports.current_quotes", "sports.new_sports.identity",
         "sports.new_sports.member", "sports.new_sports.underdog"},

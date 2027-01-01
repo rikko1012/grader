@@ -391,6 +391,7 @@ def _combine(sport, base, prior, captures, now):
     doc.pop("game_teams", None)
     doc.pop("research_prices", None)
     doc.pop("nhl_named_games", None)  # Always give existing offers, prices and logs first claim.
+    doc.pop("nhl_reverified_games", None)
     doc.pop("_nhl_full_pass", None)  # never propagate the worker's private proofs into a new generation
     # These belong to the response, not the original worker join.
     counts.pop("nhl_pp_sent_logs", None)
@@ -442,6 +443,9 @@ def current(root, sport, env, now=None):
                                  and os.environ.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1")
     if env.get(SWITCH, "1") == "0" or not m.snapshot_on(env):
         base = m.read_snapshot(root, sport, now)
+        if sport == "nhl" and base and "nhl_reverified_games" in base:
+            base = dict(base)
+            base.pop("nhl_reverified_games")
         return base if numbers else _cbb_base(base, {}, False, now)
     directory = Path(root) / sport
     with _LOCKS[sport]:
@@ -451,6 +455,9 @@ def current(root, sport, env, now=None):
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
         research_on = env.get("SCOUT_RESEARCH_1220") != "0"
         key = (str(directory), bool(base), stamps, histories, numbers, research_on)
+        reverified_on = sport == "nhl" and m._reverified_on(env)
+        if sport == "nhl":
+            key += (reverified_on,)
         through = None
         detached = False
         if sport == "nhl" and prior and not base:
@@ -506,6 +513,10 @@ def current(root, sport, env, now=None):
         if sport == "cbb":
             base = _cbb_base(base, captures, numbers, now)
         result = _combine(sport, base, prior, captures, now) if captures else base
+        if sport == "nhl" and not captures and result and "nhl_reverified_games" in result:
+            # A worker-only snapshot has no corresponding current pending rows.
+            result = dict(result)
+            result.pop("nhl_reverified_games")
         if histories and captures and base and result and result["counts"].get("awaiting_analysis"):
             _restore(sport, result, {r["row_id"]:r for r in base["rows"]}, now)
         if sport == "cfb" and captures and base and result and research_on:
@@ -545,12 +556,33 @@ def current(root, sport, env, now=None):
             result = cbb_refresh.restore(directory, result, prior, now)
         if college_file and captures and result and result["counts"].get("awaiting_analysis"):
             result = college_refresh.restore(directory, result, prior, captures, now, college_file)
-        if (sport == "nhl" and histories and captures and research_on and result and base
-                and (named := base.get("nhl_named_games")) and m._size(result) + m._size(named) + 128 <= m.MAX_BYTES):
-            result["nhl_named_games"] = named  # web rechecks original offer, sources and all clocks
-        if (captures and base and result and result is not base and research_on and (teams := base.get("game_teams"))
-                and m._size(result) + m._size(teams) + 128 <= m.MAX_BYTES):
-            result["game_teams"] = teams  # last: whom a player met in past games, no clock of its own
+        # One measurement for the optional tail under the quote lock. These
+        # keys are absent after _combine. A new key costs its JSON object
+        # minus two braces plus one comma in this non-empty response.
+        used = None
+        if captures and base and result and result is not base and research_on:
+            for field in ("nhl_named_games", "game_teams"):
+                if field == "nhl_named_games" and (sport != "nhl" or not histories):
+                    continue
+                if value := base.get(field):
+                    if used is None:
+                        used = m._size(result)
+                    charge = m._size(value)
+                    if used + charge + 128 <= m.MAX_BYTES:
+                        result[field] = value
+                        used += charge + m._size(field) + 2
+        if (reverified_on and "underdog" in captures and base and result and result is not base
+                and (packets := base.get("nhl_reverified_games")) and isinstance(packets, dict)):
+            from offer_contracts import nhl_reverified as wire
+            if len(packets) <= wire.LIMIT:
+                # Bind even a newer capture to the original exact price. Web
+                # checks it again along with source age and cross-row conflicts.
+                feed_at = result["feeds"]["underdog"]["at"]
+                matching = {r["row_id"]: packets[r["row_id"]] for r in result["rows"]
+                            if r["row_id"] in packets and wire.checked(
+                                r, packets[r["row_id"]], base["built_at"], feed_at, now.timestamp())}
+                if matching:
+                    m._append_reverified(result, matching, m.MAX_BYTES, used=used)
         if result:
             _CACHE[sport] = (key, prior, result, cutoff)
         else:

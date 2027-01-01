@@ -1,4 +1,4 @@
-"""Research only for hockey quotes repriced since the last model receipt.
+"""Research only for hockey quotes repriced or past the forecast clock.
 
 Never load a box. Observe only the current worker's already-read player rows.
 """
@@ -60,6 +60,59 @@ class Pending:
         self._later = defaultdict(list)
         self._later_n = self._checked = self._seen = self._primary = 0
         self._later_left = .018  # part of, not in addition to, the existing 80 ms
+        self.reverified = {}
+        self._stale = {}
+        self._pages = {}
+        self._stale_cost = self._stale_checks = 0
+
+    @property
+    def has_stale(self):
+        return bool(self._stale)
+
+    def stage_stale(self, rid, offer, receipt):
+        """A separate comparison, never a pending row or a reason to load a page."""
+        if self._stale_checks >= _SLOTS or self._stale_cost >= self.remaining:
+            return
+        self._stale_checks += 1
+        start = perf_counter()
+        try:
+            from . import nhl_reverified
+            prior = nhl_reverified.binding(rid, offer, receipt, self.now)
+            if prior:
+                self._stale.setdefault(receipt["player_id"], []).append((rid, offer, prior))
+        except _ERRORS:
+            pass
+        finally:
+            # Keep the ordinary repricing turns first, including later siblings.
+            self._stale_cost += perf_counter() - start
+
+    def finish_stale(self, deadline):
+        """Only spare time after the primary reader's normal work. Release all page references."""
+        work, pages = self._stale, self._pages
+        self._stale, self._pages = {}, {}
+        start = perf_counter()
+        try:
+            spare = self.remaining - self._stale_cost
+            if spare <= 0 or not pages:
+                return
+            from . import nhl_reverified
+            memo = {}
+            for pid, (rows, events, players, at, until) in pages.items():
+                stop = min(deadline, until)
+                for rid, offer, prior in work[pid]:
+                    if perf_counter() - start >= spare or time.monotonic() >= stop:
+                        return
+                    try:
+                        packet = nhl_reverified.issue(offer, prior, rows, events, players, at, memo)
+                    except _ERRORS:
+                        continue
+                    if perf_counter() - start >= spare or time.monotonic() >= stop:
+                        return
+                    if packet is not None:
+                        self.reverified[rid] = packet
+        finally:
+            self.remaining = max(0., self.remaining - self._stale_cost - (perf_counter() - start))
+            self._stale_cost = 0
 
     def stage(self, rid, offer, receipt):
         if self.n < _SLOTS:
@@ -112,7 +165,7 @@ class Pending:
         except _ERRORS:
             pass
 
-    def observe(self, pid, rows, events, players, at, memo, deadline):
+    def observe(self, pid, rows, events, players, at, memo, deadline, *, primary=True):
         work = self.wait.pop(pid, ())
         later = self._later.pop(pid, ())
         if not rows or self.remaining <= 0:
@@ -122,6 +175,9 @@ class Pending:
         if later and len(self.done) < _SLOTS and self._later_left > 0 and self.remaining > 0:
             self._seen += len(later)
             self._read(later, pid, rows, events, players, at, memo, deadline, True)
+        if (primary and pid in self._stale and at == member._iso(self.now)
+                and isinstance(rows, (list, tuple)) and len(rows) <= 40 and time.monotonic() < deadline):
+            self._pages[pid] = (rows, events, players, at, deadline)
 
     def _read(self, work, pid, rows, events, players, at, memo, deadline, later):
         start = time.monotonic()
@@ -193,7 +249,7 @@ class Pending:
             finally:
                 self.remaining -= time.monotonic() - start
             if rows:
-                self.observe(pid, rows, events, players, at, memo, until)
+                self.observe(pid, rows, events, players, at, memo, until, primary=False)
         if metrics is not None:
             metrics["nhl_pending_staged"] = self.n
             if self.wait:

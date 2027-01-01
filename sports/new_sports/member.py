@@ -173,6 +173,26 @@ def _size(x):
     return len(json.dumps(x, ensure_ascii=True, separators=(",", ":"), allow_nan=False))
 
 
+def _reverified_on(env):
+    from offer_contracts import nhl_reverified as wire
+    return (wire.enabled() and env.get(wire.SWITCH, "1") == "1"
+            and env.get("SCOUT_QUOTE_HISTORY", "1") == "1"
+            and env.get("SCOUT_RESEARCH_1220", "1") == "1"
+            and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") == "1")
+
+
+def _append_reverified(doc, packets, max_bytes, spare=None, *, used=None):
+    """Optional games are charged last. Never displace an offer or enrich its forecast."""
+    from offer_contracts import nhl_reverified as wire
+    if isinstance(packets, dict) and 0 < len(packets) <= wire.LIMIT:
+        try:
+            size = _size(doc) if used is None else used
+            if _size(packets) + 128 + size <= max_bytes and (spare is None or spare()):
+                doc[wire.FIELD] = packets
+        except (TypeError, ValueError, OverflowError):
+            return
+
+
 def _default_root():
     from ..config import DATA_DIR
     return DATA_DIR / "new_sports"
@@ -792,11 +812,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         from .cbb_pending import Pending as PendingCBB
         pending_cbb = PendingCBB(now, cbb_proofs)
     pending_hockey = None
+    check_stale_hockey = False
     if (sport == "nhl" and src_ok and src_age + SNAPSHOT_MAX_AGE_S < SOURCE_MAX_AGE_S
             and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
             and env.get("SCOUT_QUOTE_HISTORY", "1") != "0"):
         from .nhl_pending import Pending
         pending_hockey = Pending(now)
+        check_stale_hockey = _reverified_on(env)
         pending_hockey.observed_enabled = env.get("SPORTS_NHL_PENDING_OBSERVED_1229", "1") == "1"
         pending_hockey.game_proofs = nhl_proofs
         if nhl_proofs is not None and env.get("SPORTS_NHL_BOARD_FACTS_1229", "1") == "1":
@@ -899,6 +921,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             if not 0 <= f_age <= FORECAST_MAX_AGE_S:
                 count("forecast_stale")
                 unjoined("forecast_stale")
+                # The exact selected receipt can veto an identity only. Keep it
+                # withheld. Only an independent, current box read can supply games.
+                if (check_stale_hockey and platform == "underdog" and f_age > FORECAST_MAX_AGE_S
+                        and seen[rid] is None):
+                    pending_hockey.stage_stale(rid, o, r)
                 continue
             line = number(o["line"])
             pol = _policy(sport, o, r, env, root)       # valcod-1220
@@ -1065,7 +1092,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        **({"pending_cbb": pending_cbb} if pending_cbb and
                                           (pending_cbb.wait or pending_cbb.joined) else {}),
                                        **({"pending_hockey": pending_hockey} if pending_hockey and
-                                          (pending_hockey.n or pending_hockey.position_links is not None or nhl_proofs is not None) else {}),
+                                          (pending_hockey.n or pending_hockey.has_stale or pending_hockey.position_links is not None
+                                           or nhl_proofs is not None) else {}),
                                        **({"form_deadline":form_deadline} if sport in ("nhl", "cfb") or
                                           sport == "cbb" and env.get("SPORTS_CBB_FORM_WAIT_1229", "1") == "1" else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
@@ -1146,6 +1174,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 break
             measure = _size
             row["quote"].update(extra)
+    reverified = pending_hockey.reverified if check_stale_hockey else None
+
     def publish_hockey(priced_size=None):
         # This callback runs synchronously before the price pass releases
         # the document. A skipped/failed pass takes the ordinary recount.
@@ -1204,13 +1234,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             reserved = charge
     if supplemental and budget_s - (clock()-t0) > .25:
         supplemental[1](reserved)
-    # Last of all: names of past opponents never take a byte or a moment from a line, a price or a log.
+    # Names of past opponents get priority over optional comparison packets.
+    last_size = None
     if game_teams is not None and rows and src_ok and budget_s - (clock() - t0) > 1 and (root / sport / "history.db").exists():
         try:
             from . import game_teams as teams
-            teams.add(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4)
+            before = teams.add(doc, root / sport / "history.db", sport, game_teams, _iso(now), max_bytes, .4)
+            if reverified and before is not None:
+                last_size = before + (_size({"game_teams": doc["game_teams"]}) - 1 if "game_teams" in doc else 0)
         except Exception as exc:  # Optional: the games keep their dates and values.
             counts["game_teams_unavailable"] = type(exc).__name__
+    if (reverified and not counts.get("research_unavailable") and not counts.get("history_read_errors")
+            and budget_s - (clock() - t0) > .5):
+        _append_reverified(doc, reverified, max_bytes, spare=lambda: budget_s - (clock() - t0) > .25, used=last_size)
     return doc
 
 
@@ -1539,7 +1575,8 @@ def board(root, sport, env=None, now=None):
         nhl_key = nsp.nhl_board_key(env)
         named_on = (research_on and env.get("SPORTS_NHL_NAMED_GAMES_1231", "1") == "1"
                     and env.get("SCOUT_QUOTE_HISTORY", "1") == "1")
-        key += (nhl_key, named_on)
+        reverified_on = _reverified_on(env)
+        key += (nhl_key, named_on, reverified_on)
     from gradecore import open_grades                   # ga-1: a toggle of SCOUT_NEWSPORTS_OPEN / GRADE_ALL_OPEN re-gates
     key += (open_grades.key(env),)
     if hit is not None and hit[0] == key:
@@ -1548,6 +1585,8 @@ def board(root, sport, env=None, now=None):
     public.pop("_nhl_full_pass", None)  # detached worker seals belong to the quote reader alone
     if sport == "nhl" and not named_on:
         public.pop("nhl_named_games", None)
+    if sport == "nhl" and not reverified_on:
+        public.pop("nhl_reverified_games", None)
     if bands:
         # The same inputs form part of the physical/esports board keys above.
         active = {p for p in ("prizepicks", "underdog") if gate._platform_on(p, env)}
