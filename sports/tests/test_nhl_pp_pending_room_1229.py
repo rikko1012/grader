@@ -99,3 +99,48 @@ def test_reprice_rejects_duplicates_oversize_and_expired_measurement(monkeypatch
     ticks = iter([0., .012])
     monkeypatch.setattr(prices, "perf_counter", lambda: next(ticks, .012))
     assert not allowed(prior["rows"])
+
+
+@pytest.mark.parametrize("forms", [8, 9, 16, 17])
+def test_role_room_reserves_each_period_and_all_58_reprices(monkeypatch, forms):
+    from offer_contracts import nhl_position
+    from sports.new_sports import member
+    from sports.tests.test_nhl_peer_deadline_1231 import ASOF, at, forward, seal
+
+    monkeypatch.setenv(FLAG, "1")
+    task = nhl_pending.Pending(NOW)
+    task.done = [pending_row(i) for i in range(58)]
+    board = {"rows": [], "counts": {}}
+    games = [[f"nhl:nhl:{5000-j}", at(-86400*j), 2, j % 3] for j in range(1, 21)]
+    for i in range(forms):
+        row, proof, _, _ = forward(i)
+        row["link"] = {k: proof[k] for k in ("event_id", "player_id")}
+        full = seal(dict(row["offer"], offer_id=f"full-{i}", scope="full_game", label="Shots on Goal"))
+        main = dict(row_id=wire.rid(full), offer=full, identity=dict(row["link"], source="nhl"),
+                    forecast={"id": str(i)}, join=dict(quote_fresh=True, offer_revision=full["revision"],
+                    forecast_receipt_id=str(i), quote_observed_at=full["observed_at"], evaluated_at=ASOF,
+                    expires_at=row["quote"]["expires_at"]))
+        packet = nhl_position.packet(row, main, games, proof["role"], ASOF)
+        assert packet
+        task.position_forms.append((row, packet))
+        board["rows"].extend((main, row))
+
+    expected = deepcopy(board["rows"] + task.done)
+    needed = sum(len(member._canon({"nhl_position_form": v})) for _, v in task.position_forms)
+    limit = wire.MAX_WIRE + 16_384 + needed + sum(len(member._canon(r)) + 1 for r in task.done)
+    tag = {}
+    assert not prices._nhl_size_room(limit - 1, task, True, tag)
+    assert not prices._nhl_size_room(limit, task, False, tag)
+    assert not tag
+    if forms > 16:
+        assert not prices._nhl_size_room(limit * 2, task, True, tag) and not tag
+        return
+    assert prices._nhl_size_room(limit, task, True, tag) and tag == {"size_tail_1p": True}
+    task.publish(board, 7000, limit, priced_size=lambda doc: wire.MAX_WIRE)
+    assert board["counts"]["nhl_pending_logs"] == 58 and board["counts"]["nhl_position_forms"] == forms
+    for i in range(forms):
+        main, row = board["rows"][2*i:2*i+2]
+        assert nhl_position.checked(row, main, NOW.timestamp())[0]["games"] == games
+        assert not nhl_position.checked(row, main, NOW.timestamp()+180)
+        row.pop("nhl_position_form")
+    assert board["rows"] == expected

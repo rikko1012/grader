@@ -316,7 +316,8 @@ def _nhl_size_room(available, pending, measured, current, doc=None, now=None):
             return False
     else:
         try:
-            if not measured or len(pending.position_forms) > 8:
+            # The NHL reader admits up to 16 first-period references. Charge every one.
+            if not measured or len(pending.position_forms) > 16:
                 return False
             # Pending.publish charges one list delimiter per complete row.
             # Reserve every row, even if a lock or row cap will exclude it.
