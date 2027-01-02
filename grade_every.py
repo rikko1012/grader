@@ -4432,7 +4432,7 @@ def count_work(sport, why, cpu=0.0):
 
 def count_who(sport, n=0, cpu=0.0, wall=0.0, waits=0, waited=0.0):
     """Which thread graded this sport's whole board or waited for somebody who did. Nothing is decided by it."""
-    name = threading.current_thread().name
+    name = str(getattr(getattr(threading, "current_thread", object)(), "name", "-"))      # never a reason for a grade to fail
     who = "member read" if "process_request" in name else re.sub(r"[-_ ]*\d+.*$", "", name)[:32] or "-"
     with _LOCK:
         kept = WHO.setdefault(sport, {})

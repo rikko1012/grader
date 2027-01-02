@@ -745,13 +745,16 @@ def collect(srv, sport, recs, s, now):
                     continue
             seen[k] = y = dict(x)
             out.setdefault(pk, []).append(y)
+    names = iter(("app rows", "listing rows", "snapshot rows", "live prices", "exchanges", "app tabs", "price rows"))   # for the admin page
     for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s) if listed is None else listed[0],
                    lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done), lambda: _exchange_lines(sport, s, now),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
+        part = time.thread_time()
         try:
             add(source())
         except Exception as e:                   # noqa: BLE001 - one source failing never hides the others
             print("[card-books]", sport, type(e).__name__, str(e)[:120], flush=True)
+        grade_every.count_work(sport, "card lines: " + next(names, "more"), time.thread_time() - part)
     mark = _marks()
     for lines in out.values():
         reads = {}
@@ -815,7 +818,10 @@ def index(srv, sport):
         if recs is None:
             return 503, b""
         import workspace_api
+        part = time.thread_time()
+        grade_every.count_work(sport, "card lines: the board's rows", part - cpu)
         workspace_api.std_ready(srv, sport)
+        grade_every.count_work(sport, "card lines: the board's grade", time.thread_time() - part)
         # A quote may have arrived while we waited for the board. Do not
         # restamp the publication, only check the inputs at collection time.
         built = collect(srv, sport, recs, s, time.time() if sport in we.MARKET_SPORTS else now)

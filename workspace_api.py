@@ -3667,7 +3667,7 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, pla
         if (asked := time.perf_counter() - asked) >= .25:
             head = str(rid)[:2]                       # fixed names only, never the offer itself
             __import__("card_ready").waited(sport, " ".join((
-                "early copy" if threading.current_thread().name == "cards-ready" else "member", head if head in ("s-", "i-", "x-") else "other id",
+                "early copy" if getattr(getattr(threading, "current_thread", object)(), "name", "") == "cards-ready" else "member", head if head in ("s-", "i-", "x-") else "other id",
                 "pinned" if published else "not pinned", fallback or ("no longer needed" if focus else "one-player way not tried"))), asked)
         if ready is False:
             return None
