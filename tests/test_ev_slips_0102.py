@@ -186,3 +186,33 @@ def test_a_line_whose_own_clock_ended_is_not_read_under_a_known_proof(monkeypatc
     monkeypatch.setattr(ge, "_proof_fresh", lambda h: False)
     assert ge.shown_row("nfl", "prizepicks", "1", 7)[0] == "A" and ge.shown_row("nfl", "prizepicks", "2", 7) is None
     assert ge.shown_row("nfl", "prizepicks", "1", 6) is None and ge.shown_row("nfl", "prizepicks", "1") is None
+
+
+def test_a_reading_is_kept_only_while_its_prices_are_young(monkeypatch):
+    """A cold board can take a minute to grade. Prices read before that are too old for a slip, so they are read again."""
+    at = frozen(monkeypatch)
+    for age, kept in ((0, True), (29, True), (31, False), (-5, False)):
+        pin = {("nba", "x"): ([1], {}, at[0] - age), ("offers", "nba"): 1}
+        monkeypatch.setattr(we._PINNED, "by", pin, raising=False)
+        we._forget(only_grades=True)
+        assert (("nba", "x") in pin) == kept, age
+        we._forget()
+        assert not pin
+
+
+def test_the_scan_takes_the_newer_board_when_one_came_while_it_waited(board, monkeypatch):
+    server, _ = board
+    calls, real = [], wapi._board_mark
+
+    def mark(srv, sport, snap, laid, still=None):
+        calls.append(still is not None)
+        if len(calls) == 1:
+            raise wapi.Replaced
+        return real(srv, sport, snap, laid, still)
+    monkeypatch.setattr(wapi, "_board_mark", mark)
+    monkeypatch.setattr(wapi.gen_sports, "board_on", lambda: True)
+    want = {(l["book"], l["row_id"]) for l in wapi._slip_pool(server, "nba", wapi._slip_table(server))[0][::3]}
+    wapi._SLIP_POOL.clear()
+    calls.clear()
+    few, stamp = wapi._scan_pool(server, "nba", {"nba": want})
+    assert few and stamp and calls[:2] == [True, True]

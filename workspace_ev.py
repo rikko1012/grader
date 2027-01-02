@@ -524,6 +524,7 @@ def _shown_p(sc, side):
 # the scan read and priced again and again and never ended, so a reading lasts longer than any scan.
 _PINNED = threading.local()
 PIN_S = 240
+KEEP_READING_S = 30
 
 
 @contextmanager
@@ -558,8 +559,9 @@ def _forget(only_grades=False):
     moved, which on a cold board is this scan's own first grading. Legs and prices are not made from those, so they stay, and a pool stays
     while it was made from these very grades. SCOUT_EV_KEEP_READING_0102=0: all is read again then too, as before."""
     pin = _PINNED.by
-    if not only_grades or not _on("SCOUT_EV_KEEP_READING_0102"):
-        return pin.clear()
+    if (not only_grades or not _on("SCOUT_EV_KEEP_READING_0102")
+            or any(not 0 <= time.time() - v[2] < KEEP_READING_S for k, v in pin.items() if k[0] not in ("rows", "pool", "stamp", "offers"))):
+        return pin.clear()       # prices past their own 30 s are read again, as before: a slip needs a reading younger than 60 s
     import workspace_api as wa
     for sport in [k[1] for k in pin if k[0] == "pool"]:
         if not wa.scan_pool_same(sport, pin.get(("stamp", sport))):
