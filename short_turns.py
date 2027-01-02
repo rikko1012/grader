@@ -21,9 +21,11 @@ minute a 50 ms sleeper came back more than a second late):
 No data, grade or answer changes. minute() is called by membudget's trim thread once a minute; stats() is on the cpu page."""
 import collections
 import gc
+import itertools
 import os
 import sys
 import time
+import types
 
 INTERVAL_S = .0005
 FULL_EVERY_S = 3600.0
@@ -71,16 +73,20 @@ def start():
 
 
 def _name(o):
-    """What made this piece of garbage, None for the plain containers that hang on it."""
+    """What made this piece of garbage, None for the plain containers that hang on it. Only built-in kinds are asked for more than their
+    class: a client's own object may answer any question with an error."""
     kind = type(o)
-    if kind.__name__ == "function":
+    if kind is types.FunctionType:
         return f"function {o.__module__}.{o.__qualname__}"
-    code = getattr(o, "f_code", None) or getattr(o, "gi_code", None)
-    if code is not None and kind.__name__ in ("frame", "generator"):
+    if kind in (types.FrameType, types.GeneratorType):
+        code = o.f_code if kind is types.FrameType else o.gi_code
         return f"{kind.__name__} {os.path.basename(code.co_filename)}:{code.co_qualname}"
-    if kind.__module__ not in ("builtins", "collections"):
-        return f"object {kind.__module__}.{kind.__qualname__}"
-    return f"error {kind.__name__}" if isinstance(o, BaseException) else None
+    if kind is dict:                                     # a row of a board, by its first field names
+        keys = list(itertools.islice(o, 6))
+        return "dict " + ",".join(keys) if len(keys) > 2 and all(type(k) is str and len(k) < 24 and k.isidentifier() for k in keys) else None
+    if issubclass(kind, BaseException):
+        return f"error {kind.__name__}"
+    return None if kind.__module__ in ("builtins", "collections") else f"object {kind.__module__}.{kind.__qualname__}"
 
 
 def look():
@@ -102,10 +108,13 @@ def _looked():
         kinds, names = collections.Counter(), collections.Counter()
         for o in gc.garbage:
             kinds[type(o).__name__] += 1
-            name = _name(o)
+            try:
+                name = _name(o)
+            except Exception:                            # noqa: BLE001 - one odd object must not cost the report
+                name = "not readable"
             if name:
                 names[name] += 1
-        LOOK.update(at=time.time(), objects=n, kinds=kinds.most_common(12), makers=names.most_common(60))
+        LOOK.update(at=time.time(), objects=n, kinds=kinds.most_common(12), makers=names.most_common(150))
     finally:
         o = None
         gc.garbage.clear()
@@ -130,13 +139,15 @@ def minute(mb=None, now=None):
     due = since >= (FULL_EVERY_S if on() else FULL_APART_S) or since >= FULL_APART_S and grown
     if due:
         n = full()
-        STATE.update(full_at=now, full_mb=mb)
+        # What it holds now is known a minute later. Growth counted from before the pass left the live site (Jan 2, 11:08Z) at 3.2 GB with
+        # 1.4 million dead objects and five boards refused: cleaned at 3,058 MB to 2,274, it was not due again below 3,308.
+        STATE.update(full_at=now, full_mb=None)
     elif on():
         n = gc.collect()                                 # what is new since the last minute, and is garbage by now
         STATE["found"] += n
     else:
         return 0
-    if STATE["full_mb"] is None:
+    if STATE["full_mb"] is None and not due:
         STATE["full_mb"] = mb
     if on():
         gc.freeze()

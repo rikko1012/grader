@@ -61,9 +61,25 @@ def test_garbage_goes_and_a_ring_put_aside_alive_goes_with_the_next_full_look():
     st.minute(1000 + st.GROWN_MB + 1, now + 180)          # grown, but the last full look was three minutes ago
     assert Ring.alive == 1 and st.STATE["fulls"] == 0
     st.minute(1000 + st.GROWN_MB + 1, now + 400)
-    assert Ring.alive == 0 and st.STATE["fulls"] == 1 and st.STATE["full_mb"] == 1000 + st.GROWN_MB + 1
+    assert Ring.alive == 0 and st.STATE["fulls"] == 1 and st.STATE["full_mb"] is None
     st.minute(1100, now + 460)
+    assert st.STATE["full_mb"] == 1100                    # what it held AFTER the look
     st.minute(1100, now + 400 + st.FULL_EVERY_S)          # without growth: once an hour
+    assert st.STATE["fulls"] == 2
+
+
+def test_a_process_that_grew_back_to_its_old_size_is_looked_through_again():
+    """Live, Jan 2, 2027: cleaned at 3,058 MB to 2,274, grown back to 3,200 within twelve minutes, and not due below 3,308: five boards
+    were refused for want of memory until an admin's look."""
+    st.start()
+    now = st.STATE["full_at"]
+    st.minute(2400, now + 60)
+    st.minute(3058, now + 600)
+    assert st.STATE["fulls"] == 1
+    st.minute(2274, now + 660)
+    st.minute(3200, now + 800)                            # not more often than every five minutes
+    assert st.STATE["fulls"] == 1
+    st.minute(3200, now + 960)
     assert st.STATE["fulls"] == 2
 
 
@@ -151,8 +167,17 @@ def test_the_trim_thread_calls_it_and_an_error_never_stops_the_trims(monkeypatch
 def test_an_admins_look_names_the_makers_and_frees_them_all_the_same(monkeypatch):
     st.start()
 
+    class Odd:
+        """A client's object that answers every question with an error of its own (live, Jan 2, 10:5xZ: the whole report was lost)."""
+        def __getattr__(self, name):
+            raise RuntimeError(name)
+
+        @property
+        def __class__(self):
+            raise RuntimeError("class")
+
     def maker():
-        held = [Ring() for _ in range(5)]
+        held = [Ring() for _ in range(5)] + [Odd(), dict(player=[1], line=2, side=3)]
 
         def again(i):
             return again(i - 1) if i else len(held)
@@ -160,12 +185,12 @@ def test_an_admins_look_names_the_makers_and_frees_them_all_the_same(monkeypatch
     gc.collect()
     st.full()
     Ring.alive = 0
-    assert maker() == 5 and st.look()["asked"] and Ring.alive == 5
+    assert maker() == 7 and st.look()["asked"] and Ring.alive == 5
     n = st.full()
     got = st.LOOK
     names = dict(got["makers"])
     assert n > 5 and Ring.alive == 0 and not gc.garbage and gc.get_debug() == 0 and not got["asked"]
-    assert any(k.endswith("maker.<locals>.again") for k in names) and names[f"object {__name__}.Ring"] == 5
+    assert any(k.endswith("maker.<locals>.again") for k in names) and names[f"object {__name__}.Ring"] == 5 and names["dict player,line,side"] == 1
     st.full()
     assert st.LOOK["objects"] == n                        # asked once = looked at once
 

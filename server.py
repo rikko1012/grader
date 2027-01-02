@@ -3864,8 +3864,8 @@ def _scan_exceptions():
     from collections import Counter
     gc.unfreeze()                                 # see memprof()
     objs = gc.get_objects()
-    futs = [o for o in objs if isinstance(o, (concurrent.futures.Future, asyncio.Future))]
-    excs = [o for o in objs if isinstance(o, BaseException) and o.__traceback__ is not None]
+    futs = [o for o in objs if issubclass(type(o), (concurrent.futures.Future, asyncio.Future))]      # not isinstance: it asks the object
+    excs = [o for o in objs if issubclass(type(o), BaseException) and o.__traceback__ is not None]
     where, kinds = Counter(), Counter()
     for e in excs:
         tb = e.__traceback__
