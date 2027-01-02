@@ -1,4 +1,5 @@
 """The ready-slip scan reads and prices the boards once for all its entries, and ends when nobody can use its answer (2027-01-02)."""
+import json
 import time
 
 import pytest
@@ -258,6 +259,65 @@ def test_one_scan_reads_the_pool_once_and_its_recheck_reads_a_new_one(board, mon
     assert reads == [1] and made
     monkeypatch.undo()
     monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+
+
+def test_every_entry_of_a_scan_equals_its_own_build(board, monkeypatch):
+    """The rows kept for the whole scan change nothing: each entry's sheet is the one it gets alone, field by field."""
+    import workspace_ev as we
+    server, _ = board
+    at = time.time()
+    monkeypatch.setattr(we.time, "time", lambda: at)
+    alone = []
+    for e in auto._ev_entries():
+        p = we.params({"app": e["app"], "entry": e["entry"], "n": str(e["n"])}, ())
+        with we.pinned():
+            alone.append(json.dumps(we.build(server, p, NBA), sort_keys=True, default=str))
+    with we.pinned():
+        for twice in range(2):
+            for e, want in zip(auto._ev_entries(), alone):
+                p = we.params({"app": e["app"], "entry": e["entry"], "n": str(e["n"])}, ())
+                assert json.dumps(we.build(server, p, NBA), sort_keys=True, default=str) == want
+    assert len(set(alone)) > 3
+
+
+def test_a_line_that_starts_during_the_scan_leaves_the_next_entry(board, monkeypatch):
+    import workspace_ev as we
+    server, _ = board
+    at = [time.time()]
+    monkeypatch.setattr(we.time, "time", lambda: at[0])
+    e = auto._ev_entries()[0]
+    p = we.params({"app": e["app"], "entry": e["entry"], "n": str(e["n"])}, ())
+    with we.pinned():
+        first = we.build(server, p, NBA)
+        assert first["rows"]
+        at[0] += 200                                                 # under PIN_S: same reading, later clock
+        later = we.build(server, p, NBA)
+        assert later["as_of"] == first["as_of"]
+        ends = [we.wb._ts(r["start_utc"]) for r in later["rows"]]
+        assert all(x > at[0] for x in ends)
+        monkeypatch.setattr(we, "price_limits", lambda: {"sportsbook": 200, "exchange": 200})
+        assert not we.build(server, p, NBA)["rows"]                  # prices past their limit by the clock, not by the reading
+
+
+def test_the_memory_stays_counted_until_the_scan_ends(board, monkeypatch):
+    import background_turn
+    import membudget
+    server, _ = board
+    monkeypatch.setattr(background_turn, "pressure_on", lambda: True)
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_limit_mb": 4295, "container_mb": 2000, "container_anon_mb": 2000})
+    seen, real = [], auto._entry_slips
+    now = lambda: (membudget._OPTIONAL_RESERVED, background_turn.COUNTS["running"])
+    zero = now()
+    monkeypatch.setattr(auto, "_entry_slips", lambda *a: seen.append(now()) or real(*a))
+    assert auto._build_part(server, KEY)
+    assert seen[0] == (zero[0] + 440, zero[1] + 1) and set(seen[1:]) == {(zero[0] + 40, zero[1])} and now() == zero
+    with we.pinned():
+        we._PINNED.by["a"] = ([0] * 10000, {}, 0)                    # 10,000 legs; kept rows and pools are in the figure per leg
+        we._PINNED.by["pool", "nba"] = [0] * 99999
+        assert we.held_mb() == 150
+    monkeypatch.setattr(auto, "_entry_slips", lambda *a: 1 / 0)
+    auto._build_part(server, KEY)
+    assert now() == zero and not getattr(membudget._OPTIONAL_HERE, "mb", 0)
 
 
 def test_the_time_limit_also_counts_inside_one_long_reading(board, monkeypatch):

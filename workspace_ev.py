@@ -538,6 +538,15 @@ def pinned(only=None):
         _PINNED.by, _PINNED.only = was, had
 
 
+HELD_MB_PER_LEG = .015       # measured 2027-01-02: 6.8 MB per 1,000 legs with two books each (legs, prices, rows and pool); doubled for more books
+
+
+def held_mb():
+    """What this thread's reading keeps until its scan ends. It holds no board: only the legs, their prices and the kept rows."""
+    legs = [v[0] for k, v in (getattr(_PINNED, "by", None) or {}).items() if k[0] not in ("rows", "pool")]
+    return max(40, math.ceil(HELD_MB_PER_LEG * sum(map(len, legs))))
+
+
 def _some(boards, only):
     """The same boards with the records of these players in these games only: the app's offers and every book's price on them."""
     for sport, recs, s, *rest in boards:
@@ -727,9 +736,19 @@ def build(srv, p, allowed, now=None):
     legs, priced, priced_at = _priced(srv, p, now, with_time=True)
     elapsed, limits = max(0, now - priced_at), price_limits()
     app, entry, n = p[0], p[1], p[2]
+    pin = getattr(_PINNED, "by", None)
+    solo = pin is not None                               # the ready-slip scan: no other app's count, no research lines
+    late, fixed = elapsed, None
+    if solo and _PINNED.only is None:
+        # 2027-01-02: a scan walks the same legs for 17 entries, and only the break-even differs. What does not depend on the entry is
+        # made once per app, as of the reading (ages and as_of together, so every deadline is the same moment). Time itself is still
+        # checked per entry, and every made slip is looked up again before it is shown.
+        fixed = pin.setdefault(("rows", app, tuple(sorted(k for k, v in allowed.items() if v)), p[3:], priced_at), {})
+        if "legs" not in fixed:
+            fixed["legs"] = [leg for leg in legs if leg["app"] == app and allowed.get(leg["sport"]) and not leg.get("_unavailable")]
     from gradecore import book_rules
-    labels, usable = {}, set()
-    for leg in legs:
+    labels, usable = fixed.setdefault("labels", ({}, set())) if fixed is not None else ({}, set())
+    for leg in legs if fixed is None or not labels else ():
         if not allowed.get(leg["sport"]) or leg.get("_unavailable"):
             continue
         for b in leg["book_rows"] or ():
@@ -749,18 +768,25 @@ def build(srv, p, allowed, now=None):
             memo[key] = ev_board.pickem_break_even(a, e, k, m, config=cfg)
         return memo[key]
     rows, model_rows, hidden, plays = [], [], {}, _Plays()
+    clock = now
+    if fixed is not None:
+        now, elapsed = priced_at, 0
     base_time = wb._ts(wb._iso(now))
     other_expiry = base_time + max(limits.values(), default=LAST_S)
     stale_newest = None
     refs = {}
-    solo = getattr(_PINNED, "by", None) is not None      # the ready-slip scan: no other app's count, no research lines
-    for i, leg in enumerate(legs, 1):
+    for i, leg in enumerate(legs if fixed is None else fixed["legs"], 1):
         _yield(i)
         if solo and leg["app"] != app:
             continue
         if not allowed.get(leg["sport"]) or leg.get("_unavailable"):
             continue
-        if any(leg.get(k) and (wb._ts(leg[k]) or 0) <= now for k in ("start_utc", "offer_until")):
+        kept = None if fixed is None else fixed.get(i)
+        if kept is None:
+            kept = {"ends": [wb._ts(leg[k]) or 0 for k in ("start_utc", "offer_until") if leg.get(k)]}
+            if fixed is not None:
+                fixed[i] = kept
+        if any(end <= clock for end in kept["ends"]):
             continue
         sel = p if leg["app"] == app else None
         # Preserve independent prices for research. An unpublished entry payout
@@ -769,7 +795,7 @@ def build(srv, p, allowed, now=None):
         f, why = priced.get((leg["key"], leg["side"]), (None, None))
         # The serialized ages have second precision. Use the same conservative
         # last second as _reuse_until, so one expiring leg cannot block a full board.
-        if f and f["p"] is not None and any(round(q["age_s"] + elapsed) + 1 >= limits[q["kind"]] for q in f["sources"]):
+        if f and f["p"] is not None and any(round(q["age_s"] + late) + 1 >= limits[q["kind"]] for q in f["sources"]):
             if sel:
                 hidden["stale"] = hidden.get("stale", 0) + 1
             continue
@@ -790,16 +816,18 @@ def build(srv, p, allowed, now=None):
                     plays.windows.setdefault(other, []).append(end)
         if leg["app"] != app:
             continue
-        p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
-        base = {k: leg.get(k) for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
-                                       "period_label", "revision", "offer_until")}
+        if "base" not in kept:
+            kept["p_np"] = ev_board.no_push(leg["p_model"], leg["p_model_other"])
+            kept["base"] = {k: leg.get(k) for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
+                                                   "period_label", "revision", "offer_until")}
+            kept["base"].update(entry_ev=None, price_basis=None, app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None, american=None,
+                                p_model=None if type(leg["p_model"]) not in (int, float) or not 0 <= leg["p_model"] <= 1 else round(leg["p_model"], 4),
+                                p_shown=None if type(leg.get("p_shown")) not in (int, float) or not 0 <= leg["p_shown"] <= 1 else round(leg["p_shown"], 4))
+        p_np, base = kept["p_np"], dict(kept["base"])
         if not solo and (leg["sport"] in MARKET_SPORTS and (not f or f["p"] is None) and leg["key"] not in refs):
             refs[leg["key"]] = research.reference(leg, f, labels, priced_at, limits, now=now)
-        base.update(entry_ev=None, price_basis="base_reference" if be is not None else "payout_required",
-                    app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
+        base.update(price_basis="base_reference" if be is not None else "payout_required", be=None if be is None else round(be, 6),
                     american=None if be is None else round(payouts.american_of(be)),
-                    p_model=None if type(leg["p_model"]) not in (int, float) or not 0 <= leg["p_model"] <= 1 else round(leg["p_model"], 4),
-                    p_shown=None if type(leg.get("p_shown")) not in (int, float) or not 0 <= leg["p_shown"] <= 1 else round(leg["p_shown"], 4),
                     ev_model=None if p_np is None or be is None else round(fair.leg_ev(p_np, be), 4))
         if leg.get("_own_0u"):
             base["personal_0u"] = True
@@ -822,12 +850,15 @@ def build(srv, p, allowed, now=None):
         ev = None if be is None else fair.leg_ev(f["p"], be)
         if ev is not None and round(ev, 4) > 0:
             plays[app] += 1
-        rows.append(dict(base, basis="market", p_market=round(f["p"], 4), ev=None if ev is None else round(ev, 4),
-                         books=len(f["books"]), independent_books=len(f["books"]), families=list(f["books"]), one_book=len(f["books"]) == 1,
-                         books_label=ev_board.ONE_BOOK_LABEL if len(f["books"]) == 1 else f"{len(f['books'])} books", sources=[_source(s, labels, elapsed) for s in f["sources"]],
-                         left_out=[{"label": labels.get(d["book"], d["book"].title()), "line": d["line"], "reason": d["reason"],
-                                    "age_s": None if d.get("age_s") is None or d["age_s"] != d["age_s"] else round(d["age_s"] + elapsed)}
-                                   for d in f["dropped"]]))
+        if "market" not in kept:
+            kept["market"] = dict(
+                basis="market", p_market=round(f["p"], 4), ev=None,
+                books=len(f["books"]), independent_books=len(f["books"]), families=list(f["books"]), one_book=len(f["books"]) == 1,
+                books_label=ev_board.ONE_BOOK_LABEL if len(f["books"]) == 1 else f"{len(f['books'])} books", sources=[_source(s, labels, elapsed) for s in f["sources"]],
+                left_out=[{"label": labels.get(d["book"], d["book"].title()), "line": d["line"], "reason": d["reason"],
+                           "age_s": None if d.get("age_s") is None or d["age_s"] != d["age_s"] else round(d["age_s"] + elapsed)}
+                          for d in f["dropped"]])
+        rows.append(dict(base, **dict(kept["market"], ev=None if ev is None else round(ev, 4))))
     key = lambda r: (r.get("ev") is None, -(r.get("ev") or 0.0))
     rows.sort(key=key)
     # audit review 2026-11-07: the list is headed "ranked by Grader's chance", so every sport ranks by its chance (pushes off),

@@ -365,11 +365,22 @@ def one_reading():
 @contextmanager
 def _place(mb, optional):
     """-> (admitted, leave): a build slot that can be handed back before the work ends. Live 2027-01-02: one scan held one of the three
-    slots for 74 s, and boards were refused meanwhile. Only the reading of the boards and their prices needs it."""
+    slots for 74 s, and boards were refused meanwhile. Only the reading of the boards and their prices needs it. The reading itself is
+    kept until the scan ends, so what it holds stays counted until then (a flat 440 MB refused 12 of 120 boards in a busy-server test)."""
     import background_turn
-    held = ExitStack()
-    with held:
-        yield held.enter_context(background_turn.allocation(mb, optional=optional)), held.close
+    import membudget
+    import workspace_ev as we
+    with ExitStack() as held, ExitStack() as slot:
+        admitted = slot.enter_context(background_turn.allocation(mb, optional=optional))
+
+        def leave():
+            if admitted and not left:
+                left.append(1)
+                if background_turn.pressure_on():
+                    held.enter_context(membudget.held_room(min(mb, we.held_mb())))
+                slot.close()
+        left = []
+        yield admitted, leave
 
 
 def _stopper(srv, key, pace, revision, leave=None):
