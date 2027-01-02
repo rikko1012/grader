@@ -225,6 +225,28 @@ def test_the_time_shown_is_the_time_something_was_checked(board, slips):
     assert (got["part"]["as_of"] > old) is slips and got["part"]["max_age_s"] == made["part"]["max_age_s"]
 
 
+def test_the_slot_is_handed_back_once_the_boards_are_read(board, monkeypatch):
+    from contextlib import contextmanager
+    import background_turn
+    server, _ = board
+    log, real = [], auto._entry_slips
+
+    @contextmanager
+    def turn(mb, optional=False):
+        log.append("slot")
+        try:
+            yield True
+        finally:
+            log.append("free")
+    monkeypatch.setattr(background_turn, "allocation", turn)
+    monkeypatch.setattr(auto, "_entry_slips", lambda *a: log.append("entry") or real(*a))
+    assert auto._build_part(server, KEY)["part"]["entries"]
+    assert log == ["slot", "entry", "free"] + ["entry"] * (len(auto._ev_entries()) - 1)
+    log.clear()
+    monkeypatch.setattr(auto, "_entry_slips", lambda *a: 1 / 0)
+    assert auto._build_part(server, KEY)["part"]["state"] in ("ok", "unavailable") and log == ["slot", "free"]
+
+
 def test_the_time_limit_also_counts_inside_one_long_reading(board, monkeypatch):
     """One reading took longer than a page waits, and the limit was only looked at after it."""
     server, _ = board

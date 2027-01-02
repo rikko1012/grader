@@ -31,6 +31,7 @@ import math
 import os
 import threading
 import time
+from contextlib import ExitStack, contextmanager
 from time import monotonic
 
 CYCLE_S = 30            # a part is rebuilt this long after its last build ENDED
@@ -361,10 +362,20 @@ def one_reading():
     return os.environ.get("SCOUT_AUTO_ONE_READ_0102", "1").strip().lower() not in ("0", "off", "no", "false")
 
 
-def _stopper(srv, key, pace, revision):
+@contextmanager
+def _place(mb, optional):
+    """-> (admitted, leave): a build slot that can be handed back before the work ends. Live 2027-01-02: one scan held one of the three
+    slots for 74 s, and boards were refused meanwhile. Only the reading of the boards and their prices needs it."""
+    import background_turn
+    held = ExitStack()
+    with held:
+        yield held.enter_context(background_turn.allocation(mb, optional=optional)), held.close
+
+
+def _stopper(srv, key, pace, revision, leave=None):
     """Called after each entry: ends a scan whose time is up, or (arbitrage, which has no recheck) whose inputs changed."""
     own = threading.current_thread() is not _THREAD["t"]
-    end = monotonic() + (MEMBER_SCAN_S if own else SCAN_S)
+    end, used = monotonic() + (MEMBER_SCAN_S if own else SCAN_S), [time.thread_time()]
 
     def in_time():
         if monotonic() > end:
@@ -375,6 +386,12 @@ def _stopper(srv, key, pace, revision):
     def check():
         in_time()
         _THREAD["entries"] = _THREAD.get("entries", 0) + 1
+        if leave is not None and key[0] == "ev":
+            leave()                                      # the boards are read: the rest is small, other pages may build
+        if not own and pace is None:
+            cpu = time.thread_time()
+            time.sleep(min(MAX_PAUSE_S, PACE * max(0.0, cpu - used[0])))
+            used[0] = time.thread_time()
         if key[0] != "ev" and _revision(srv, key, time.time()) != revision():
             raise _Deferred
     check.in_time = in_time
@@ -509,7 +526,7 @@ def _build_part(srv, key, pace=None):
     allowed = dict.fromkeys(sports, True)
     if pace is not None:
         pace.state["working"] = True
-    with background_turn.allocation(440 if kind == "ev" else 650, optional=pace is not None) as admitted:
+    with _place(440 if kind == "ev" else 650, pace is not None) as (admitted, leave):
         if not admitted:
             COUNTS["no_room"] += 1
             if pace is not None and one_reading() and key not in _PARTS:
@@ -529,7 +546,7 @@ def _build_part(srv, key, pace=None):
 
         we._PACE.fn = pace
         try:
-            _SCAN.go_on = _stopper(srv, key, pace, lambda: revision) if one_reading() else None
+            _SCAN.go_on = _stopper(srv, key, pace, lambda: revision, leave) if one_reading() else None
             we._PINNED.stop = getattr(_SCAN.go_on, "in_time", None)
             part = ev_part(srv, allowed, pace, first_changed) if kind == "ev" else arb_part(srv, allowed, t0, pace)
         except _Deferred:
