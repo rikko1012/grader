@@ -322,6 +322,13 @@ def _scan(sport, body, now):
         if text[i] not in chars:
             raise NoPack("not a board")
         return i
+    # A fixed sleep per 50 lines cost over 260 scheduling turns on a
+    # 13k-line board. Charge only this thread's CPU, not time spent waiting
+    # for foreground work. Check at the same 50-line boundaries and yield
+    # after 4 ms of work or 200 lines even on a coarse clock.
+    cpu = getattr(time, "thread_time", None) if _on("SCOUT_PREVIEW_SLICE_0102") else None
+    resume = cpu() if cpu else 0.
+    previous = 0
     i, end, seen = expect(0, "{") + 1, len(body), 0
     while True:
         i = ws(text, i).end()
@@ -352,8 +359,11 @@ def _scan(sport, body, now):
                 if text[j] == ",":
                     j = ws(text, j + 1).end()
                 seen += 1
-                if seen % YIELD_EVERY == 0:
-                    time.sleep(YIELD_S)                 # members' requests go first (a real pause: sleep(0) may hand the turn straight back)
+                if seen % YIELD_EVERY == 0 and (not cpu or seen - previous >= 4 * YIELD_EVERY or cpu() - resume >= .004):
+                    time.sleep(YIELD_S)
+                    previous = seen
+                    if cpu:
+                        resume = cpu()
             j += 1
         i = expect(j, ",}")
         if text[i] == ",":
