@@ -68,8 +68,10 @@ def test_same_body_new_deadline_advances_next_refresh(site, monkeypatch):
     assert league._why_not("nhl", original, original["hard"]) == "document too old"
 
 
+@pytest.mark.parametrize("due", ["1", "0"])
 @pytest.mark.parametrize("time_left", [0, 5, 15])
-def test_short_proof_goes_first_only_when_due(site, monkeypatch, time_left):
+def test_short_proof_goes_first_only_when_due(site, monkeypatch, time_left, due):
+    monkeypatch.setenv("SCOUT_LEAGUE_DUE_0102", due)
     monkeypatch.setattr(board_handoff, "on", lambda: False)
     monkeypatch.setattr(league, "_first_page", lambda *a: None)
     now = site["now"]
@@ -79,6 +81,7 @@ def test_short_proof_goes_first_only_when_due(site, monkeypatch, time_left):
     nhl["hard"] = now[0]+time_left
     # Same two jobs as before. Do not move the unopened CBB board ahead.
     result = site["warm"]()
-    assert result == (["nhl", "cfb", "cbb"] if time_left <= wr.LEAD_S else ["cfb", "nhl", "cbb"])
+    # On: among opened boards the first to run out goes first. Off: only one that is due passes the board made before it.
+    assert result == (["nhl", "cfb", "cbb"] if due == "1" or time_left <= wr.LEAD_S else ["cfb", "nhl", "cbb"])
     assert site["most"] == 1
     assert len(set(result)) == len(result)
