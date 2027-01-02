@@ -15,7 +15,8 @@ minute a 50 ms sleeper came back more than a second late):
    173.9 s in which nothing else ran (about 120 s of it processor time), and what it found was next to nothing. A board being read or
    graded makes hundreds of thousands of objects that are all still in use. Now the minute's own pass looks for cycles, and by itself
    the collector comes only after YOUNG new objects, so that a burst inside one minute is still looked through.
-   SCOUT_GC_MINUTE_0102=0 = after every 700, as before.
+   OFF since the same day unless SCOUT_GC_MINUTE_0102=1: live it halved the collector's time (114 s -> 63 s), but cycles then stood for
+   up to a minute with the boards they held: the process swung between 2.4 and 3.4 GB (2.1 to 2.9 before) and boards were refused.
 
 No data, grade or answer changes. minute() is called by membudget's trim thread once a minute; stats() is on the cpu page."""
 import gc
@@ -37,7 +38,7 @@ def on():
 
 
 def by_minute():
-    return os.environ.get("SCOUT_GC_MINUTE_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+    return os.environ.get("SCOUT_GC_MINUTE_0102", "0").strip().lower() in ("1", "true", "on", "yes")
 
 
 def _note(phase, info, clock=time.perf_counter):

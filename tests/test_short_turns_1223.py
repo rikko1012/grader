@@ -67,7 +67,8 @@ def test_garbage_goes_and_a_ring_put_aside_alive_goes_with_the_next_full_look():
     assert st.STATE["fulls"] == 2
 
 
-def test_between_two_minutes_the_collector_comes_only_after_a_burst():
+def test_between_two_minutes_the_collector_comes_only_after_a_burst(monkeypatch):
+    monkeypatch.setenv("SCOUT_GC_MINUTE_0102", "1")        # off unless asked for: see short_turns
     st.start()
     assert gc.get_threshold() == (st.YOUNG, 1_000_000, 1_000_000) and st.stats()["threshold"][0] == st.YOUNG
     gc.collect()
@@ -83,7 +84,7 @@ def test_between_two_minutes_the_collector_comes_only_after_a_burst():
 
 
 def test_the_oldest_generation_is_never_passed_through_on_its_own(monkeypatch):
-    monkeypatch.setenv("SCOUT_GC_MINUTE_0102", "0")
+    monkeypatch.delenv("SCOUT_GC_MINUTE_0102", raising=False)
     st.start()
     assert gc.get_threshold()[0] < 10_000
     n = st.PASSES[2]["passes"]
