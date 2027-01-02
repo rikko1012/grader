@@ -326,6 +326,17 @@ def _still_valid_on_outage(sport, e, now, *, fresh_only=True):
         return False
 
 
+def _expansion_confirmed(sport, e, now):
+    """A soccer/tennis poll confirmed the identical body while the warmer was busy.
+    Accept that confirmation only for a full board inside every original limit.
+    A fresh timestamp alone never proves the prices or the grade are still valid.
+    """
+    snap = _slot(sport)
+    return bool(snap and snap.get("at", 0) > e["snap_at"] and 0 <= now - snap["at"] < BOARD_S
+                and _still_valid_on_outage(sport, e, now, fresh_only=False)
+                and _slot(sport) is snap and _READY.get(sport) is e)
+
+
 def _just_made(sport, e, prior, why):
     """A board made for this reader of a document that is old itself: the sports service does not answer (it starts again), or the build
     was long. The last good document is read until it is workspace_newsports.SNAPSHOT_MAX_AGE_S old (bugfix-1216). Only the age of 80 s may
@@ -406,6 +417,24 @@ def _answer(srv, sport, make):
         _DUE.add(sport)
         _WAKE.set()
         return e
+    if (why and sport in ("soccer", "tennis") and e is not None and not e.get("quote_only")
+            and restart_boards_on() and os.getenv("SCOUT_EXPANSION_WAIT_0102", "1") == "1"
+            and not background_turn.discovering()):
+        if why == "board too old" and _expansion_confirmed(sport, e, time.time()):
+            STATS["confirmed_expansion"] = STATS.get("confirmed_expansion", 0) + 1
+            _DUE.add(sport)
+            _WAKE.set()
+            return e
+        # Full repairs include a feed read and grading. A slow or replaced
+        # board must not hold every reader behind that work indefinitely.
+        # Keep the independent quote-only research recovery path below.
+        import board_handoff
+        if empty:
+            raise board_handoff.NotYet("changed during build")
+        try:
+            return _first(srv, sport, make, now, repair=True)
+        except board_handoff.NotYet:
+            raise board_handoff.NotYet(why) from None
     if why and live_read:
         import board_handoff
         if now <= _FAILED.get(sport, -float("inf")) + FAIL_S:
