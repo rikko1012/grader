@@ -635,7 +635,8 @@ def shared(srv, sport, snapshot, record):
         compute.local_games = lambda: _local_games(srv, sport)
         compute.published_inputs = lambda: _published_inputs(srv, sport)
     if small and team_turn.own_reader(sport, record):
-        compute.small_turn = lambda: team_turn.Job(srv, sport, snapshot, record, getattr(compute, "local_cs2", None) or getattr(compute, "local_games", None))
+        near = getattr(compute, "local_cs2", None) or getattr(compute, "local_games", None)     # not through compute itself: that is a ring
+        compute.small_turn = lambda: team_turn.Job(srv, sport, snapshot, record, near)
     try:                                   # a slow read never parks a crowd of cards: they ask again a minute later
         kw = {"hard_until": _hard_until} if getattr(srv, "tab_last_good_on", lambda: False)() else {}
         return srv.shared(("ws_team_odds", sport), compute, ttl=TTL, wait=8, stale=90, **kw)

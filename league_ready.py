@@ -178,19 +178,24 @@ def answer(srv, sport, make):
     try:
         got, pending = _answer(srv, sport, make), None
     except board_handoff.NotYet as e:
-        got, pending = None, e
-    if got is None:
-        try:
-            got = _instead(srv, sport, make, before, pending, t0)
-        except board_handoff.NotYet:
-            pass
-        except Exception:                                           # noqa: BLE001 - never the member's problem
-            league_cut.failed(sport)
-        if got is None and pending is not None and sport != "nhl" and not league_cut.on(sport):
-            return _answer(srv, sport, make)                        # given up meanwhile: this reader too goes by the rules of before
-    if got is None and pending is not None:
-        raise pending
-    return got
+        # Only what it says. The error itself holds every step of this request and with them the board it asked about; kept beside them in
+        # a variable that was a ring, and one that waited (up to 15 s) over the collector's minute kept its old board for many minutes.
+        got, pending = None, board_handoff.NotYet(*e.args)
+    try:
+        if got is None:
+            try:
+                got = _instead(srv, sport, make, before, pending, t0)
+            except board_handoff.NotYet:
+                pass
+            except Exception:                                       # noqa: BLE001 - never the member's problem
+                league_cut.failed(sport)
+            if got is None and pending is not None and sport != "nhl" and not league_cut.on(sport):
+                return _answer(srv, sport, make)                    # given up meanwhile: this reader too goes by the rules of before
+        if got is None and pending is not None:
+            raise pending
+        return got
+    finally:
+        pending = before = None
 
 
 def _finish_first_nhl(srv, run, stop):

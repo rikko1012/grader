@@ -676,7 +676,7 @@ def _fly(srv, key, read):
             if f.got is not None and f.got[0] >= 500:
                 _failed_read(key[0], f"status {f.got[0]}")
         except Exception as x:                        # noqa: BLE001 - its readers read again themselves
-            f.failed = x
+            f.failed = True                           # not the error: it would hold this whole read through its own frame
             _failed_read(key[0], type(x).__name__)
         finally:
             old = _LAST.get(key)
