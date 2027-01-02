@@ -227,7 +227,7 @@ def _noted(sport, r, raw, base):
 def _noted_row(sport, r, raw, base):
     o = r.get("offer") or {}
     got = base["cards"].rows.get((o.get("platform"), o.get("offer_id")))
-    if not got or raw == b"":
+    if not got or raw == b"" or time.time() < base["cards"].at:      # the clock went back: another reading than the graded one
         return None
     a, b, held, kind, po, pu, side, grade = got
     seen = o.get("seen_at")
@@ -620,7 +620,7 @@ def _listed_lines(sport, s, v, base):
         except (TypeError, IndexError):
             continue
         got = had.get(k)
-        if not got or got[0] != number or not time.time() < got[3]:
+        if not got or got[0] != number or not base["cards"].at <= time.time() < got[3]:
             try:
                 r = json.loads(entry[0])
             except (ValueError, TypeError):

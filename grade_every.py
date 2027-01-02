@@ -4496,7 +4496,7 @@ def _make_now(key, body, cut=0, hold_rev=0, checkpoint=None):
     funding = {}
     failures = 0
     index = sys.modules.get("card_books") if book is None else None
-    cards = index.Graded() if index and index.graded_on() else None
+    cards = index.Graded() if hasattr(index, "Graded") and index.graded_on() else None
     t = time.perf_counter()
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
@@ -5002,8 +5002,9 @@ def stands_until(sport, rec, base, seen, held):
         t = _epoch(mine)
         if t is None:
             return 0.
-        stop = t + offer_sizing.quote_window(rec.get("sport"), exchange)
-        if mine != seen and not t <= at < stop:              # the app listed it again since this copy: both reads were good when graded
+        window = offer_sizing.quote_window(rec.get("sport"), exchange)
+        stop, was = t + window, _epoch(seen)
+        if mine != seen and not (was is not None and was <= at < was + window and t <= at < stop):     # listed again since: both reads were good when graded
             return 0.
         clocks += (t, stop, t + 300, t + 1800) if both else (t, stop)
     if isinstance(mc, dict):

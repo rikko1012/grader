@@ -149,6 +149,36 @@ def test_no_answer_outlives_its_own_end(live, monkeypatch):
         assert [x for x in again if x == "o1"] == read and ("i-1" in again) == bool(read) and got == live.old()[0], t
 
 
+def test_a_clock_that_went_back_reads_the_rows_again(live):
+    """A row graded after its price ran out says something else a minute earlier."""
+    live.publish(props(), [period(1)])
+    live.index()
+    live.now[0] = NOW - 90
+    cb._BOARD.clear()
+    got, again = live.index()
+    assert {"o1", "o2", "o3", "o4", "o5", "i-1"} <= set(again) and got == live.old()[0]
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_row_graded_when_its_price_was_out_is_read_again_once_it_is_listed(live, late):
+    rows = [seen(r, NOW - (g.offer_sizing.quote_window("nba", False) + 10 if late else 60)) for r in props()]
+    live.publish(rows)
+    live.publish([seen(copy.deepcopy(r), NOW - 30) for r in rows], grade=False)
+    got, again = live.index()
+    assert bool(again) == late and got == live.old()[0]
+
+
+def test_a_board_graded_while_the_card_index_is_still_loading(live, monkeypatch):
+    """Right after a start another thread can be in the middle of importing card_books: the grade keeps nothing and never fails."""
+    live.publish(props())
+    good = g._OUT["nba", None]["body"] if "body" in g._OUT["nba", None] else None
+    g._OUT.clear()
+    monkeypatch.setitem(g.sys.modules, "card_books", types.ModuleType("card_books"))
+    live.grade()
+    out = g._OUT["nba", None]
+    assert "cards" not in out and (good is None or out["body"] == good)
+
+
 def test_a_read_something_joined_since_is_read_again(live):
     live.publish(props(), [period(1)])
     live.index()
