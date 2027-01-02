@@ -3833,6 +3833,8 @@ def memprof(action):
         return dict(__import__("memmap").view(str(BASE)), spent=__import__("spent").STATS)
     if action == "cpu":                           # ... and what the processor time went into: threads, places in the code, routes
         return cpumap.view()
+    if action == "cycles":                        # what the next full pass of the collector frees, by its makers; the last answer until then
+        return __import__("short_turns").look()
     if action == "containers":
         return {"memory": _memory_report(), "containers": _scan_containers()}
     if action == "stop":

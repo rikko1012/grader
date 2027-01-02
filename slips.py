@@ -112,6 +112,7 @@ def build(rows, n, used=None, count=3):
             dfs(j + 1, cur, taken | ms, total + p)
             cur.pop()
     dfs(0, [], frozenset(), 0.0)
+    rec = dfs = None                      # each calls itself: without this every combination stays until the collector comes
     for _, _, ms in best:
         used |= ms
     return [(p, legs) for p, legs, _ in sorted(best, key=lambda c: -c[0])]

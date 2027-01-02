@@ -19,6 +19,7 @@ minute a 50 ms sleeper came back more than a second late):
    up to a minute with the boards they held: the process swung between 2.4 and 3.4 GB (2.1 to 2.9 before) and boards were refused.
 
 No data, grade or answer changes. minute() is called by membudget's trim thread once a minute; stats() is on the cpu page."""
+import collections
 import gc
 import os
 import sys
@@ -30,6 +31,7 @@ FULL_APART_S = 300.0
 GROWN_MB = 250.0
 YOUNG = 200_000
 PASSES = {g: {"passes": 0, "s": 0.0, "longest_ms": 0.0, "found": 0} for g in range(3)}
+LOOK = {"asked": False, "at": None, "objects": None, "kinds": [], "makers": []}
 STATE = {"started": 0.0, "full_at": 0.0, "full_mb": None, "full_ms": None, "fulls": 0, "found": 0, "aside": 0, "began": 0.0}
 
 
@@ -68,11 +70,54 @@ def start():
     return True
 
 
+def _name(o):
+    """What made this piece of garbage, None for the plain containers that hang on it."""
+    kind = type(o)
+    if kind.__name__ == "function":
+        return f"function {o.__module__}.{o.__qualname__}"
+    code = getattr(o, "f_code", None) or getattr(o, "gi_code", None)
+    if code is not None and kind.__name__ in ("frame", "generator"):
+        return f"{kind.__name__} {os.path.basename(code.co_filename)}:{code.co_qualname}"
+    if kind.__module__ not in ("builtins", "collections"):
+        return f"object {kind.__module__}.{kind.__qualname__}"
+    return f"error {kind.__name__}" if isinstance(o, BaseException) else None
+
+
+def look():
+    """An admin asks (memprof.json?action=cycles): the next full pass writes down what it frees, by its makers. That one pass takes
+    twice as long. -> what the last such pass found."""
+    LOOK["asked"] = True
+    return dict(LOOK)
+
+
+def _looked():
+    """The full pass that an admin asked for. The names of functions, files and classes only, no values."""
+    LOOK["asked"] = False
+    gc.set_debug(gc.DEBUG_SAVEALL)
+    try:
+        n = gc.collect()
+    finally:
+        gc.set_debug(0)
+    try:
+        kinds, names = collections.Counter(), collections.Counter()
+        for o in gc.garbage:
+            kinds[type(o).__name__] += 1
+            name = _name(o)
+            if name:
+                names[name] += 1
+        LOOK.update(at=time.time(), objects=n, kinds=kinds.most_common(12), makers=names.most_common(60))
+    finally:
+        o = None
+        gc.garbage.clear()
+        gc.collect()
+    return n
+
+
 def full():
     """Everything, also what was put aside. -> objects freed."""
     t = time.perf_counter()
     gc.unfreeze()
-    n = gc.collect()
+    n = _looked() if LOOK["asked"] else gc.collect()
     STATE.update(full_ms=round((time.perf_counter() - t) * 1000), fulls=STATE["fulls"] + 1, found=STATE["found"] + n)
     return n
 

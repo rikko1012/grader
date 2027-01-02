@@ -146,3 +146,38 @@ def test_the_trim_thread_calls_it_and_an_error_never_stops_the_trims(monkeypatch
     with pytest.raises(End):
         runs[0]()
     assert seen == [900.0, "trim", 900.0, "trim", 900.0, "trim"] and mb.ALLOC["gc_freed"] == 7
+
+
+def test_an_admins_look_names_the_makers_and_frees_them_all_the_same(monkeypatch):
+    st.start()
+
+    def maker():
+        held = [Ring() for _ in range(5)]
+
+        def again(i):
+            return again(i - 1) if i else len(held)
+        return again(3)
+    gc.collect()
+    st.full()
+    Ring.alive = 0
+    assert maker() == 5 and st.look()["asked"] and Ring.alive == 5
+    n = st.full()
+    got = st.LOOK
+    names = dict(got["makers"])
+    assert n > 5 and Ring.alive == 0 and not gc.garbage and gc.get_debug() == 0 and not got["asked"]
+    assert any(k.endswith("maker.<locals>.again") for k in names) and names[f"object {__name__}.Ring"] == 5
+    st.full()
+    assert st.LOOK["objects"] == n                        # asked once = looked at once
+
+
+def test_the_recommended_slips_leave_nothing_for_the_collector():
+    import slips
+    rows = [dict(id=f"{i}{j}", nick=f"p{i}{j}", team=f"t{i}", opponent=f"o{i}", matchup=f"m{i}", start="2099-01-01T00:00:00+00:00", prop="kills",
+                 line=20.5, side="over", p=.6 - i / 100 - j / 500, grade="B", units=1, state="OK", awp=False, igl=False) for i in range(8) for j in range(2)]
+    gc.collect()
+    gc.disable()
+    try:
+        made = slips.build_all(rows)
+        assert [len(made[n]) for n in (2, 3, 4)] == [3, 2, 2] and gc.collect() == 0
+    finally:
+        gc.enable()
