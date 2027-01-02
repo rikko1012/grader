@@ -433,6 +433,24 @@ def _small_turn(kind, started, waited):
 
 
 @contextmanager
+def first_board(run, seconds):
+    """Only a detached first read has an independent reader deadline.
+    Keep its place for that exact shared key while the page is still waiting.
+    Never reserve a slot, borrow memory or restart the budget for another key.
+    """
+    mark = getattr(run, "primary", None)
+    if not mark or os.getenv("SCOUT_FIRST_BOARD_ROOM_0102", "1") != "1":
+        yield
+        return
+    before = getattr(LOCAL, "first_board", None)
+    LOCAL.first_board = (mark[1], time.monotonic() + seconds - min(1., seconds / 4))
+    try:
+        yield
+    finally:
+        LOCAL.first_board = before
+
+
+@contextmanager
 def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, seat=None):
     """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
 
@@ -459,6 +477,11 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, 
         return
     started = time.monotonic()
     end = started + (0 if optional else COLD_WAIT_S)
+    capacity_end = end
+    if not optional and kind == "boards" and seat is not None and COLD_WAIT_S > 0:
+        first = getattr(LOCAL, "first_board", None)
+        if first and first[0] == seat:
+            capacity_end = max(end, first[1])
     waited = False
     job = None if optional else getattr(LOCAL, "job", None)
     seat = None if optional else seat
@@ -471,10 +494,10 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, 
             return
         reason = "capacity"
         acquired = _take_slot(optional, kind)
-        if not acquired and not optional and time.monotonic() < end:
+        if not acquired and not optional and time.monotonic() < capacity_end:
             LOCAL.since = since
             try:
-                acquired = _wait_slot(kind, end, not waited)
+                acquired = _wait_slot(kind, capacity_end, not waited)
             finally:
                 LOCAL.since = None
             waited = True
@@ -483,6 +506,8 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, 
                 yield False
                 return
         if acquired:
+            # Memory refusals always honor the original short backoff.
+            capacity_end = end
             reason = "memory"
             admitted = False
             try:

@@ -653,7 +653,8 @@ def _first(srv, sport, make, now, *, repair=False):
         try:
             if not repair:
                 board_handoff.mark_primary(srv, sport, run)
-            with wr.reporting(run, "league queue"), _LOCKS[sport]:
+            with (background_turn.first_board(run, board_handoff.FIRST_WAIT_S),
+                  wr.reporting(run, "league queue"), _LOCKS[sport]):
                 # A concurrent warmer may have finished while we waited for the lock.
                 latest = _READY.get(sport)
                 reason = _why_not(sport, latest, time.time()) if repair else ("none yet" if latest is None else None)

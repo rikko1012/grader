@@ -946,7 +946,8 @@ def _run(srv, sport, make, token, first=False):
         # Only a long wait behind unrelated work needs to be interruptible.
         waking = {"demand": token} if patience > 1 and not first else {}
         token.stage = "warm queue"
-        with background_turn.turn(patience, **waking):
+        first_read = background_turn.first_board(token, board_handoff.FIRST_WAIT_S) if first else nullcontext()
+        with first_read, background_turn.turn(patience, **waking):
             if not first and not membudget.optional_room():
                 return False
             done = refresh(srv, sport, make, not first, token) is not None
