@@ -1211,7 +1211,42 @@ def panel_published(sport):
         _PANEL_WAKE.set()
 
 
-def warm_once(srv, make, now=None):
+_EXTRAS = threading.Lock()
+
+
+def _extras(srv, done):
+    for sport in done:                                              # after every board: pictures, then the cards opened from one
+        try:
+            import img_index
+            with background_turn.turn(TURN_S), membudget.optional_turn() as allowed:
+                if not allowed:
+                    break
+                img_index.index(srv, sport, wait=True)
+        except Exception:                                           # noqa: BLE001 - pictures are optional
+            pass
+        if not membudget.optional_room():
+            break
+        _cards(srv, sport)
+
+
+def _scheduled(srv, sport, make, token):
+    # _run owns the single-flight token through publication and releases
+    # it before any optional picture or detail work. Never queue pictures.
+    try:
+        if _run(srv, sport, make, token) and _EXTRAS.acquire(False):
+            try:
+                _extras(srv, (sport,))
+            finally:
+                _EXTRAS.release()
+    except Exception:
+        STATS["errors"] += 1
+
+
+def warm_once(srv, make, now=None, *, parallel=False):
+    """Synchronous calls return completions. The live scheduler dispatches
+    one pass per due sport, so a slow feed cannot park its peer's timer.
+    Only source I/O overlaps. ONE and the memory claims still guard assembly.
+    """
     live = now is None
     now = time.time() if live else now
     done = []
@@ -1284,6 +1319,15 @@ def warm_once(srv, make, now=None):
                 return None
             _RUNNING[sport] = token = threading.Event()
             token.scheduled = True
+        if parallel and live:
+            try:
+                ctx = contextvars.copy_context()
+                threading.Thread(target=ctx.run, args=(_scheduled, srv, sport, make, token),
+                                 daemon=True, name="board-ready-warm-" + sport).start()
+            except Exception:
+                _finish(sport, token)
+                raise
+            return None
         return bool(_run(srv, sport, make, token))
 
     for sport in sorted(SPORTS, key=order):
@@ -1302,18 +1346,7 @@ def warm_once(srv, make, now=None):
                 break
         if made:
             done.append(sport)
-    for sport in done:                                              # after every board: pictures, then the cards opened from one
-        try:
-            import img_index
-            with background_turn.turn(TURN_S), membudget.optional_turn() as allowed:
-                if not allowed:
-                    break
-                img_index.index(srv, sport, wait=True)
-        except Exception:                                           # noqa: BLE001 - pictures are optional
-            pass
-        if not membudget.optional_room():
-            break
-        _cards(srv, sport)
+    _extras(srv, done)
     return done
 
 
@@ -1339,7 +1372,7 @@ def first_made(srv):
     return not warm_on() or all(s in _READY or s in _ENDED or s in _TRIED for s in SPORTS)
 
 
-def warm_forever(srv, make, sleep=None):
+def warm_forever(srv, make, sleep=None, *, parallel=False):
     if warm_on():
         for sport in SPORTS:
             _ASKED.setdefault(sport, time.time())
@@ -1350,6 +1383,9 @@ def warm_forever(srv, make, sleep=None):
         pause = WARM_EVERY_S
         if warm_on():
             try:
-                warm_once(srv, make)
+                if parallel and os.getenv("SCOUT_MAJOR_PARALLEL_0102", "1") == "1":
+                    warm_once(srv, make, parallel=True)
+                else:
+                    warm_once(srv, make)
             except Exception:                                       # noqa: BLE001 - the next pass tries again
                 STATS["errors"] += 1
