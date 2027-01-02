@@ -365,20 +365,25 @@ def _answer(srv, sport, make):
     e = _READY.get(sport)
     empty = e is None
     if empty:                                                       # start-1223: the first minute after a start
-        first = _first(srv, sport, make, now)
-        if first is not None:
-            return first
-        e = _READY.get(sport)
-        if e is None:
-            import boot_boards
-            boot = boot_boards.first_league(srv, sport, now)
-            if boot is not None:
-                if warm_on() and sport not in _DUE:
-                    _DUE.add(sport)
-                    _WAKE.set()
-                return {"etag": boot["etag"], "br": boot["br"], "gz": None,
-                        "raw": boot["body"] if len(boot["body"]) < srv.GZIP_MIN else None,
-                        "size": len(boot["body"]), "lock": threading.Lock()}
+        import board_handoff
+        import board_nowait
+        # Charge a saved read and a fresh build to the same browser request.
+        with board_nowait.within(board_handoff.FIRST_WAIT_S):
+            first = _first(srv, sport, make, now)
+            if first is not None:
+                return first
+            e = _READY.get(sport)
+            if e is None:
+                import boot_boards
+                boot = boot_boards.first_league(srv, sport, time.time())
+                if boot is not None:
+                    if warm_on() and sport not in _DUE:
+                        _DUE.add(sport)
+                        _WAKE.set()
+                    return {"etag": boot["etag"], "br": boot["br"], "gz": None,
+                            "raw": boot["body"] if len(boot["body"]) < srv.GZIP_MIN else None,
+                            "size": len(boot["body"]), "lock": threading.Lock()}
+        now = time.time()
     why = _why_not(sport, e, now if e is None else max(now, e["at"]))
     late = why and _late_ok(sport, e, why, now)
     if why == "document too old" and league_cut.on(sport):
@@ -686,7 +691,7 @@ def _first(srv, sport, make, now, *, repair=False):
     got = None if repair else board_handoff.first(sport, now)
     if got is None and not repair:
         import boot_boards
-        got = boot_boards.first_league(srv, sport, now)
+        got = boot_boards.first_league(srv, sport, time.time())
     if got is None:
         try:
             if repair and league_cut.on(sport):

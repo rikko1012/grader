@@ -276,7 +276,13 @@ def test_the_ready_answer_is_graded_like_the_direct_one(env, monkeypatch):  # no
     assert len(doc["records"]) == 4 and len(doc["novig_rows"]) == 1
     funded = doc["records"][0]["scout"]
     assert (funded["side"], funded["grade"], funded["units"], funded["p_side"]) == ("over", "B", .5, .59)
-    for r in doc["records"][1:] + doc["novig_rows"]:
+    # The supplemental exchange row has no seen_at. Price freshness is
+    # checked before history for this offer. The two paths must both fail closed.
+    extra = doc["novig_rows"][0]["scout"]
+    assert extra["no_stake"] == "price_old"
+    assert extra["units"] == extra["units_model"] == 0
+    assert not extra.get("side") and not extra.get("grade")
+    for r in doc["records"][1:]:
         sc = r["scout"]
         assert sc["units"] == sc["units_model"] == 0 and sc["no_stake"] == "missing_history"
         assert not sc.get("side") and not sc.get("grade") and sc["hold"]["code"] == "no_side"

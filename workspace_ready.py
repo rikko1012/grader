@@ -535,7 +535,7 @@ def _late_ok(e, why, now):
 
 def answer(srv, sport, make):
     """-> {"body", "etag", "br"} to send ("br" None = not made here), or None = there is no board."""
-    if not board_nowait.on():
+    if not board_nowait.on() and _READY.get(sport) is not None:
         return _any_answer(srv, sport, make)
     import board_handoff
     with board_nowait.within(board_handoff.FIRST_WAIT_S):    # all waits of this reader together: for a comparison, a copy and a build
@@ -593,7 +593,7 @@ def _answer(srv, sport, make):
         if first is not None:
             return first
         import boot_boards
-        boot = boot_boards.first_major(srv, sport, now)
+        boot = boot_boards.first_major(srv, sport, time.time())
         if boot is not None:
             if now >= _FAILED.get(sport, 0):
                 _start(srv, sport, make)
@@ -750,7 +750,7 @@ def _first(srv, sport, make, now):
     got = board_handoff.first(sport, now, srv)
     if got is None:
         import boot_boards
-        got = boot_boards.first_major(srv, sport, now)
+        got = boot_boards.first_major(srv, sport, time.time())
     if got is not None:
         STATS["carried"] += 1
         return got
@@ -1126,9 +1126,12 @@ def _refresh(srv, sport, make, optional, token):
                 # A 15s warmer poll outlives the entire member wait. If no
                 # primary is running, go straight to the normal checked build.
                 # It re-reads both sources and rechecks withdrawals at delivery.
-                if getattr(token, "demanded", False):
-                    if _idle_primary(srv, sport):
-                        break
+                # A declined refresh has no worker. Holding the scheduled
+                # turn here also stalls every other sport behind this one.
+                demanded = getattr(token, "demanded", False)
+                if (demanded or getattr(token, "scheduled", False)) and _idle_primary(srv, sport):
+                    break
+                if demanded:
                     if _pull_ready(srv, sport, snap, time.time()):
                         STATS["early_pulls"] += 1
                         break

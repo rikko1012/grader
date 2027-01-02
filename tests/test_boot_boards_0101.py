@@ -57,6 +57,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(card_books, "prepare", lambda *a: None)
     import grade_every
     monkeypatch.setattr(grade_every, "board_body", lambda sport, body, **kw: body)
+    monkeypatch.setattr(grade_every, "enabled", lambda: False)
     yield tmp_path
     ws.reset()
     we.reset()
@@ -360,3 +361,149 @@ def test_nba_saved_board_reads_its_own_lineup_notices(monkeypatch):
     monkeypatch.setattr(ws, "_candidates", lambda *a: ([], {}))
     ws.build_boot_body("nba", head, None, None, time.time())
     assert got == [None] and seen == [head]
+
+
+def test_saved_board_uses_the_request_deadline_and_keeps_one_build_for_retries(env, monkeypatch):
+    """The first reader and all joiners get their time back before the browser aborts."""
+    import board_nowait
+
+    now = time.time()
+    boot_boards.save_major("nfl", _nfl_head(now), None, None, now - 10, sync=True)
+    real = ws.build_boot_body
+    waiting, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow(*args):
+        calls.append(1)
+        waiting.set()
+        release.wait(2)
+        return real(*args)
+
+    def member():
+        with board_nowait.within(.09):
+            with pytest.raises(bh.NotYet):
+                boot_boards.first_major(_Srv, "nfl")
+
+    monkeypatch.setattr(ws, "build_boot_body", slow)
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            first = pool.submit(member)
+            assert waiting.wait(1)
+            joins = [pool.submit(member) for _ in range(7)]
+            for request in [first, *joins]:
+                request.result(timeout=.8)
+    finally:
+        release.set()
+    assert boot_boards.first_major(_Srv, "nfl")["body"]
+    assert calls == [1]
+    assert boot_boards.STATS["built"] == 1
+
+
+def test_live_board_wakes_saved_board_readers_and_wins_even_during_build(env, monkeypatch):
+    now = time.time()
+    boot_boards.save_major("nfl", _nfl_head(now), None, None, now - 5, sync=True)
+    real = ws.build_boot_body
+    waiting, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(*args):
+        waiting.set()
+        release.wait(2)
+        finished.set()
+        return real(*args)
+
+    monkeypatch.setattr(ws, "build_boot_body", slow)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(boot_boards.first_major, _Srv, "nfl")
+        try:
+            assert waiting.wait(1)
+            boot_boards.mark_live("nfl")
+            assert request.result(timeout=.8) is None
+        finally:
+            release.set()
+        assert finished.wait(1)
+    assert boot_boards.first_major(_Srv, "nfl") is None
+    assert boot_boards.STATS["built"] == 0
+
+
+def test_saved_board_that_expires_during_compression_is_never_delivered(env, monkeypatch):
+    now = time.time()
+    boot_boards.save_major("nfl", _nfl_head(now), None, None, now - 299.9, sync=True)
+
+    class Slow(_Srv):
+        @staticmethod
+        def compress_br(body, kind):
+            time.sleep(.14)
+            return _Srv.compress_br(body, kind)
+
+    assert boot_boards.first_major(Slow, "nfl", now) is None
+    assert boot_boards.STATS["served"] == 0
+
+
+def test_a_saved_board_does_not_replace_the_live_grade_cache(env, monkeypatch):
+    import grade_every
+    now = time.time()
+    boot_boards.save_major("nfl", _nfl_head(now), None, None, now - 5, sync=True)
+    published = object()
+    monkeypatch.setattr(grade_every, "_OUT", {("nfl", None): published})
+    monkeypatch.setattr(grade_every, "enabled", lambda: True)
+    seen = []
+
+    def isolated(sport, body, **kw):
+        seen.append(sport)
+        assert kw["checkpoint"]()
+        return body, {}, {}
+
+    monkeypatch.setattr(grade_every, "build", isolated)
+    assert boot_boards.first_major(_Srv, "nfl")["body"]
+    assert seen == ["nfl"] and grade_every._OUT["nfl", None] is published
+
+
+def test_saved_board_real_grade_matches_an_isolated_read_without_publishing(env, monkeypatch):
+    import grade_every
+
+    now = time.time()
+    saved = now - 5
+    head = _nfl_head(now)
+    boot_boards.save_major("nfl", head, None, None, saved, sync=True)
+    monkeypatch.setattr(grade_every, "_OUT", {})
+    monkeypatch.setattr(grade_every, "enabled", lambda: True)
+    raw, _ = ws.build_boot_body("nfl", head, None, None, saved, now)
+    expected = grade_every.build("nfl", raw, drop=True, funding={}, report=False)[0]
+    got = boot_boards.first_major(_Srv, "nfl", now)
+    assert got and json.loads(got["body"])["records"] == json.loads(expected)["records"]
+    assert json.loads(got["body"])["records"]
+    assert not grade_every._OUT
+
+
+def test_saved_board_declines_pressure_without_stranding_readers(env, monkeypatch):
+    import membudget
+
+    now = time.time()
+    boot_boards.save_major("nfl", _nfl_head(now), None, None, now - 5, sync=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(membudget, "_optional_check", lambda *args: (False, 0))
+        patch.setattr(boot_boards, "_read_disk", lambda *args: pytest.fail("no room to load disk"))
+        assert boot_boards.first_major(_Srv, "nfl") is None
+        assert not boot_boards._LOADS
+    assert boot_boards.first_major(_Srv, "nfl")["body"]
+
+
+def test_slow_saved_read_and_foreground_work_share_the_league_wait(env, monkeypatch):
+    import board_nowait
+
+    seen = []
+    def slow(*args, **kwargs):
+        seen.append(board_nowait.time_left(30))
+        time.sleep(.05)
+
+    def saved(*args, **kwargs):
+        seen.append(board_nowait.time_left(30))
+        raise bh.NotYet()
+
+    monkeypatch.setattr(bh, "FIRST_WAIT_S", .25)
+    monkeypatch.setattr(lr, "_first", slow)
+    monkeypatch.setattr(boot_boards, "first_league", saved)
+    with pytest.raises(bh.NotYet):
+        lr._answer(_Srv, "cbb", None)
+    assert len(seen) == 2 and seen[1] <= max(0., seen[0] - .04) and seen[0] <= .25
+    assert board_nowait.time_left(30) == 30

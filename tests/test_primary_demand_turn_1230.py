@@ -104,3 +104,21 @@ def test_scheduled_pass_claims_memory_only_during_active_work(monkeypatch):
         return p.make(*args)
     assert wr.warm_once(p.srv, make) == ["nba"]
     assert observations[:3] == [("read", 350), ("wait", 0), ("grade", 350)]
+
+
+@pytest.mark.parametrize("sport", ["nba", "nfl"])
+def test_scheduled_pass_does_not_idle_behind_a_declined_renewal(monkeypatch, sport):
+    """A refused optional renewal leaves no event to wait for. Move on to the
+    checked assembly. Otherwise every league queued behind us loses 15s."""
+    p = _case(monkeypatch, sport)
+    p.snap["at"] = p.now - ws.BOARD_TTL - 1
+    p.srv._RG, p.srv._INFLIGHT = threading.Lock(), {}
+    monkeypatch.setattr(ws, "snapshot", lambda *args: p.snap)
+    monkeypatch.setattr(wr, "WAIT_NEW_S", .6)
+    sleeps = []
+    monkeypatch.setattr(wr, "time", SimpleNamespace(time=lambda: p.now, monotonic=time.monotonic,
+                                                    sleep=lambda t: sleeps.append(t) or time.sleep(t)))
+    run = threading.Event()
+    run.scheduled = True
+    assert wr.refresh(p.srv, sport, p.make, True, run)
+    assert not sleeps and p.made == [sport]

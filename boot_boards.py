@@ -20,6 +20,7 @@ sports snapshots periodically while running lets a newly deployed web process:
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import os
@@ -50,7 +51,7 @@ MAX_AGE_S = {
 }
 
 _LOCK = threading.Lock()
-_SPORT_LOCKS: dict[str, threading.Lock] = {}
+_LOADS: dict[str, threading.Event] = {}
 _DIR: Path | None = None
 _LIVE: set[str] = set()
 _CACHE: dict[str, dict] = {}
@@ -74,6 +75,9 @@ def configure(folder) -> None:
 def reset(*, clear_dir: bool = False) -> None:
     global _DIR
     with _LOCK:
+        for done in _LOADS.values():
+            done.set()
+        _LOADS.clear()
         _LIVE.clear()
         _CACHE.clear()
         _LAST_SAVED.clear()
@@ -92,18 +96,13 @@ def _dir() -> Path | None:
     return base / DIR_NAME
 
 
-def _sport_lock(sport: str) -> threading.Lock:
-    with _LOCK:
-        lk = _SPORT_LOCKS.get(sport)
-        if lk is None:
-            lk = _SPORT_LOCKS[sport] = threading.Lock()
-        return lk
-
-
 def mark_live(sport: str) -> None:
     """First live board succeeded: drop any boot fallback for this sport forever."""
     with _LOCK:
         _LIVE.add(sport)
+        done = _LOADS.pop(sport, None)
+        if done is not None:
+            done.set()
         _CACHE.pop(sport, None)
 
 
@@ -256,104 +255,132 @@ def _read_disk(sport: str, expected_kind: str, now: float) -> tuple[float, dict]
         return None
 
 
-def _finalize(srv, sport: str, raw_body: bytes, meta: dict, now: float) -> dict | None:
+def _rebuild(srv, sport, kind, now, started, done):
+    """Only the owner reads and grades the saved snapshot. A live publish cancels it."""
+    try:
+        import membudget
+        with membudget.optional_turn() as room:
+            if room and not done.is_set():
+                _load_saved(srv, sport, kind, now, started, done)
+    except Exception:  # noqa: BLE001 - a failed saved read never prevents a live answer
+        with _LOCK:
+            STATS["errors"] += 1
+    finally:
+        with _LOCK:
+            if _LOADS.get(sport) is done:
+                _LOADS.pop(sport)
+        done.set()
+
+
+def _load_saved(srv, sport, kind, now, started, done):
     import board_handoff
     import grade_every
     import workspace_api as api
 
-    if not isinstance(raw_body, bytes) or not raw_body:
-        return None
-    saved_at = float(meta["saved_at"])
-    max_until = saved_at + MAX_AGE_S[sport]
-    hard = min(max_until, float(meta.get("until") or float("inf")))
-    if now >= hard:
-        return None
-    held = api._held_body(sport, raw_body, None)
-    graded = grade_every.board_body(sport, held, wait=True)
-    body = graded if isinstance(graded, bytes) and graded else held
-    lock = board_handoff.first_lock(body, now)
-    if lock is not None:
-        hard = min(hard, lock)
-    if now >= hard:
-        return None
+    def clock():
+        # Include disk, rebuild, grade and compression time, also for injected clocks.
+        return now + (time.monotonic() - started)
+
+    loaded = _read_disk(sport, kind, clock())
+    if not loaded or done.is_set():
+        return
+    saved_at, data = loaded
+    state = board_handoff.state_of(sport)
+    built_at = clock()
+    if kind == "major":
+        import workspace_sports as ws
+        raw, meta = ws.build_boot_body(sport, data.get("head"), data.get("view"), data.get("more"), saved_at, built_at)
+    elif kind == "expansion":
+        import workspace_expansion as we
+        raw, meta = we.build_boot_body(sport, data.get("doc"), saved_at, built_at)
+    else:
+        import workspace_newsports as wn
+        if sport not in wn.enabled():
+            return
+        raw, meta = wn.build_boot_body(sport, data.get("doc"), saved_at, built_at)
+    del data, loaded
+    if not isinstance(raw, bytes) or not raw or not meta or done.is_set():
+        return
+    hard = min(saved_at + MAX_AGE_S[sport], float(meta.get("until") or float("inf")))
+    first = board_handoff.first_lock(raw, built_at)
+    if first is not None:
+        hard = min(hard, first)
+
+    def current():
+        return not done.is_set() and clock() < hard
+
+    if not current():
+        return
+    body = api._held_body(sport, raw, None)
+    del raw
+    if grade_every.enabled():
+        # Same primary grade pass as grade_every._make. A temporary board
+        # must never queue on, or publish over, the live grade cache.
+        funding = {}
+        body = grade_every.build(sport, body, drop=True, funding=funding, report=False, checkpoint=current)[0]
+        for key in ("until", "poll_until", "exchange_until", "alternate_until", "donor_until"):
+            if funding.get(key) is not None:
+                hard = min(hard, funding[key])
+    if not body or not current():
+        return
     etag, br = srv.compress_br(body, "application/json")
-    return {
-        "body": body,
-        "etag": etag,
-        "br": br,
-        "saved_at": saved_at,
-        "hard": hard,
-        "state": board_handoff.state_of(sport),
-        "state_at": now,
-    }
+    if not current() or not on() or state != board_handoff.state_of(sport):
+        return
+    with _LOCK:
+        if _LOADS.get(sport) is not done or sport in _LIVE or not current():
+            return
+        _CACHE[sport] = dict(body=body, etag=etag, br=br, saved_at=saved_at, hard=hard, state=state)
+        STATS["built"] += 1
 
 
 def _serve(srv, sport: str, kind: str, now: float | None = None) -> dict | None:
     if not on() or sport not in MAX_AGE_S:
         return None
-    with _LOCK:
-        if sport in _LIVE:
-            return None
-        cached = _CACHE.get(sport)
-    now = time.time() if now is None else float(now)
     import board_handoff
-    if cached is not None and now < cached["hard"]:
-        if now - cached["state_at"] < 1.0 or cached["state"] == board_handoff.state_of(sport):
-            cached["state_at"] = now
-            with _LOCK:
-                if sport in _LIVE:
-                    return None
-                STATS["served"] += 1
-            return {"body": cached["body"], "etag": cached["etag"], "br": cached["br"]}
-    with _sport_lock(sport):
+    started = time.monotonic()
+    now = time.time() if now is None else float(now)
+
+    def cached():
         with _LOCK:
-            if sport in _LIVE:
-                return None
-            cached = _CACHE.get(sport)
-        if cached is not None and now < cached["hard"] and cached["state"] == board_handoff.state_of(sport):
-            cached["state_at"] = now
-            with _LOCK:
-                STATS["served"] += 1
-            return {"body": cached["body"], "etag": cached["etag"], "br": cached["br"]}
-        loaded = _read_disk(sport, kind, now)
-        if loaded is None:
-            with _LOCK:
-                _CACHE.pop(sport, None)
+            item = _CACHE.get(sport)
+        if item is None:
             return None
-        saved_at, data = loaded
-        try:
-            if kind == "major":
-                import workspace_sports as ws
-                raw_body, meta = ws.build_boot_body(sport, data.get("head"), data.get("view"), data.get("more"), saved_at, now)
-            elif kind == "expansion":
-                import workspace_expansion as we
-                raw_body, meta = we.build_boot_body(sport, data.get("doc"), saved_at, now)
-            else:
-                import workspace_newsports as wn
-                if sport not in wn.enabled():
-                    return None
-                raw_body, meta = wn.build_boot_body(sport, data.get("doc"), saved_at, now)
-            if not raw_body or not meta:
-                with _LOCK:
-                    _CACHE.pop(sport, None)
-                return None
-            entry = _finalize(srv, sport, raw_body, meta, now)
-        except Exception:  # noqa: BLE001 - fail closed to normal live path
-            with _LOCK:
-                STATS["errors"] += 1
-                _CACHE.pop(sport, None)
-            return None
-        if entry is None:
-            with _LOCK:
-                _CACHE.pop(sport, None)
-            return None
+        valid = on() and item["state"] == board_handoff.state_of(sport)
         with _LOCK:
-            if sport in _LIVE:
+            if _CACHE.get(sport) is not item or sport in _LIVE:
                 return None
-            _CACHE[sport] = entry
-            STATS["built"] += 1
+            if not valid or now + (time.monotonic() - started) >= item["hard"]:
+                _CACHE.pop(sport)
+                return None
             STATS["served"] += 1
-        return {"body": entry["body"], "etag": entry["etag"], "br": entry["br"]}
+        return {"body": item["body"], "etag": item["etag"], "br": item["br"]}
+
+    answer = cached()
+    if answer is not None:
+        return answer
+    with _LOCK:
+        if _DIR is None or sport in _LIVE:
+            return None
+        done = _LOADS.get(sport)
+        owner = done is None and sport not in _CACHE
+        if owner:
+            _LOADS[sport] = done = threading.Event()
+    if owner:
+        try:
+            ctx = contextvars.copy_context()
+            threading.Thread(target=ctx.run, args=(_rebuild, srv, sport, kind, now, started, done),
+                             name="boot-board-" + sport, daemon=True).start()
+        except (RuntimeError, OSError, MemoryError):
+            with _LOCK:
+                if _LOADS.get(sport) is done:
+                    _LOADS.pop(sport)
+                STATS["errors"] += 1
+            done.set()
+    # A joiner shares the original reader budget with the live path. Never
+    # strand a member on a lock behind a 60s build. A retry joins the same work.
+    if done is not None:
+        board_handoff.wait_first(done)
+    return cached()
 
 
 def first_major(srv, sport: str, now: float | None = None) -> dict | None:
