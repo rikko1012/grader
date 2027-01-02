@@ -330,12 +330,21 @@ def _legs(srv, only=None):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
+    order = next(_SCAN_ORDER)
+    boards, token, feeds, terms_on = _boards(srv)
+    if only is not None:
+        return token, _build_legs(srv, list(_some(boards, only)), feeds, terms_on, time.time())
+    with _scan("legs", token):
+        return _materialize(srv, boards, token, feeds, terms_on, order)
+
+
+def _boards(srv):
+    """(the boards, the token that names everything the legs and their prices are made from, feed states, draft terms switch)."""
     import workspace_live_prices as live
     import workspace_listings as listing
     import workspace_market_research as research
     import self_audit
     terms_on = research.draft_terms_on()
-    order = next(_SCAN_ORDER)
     boards, token, feeds = [], [("draft_terms", terms_on), ("holds", self_audit.gen())], {}
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
@@ -364,11 +373,7 @@ def _legs(srv, only=None):
             if display:
                 token.append((sport, display))
             boards.append((sport, recs, s, groups, view, display))
-    token = tuple(token)
-    if only is not None:
-        return token, _build_legs(srv, list(_some(boards, only)), feeds, terms_on, time.time())
-    with _scan("legs", token):
-        return _materialize(srv, boards, token, feeds, terms_on, order)
+    return boards, tuple(token), feeds, terms_on
 
 
 class _Legs(list):
@@ -538,27 +543,23 @@ def pinned(only=None):
         _PINNED.by, _PINNED.only = was, had
 
 
-def _on(switch):
-    return os.environ.get(switch, "1").strip().lower() not in ("0", "off", "no", "false")
-
-
 def few_on():
-    """SCOUT_EV_FEW_ROWS_0102=0: every entry of a ready-slip scan makes a whole row of every priced leg (51,000 for 1,170 used), as before."""
-    return _on("SCOUT_EV_FEW_ROWS_0102")
+    """SCOUT_EV_FEW_ROWS_0102=0: every entry of a ready-slip scan makes a whole row of every priced leg (51,000 for 1,170 used), takes the
+    whole Auto-build pool and reads everything twice when its own first grading moved the grade number, as before."""
+    return os.environ.get("SCOUT_EV_FEW_ROWS_0102", "1").strip().lower() not in ("0", "off", "no", "false")
 
 
-def own_pool():
-    """This thread is a ready-slip scan (or its recheck) that makes Auto-build legs of its own offers only.
-    SCOUT_EV_OWN_POOL_0102=0: it takes the whole pool of both boards, once per entry, as before."""
-    return getattr(_PINNED, "by", None) is not None and _on("SCOUT_EV_OWN_POOL_0102")
+def few():
+    """This thread is a ready-slip scan (or its recheck) that makes only what it uses."""
+    return getattr(_PINNED, "by", None) is not None and few_on()
 
 
-def _forget(only_grades=False):
-    """Something was published while the first entry was made: all is read again. only_grades: nothing but the number of the boards' grades
-    moved, which on a cold board is this scan's own first grading. Legs and prices are not made from those, so they stay, and a pool stays
-    while it was made from these very grades. SCOUT_EV_KEEP_READING_0102=0: all is read again then too, as before."""
+def _forget(srv=None):
+    """Something was published while the first entry was made. Only what it changed is read again: the legs and their prices stay while
+    the boards, lists and prices they were made from are the same ones, a pool while its board, grades and lists are."""
     pin = _PINNED.by
-    if not only_grades or not _on("SCOUT_EV_KEEP_READING_0102"):
+    token = pin.get(("token",))
+    if srv is None or not few() or token is None or _boards(srv)[1] != token:
         return pin.clear()
     import workspace_api as wa
     for sport in [k[1] for k in pin if k[0] == "pool"]:
@@ -572,7 +573,7 @@ HELD_MB_PER_LEG = .015       # measured 2027-01-02: 6.8 MB per 1,000 legs with t
 
 def held_mb():
     """What this thread's reading keeps until its scan ends. It holds no board: only the legs, their prices and the kept rows."""
-    legs = [v[0] for k, v in (getattr(_PINNED, "by", None) or {}).items() if k[0] not in ("rows", "pool", "stamp", "offers")]
+    legs = [v[0] for k, v in (getattr(_PINNED, "by", None) or {}).items() if k[0] not in ("rows", "pool", "token", "stamp", "offers")]
     return max(40, math.ceil(HELD_MB_PER_LEG * sum(map(len, legs))))
 
 
@@ -600,9 +601,11 @@ def _priced(srv, p, now, *, with_time=False):
             try:
                 if _PINNED.only is None:
                     hit = _priced(srv, p, now, with_time=True)
-                    for sport in [k[1] for k in pin if k[0] == "stamp"]:
-                        pin.pop(("pool", sport), None)     # the scan's own pool was made for the offers of the earlier prices
-                    pin.pop(("offers",), None)
+                    if few_on():
+                        held = _LEGS.get("v")
+                        pin["token",] = held[0] if held and held[2] is hit[0] else None
+                        for k in [k for k in pin if k[0] in ("offers", "pool", "stamp")]:
+                            pin.pop(k)             # the scan's own pool was made for the offers of the earlier prices
                 else:
                     _, legs = _legs(srv, _PINNED.only)
                     now = time.time()
@@ -785,7 +788,7 @@ def scan_offers():
     pin = _PINNED.by
     if ("offers",) not in pin:
         cfg, lowest, out = payouts.pickem_config(), {}, {}
-        for legs, priced, *_ in [v for k, v in pin.items() if k[0] not in ("rows", "pool", "stamp")]:
+        for legs, priced, *_ in [v for k, v in pin.items() if k[0] not in ("rows", "pool", "token", "stamp")]:
             for leg in legs:
                 f = priced.get((leg["key"], leg["side"]), (None, None))[0]
                 if f is None or f["p"] is None or leg.get("_unavailable"):

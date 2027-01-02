@@ -5905,7 +5905,7 @@ def _scan_pool(srv, sport, offers):
 def _scan_kept(sport):
     """The pool this thread's ready-slip scan has read for this sport, or None: any other build reads its own."""
     import workspace_ev
-    return workspace_ev._PINNED.by.get(("pool", sport)) if workspace_ev.own_pool() else None
+    return workspace_ev._PINNED.by.get(("pool", sport)) if workspace_ev.few() else None
 
 
 def scan_pool_same(sport, stamp):
@@ -5927,7 +5927,7 @@ def ev_supported(srv, app, sports, ev_doc, horizon=None):
     pin = getattr(workspace_ev._PINNED, "by", None)
     for sport in sports:
         pool = None if pin is None else pin.get(("pool", sport))
-        if pool is None and sport in AGED_SPORTS and workspace_ev.own_pool():
+        if pool is None and sport in AGED_SPORTS and workspace_ev.few():
             got = _scan_pool(srv, sport, workspace_ev.scan_offers())
             if got is None:
                 continue
