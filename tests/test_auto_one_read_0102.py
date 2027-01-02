@@ -201,6 +201,30 @@ def test_a_slow_scan_has_its_slips_looked_up_again_and_a_refused_one_gets_a_memb
     assert auto._wanted(KEY, None, time.time())
 
 
+def test_the_next_scan_starts_before_the_last_one_is_too_old(board):
+    now = time.time()
+    auto._USED[KEY] = now
+    e = {"t0": now - auto.EV_KEEP_S * .4 - 1}
+    assert auto._wanted(KEY, e, now) and not auto._wanted(KEY, {"t0": now - 30}, now) and not auto._wanted(("arb", ("nba",)), e, now)
+    assert auto.EV_KEEP_S * .6 > 130                                # room for a scan of a full night
+    auto._USED[KEY] = now - auto.WANTED_S - 1
+    assert not auto._wanted(KEY, e, now)                            # nobody reads it
+
+
+@pytest.mark.parametrize("slips", [True, False])
+def test_the_time_shown_is_the_time_something_was_checked(board, slips):
+    server, _ = board
+    made = auto._build_part(server, KEY)
+    if not slips:
+        made["whole"] = made["part"] = dict(made["part"], entries=[dict(h, slips=[]) for h in made["part"]["entries"]])
+    old = auto._iso(time.time() - 60)
+    made["whole"] = dict(made["whole"], as_of=old)
+    made = dict(made, t0=time.time() - 60, part=dict(made["part"], as_of=old))
+    auto._PARTS[KEY] = made
+    got = auto._refresh(server, KEY, made)
+    assert (got["part"]["as_of"] > old) is slips and got["part"]["max_age_s"] == made["part"]["max_age_s"]
+
+
 def test_the_time_limit_also_counts_inside_one_long_reading(board, monkeypatch):
     """One reading took longer than a page waits, and the limit was only looked at after it."""
     server, _ = board

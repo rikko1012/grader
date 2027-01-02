@@ -441,7 +441,9 @@ def _settle(srv, key, part):
         if made is None:
             return None
         if revision == _revision(srv, key, time.time()):
-            return dict(made, as_of=_iso(at)), revision, at
+            if any(h["slips"] for h in part.get("entries") or ()):
+                made = dict(made, as_of=_iso(at))        # with no slip nothing was looked at again: the scan's own time stays
+            return made, revision, at
     COUNTS["unsettled"] += 1
     return None
 
@@ -540,7 +542,7 @@ def _build_part(srv, key, pace=None):
         pace()
     cpu = pace.state["used"] if pace is not None else time.thread_time() - c0
     t1 = time.time()
-    tried, whole = t0, part
+    tried, whole, fresh = t0, part, None
     long = kind == "ev" and one_reading() and t1 - t0 > LOOK_S and part.get("state") == "ok"
     if long or revision != _revision(srv, key, t1):
         got = None                                       # do not publish a scan across a withdrawal
@@ -550,7 +552,8 @@ def _build_part(srv, key, pace=None):
             COUNTS["changed"] += 1
             return None
         part, revision, tried = got
-        part.pop("as_of")
+        part = dict(part)
+        fresh = part.pop("as_of", None)
     COUNTS["made"] += 1
     nxt = t1 + CYCLE_S * max(1.0, cpu / CYCLE_CPU_S)
     with _LOCK:
@@ -559,7 +562,8 @@ def _build_part(srv, key, pace=None):
                 and old.get("revision") == revision):
             entry = dict(old, tried=t0, next=nxt, cpu=cpu, part=dict(old["part"], kept=True))
         else:
-            part["as_of"] = _iso(tried)
+            part["as_of"] = fresh or _iso(t0)
+            whole.setdefault("as_of", _iso(t0))
             part["max_age_s"] = keep_max_s()
             whole.setdefault("max_age_s", part["max_age_s"])
             entry = {"whole": whole, "t0": t0, "tried": tried, "next": nxt, "cpu": cpu, "part": part, "revision": revision}
@@ -590,7 +594,7 @@ def _wanted(key, e, now):
     """The background scan takes a member's place in the line: nobody else makes this part, and someone reads it."""
     if not one_reading() or now - _USED.get(key, 0) > WANTED_S:
         return False
-    return key in _LATE if e is None else now - e["t0"] > EV_KEEP_S / 2
+    return key in _LATE if e is None else key[0] == "ev" and now - e["t0"] > EV_KEEP_S * .4      # a scan takes up to 100 s on a full night
 
 
 def _ensure(srv, key, force=False, pace=None):
@@ -742,7 +746,7 @@ def _loop():
             for k in [k for k in _PARTS if now - _USED.get(k, 0) > IDLE_S]:
                 _PARTS.pop(k, None)                      # nobody read it for IDLE_S (sets past MAX_SETS keep theirs too)
                 _USED.pop(k, None)
-            due = sorted(k for k in keys if k not in _PARTS or now >= _PARTS[k]["next"])
+            due = sorted(k for k in keys if k not in _PARTS or now >= _PARTS[k]["next"] or _wanted(k, _PARTS[k], now))
         for key in due:
             try:
                 _THREAD["scanning"] = True
