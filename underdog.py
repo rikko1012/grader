@@ -293,6 +293,35 @@ def _moves_db(con):
         con.execute("ALTER TABLE moves ADD COLUMN scope TEXT")
 
 
+def _seed_starts(starts, old=None):
+    """Only cross SQLite/Python for games the existing memo can keep.
+
+    The first board shares this read with cards, history and tab discovery.
+    Iterating every retired key can stall them all under CPU contention.
+    Start is part of both GROUP BY keys: filtering here cannot change the
+    first or last row of any included market. Keep the Python checks too.
+    """
+    if os.getenv("SCOUT_UD_SEED_0102", "1") != "1":
+        return "1", ()
+    clocks = set(starts)
+    if any(t is not None and not isinstance(t, str) for t in clocks):
+        return "1", ()  # nonstandard input: preserve the unfiltered behavior
+    terms, values = [], []
+    if None in clocks:
+        terms.append("start IS NULL")
+        clocks.discard(None)
+    if old is not None:
+        terms.append("start >= ?")
+        values.append(old)
+        clocks = {t for t in clocks if t < old}
+    if len(clocks) > 900:
+        return "1", ()  # older SQLite builds permit only 999 bound values
+    if clocks:
+        terms.append("start IN (" + ",".join("?" for _ in clocks) + ")")
+        values.extend(sorted(clocks))
+    return " OR ".join(terms) or "0", tuple(values)
+
+
 def _log_moves(rows):
     """Every new Underdog line and every change of line or payout, with the time (line-movement
     history: tested later against results - tracking only, never used in grades untested). Keyed per maps (2026-10-21
@@ -316,9 +345,11 @@ def _log_moves(rows):
                 _moves_db(con)
                 con.commit()
                 # rows logged before the scope column (scope NULL) are not guessed into a scope: never seeded
+                where, params = _seed_starts((k[3] for k in board), old)
                 for pl, prop, scope, start, line, hi, lo in con.execute(
                         "SELECT player, prop, scope, start, line, higher, lower FROM moves WHERE rowid IN "
-                        "(SELECT max(rowid) FROM moves WHERE scope IS NOT NULL GROUP BY player, prop, scope, start)"):
+                        f"(SELECT max(rowid) FROM moves WHERE scope IS NOT NULL AND ({where}) "
+                        "GROUP BY player, prop, scope, start) ORDER BY rowid", params):
                     k = (norm(pl), prop, scope, start)
                     if _keep(k):
                         _LAST_SEEN.setdefault(k, (line, hi, lo))
@@ -388,9 +419,11 @@ def _opening(rows, now=None):
                 if db.exists():
                     con = sqlite3.connect(db, timeout=10)
                     try:
+                        where, params = _seed_starts(k[2] for k in one)
                         for pl, prop, start, line, at in con.execute(
                                 "SELECT player, prop, start, line, at FROM moves WHERE rowid IN "
-                                "(SELECT min(rowid) FROM moves GROUP BY player, prop, start)"):
+                                f"(SELECT min(rowid) FROM moves WHERE ({where}) "
+                                "GROUP BY player, prop, start) ORDER BY rowid", params):
                             hit = one.get((norm(pl), prop, start)) or []
                             if len(hit) == 1:
                                 r = hit[0]
