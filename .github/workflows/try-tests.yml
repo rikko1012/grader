@@ -1,0 +1,37 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_slips_backend_20261021.py tests/test_soccer_card_research_1221.py tests/test_tour_v2_1222.py tests/test_verified_format_1213.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_smoke_ns_studio.py tests/test_soccer_tennis_cards_1231.py tests/test_ui_next_signed_out.py
+  part3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_ruledout_listed_1220b.py tests/test_scout_flags.py tests/test_self_audit_1221.py tests/test_self_audit_line_read_1228.py tests/test_settled_line_moves.py tests/test_settled_line_moves_lol.py tests/test_settled_line_moves_sports.py tests/test_shared_soft_busy_1226.py tests/test_sheet_capacity_1226.py tests/test_sheet_partial_expiry_1227.py tests/test_sheet_recheck_1226.py tests/test_short_quote_1228.py tests/test_side_evidence_1228.py tests/test_single_player_renewal_1229.py tests/test_site_watch_1223.py tests/test_site_watch_evidence_1226.py tests/test_site_watch_outside_1223.py tests/test_sleeper_extra_1221.py tests/test_sleeper_links_1221.py tests/test_sleeper_listing_quotes_1226.py tests/test_slip_builder.py tests/test_slip_expansion_1126.py tests/test_slip_finish_checks.py tests/test_slip_generate_api.py tests/test_slip_generate_sports.py tests/test_slip_header_v2.py tests/test_slip_header_v2_load700.py tests/test_slip_modes.py tests/test_slip_parts_1222.py tests/test_slip_quality.py tests/test_slip_quality_v2_1222.py tests/test_slips_lol.py tests/test_slips_ui_1021.py tests/test_small_kept_cards_1231.py tests/test_smoke_ns_workspace.py tests/test_soccer_board_groups_1226.py tests/test_soccer_first_half_card_1226.py tests/test_soccer_front_history_member_1228.py tests/test_soccer_front_portraits_1229.py tests/test_soccer_held_scope_1229.py tests/test_soccer_prior_form_1228.py tests/test_soccer_starter_windows_1229.py tests/test_soccer_terms_1226.py tests/test_speed_pages_1217.py tests/test_spent_1223.py tests/test_sport_continuity_1213.py tests/test_sport_hint_churn_1231.py tests/test_sports_cap3_hub.py tests/test_sports_card_h2h_1123.py tests/test_sports_hold_reasons.py tests/test_sr_bo3_2_shadow.py tests/test_stake_match_id.py tests/test_stale_discovery_1226.py tests/test_standard_line_1223.py tests/test_standard_line_everywhere_1223.py tests/test_start_1223.py tests/test_start_live_1222.py tests/test_storage_runway_1217.py tests/test_tab_last_good_0101.py tests/test_tab_trim_0101.py tests/test_tab_wait_0102.py tests/test_td_forecast_1227.py tests/test_team_cold_1226.py tests/test_team_fifo_1230.py tests/test_team_resident_1226.py tests/test_team_turn_0101.py tests/test_tennis_baseline_wording_1227.py tests/test_tennis_challenger_recheck_1229.py tests/test_tennis_dynamic_links_1226.py tests/test_tennis_player_log_1226.py tests/test_tennis_quote_wire_1221.py tests/test_tennis_schedule_member_1213.py tests/test_tennis_set_price_1229.py tests/test_tennis_tour_portraits_1229.py tests/test_tp_props_1220.py tests/test_truth_card_1224.py tests/test_truth_days_1224.py tests/test_truth_numbers_1231.py tests/test_truth_rates_1224.py tests/test_truth_text_1231.py tests/test_turn_everything_on_load700.py tests/test_ud_one_sided_workspace.py tests/test_udlink.py tests/test_ui_autobuild_1209.py tests/test_ui_race_guards_1221.py tests/test_units_all_1130.py tests/test_upgrade_gate.py tests/test_val_prior_adapter_1226.py tests/test_verified_fixture_1229.py tests/test_waiting_cold_1226.py tests/test_waiting_reader_0102.py tests/test_warm_listing_join_1229.py tests/test_warm_listing_publish_1229.py tests/test_watch_false_alarms_1231.py tests/test_watch_quality_access_1213.py tests/test_web_headroom_1226.py tests/test_web_memory_1225.py tests/test_workspace_alerts.py tests/test_workspace_all_sports.py tests/test_workspace_api.py tests/test_workspace_book_links.py tests/test_workspace_dota_feed.py tests/test_workspace_dota_ud.py tests/test_workspace_dota_ud_load700.py tests/test_workspace_genie.py tests/test_workspace_genie_ask.py tests/test_workspace_late_results_1215.py tests/test_workspace_newsports_1211.py tests/test_workspace_preview.py tests/test_workspace_rules.py tests/test_workspace_sports_featured_1121.py tests/units_all_fixture.py tests/workspace_fixture.py tests/workspace_other_fixture.py tests/test_ev_slips_0102.py tests/test_expansion_wait_0102.py tests/test_league_due_0102.py tests/test_major_fair_0102.py tests/test_preview_parallel_0102.py tests/test_settle_pending_0102.py
