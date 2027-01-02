@@ -200,3 +200,20 @@ def test_one_scan_no_retry_and_publication_guards(monkeypatch, fault):
     assert doc["counts"].get("nhl_peers", 0) == expected
     assert ("nhl_peer" in rows[0]) == (fault == "none")
     assert ("nhl_peer" in rows[1]) == bool(expected)
+
+
+@pytest.mark.parametrize("on, most", [("1", 23), ("0", 16)])
+def test_the_whole_reader_keeps_every_one_of_a_full_slate(board, monkeypatch, on, most):
+    """Live 2027-01-02: 23 offers, and the reader itself stopped collecting at 16 before the sender's limit was ever asked."""
+    monkeypatch.setenv(nhl_peer.ROOM_SWITCH, on)
+    root, raw, players = board
+    extras = [forward(i) for i in range(23)]
+    events = extras[0][2]
+    players.extend(p for _, _, _, p in extras)
+    monkeypatch.setattr(mr.discover, "load", lambda *a: (events, players))
+    start = time.monotonic()
+    monkeypatch.setattr(mr, "time", SimpleNamespace(monotonic=lambda: start))
+    monkeypatch.setattr(nhl_pending, "time", SimpleNamespace(monotonic=lambda: start))
+    queue, rows = pending(), deepcopy(raw[:60] + [x[0] for x in extras])
+    mr.attach(root, "nhl", rows, ASOF, 8_000_000, 30, metrics={}, pending_hockey=queue, form_deadline=start+30, nhl_handoff={})
+    assert [r for r, _ in queue.peers] == rows[60:60+most]

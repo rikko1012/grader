@@ -1786,10 +1786,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
                             if (getattr(pending_hockey, "position_links", None) is not None and not nhl_prices
                                     and o.get("platform") == "underdog" and o["scope"] == "first_period"
                                     and o["stat"] == "shots_on_goal"):
+                                from offer_contracts import nhl_peer
                                 candidates = position_candidates if row.get("link") else unlinked_forwards
                                 if waiting:
                                     position_stop = finish_end if finishing else wait_end
-                                if len(candidates) < 16:
+                                if len(candidates) < (16 if row.get("link") else nhl_peer.room()):
                                     candidates.append((row, proof))
                             continue
             current = ((lookup if probe else archived_games.lookup)(
