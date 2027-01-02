@@ -3056,7 +3056,7 @@ def _ready_board(srv, sport):
         return None, None
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
-    for _ in range(ONE_TRIES - 1 if _one_on() else 0):
+    for _ in range(ONE_TRIES - 1 if _one_on() and sport != "nhl" else 0):        # NHL: league_ready._follow_nhl takes up a newer one, by its own proof
         body = _assemble_ready_board(sport, snap, newest=True)
         if body is not None:
             return body, snap

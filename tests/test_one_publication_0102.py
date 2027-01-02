@@ -144,28 +144,28 @@ def test_a_board_handed_to_the_background_thread_is_dropped_for_a_newer_one(clea
     assert made == [want] and not api._LAG_FLIGHT and api.LAG_STATS["renewed"] == (on == "1")
 
 
-def hockey(n):
-    return {"body": json.dumps({"sport": "nhl", "records": [], "n": n}).encode(), "index": {}, "at": time.time(), "feeds": {}}
+def college(n):
+    return {"body": json.dumps({"sport": "cfb", "records": [], "n": n}).encode(), "index": {}, "at": time.time(), "feeds": {}}
 
 
 @pytest.mark.parametrize("on, want", [("1", ["new"]), ("0", ["new", "old", "new"])])
 def test_a_leagues_ready_board_is_the_newest_one(clean, monkeypatch, on, want):
     monkeypatch.setenv(ON, on)
-    old, new = hockey(1), hockey(2)
-    wn._SNAP["nhl"] = old
+    old, new = college(1), college(2)
+    wn._SNAP["cfb"] = old
     monkeypatch.setattr(api, "_league_snapshot", lambda srv, s: wn._SNAP[s])
     monkeypatch.setattr(api, "_with_comparison", lambda s, board, body, ahead=0.: body)
 
     def meanwhile():                                                                # another reader has the next board graded first
-        wn._SNAP["nhl"] = new
-        ge._LOCKS.pop(("nhl", None))
-        ge.board_body("nhl", new["body"], wait=True)
-    monkeypatch.setitem(ge._LOCKS, ("nhl", None), Turn(meanwhile))
-    body, board = api._ready_board(None, "nhl")
+        wn._SNAP["cfb"] = new
+        ge._LOCKS.pop(("cfb", None))
+        ge.board_body("cfb", new["body"], wait=True)
+    monkeypatch.setitem(ge._LOCKS, ("cfb", None), Turn(meanwhile))
+    body, board = api._ready_board(None, "cfb")
     assert board is (new if on == "1" else old) and json.loads(body)["n"] == (2 if on == "1" else 1)
-    ge.board_body("nhl", new["body"], wait=True)
+    ge.board_body("cfb", new["body"], wait=True)
     assert [{old["body"]: "old", new["body"]: "new"}[b] for b in clean] == want
-    assert ge.WORK["nhl"].get("replaced while waiting, not made", [0])[0] == (on == "1") == ("older board" not in ge.WORK["nhl"])
+    assert ge.WORK["cfb"].get("replaced while waiting, not made", [0])[0] == (on == "1") == ("older board" not in ge.WORK["cfb"])
 
 
 def test_no_published_board_says_nothing(clean):
@@ -180,17 +180,17 @@ def test_no_published_board_says_nothing(clean):
 
 
 def test_causes_are_named(clean, monkeypatch):
-    body = hockey(1)["body"]
-    ge.board_body("nhl", body, wait=True)
-    hit = ge._OUT["nhl", None]
-    assert ge._cause(("nhl", None), body) == "source or switch"
+    body = college(1)["body"]
+    ge.board_body("cfb", body, wait=True)
+    hit = ge._OUT["cfb", None]
+    assert ge._cause(("cfb", None), body) == "source or switch"
     hit["funding"] = {"donor_until": time.time() - 1}
-    assert ge._cause(("nhl", None), body) == "clock ended"
+    assert ge._cause(("cfb", None), body) == "clock ended"
     hit["listing_panel"] = "another"
-    assert ge._cause(("nhl", None), body) == "price panel"
+    assert ge._cause(("cfb", None), body) == "price panel"
     hit.update(failures=1, retry_at=time.monotonic())
-    assert ge._cause(("nhl", None), body) == "after an error"
-    assert ge._cause(("nhl", "+"), body) == "price rows only" and ge._cause(("nhl", "sleeper"), body) == "app tab"
-    assert ge.state()["work"]["nhl"]["first"]["n"] == 1
+    assert ge._cause(("cfb", None), body) == "after an error"
+    assert ge._cause(("cfb", "+"), body) == "price rows only" and ge._cause(("cfb", "sleeper"), body) == "app tab"
+    assert ge.state()["work"]["cfb"]["first"]["n"] == 1
     monkeypatch.setattr(ge, "_cause", lambda *a: 1 / 0)
-    assert ge.board_body("nhl", hockey(2)["body"], wait=True) and ge.WORK["nhl"]["not known"][0] == 1
+    assert ge.board_body("cfb", college(2)["body"], wait=True) and ge.WORK["cfb"]["not known"][0] == 1

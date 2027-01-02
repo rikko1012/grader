@@ -790,7 +790,7 @@ def _follow_nhl(srv, made, run, deadline):
     # This revision lost ownership. A failed follow-up or slot rollback
     # cannot revive it, including through the ordinary refresh shortcut.
     made["nhl_retired"] = True
-    body = api._assemble_ready_board("nhl", snap, newest=api._one_on())       # None: a newer one is out, as _nhl_matches finds below
+    body = api._assemble_ready_board("nhl", snap)
     wr.phase("publication")
 
     def checked(e):
