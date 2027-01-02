@@ -2722,13 +2722,22 @@ def _hint_starting(srv, sport):
     return background_turn.discovering() and board_handoff.queued_primary(srv, sport, key)
 
 
-def get_sport_lines(h, srv, q, member, scratch, name):
-    """Small availability hint for direct links. Never send other sports' board payloads."""
-    sport = _sport_q(h, srv, q)
-    if sport is None:
-        return h.send(404, {"error": "not found"})
+_HINT_WAIT_S = .75  # the UI gives this optional check seven seconds
+_HINTS = {}
+_HINT_LOCK = threading.Lock()
 
+
+def _hint_reply(status, body, **options):
+    # Never put the page, cookie, member or HTTP socket on a detached read.
+    return status, body, options
+
+
+def _read_hint(srv, sport, run=None):
     def first_hint(key, flights, joining):
+        # One declined primary may recheck capacity. No second hint can
+        # claim that wait as a running build or start another attempt.
+        if run is not None and not joining:
+            run.declined = True
         if (sport not in ("nba", "nfl", "soccer", "tennis", *NEW_SPORTS)
                 or getattr(srv, "_INFLIGHT", None) is not flights):
             return False
@@ -2741,10 +2750,10 @@ def get_sport_lines(h, srv, q, member, scratch, name):
                 and (joining or not board_handoff.queued_primary(srv, sport, key)))
 
     with background_turn.discovery(first_hint=first_hint):
-        return _sport_lines(h, srv, sport)
+        return _sport_lines(srv, sport)
 
 
-def _sport_lines(h, srv, sport):
+def _sport_lines(srv, sport):
     starting = _hint_starting(srv, sport)
     snap = None if starting else _league_snapshot(srv, sport)
     now = time.time()
@@ -2807,7 +2816,7 @@ def _sport_lines(h, srv, sport):
             listing = workspace_listings.view(srv, sport, snap)
     deferred = background_turn.discovery_deferred()
     if snap is None and not listing and not starting and not deferred:
-        return h.send(503, {"error": "board_unavailable"})
+        return _hint_reply(503, {"error": "board_unavailable"})
     now = time.time()
     removed = (listing.get("omit") or ()) if listing else omitted
     if now >= first_end or removed != omitted:
@@ -2827,9 +2836,9 @@ def _sport_lines(h, srv, sport):
                 break
     if not books and (starting or (snap is not None and background_turn.discovery_stale()) or
                       (deferred and snap is None and _hint_starting(srv, sport))):
-        return h.send(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
+        return _hint_reply(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
     if deferred and not books:
-        return h.send(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})
+        return _hint_reply(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})
     # A feed can be loading even when valid offers sit in a read-only
     # warm-up index (Dota). Never count those offers as an available book.
     # Request a bounded recheck instead of caching a temporary empty slate.
@@ -2838,7 +2847,59 @@ def _sport_lines(h, srv, sport):
     warming = not {"prizepicks", "underdog"} <= books and (
         starting or deferred or any(isinstance(f, dict) and f.get("state") == "loading" and book not in books
                                     for book, f in (board.get("feeds") or {}).items()))
-    return h.send(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
+    return _hint_reply(200, {"sport": sport, "books": sorted(books), **({"warming": True} if warming else {})})
+
+
+def _finish_hint(srv, sport, key, run):
+    try:
+        run.reply = _read_hint(srv, sport, run)
+    except Exception:
+        run.reply = _hint_reply(503, {"error": "board_unavailable"})
+    finally:
+        with _HINT_LOCK:
+            _HINTS.pop(key, None)
+            run.set()
+
+
+def _bounded_hint(srv, sport):
+    """At most one active tab read per sport. Share only concurrent answers.
+    Keep the existing optional admission, feed deadlines and failure replies.
+    A reader gives up its HTTP thread while a real read finishes in the
+    background. Never cache a book flag or infer no games from a timeout.
+    """
+    if (not hasattr(srv, "_INFLIGHT") or smoke_ns.active() or background_turn.discovering()
+            or not background_turn.pressure_on() or os.getenv("SCOUT_TAB_WAIT_0102", "1") != "1"):
+        return _read_hint(srv, sport)
+    key = (id(srv), sport)
+    busy = _hint_reply(503, {"error": "temporarily_busy"}, headers={"Retry-After": "5"})
+    with _HINT_LOCK:
+        run = _HINTS.get(key)
+        if run is None:
+            run = _HINTS[key] = threading.Event()
+            run.reply, run.declined = busy, False
+            try:
+                threading.Thread(target=_finish_hint, args=(srv, sport, key, run),
+                                 name="tab-read-" + sport, daemon=True).start()
+            except RuntimeError:
+                _HINTS.pop(key, None)
+                return busy
+        elif run.declined:
+            return busy
+    if run.wait(_HINT_WAIT_S):
+        return run.reply
+    if run.declined:
+        return busy
+    return _hint_reply(202, {"sport": sport, "warming": True}, headers={"Retry-After": "5"})
+
+
+def get_sport_lines(h, srv, q, member, scratch, name):
+    """Small availability hint for direct links. Never send other sports' board payloads."""
+    sport = _sport_q(h, srv, q)
+    if sport is None:
+        return h.send(404, {"error": "not found"})
+
+    code, doc, options = _bounded_hint(srv, sport)
+    return h.send(code, doc, **options)
 
 
 def _comparison_body(h, sport, snap, body):
