@@ -1,0 +1,27 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_alt_view_reset_1228_browser.py tests/test_board_first_phone_1222_browser.py tests/test_board_price_demand_1230_browser.py tests/test_card_contrast_1226_browser.py tests/test_changelog_bell_1220_browser.py tests/test_cs2_markets_1226_browser.py tests/test_cs2_personal_buttons_1231_browser.py tests/test_desk_hub_1231_browser.py tests/test_desk_shopping_0101_browser.py tests/test_dfs_cbb_form_0101_browser.py tests/test_dfs_export_1231_browser.py tests/test_dfs_multi_0101_browser.py tests/test_gen_sports_1223_browser.py tests/test_hand_pick_sports_1231_browser.py tests/test_launch_board_browser.py tests/test_line_ladder_1226_browser.py tests/test_markets_on_board_1226_browser.py tests/test_member_entry_1229_browser.py tests/test_member_market_period_1226_browser.py tests/test_member_preloads_1229_browser.py tests/test_member_start_1226_browser.py tests/test_offer_research_browser.py tests/test_player_alternates_1228_browser.py tests/test_price_form_1228_browser.py tests/test_shared_link_early_1231_browser.py tests/test_speed_pages_1217_browser.py tests/test_sport_tabs_1228_browser.py tests/test_ui_next_ported_shell_market_browser.py tests/test_zero_price_1227_browser.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_app_speed_1222_browser.py tests/test_board_form_1228_browser.py tests/test_board_time_precision_1228_browser.py tests/test_card_smooth_1231_browser.py tests/test_combo_card_1226_browser.py tests/test_cs2_personal_0u_1231_browser.py tests/test_desk_game_refresh_1231_browser.py tests/test_desk_path_1231_browser.py tests/test_desk_sports_1231_browser.py tests/test_dfs_dates_1231_browser.py tests/test_dfs_game_filters_0101_browser.py tests/test_gen_board_letters_1224_browser.py tests/test_hand_pick_reload_1231_browser.py tests/test_ladder_expiry_board_1228_browser.py tests/test_league_cut_1231_browser.py tests/test_main_lines_1228_browser.py tests/test_member_card_integrity_1226_browser.py tests/test_member_fetch_1226_browser.py tests/test_member_navigation_1226_browser.py tests/test_member_search_1226_browser.py tests/test_nhl_period_pin_1226_browser.py tests/test_own_pick_open_1231_browser.py tests/test_price_fanout_1230_browser.py tests/test_score_profile_1226_browser.py tests/test_soccer_starter_windows_1229_browser.py tests/test_sport_switch_1231_browser.py tests/test_tennis_basis_1228_browser.py tests/test_ui_v3_polish_shots_browser.py
