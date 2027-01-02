@@ -191,10 +191,10 @@ def ev_part(srv, allowed, pace=None, first_changed=None):
         return _ev_part(srv, allowed, pace, first_changed)
     with we.pinned() as forget:
         def changed():
-            if not first_changed():
-                return False
-            forget(srv)
-            return True
+            what = first_changed()
+            if what:
+                forget(what == "grades")
+            return bool(what)
         return _ev_part(srv, allowed, pace, changed if first_changed is not None else None)
 
 
@@ -523,6 +523,15 @@ def _revision(srv, key, now):
     return self_audit.gen(), posted, direct, apps, eligibility
 
 
+def _only_grades(was, now):
+    """Between these two revisions of an EV part nothing but the number of a board's grades moved."""
+    try:
+        (*a, (held, old)), (*b, (holds, new)) = was, now
+        return a == b and held == holds and [x[:-1] for x in old] == [x[:-1] for x in new]
+    except (TypeError, ValueError):
+        return False
+
+
 def _usable(srv, key, entry, now):
     return (entry is not None and now - entry["tried"] < SERVE_MAX_S
             and (srv is None or entry.get("revision") == _revision(srv, key, now)))
@@ -552,8 +561,8 @@ def _build_part(srv, key, pace=None):
             current = _revision(srv, key, time.time())
             if current == revision:
                 return False
-            revision = current
-            return True
+            was, revision = revision, current
+            return "grades" if key[0] == "ev" and _only_grades(was, current) else True
 
         we._PACE.fn = pace
         try:
