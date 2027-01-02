@@ -4958,7 +4958,7 @@ def _cs2_upkeep(players):
     try:                                      # shadow batches: settle finished ones (each once, durable) every 30 min
         if time.time() - _SLIP_SETTLED[0] > 1800:
             _SLIP_SETTLED[0] = time.time()
-            slip_batches.settle_all(slip_batches.leg_result_from_picks(picklog.settlement_rows()))
+            slip_batches.settle_pending(picklog)
     except Exception:
         traceback.print_exc()
     cycle.phase(None, support=True)
@@ -7818,7 +7818,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "stats": dict(comparison.STATS, disk_floor_mb=comparison.DISK_FLOOR_MB),
                                        "snapshots": [json.loads(x) for x in tail if x.strip()]})
             if u.path == "/admin/slip_batch_results.json" and self.authed(q.get("token")):
-                new = slip_batches.settle_all(slip_batches.leg_result_from_picks(picklog.settlement_rows()))
+                new = slip_batches.settle_pending(picklog)
                 return self.send(200, {"version": slip_batches.VERSION, "new": len(new), "results": slip_batches.results(),
                                        "payout_note": "standard 3x/6x/10x and x Underdog multipliers are ASSUMPTIONS, not real entries"})
             if u.path == "/admin/forecasts.json" and self.authed(q.get("token")):
