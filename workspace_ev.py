@@ -70,6 +70,9 @@ def _yield(i):
         fn = getattr(_PACE, "fn", None)
         if fn is not None:
             fn()
+        stop = getattr(_PINNED, "stop", None)
+        if stop is not None:
+            stop()                                 # the scan's own time limit also counts inside one long reading
 
 
 def enabled():
@@ -516,10 +519,11 @@ def _shown_p(sc, side):
 
 # 2027-01-02: the ready-slip scan prices 17 entries. Each one read every board again and, past the 30 s price memo, priced every leg again:
 # 46 s of processor time and 5 minutes on a full NBA / NFL night, in one of the three build slots. Inside pinned() the legs and their
-# fair chances are read once and every entry uses them. Ages still count from that reading, and the scan is thrown away when an input
-# changed meanwhile (workspace_auto._revision), exactly as before.
+# fair chances are read once and every entry uses them. Ages still count from that reading, and every pick is looked up again on current
+# prices before a slip is shown (workspace_auto._recheck). On a full night one reading took 40 s on the live server: with a life of 60 s
+# the scan read and priced again and again and never ended, so a reading lasts longer than any scan.
 _PINNED = threading.local()
-PIN_S = 60
+PIN_S = 240
 
 
 @contextmanager

@@ -154,6 +154,61 @@ def test_a_member_whose_scan_runs_out_of_time_gets_it_from_the_worker(board, mon
     assert turns == [False, False] and not auto._LATE           # one member scan, then the worker in a member's place; no more
 
 
+def test_a_page_never_waits_behind_a_long_background_scan(board, monkeypatch):
+    """Live 2027-01-02: every page waited 30 s for a background scan that took minutes, also when made slips were at hand."""
+    import json
+    import threading
+    server, _ = board
+    monkeypatch.setattr(auto, "start", lambda _: False)
+    monkeypatch.setattr(server, "FAIL_KEEP", 0.01)
+    gate, inside, real = threading.Event(), threading.Event(), auto._build_part
+
+    def slow(*a):
+        inside.set()
+        gate.wait(20)
+        return real(*a)
+    monkeypatch.setattr(auto, "_build_part", slow)
+    t = threading.Thread(target=lambda: auto._ensure(server, KEY, force=True, pace=auto._pacer()))
+    monkeypatch.setitem(auto._THREAD, "key", KEY)
+    monkeypatch.setitem(auto._THREAD, "since", time.time() - auto.JOIN_S - 1)
+    t.start()
+    try:
+        assert inside.wait(5)
+        began = time.monotonic()
+        assert auto.serve(server, NBA) == (503, auto._BUSY)
+        made = real(server, KEY)                                    # a scan made earlier, whose prices have moved since
+        auto._PARTS[KEY] = dict(made, revision="before")
+        st, body = auto.serve(server, NBA)
+        assert st == 200 and any(e["slips"] for e in json.loads(body)["ev"]["entries"]) and time.monotonic() - began < 8
+    finally:
+        gate.set()
+        t.join(10)
+
+
+def test_a_slow_scan_has_its_slips_looked_up_again_and_a_refused_one_gets_a_members_place(board, monkeypatch):
+    from contextlib import nullcontext
+    import background_turn
+    server, n = board
+    looked, real = [], auto._recheck
+    monkeypatch.setattr(auto, "_recheck", lambda *a: looked.append(1) or real(*a))
+    assert auto._build_part(server, KEY)["part"]["entries"] and not looked
+    monkeypatch.setattr(auto, "LOOK_S", -1)
+    assert auto._build_part(server, KEY)["part"]["entries"] and looked == [1]
+    auto._PARTS.clear()
+    monkeypatch.setattr(background_turn, "allocation", lambda *a, **k: nullcontext(False))
+    assert auto._build_part(server, KEY, auto._pacer()) is None
+    auto._USED[KEY] = time.time()
+    assert auto._wanted(KEY, None, time.time())
+
+
+def test_the_time_limit_also_counts_inside_one_long_reading(board, monkeypatch):
+    """One reading took longer than a page waits, and the limit was only looked at after it."""
+    server, _ = board
+    monkeypatch.setattr(auto, "MEMBER_SCAN_S", -1)
+    monkeypatch.setattr(auto, "_entry_slips", lambda *a: (we._yield(we.YIELD_EVERY), pytest.fail("the reading went on")))
+    assert auto._build_part(server, KEY) is None and KEY in auto._LATE and we._PINNED.stop is None
+
+
 def test_a_scan_without_an_end_is_stopped_and_arbitrage_still_ends_on_a_change(board, monkeypatch):
     server, _ = board
     monkeypatch.setattr(auto, "_revision", lambda *a: 2)
@@ -166,4 +221,4 @@ def test_a_scan_without_an_end_is_stopped_and_arbitrage_still_ends_on_a_change(b
 
 
 def test_the_page_and_the_scan_agree_on_the_wait():
-    assert auto.MEMBER_SCAN_S < 30 < auto.SERVE_MAX_S and we.PIN_S <= auto.SERVE_MAX_S
+    assert auto.MEMBER_SCAN_S < 30 < auto.SERVE_MAX_S and we.PIN_S >= auto.SCAN_S + 30 and auto.JOIN_S < 30

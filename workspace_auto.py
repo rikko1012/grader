@@ -45,9 +45,11 @@ BURST_RPS = 60          # more requests a second than this = a member burst (700
 BURST_WINDOW_S = 0.05
 MAX_DEFER_S = 15        # the scan waits for a quiet moment at most this long per part, then finishes regardless
 SLIPS_PER_ENTRY = 2
-MEMBER_SCAN_S = 25      # 2027-01-02: the page stops waiting after 30 s; a scan inside a request never holds a build slot longer
-SCAN_S = 120            # ... and the background scan has an end too
+MEMBER_SCAN_S = 8       # 2027-01-02: the page stops waiting after 30 s; a scan inside a request never holds a build slot longer
+SCAN_S = 180            # ... and the background scan has an end too
 EV_KEEP_S = 240         # the slips of one scan are kept this long while every recheck (_recheck) finds their picks still hold
+LOOK_S = 20             # a scan that took longer than this has its slips looked up again before they are shown, whatever changed
+JOIN_S = 5              # a page waits for a background scan only if that one began this recently; else it is told busy at once
 WANTED_S = 120          # a member read it this recently: its next scan may take a member's place in the line for a build slot
 MIN_PICKS, MAX_PICKS = 2, 6     # the generator's own limits (workspace_api._gen_opts)
 ARB_MAX = 25
@@ -364,14 +366,18 @@ def _stopper(srv, key, pace, revision):
     own = threading.current_thread() is not _THREAD["t"]
     end = monotonic() + (MEMBER_SCAN_S if own else SCAN_S)
 
-    def check():
+    def in_time():
         if monotonic() > end:
             COUNTS["late_member" if own else "late_background"] += 1
-            if own:
-                _LATE[key] = time.time()
+            _LATE[key] = time.time()
             raise _Deferred
+
+    def check():
+        in_time()
+        _THREAD["entries"] = _THREAD.get("entries", 0) + 1
         if key[0] != "ev" and _revision(srv, key, time.time()) != revision():
             raise _Deferred
+    check.in_time = in_time
     return check
 
 
@@ -504,8 +510,11 @@ def _build_part(srv, key, pace=None):
     with background_turn.allocation(440 if kind == "ev" else 650, optional=pace is not None) as admitted:
         if not admitted:
             COUNTS["no_room"] += 1
+            if pace is not None and one_reading() and key not in _PARTS:
+                _LATE[key] = time.time()                 # nobody has this part: its next try stands in a member's line
             return None
         t0, c0 = time.time(), time.thread_time()
+        _THREAD["entries"] = 0
         revision = _revision(srv, key, t0)
 
         def first_changed():
@@ -519,19 +528,21 @@ def _build_part(srv, key, pace=None):
         we._PACE.fn = pace
         try:
             _SCAN.go_on = _stopper(srv, key, pace, lambda: revision) if one_reading() else None
+            we._PINNED.stop = getattr(_SCAN.go_on, "in_time", None)
             part = ev_part(srv, allowed, pace, first_changed) if kind == "ev" else arb_part(srv, allowed, t0, pace)
         except _Deferred:
             return None
         except Exception as e:                           # noqa: BLE001
             part = {"state": "unavailable", "error": type(e).__name__, ("entries" if kind == "ev" else "pairs"): []}
         finally:
-            we._PACE.fn = _SCAN.go_on = None
+            we._PACE.fn = _SCAN.go_on = we._PINNED.stop = None
     if pace is not None:
         pace()
     cpu = pace.state["used"] if pace is not None else time.thread_time() - c0
     t1 = time.time()
     tried, whole = t0, part
-    if revision != _revision(srv, key, t1):
+    long = kind == "ev" and one_reading() and t1 - t0 > LOOK_S and part.get("state") == "ok"
+    if long or revision != _revision(srv, key, t1):
         got = None                                       # do not publish a scan across a withdrawal
         if kind == "ev" and one_reading() and part.get("state") == "ok":
             got = _settle(srv, key, part)                # ... its slips that still hold are published
@@ -558,6 +569,15 @@ def _build_part(srv, key, pace=None):
         _THREAD["last_cycle_cpu_s"] = round(cpu, 3)
         _THREAD["last_deferred_s"] = round(pace.state["deferred"], 2) if pace is not None else 0.0
     return entry
+
+
+def _look(srv, key, old):
+    with _LOCK:
+        current = _PARTS.get(key)
+    if current is not old and _usable(srv, key, current, time.time()):
+        return 200, current
+    made = _refresh(srv, key, current)
+    return (200, made) if made is not None else (404, b"{}")
 
 
 def _with_worker(key):
@@ -589,12 +609,19 @@ def _ensure(srv, key, force=False, pace=None):
             current = _PARTS.get(key)
         if current is not old and _usable(srv, key, current, time.time()):
             return 200, current
-        made = (None if force else _refresh(srv, key, current))
-        if made is None and not force and _with_worker(key):
+        if not force and _with_worker(key):
             return 503, _BUSY
-        made = made or _build_part(srv, key, pace)
+        made = _build_part(srv, key, pace)
         return (200, made) if made is not None else (503, _BUSY)
 
+    if not force and one_reading():
+        # A flight of its own: a page must not wait for the background scan to have the made slips looked up again.
+        st, result = srv.shared(("ws_auto_look", key), lambda: _look(srv, key, old), ttl=0)
+        if st == 200:
+            return result
+        busy, since = _THREAD.get("key"), _THREAD.get("since") or 0
+        if busy == key and time.time() - since > JOIN_S and threading.current_thread() is not _THREAD["t"]:
+            return None
     st, result = srv.shared(("ws_auto_part", key), scan, ttl=0)
     return result if st == 200 else None
 
@@ -729,13 +756,14 @@ def _loop():
                     if e is None and not first and key in _USED and 0 <= time.time() - _USED[key] < MAX_DEFER_S:
                         continue
                 until = e["tried"] + SERVE_MAX_S - 10 if e else 0.0      # stop waiting before members would need this build
+                _THREAD.update(key=key, since=time.time())
                 _ensure(srv, key, force=True, pace=None if first else _pacer(srv, until))
                 _THREAD["cycles"] += 1
             except Exception as e:                       # noqa: BLE001 - the loop never dies on one bad build
                 _THREAD["errors"] += 1
                 _THREAD["last_error"] = type(e).__name__
             finally:
-                _THREAD["scanning"] = False
+                _THREAD["scanning"], _THREAD["key"] = False, None
         now = time.time()
         for seen in seens:
             with _LOCK:
@@ -807,7 +835,8 @@ def serve(srv, allowed, now=None):
 def status():
     with _LOCK:
         return {"counts": dict(COUNTS), "late": len(_LATE), "sets": len(_STORE), "parts": len(_PARTS), "demand": len(_DEMAND), "alive": bool(_THREAD["t"] and _THREAD["t"].is_alive()),
-                **{k: _THREAD[k] for k in ("cycles", "errors", "last_error", "last_cycle_s", "last_cycle_cpu_s", "last_deferred_s", "scanning")}}
+                **{k: _THREAD[k] for k in ("cycles", "errors", "last_error", "last_cycle_s", "last_cycle_cpu_s", "last_deferred_s", "scanning")},
+                "entries": _THREAD.get("entries")}
 
 
 def reset():
