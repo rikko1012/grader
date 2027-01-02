@@ -27,6 +27,25 @@ def srv(monkeypatch):
     return SimpleNamespace()
 
 
+def test_price_key_survives_memory_diagnostics_during_second_read(monkeypatch, srv):
+    import gc
+
+    sampled = []
+
+    def groups(app, league, now):
+        if league == "nfl":
+            # The diagnostic can hold objects while this request is in I/O.
+            sampled.append(gc.get_objects())
+        return {league: (now, [1])}
+
+    monkeypatch.setattr(live, "_enabled", lambda: False)  # no background I/O
+    monkeypatch.setattr(live, "active", groups)
+    try:
+        assert live.suffix(srv, AT) == (((("nba", AT, 1),), (("nfl", AT, 1),)),)
+    finally:
+        sampled.clear()
+
+
 @pytest.mark.parametrize("failed", ["nba", "nfl"])
 def test_slow_league_cannot_hold_back_the_healthy_read_or_multiply_requests(monkeypatch, srv, failed):
     healthy = "nba" if failed == "nfl" else "nfl"

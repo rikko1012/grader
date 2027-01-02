@@ -172,8 +172,10 @@ def suffix(srv, now):
                              name="prices-nfl", daemon=True).start()
         except (RuntimeError, MemoryError):
             _OVERLAP.release()  # Under thread pressure the existing serial path still reads both.
-    revisions = tuple(revision(active(srv, league, now)) for league in _LOCKS)
-    return (revisions,) if any(revisions) else ()
+    # Finish both blocking reads before constructing the immutable key. A
+    # concurrent heap sample can hold a tuple(generator) mid-resize on 3.12.
+    revisions = [revision(active(srv, league, now)) for league in _LOCKS]
+    return (tuple(revisions),) if any(revisions) else ()
 
 
 def _same_price(previous, over, under, variant):
