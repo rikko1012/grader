@@ -53,7 +53,7 @@ import unicodedata
 from collections import namedtuple
 from datetime import date, datetime, timezone
 from functools import lru_cache
-from time import thread_time                             # its own name: tests replace this module's clock
+from time import perf_counter, thread_time                             # its own name: tests replace this module's clock
 
 import dota_funding
 import standard_line
@@ -4449,12 +4449,12 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
         why = _cause(key, body)
     except Exception:                                        # noqa: BLE001 - a counter never costs a board
         why = "not known"
-    t, wall = thread_time(), time.perf_counter()
+    t, wall = thread_time(), perf_counter()
     out = _make_now(key, body, cut, hold_rev, checkpoint)
     t = thread_time() - t
     count_work(key[0], why if out is not None else "stopped halfway", t)
     if key[1] is None:
-        count_who(key[0], 1, t, time.perf_counter() - wall)
+        count_who(key[0], 1, t, perf_counter() - wall)
     return out
 
 
@@ -4818,9 +4818,9 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
                     _BUSY.discard(key)
                     STATS["errors"] += 1
         return hit["body"]
-    asked = time.perf_counter()
+    asked = perf_counter()
     with lk:
-        if book is None and (asked := time.perf_counter() - asked) > .05:
+        if book is None and (asked := perf_counter() - asked) > .05:
             count_who(sport, waits=1, waited=asked)
         hit = _OUT.get(key)
         if _made(hit, body, key):
