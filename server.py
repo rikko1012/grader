@@ -507,7 +507,7 @@ def _build_shared(key, compute, *, optional=False, failure_event=None):
     background_turn.LOCAL.job = job
     try:
         with background_turn.allocation(reserve, optional=optional, kind=_large_kind(key),
-                                        failure_event=failure_event) as admitted:
+                                        failure_event=failure_event, seat=key) as admitted:
             background_turn.LOCAL.job = None
             if admitted and failure_event is not None:
                 failure_event.admitted = True

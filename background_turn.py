@@ -334,6 +334,31 @@ def _wake_first():
         _CAPACITY[0].release()
 
 
+# keep-place-0102. Live 2027-01-02 01:42:41-01:43:43Z: one page asked for a first Market Edge answer a dozen times. Every try waited
+# its 3 s, was refused and came back behind readers who had asked later. A refused answer now keeps the time it first asked:
+# no longer wait, no extra slot, no extra memory, and boards still go first. SCOUT_KEEP_PLACE_0102=0: every try starts at the end.
+PLACE_S, MAX_PLACES = 20., 200
+_PLACES = {}    # answer key -> (when it first asked, its last refusal)
+_ARRIVED = {}   # wake latch -> when that reader first asked, only while it waits
+
+
+def _place(seat, now):
+    """Under _COUNTER_LOCK. When this answer was first asked for, or now."""
+    held = _PLACES.get(seat) if seat is not None else None
+    return held[0] if held and now - held[1] < PLACE_S else now
+
+
+def _keep_place(seat, since, now):
+    """Under _COUNTER_LOCK, after a refusal for lack of a slot."""
+    if seat is None or os.environ.get("SCOUT_KEEP_PLACE_0102", "1").strip().lower() in ("0", "false", "off", "no"):
+        return
+    if len(_PLACES) >= MAX_PLACES:
+        for old in [k for k, v in _PLACES.items() if now - v[1] >= PLACE_S]:
+            del _PLACES[old]
+    if seat in _PLACES or len(_PLACES) < MAX_PLACES:
+        _PLACES[seat] = (since, now)
+
+
 def _wait_slot(kind, end, first):
     """One FIFO position through all rechecks. Never wait with a permit or a lock held."""
     global _WAITING, _BOARD_WAITING
@@ -348,7 +373,13 @@ def _wait_slot(kind, end, first):
             _add(_row(kind, False), "delayed_capacity")
             if kind in ("cards", "edge") or (kind == "sheet" and getattr(LOCAL, "sheet_view", False)):
                 progress = COUNTS["admitted"] - COUNTS["running"]
-        _CAPACITY.insert(_BOARD_WAITING if board else _WAITING, gate)
+        since = getattr(LOCAL, "since", None)
+        since = time.monotonic() if since is None else since
+        at = _BOARD_WAITING if board else _WAITING
+        while at > (0 if board else _BOARD_WAITING) and _ARRIVED.get(_CAPACITY[at - 1], since) > since:
+            at -= 1
+        _CAPACITY.insert(at, gate)
+        _ARRIVED[gate] = since
         _WAITING += 1
         _BOARD_WAITING += int(board)
     try:
@@ -382,6 +413,7 @@ def _wait_slot(kind, end, first):
         with _COUNTER_LOCK:
             head = _CAPACITY[0] is gate
             _CAPACITY.remove(gate)
+            _ARRIVED.pop(gate, None)
             _WAITING -= 1
             _BOARD_WAITING -= int(board)
             # Two leaders can finish before the first waiter gets the CPU.
@@ -399,7 +431,7 @@ def _small_turn(kind, started, waited):
 
 
 @contextmanager
-def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
+def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, seat=None):
     """Limit only allocation *leaders*. Cache hits and coalesced readers take no permit.
 
     An optional refresh already handed back the current copy. A cold request
@@ -427,6 +459,9 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
     end = started + (0 if optional else COLD_WAIT_S)
     waited = False
     job = None if optional else getattr(LOCAL, "job", None)
+    seat = None if optional else seat
+    with _COUNTER_LOCK:
+        since = _place(seat, started)
     while True:
         if job and time.monotonic() <= end and job.poll():
             _small_turn(kind, started, waited)
@@ -435,7 +470,11 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
         reason = "capacity"
         acquired = _take_slot(optional, kind)
         if not acquired and not optional and time.monotonic() < end:
-            acquired = _wait_slot(kind, end, not waited)
+            LOCAL.since = since
+            try:
+                acquired = _wait_slot(kind, end, not waited)
+            finally:
+                LOCAL.since = None
             waited = True
             if not acquired and job and job.answer is not None:
                 _small_turn(kind, started, waited)
@@ -454,6 +493,7 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
                             COUNTS["high"] = max(COUNTS["running"], COUNTS["high"])
                             COUNTS["admitted"] += 1
                             admitted = True
+                            _PLACES.pop(seat, None)
                             row = _row(kind, optional)
                             _add(row, "admitted")
                             if waited:
@@ -482,6 +522,8 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None):
                 COUNTS["deferred"] += 1
                 row = _row(kind, optional)
                 _add(row, "deferred_" + reason)
+                if reason == "capacity":
+                    _keep_place(seat, since, time.monotonic())
                 if (optional and kind == "boards" and reason == "capacity" and failure_event is not None
                         and getattr(LOCAL, "first_hint", None) and not _WAITING and COUNTS["running"] >= MAX_LEADERS - 1):
                     failure_event.hint_capacity = True
