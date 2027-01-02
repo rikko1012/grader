@@ -18,6 +18,9 @@ function block(src,start,end){
 }
 const fn=(src,n)=>block(src,'  function '+n+'(','\n  }\n');
 const real=[
+  block(up,'  const sizesOn = ',';\n'),
+  block(hub,'  const SZ={','\n'),
+  block(hub,'  const spareOf=r=>','\n'),
   ...['esc','cap','isNum','offerKey','chanceOf','shownBasis','printedChanceOf','legId','lineKind','lineKindHtml'].map(n=>block(up,'  const '+n+' = ',';\n')),
   ...['cs2Pays','makeLeg','layerShown','legWithheld','legLabel','legPrinted','draftInfo','legHtml','batchStatus'].map(n=>fn(up,n)),
   // Include the entire arrow body. genRec and batchReads contain indented statements.

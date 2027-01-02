@@ -54,6 +54,9 @@ function block(src,start,end){
 const fn=(name,src=up)=>block(src,'  function '+name+'(', '\n  }\n');
 const one=name=>block(up,'  const '+name+' = ',';\n');
 const real=[
+  block(up,'  const sizesOn = ',';\n'),
+  block(hub,'  const SZ={','\n'),
+  block(hub,'  const spareOf=r=>','\n'),
   ...['esc','cap','isNum','offerKey','chanceOf','shownBasis','printedChanceOf','legId','wireLeg','lineKind','lineKindHtml'].map(one),
   ...['sameHits','pickMultiplier','priceText','cs2Pays','draftInfo','makeLeg','legWithheld','legPrinted','legLabel','layerShown','legHtml','batchStatus'].map(n=>fn(n)),
   block(hub,'  const legPay=l=>',';\n'),
@@ -75,7 +78,7 @@ function check(){
   const num=isNum,sideWord=cap,U9A=()=>true,offFact=()=>false,bumpHtml=()=>'',hltvL10=()=>true;
   const decimalOf=(r,side)=>r.offer[side].price, pct=p=>p*100+'%', verdictText=(r,side)=>cap(side);
   const layerLeg=()=>true, boardGen=()=>true, legNotes=()=>[],launched=()=>false,legFace=()=>'',safeBookLink=()=>false;
-  const document={documentElement:{dataset:{uiV3:'1'}}};
+  const window={},document={documentElement:{dataset:{uiV3:'1'}}};
   const V={stakeOf:()=>{throw Error('price from unrelated board index');}},fmtLock=()=>null;
   const legIndex=()=>{throw Error('must not read the stale V3 map');};
   const tray=l=>legHtml(l,'running',null,1);
