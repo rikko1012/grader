@@ -1245,12 +1245,22 @@ def warm_once(srv, make, now=None):
             return 2, end
         return 3, 0
 
+    fair = os.environ.get("SCOUT_MAJOR_FAIR_WARM_0102", "1") == "1"
+
     def order(sport):
         try:
-            return refresh_order(sport)
+            rank, stop = refresh_order(sport)
+            # A full pass can take 35s. Always choosing NBA first on a tie
+            # lets an expired NFL copy wait another pass. Preserve withdrawal
+            # and proof priority. Only break ties near the hard board limit.
+            entry = _READY.get(sport) or {}
+            seen = entry.get("snap_at")
+            if fair and type(seen) in (float, int) and now - seen >= BOARD_S - WARM_AGE_S:
+                return rank, stop, seen - now
+            return rank, stop, 0
         except Exception:                                           # noqa: BLE001
             STATS["errors"] += 1
-            return 3, 0
+            return 3, 0, 0
 
     def one(sport, now):
         """None = nothing is due, False = no room for a pass now, True = made."""
@@ -1286,7 +1296,10 @@ def warm_once(srv, make, now=None):
             STATS["errors"] += 1
             continue
         if made is False:
-            break
+            # A local supersession or missing publication can also return
+            # False. Give the other league its own normal admission check.
+            if not fair or not membudget.optional_room():
+                break
         if made:
             done.append(sport)
     for sport in done:                                              # after every board: pictures, then the cards opened from one
