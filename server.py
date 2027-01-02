@@ -276,6 +276,34 @@ def _current_team_display(key, entry, now, room):
             and entry[2].startswith(b'{"sport":"' + key[1].encode() + b'","events":{"'))
 
 
+_BOARD_SOURCES = {
+    # (module, key length, per-sport slot). Never import a module under _RG.
+    "ws_board": ("workspace_api", 2, False),
+    "ws_lol": ("workspace_lol", 2, False),
+    "ws_dota": ("workspace_dota", 1, False),
+    "ws_sports": ("workspace_sports", 3, True),
+    "ws_expansion": ("workspace_expansion", 3, True),
+    "ws_newsports": ("workspace_newsports", 2, True),
+}
+
+
+def _current_board(key, entry, now, limit):
+    """Eviction hint only. The adapter already owns this exact body. Dropping its
+    shared key releases no board memory but makes the next reader rebuild it.
+    No new slot, time extension, wait, price check or alternate delivery path."""
+    if not isinstance(key, tuple) or not key:
+        return False
+    spec = _BOARD_SOURCES.get(key[0])
+    if (not spec or len(key) != spec[1] or len(entry) < 4 or entry[1] != 200
+            or not isinstance(entry[2], bytes) or not entry[0] <= now < entry[3]
+            or _result_size(entry) > limit):
+        return False
+    snap = getattr(sys.modules.get(spec[0]), "_SNAP", None)
+    if spec[2] and isinstance(snap, dict):
+        snap = snap.get(key[1])
+    return isinstance(snap, dict) and snap.get("body") is entry[2]
+
+
 def _current_edge_display(key, entry, now, limit):
     """Eviction hint for exact comparison bytes also retained for the first board. No provider calls under _RG."""
     ttl = getattr(sys.modules.get("workspace_market_edge"), "TTL", 0)
@@ -361,7 +389,9 @@ def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
     value += (incoming,)
     while _RESULTS and (len(_RESULTS) >= RESULTS_MAX or _RES_BYTES[0] + incoming > RESULTS_MAX_BYTES):
         room = RESULTS_MAX_BYTES - incoming
-        sheet = display = edge = None
+        sheet = display = edge = board = None
+        board_limit = min(50_000_000, RESULTS_MAX_BYTES // 2, room)
+        board_bytes = 0
         edge_limit = min(8_000_000, RESULTS_MAX_BYTES // 12, room)
         edge_bytes = 0
         for victim in _RESULTS:
@@ -371,6 +401,13 @@ def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
                 if (len(cal) >= 4 and cal[1] == 200 and isinstance(cal[2], dict) and now < cal[3]
                         and size(cal) <= min(1_000_000, RESULTS_MAX_BYTES // 20, room)):
                     continue
+            elif _current_board(victim, _RESULTS[victim], now, board_limit):
+                board = board or victim
+                board_bytes += size(_RESULTS[victim])
+                if board_bytes > board_limit:
+                    victim = board
+                    break
+                continue
             elif (sheet is None and isinstance(victim, tuple) and victim[:1] == ("ws_market_sheet",)
                   and not (isinstance(key, tuple) and key[:1] == ("ws_market_sheet",))
                   and _current_sheet(_RESULTS[victim], now, room)):
@@ -394,7 +431,7 @@ def _store_result(key, status, body, ttl, keep, cost=None, hard=None):
                 continue
             break
         else:
-            victim = edge or display or sheet or victim  # calibration, ready sheet and team displays take priority
+            victim = board or edge or display or sheet or victim  # calibration, ready sheet and team displays take priority
         popped = _RESULTS.pop(victim)
         _RES_BYTES[0] -= size(popped)
         _HARD_END.pop(id(popped), None)
