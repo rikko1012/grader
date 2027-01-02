@@ -53,6 +53,7 @@ import unicodedata
 from collections import namedtuple
 from datetime import date, datetime, timezone
 from functools import lru_cache
+from time import thread_time                             # its own name: tests replace this module's clock
 
 import dota_funding
 import standard_line
@@ -4466,9 +4467,9 @@ def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
         why = _cause(key, body)
     except Exception:                                        # noqa: BLE001 - a counter never costs a board
         why = "not known"
-    t = time.thread_time()
+    t = thread_time()
     out = _make_now(key, body, cut, hold_rev, checkpoint)
-    count_work(key[0], why if out is not None else "stopped halfway", time.thread_time() - t)
+    count_work(key[0], why if out is not None else "stopped halfway", thread_time() - t)
     return out
 
 

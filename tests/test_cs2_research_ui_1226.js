@@ -20,7 +20,7 @@ ${span(U,'const boardGen =','; };')}
 ${span(U,'const started = ({event}) => {','\n  };')}
 ${fn(U,'indexBoard')+fn(U,'addRefusal')+fn(U,'formExpiry')}
 ${span(U,'const rowSig = (r)', 'return doc;\n  }')}
-${line(H,'const contractLife=')+line(H,'const retiredContract=')}
+${line(H,'const spareOf')+line(H,'const SZ=')+line(H,'const contractLife=')+line(H,'const retiredContract=')}
 ${lines(H,'key','playerKey','holdText','holdChip','sideWord','cardOpen','detailRev')}
 ${fn(H,'noteGameClocks')+fn(H,'openLines')+line(H,'const waitingHistory=')+line(H,'const askWithTap=')+line(H,'function myBooks(')}
 ${span(H,'const rec = id => {','get(id);};')}
