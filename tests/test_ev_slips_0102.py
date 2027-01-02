@@ -87,7 +87,17 @@ def test_a_line_listed_twice_keeps_both_rows(board, monkeypatch):
     assert [i for i, _ in keep] == [1, 2] and n["nba"] == {"legs": 2, "games": 1}
 
 
+def test_the_scan_takes_the_whole_pool_unless_told_otherwise(monkeypatch):
+    monkeypatch.delenv("SCOUT_EV_OWN_POOL_0102", raising=False)
+    with we.pinned():
+        assert not we.own_pool()
+        monkeypatch.setenv("SCOUT_EV_OWN_POOL_0102", "1")
+        assert we.own_pool()
+    assert not we.own_pool()
+
+
 def test_the_scan_makes_its_own_legs_and_keeps_no_pool_for_nobody(board, monkeypatch):
+    monkeypatch.setenv("SCOUT_EV_OWN_POOL_0102", "1")
     server, _ = board
     made, real = [], ge.for_slips
     monkeypatch.setattr(ge, "for_slips", lambda sport, recs: made.append(len(recs)) or real(sport, recs))
@@ -108,6 +118,7 @@ def test_the_scan_makes_its_own_legs_and_keeps_no_pool_for_nobody(board, monkeyp
 
 
 def test_a_change_during_the_first_entry_reads_only_what_changed(board, monkeypatch):
+    monkeypatch.setenv("SCOUT_EV_OWN_POOL_0102", "1")
     server, n = board
     pools, real = [], wapi._scan_pool
     monkeypatch.setattr(wapi, "_scan_pool", lambda *a: pools.append(1) or real(*a))
@@ -191,7 +202,7 @@ def test_a_line_whose_own_clock_ended_is_not_read_under_a_known_proof(monkeypatc
 def test_a_reading_is_kept_only_while_its_prices_are_young(monkeypatch):
     """A cold board can take a minute to grade. Prices read before that are too old for a slip, so they are read again."""
     at = frozen(monkeypatch)
-    for age, kept in ((0, True), (29, True), (31, False), (-5, False)):
+    for age, kept in ((0, True), (14, True), (16, False), (-5, False)):
         pin = {("nba", "x"): ([1], {}, at[0] - age), ("offers", "nba"): 1}
         monkeypatch.setattr(we._PINNED, "by", pin, raising=False)
         we._forget(only_grades=True)

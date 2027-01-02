@@ -524,7 +524,7 @@ def _shown_p(sc, side):
 # the scan read and priced again and again and never ended, so a reading lasts longer than any scan.
 _PINNED = threading.local()
 PIN_S = 240
-KEEP_READING_S = 30
+KEEP_READING_S = 15             # a leg read longer ago than this has too little left of its 60 s once every entry is priced (28 s old: 27 slips for 31)
 
 
 @contextmanager
@@ -550,8 +550,9 @@ def few_on():
 
 def own_pool():
     """This thread is a ready-slip scan (or its recheck) that makes Auto-build legs of its own offers only.
-    SCOUT_EV_OWN_POOL_0102=0: it takes the whole pool of both boards, once per entry, as before."""
-    return getattr(_PINNED, "by", None) is not None and _on("SCOUT_EV_OWN_POOL_0102")
+    Only with SCOUT_EV_OWN_POOL_0102=1. Otherwise it takes the whole pool of both boards, once per entry: a pool of the scan's offers
+    alone has nothing to take the place of a line that is withdrawn while the scan runs (1 slip where the whole pool gives 14)."""
+    return getattr(_PINNED, "by", None) is not None and os.environ.get("SCOUT_EV_OWN_POOL_0102", "0").strip() == "1"
 
 
 def _forget(only_grades=False):
@@ -561,7 +562,7 @@ def _forget(only_grades=False):
     pin = _PINNED.by
     if (not only_grades or not _on("SCOUT_EV_KEEP_READING_0102")
             or any(not 0 <= time.time() - v[2] < KEEP_READING_S for k, v in pin.items() if k[0] not in ("rows", "pool", "stamp", "offers"))):
-        return pin.clear()       # prices past their own 30 s are read again, as before: a slip needs a reading younger than 60 s
+        return pin.clear()       # older prices are read again, as before: a slip needs a reading younger than 60 s
     import workspace_api as wa
     for sport in [k[1] for k in pin if k[0] == "pool"]:
         if not wa.scan_pool_same(sport, pin.get(("stamp", sport))):
