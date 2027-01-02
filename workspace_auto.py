@@ -31,6 +31,7 @@ import math
 import os
 import threading
 import time
+from time import monotonic
 
 CYCLE_S = 30            # a part is rebuilt this long after its last build ENDED
 SERVE_MAX_S = 90        # a part built (or tried) this recently is served; older -> one single-flight build (age is
@@ -44,11 +45,14 @@ BURST_RPS = 60          # more requests a second than this = a member burst (700
 BURST_WINDOW_S = 0.05
 MAX_DEFER_S = 15        # the scan waits for a quiet moment at most this long per part, then finishes regardless
 SLIPS_PER_ENTRY = 2
+MEMBER_SCAN_S = 25      # 2027-01-02: the page stops waiting after 30 s; a scan inside a request never holds a build slot longer
+SCAN_S = 120            # ... and the background scan has an end too
 MIN_PICKS, MAX_PICKS = 2, 6     # the generator's own limits (workspace_api._gen_opts)
 ARB_MAX = 25
 ARB_STAKE = 100
 ARB_SPORTS = ("cs2", "lol", "nba", "nfl")       # the sports workspace_markets.build prices
 
+_SCAN = threading.local()    # .go_on: _stopper of the scan this thread runs
 _LOCK = threading.Lock()
 _PARTS = {}             # (kind, sports) -> {"t0": build start, "tried": last attempt start, "next": due, "cpu": s, "part": dict}
 _STORE = {}             # sport set -> {"stamp", "body", "expires"}
@@ -175,6 +179,20 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
 
 
 def ev_part(srv, allowed, pace=None, first_changed=None):
+    """One reading of the boards for every entry (workspace_ev.pinned)."""
+    import workspace_ev as we
+    if not one_reading():
+        return _ev_part(srv, allowed, pace, first_changed)
+    with we.pinned() as forget:
+        def changed():
+            if not first_changed():
+                return False
+            forget()
+            return True
+        return _ev_part(srv, allowed, pace, changed if first_changed is not None else None)
+
+
+def _ev_part(srv, allowed, pace=None, first_changed=None):
     """Ready slips for every verified entry, from the market sports in `allowed` only (model-only sports never enter an EV
     slip, so the part is shared by every member who sees the same market sports). The background scan passes pace(), called
     between entries to yield the CPU."""
@@ -191,6 +209,7 @@ def ev_part(srv, allowed, pace=None, first_changed=None):
     # already contains its valid book options. Avoid opening four boards twice.
     known = ()
     labels = {}
+    go_on = getattr(_SCAN, "go_on", None)
     for e in _ev_entries():
         head, d = _entry_slips(srv, e, mine, sports, known, now)
         # A cold board or first direct read can publish while pricing the
@@ -208,6 +227,8 @@ def ev_part(srv, allowed, pace=None, first_changed=None):
         out.setdefault("min_books", (d.get("params") or {}).get("min_books"))
         if pace is not None:
             pace()
+        if go_on is not None:
+            go_on()
     out["books"] = sorted(labels.values())
     out["entries"] = _by_best(out["entries"])
     return out
@@ -326,7 +347,23 @@ def _pacer(srv=None, defer_until=0.0):
 
 
 class _Deferred(Exception):
-    """The nested sheet did not receive a memory reservation."""
+    """The nested sheet did not receive a memory reservation, or the scan has no reason to go on (_stopper)."""
+
+
+def one_reading():
+    """SCOUT_AUTO_ONE_READ_0102=0: every entry reads and prices the boards itself and a scan has no end, as before 2027-01-02."""
+    return os.environ.get("SCOUT_AUTO_ONE_READ_0102", "1").strip().lower() not in ("0", "off", "no", "false")
+
+
+def _stopper(srv, key, pace, revision):
+    """Called after each entry: ends a scan whose answer could not be used any more - its inputs changed (the same test that throws the
+    finished scan away) or its time is up. revision() = the inputs the scan stands on."""
+    end = monotonic() + (MEMBER_SCAN_S if pace is None else SCAN_S)
+
+    def check():
+        if monotonic() > end or _revision(srv, key, time.time()) != revision():
+            raise _Deferred
+    return check
 
 
 def _revision(srv, key, now):
@@ -388,13 +425,14 @@ def _build_part(srv, key, pace=None):
 
         we._PACE.fn = pace
         try:
+            _SCAN.go_on = _stopper(srv, key, pace, lambda: revision) if one_reading() else None
             part = ev_part(srv, allowed, pace, first_changed) if kind == "ev" else arb_part(srv, allowed, t0, pace)
         except _Deferred:
             return None
         except Exception as e:                           # noqa: BLE001
             part = {"state": "unavailable", "error": type(e).__name__, ("entries" if kind == "ev" else "pairs"): []}
         finally:
-            we._PACE.fn = None
+            we._PACE.fn = _SCAN.go_on = None
     if pace is not None:
         pace()
     cpu = pace.state["used"] if pace is not None else time.thread_time() - c0

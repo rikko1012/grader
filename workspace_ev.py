@@ -512,9 +512,37 @@ def _shown_p(sc, side):
     return sc.get("p_" + side)
 
 
+# 2027-01-02: the ready-slip scan prices 17 entries. Each one read every board again and, past the 30 s price memo, priced every leg again:
+# 46 s of processor time and 5 minutes on a full NBA / NFL night, in one of the three build slots. Inside pinned() the legs and their
+# fair chances are read once and every entry uses them. Ages still count from that reading, and the scan is thrown away when an input
+# changed meanwhile (workspace_auto._revision), exactly as before.
+_PINNED = threading.local()
+PIN_S = 60
+
+
+@contextmanager
+def pinned():
+    """-> forget(): the next entry reads the boards again. Only this thread."""
+    was, _PINNED.by = getattr(_PINNED, "by", None), {}
+    try:
+        yield lambda: _PINNED.by.clear()
+    finally:
+        _PINNED.by = was
+
+
 def _priced(srv, p, now, *, with_time=False):
     """The fair chance of every leg under these fair parameters, memoised per board generation (the entry type and the
     sports a member sees never re-price)."""
+    pin = getattr(_PINNED, "by", None)
+    if pin is not None:
+        hit = pin.get(p[3:])
+        if hit is None or not 0 <= now - hit[2] < PIN_S:
+            _PINNED.by = None                      # the one reading of this scan is made the ordinary way
+            try:
+                hit = pin[p[3:]] = _priced(srv, p, now, with_time=True)
+            finally:
+                _PINNED.by = pin
+        return hit if with_time else hit[:2]
     token, legs = _legs(srv)
     fkey = (token, p[3:])
     with _scan("fair", fkey) as slot:
