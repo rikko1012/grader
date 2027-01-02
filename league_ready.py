@@ -1035,6 +1035,29 @@ def _sources_unchanged(sport, e, now):
             and now - e.get("price_at", e["at"]) < WARM_S)
 
 
+def _renewed_while_waiting(sport, snap, now):
+    """The last pass yielded to a publisher. It already delivered this same
+    board. Do not wait for a second poll before checking the first one.
+    All source, grade and clock checks still run under the assembly lock.
+    """
+    if sport not in _YIELDED or sport not in LEAGUES or not 20 <= now - snap["at"] < WARM_S:
+        return False
+    old = _READY.get(sport)
+    return bool(old and old["snap_at"] < snap["at"] and _slot(sport) is snap
+                and not old.get("nhl_retired") and not (old.get("quote_only") or snap.get("quote_only"))
+                and snap.get("hold_rev", 0) == old.get("hold_rev", 0)
+                and snap.get("body") is not None and hash(snap["body"]) == old["src"]
+                and now + wr.LEAD_S < min(old["until"], old["hard"], _hard(sport, snap)))
+
+
+def _deadline(sport):
+    """Within a priority group the first board to run out gets first turn."""
+    current = _READY.get(sport)
+    if not current:
+        return 0.
+    return min(current["hard"], current["until"], current["snap_at"] + _limits(sport)[0])
+
+
 def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
@@ -1062,7 +1085,8 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
         if snap is None:
             raise ValueError("no board")
         seen, stop = snap["at"], time.monotonic() + WAIT_NEW_S
-        if sport in LEAGUES and time.time() - seen >= 20:            # served stale: its replacement is being built
+        renewed = rotate and os.getenv("SCOUT_LEAGUE_DUE_0102", "1") == "1" and _renewed_while_waiting(sport, snap, time.time())
+        if sport in LEAGUES and not renewed and time.time() - seen >= 20:  # served stale: its replacement is being built
             while time.monotonic() < stop and snap["at"] <= seen:
                 flight, retry = _renewal(srv, sport) if scheduled else (None, 0)
                 if retry:
@@ -1210,6 +1234,8 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
         current = _READY.get(s)
         return (not own(s), bool(current and current["hard"] > at + wr.LEAD_S and not _new_hockey_read(s, current, at)))
 
+    if os.getenv("SCOUT_LEAGUE_DUE_0102", "1") == "1":
+        todo.sort(key=_deadline)  # stable sort below preserves this order only on equal priority
     todo.sort(key=priority)
     done = []
     while todo:
