@@ -50,3 +50,11 @@ def test_a_failed_build_ends_its_measurement_and_the_report_shows_it(monkeypatch
             assert ok and len(build_mem._RUNNING) == 1
             raise RuntimeError("build")
     assert not build_mem._RUNNING and background_turn.report()["measured"]["prices 210"]["builds"] == 1
+
+
+def test_a_label_outside_the_fixed_list_is_never_kept(monkeypatch):
+    monkeypatch.setattr(build_mem, "rss_mb", lambda: 1000.0)
+    monkeypatch.setattr(background_turn, "pressure_on", lambda: True)
+    with background_turn.allocation(210, kind="private"):
+        pass
+    assert list(background_turn.report()["measured"]) == ["other 210"]

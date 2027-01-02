@@ -501,7 +501,7 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, 
                             if waited:
                                 _wait_peak(row, started)
                         import build_mem
-                        measured = build_mem.start(kind, reserve_mb)
+                        measured = build_mem.start(kind if type(kind) is str and kind in _KINDS else "other", reserve_mb)
                         try:
                             yield True
                         finally:
