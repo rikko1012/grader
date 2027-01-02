@@ -5867,18 +5867,10 @@ def _scan_pool(srv, sport, offers):
         finally:
             _LAG_TL.scan = False
         return got and (got[0], None)
-    for left in reversed(range(ONE_TRIES)):
-        snap, table = dict(snap), _slip_table(srv)
-        if not gen_sports.board_on():
-            break
-        laid = gen_sports.laid_over(srv, sport, snap)
-        try:                                              # the letters are those members read on this board
-            _board_mark(srv, sport, snap, laid, (lambda: not _replaced(sport, snap, laid=laid)) if left and _one_on() else None)
-            break
-        except Replaced:                                  # one-0102: a newer board came while this one waited for its turn
-            LAG_STATS["renewed"] += 1
-            snap = _sport_snap(srv, sport) or snap
+    snap, table = dict(snap), _slip_table(srv)
     index = snap.get("index") or {}
+    if gen_sports.board_on():
+        _board_mark(srv, sport, snap, gen_sports.laid_over(srv, sport, snap))        # the letters are those members read on this board
     stamp = _gen_publication((sport,), {sport: snap})
     parsed, now_ = wb.records(srv, sport) if not self_audit.holds_of(sport) else (None, None)
     # the board's parsed rows are the index's own (one encoding); a board with a held line, or a newer one, is read from the index
