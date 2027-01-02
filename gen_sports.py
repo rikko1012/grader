@@ -23,7 +23,6 @@ from the box score (listed). A short NBA / NFL batch is filled up from the reser
 Off switches: SCOUT_GEN_ALL_SPORTS=0 (the seven sports and the member's goblin rule, as before), SCOUT_GEN_BOARD_LETTERS=0 (gen-2: the released
 sports with their own live letters only, as before)."""
 import json
-import os
 
 import every_track
 import grade_every
@@ -169,25 +168,13 @@ def readable(sport, x, raw, rec, snap=None):
     return every_track.scored(rec, every_track.settle_of(rec, {"x": x, "listing": x is None}, sc["side"]))
 
 
-def one_proof(sport, work):
-    """work(the board's number): one pass over a board's rows. That the board's grades still hold was worked out again for every row (4,600
-    times for one NFL pool); now before the pass and after it. Should they have changed meanwhile, the pass is made again row by row, as
-    before (work(None)). SCOUT_POOL_ONE_PROOF_0102=0: always row by row."""
-    mark = grade_every.mark(sport) if os.environ.get("SCOUT_POOL_ONE_PROOF_0102", "1").strip().lower() not in ("0", "off", "no", "false") else None
-    if mark is not None:
-        got = work(mark)
-        if grade_every.mark(sport) == mark:
-            return got
-    return work(None)
-
-
-def board_row(sport, x, raw, snap=None, proven=None):
+def board_row(sport, x, raw, snap=None):
     """(the row as members see it, None) when its letter may go on a slip, else (None, why not). raw: raw_of(sport, x); x None: an NBA / NFL
-    line only the apps' newest lists have. proven: one_proof's."""
+    line only the apps' newest lists have."""
     sc, o, m = raw.get("scout") or {}, raw.get("offer") or {}, raw.get("market") or {}
     if o.get("platform") not in sq.PLATFORMS or not all((o.get(s) or {}).get("offered") for s in ("over", "under")):
         return None, "side"
-    if raw.get("extra") or (m.get("line_type") or "standard") != "standard" or proven is None and grade_every.mark(sport) is None:
+    if raw.get("extra") or (m.get("line_type") or "standard") != "standard" or grade_every.mark(sport) is None:
         return None, None
     if (sc.get("offer_fact") or {}).get("actionable") is False:
         return None, "side"
@@ -212,10 +199,6 @@ def board_row(sport, x, raw, snap=None, proven=None):
 def with_board(sport, recs, rows, snap, now):
     """The pool's records (grade_every.for_slips) with the board's letters in the place of the rows the sport's own rules leave out for
     their letter or stake. rows: (index row, its record) in the same order. A row that stays out names what the board shows for it."""
-    return one_proof(sport, lambda proven: _with_board(sport, recs, rows, snap, now, proven))
-
-
-def _with_board(sport, recs, rows, snap, now, proven):
     out = []
     for rec, (x, raw) in zip(recs, rows):
         try:
@@ -226,7 +209,7 @@ def _with_board(sport, recs, rows, snap, now, proven):
                 out.append(rec)
                 continue
             if not (rec.get("scout") or {}).get("std") and sq.exclusion(rec, now, None, True, letters=True) in OWN and sq.exclusion(rec, now, None, True, relaxed=True, letters=True) is not None:
-                new, why = board_row(sport, x, raw, snap, proven)
+                new, why = board_row(sport, x, raw, snap)
                 if new is not None:
                     rec = new if rec["event"] is raw["event"] else dict(new, event=rec["event"])
                 elif why:
@@ -241,10 +224,6 @@ def listed(sport, laid, now):
     """(records, {app: {"source", "why"}}) of the NBA / NFL lines only the apps' newest lists have. records: the ones whose letter may go on
     a slip. Thousands of rows: what a row says about its sides and what the board graded it are read first, and only a B or better is
     unpacked."""
-    return one_proof(sport, lambda proven: _listed(sport, laid, proven))
-
-
-def _listed(sport, laid, proven):
     out, books = [], {}
     for (book, rid), entry in ((laid or {}).get("cards") or {}).items():
         if book not in sq.PLATFORMS:
@@ -252,7 +231,7 @@ def _listed(sport, laid, proven):
         b = books.setdefault(book, {"source": 0, "why": {}})
         b["source"] += 1
         blob, why = entry[0], None
-        seen = grade_every.shown_row(sport, book, rid, proven)
+        seen = grade_every.shown_row(sport, book, rid)
         if blob.count(b'"offered":true') < 2:
             why = "side"
         elif seen and seen[0] not in sq.NEWER_GRADES:
@@ -260,7 +239,7 @@ def _listed(sport, laid, proven):
         else:
             try:
                 raw = json.loads(blob)
-                rec, why = board_row(sport, None, raw, None, proven)
+                rec, why = board_row(sport, None, raw)
                 if rec is not None:
                     out.append(rec)
                     continue

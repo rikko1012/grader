@@ -193,7 +193,7 @@ def ev_part(srv, allowed, pace=None, first_changed=None):
         def changed():
             if not first_changed():
                 return False
-            forget(srv)
+            forget()
             return True
         return _ev_part(srv, allowed, pace, changed if first_changed is not None else None)
 

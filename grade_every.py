@@ -4310,38 +4310,6 @@ def _comparison_rows(sport, recs, count):
     return _joined_views(sport, same, bindings, tail)
 
 
-def for_few(sport, recs, wanted, prepare):
-    """for_slips for a few rows of a whole slate (NBA / NFL): [the row for each place in wanted]. prepare(place): that row as the pool
-    hands it over. As in _comparison_rows: names are bound on the complete slate, and only rows of the same prop (the same stat and period
-    of the same player, by key, id or name) can give a row its lead, its standard line or its payout, so only those are looked at."""
-    if not enabled() or not (standard_line.on() or pays_on() or one_on()):
-        return for_slips(sport, [prepare(i) for i in wanted])
-
-    def group(r):
-        m = r.get("market") or {}
-        return _stat_key(r, m), m.get("period")
-
-    def names(r, g):
-        pl = r.get("player") or {}
-        return [(g, "id", v) for v in {pl.get("key"), pl.get("id")} if v] + [(g, "name", _name(sport, pl.get("name") or ""))]
-    groups, ties, of = {group(recs[i]) for i in wanted}, {}, {}
-    for i, r in enumerate(recs):
-        g = group(r)
-        if g in groups:
-            of[i] = names(r, g)
-            for t in of[i]:
-                ties.setdefault(t, []).append(i)
-    same, todo = set(wanted), list(wanted)
-    while todo:
-        for t in of[todo.pop()]:
-            for j in ties.pop(t, ()):
-                if j not in same:
-                    same.add(j)
-                    todo.append(j)
-    rows = {i: prepare(i) for i in sorted(same)}
-    return _joined_views(sport, list(rows.values()), _slip_bindings(recs), [rows[i] for i in wanted])
-
-
 def _joined_views(sport, recs, bindings, targets):
     by, people, props = {}, {}, []
     now = time.time()
@@ -4869,11 +4837,10 @@ def shown_side(sport, app, rid):
     return kept[2] if kept else None                         # (grade, p_side, side): _build keeps these three
 
 
-def shown_row(sport, app, rid, proven=None):
-    """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side. proven: the
-    board (its mark) whose proof a pass over many lines has just checked, and checks again when it is through (gen_sports.one_proof)."""
+def shown_row(sport, app, rid):
+    """(grade, chance, side) members see on a line graded here (the last board made), or None. A dict read, as shown_side."""
     hit = _OUT.get((sport, None)) if enabled() else None
-    if hit and "listing_panel" in hit and (proven is None or hit.get("id") != proven) and not _proof_fresh(hit):
+    if hit and "listing_panel" in hit and not _proof_fresh(hit):
         return None
     if hit and time.time() < (hit.get("funding") or {}).get("donor_until", math.inf):
         key = str(app), str(rid)

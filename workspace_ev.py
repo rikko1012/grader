@@ -330,21 +330,12 @@ def _legs(srv, only=None):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
-    order = next(_SCAN_ORDER)
-    boards, token, feeds, terms_on = _boards(srv)
-    if only is not None:
-        return token, _build_legs(srv, list(_some(boards, only)), feeds, terms_on, time.time())
-    with _scan("legs", token):
-        return _materialize(srv, boards, token, feeds, terms_on, order)
-
-
-def _boards(srv):
-    """(the boards, the token that names everything the legs and their prices are made from, feed states, draft terms switch)."""
     import workspace_live_prices as live
     import workspace_listings as listing
     import workspace_market_research as research
     import self_audit
     terms_on = research.draft_terms_on()
+    order = next(_SCAN_ORDER)
     boards, token, feeds = [], [("draft_terms", terms_on), ("holds", self_audit.gen())], {}
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
@@ -373,7 +364,11 @@ def _boards(srv):
             if display:
                 token.append((sport, display))
             boards.append((sport, recs, s, groups, view, display))
-    return boards, tuple(token), feeds, terms_on
+    token = tuple(token)
+    if only is not None:
+        return token, _build_legs(srv, list(_some(boards, only)), feeds, terms_on, time.time())
+    with _scan("legs", token):
+        return _materialize(srv, boards, token, feeds, terms_on, order)
 
 
 class _Legs(list):
@@ -538,34 +533,9 @@ def pinned(only=None):
     was, _PINNED.by = getattr(_PINNED, "by", None), {}
     had, _PINNED.only = getattr(_PINNED, "only", None), only
     try:
-        yield _forget
+        yield lambda: _PINNED.by.clear()
     finally:
         _PINNED.by, _PINNED.only = was, had
-
-
-def few_on():
-    """SCOUT_EV_FEW_ROWS_0102=0: every entry of a ready-slip scan makes a whole row of every priced leg (51,000 for 1,170 used), takes the
-    whole Auto-build pool and reads everything twice when its own first grading moved the grade number, as before."""
-    return os.environ.get("SCOUT_EV_FEW_ROWS_0102", "1").strip().lower() not in ("0", "off", "no", "false")
-
-
-def few():
-    """This thread is a ready-slip scan (or its recheck) that makes only what it uses."""
-    return getattr(_PINNED, "by", None) is not None and few_on()
-
-
-def _forget(srv=None):
-    """Something was published while the first entry was made. Only what it changed is read again: the legs and their prices stay while
-    the boards, lists and prices they were made from are the same ones, a pool while its board, grades and lists are."""
-    pin = _PINNED.by
-    token = pin.get(("token",))
-    if srv is None or not few() or token is None or _boards(srv)[1] != token:
-        return pin.clear()
-    import workspace_api as wa
-    for sport in [k[1] for k in pin if k[0] == "pool"]:
-        if not wa.scan_pool_same(sport, pin.get(("stamp", sport))):
-            pin.pop(("pool", sport), None)
-            pin.pop(("stamp", sport), None)
 
 
 HELD_MB_PER_LEG = .015       # measured 2027-01-02: 6.8 MB per 1,000 legs with two books each (legs, prices, rows and pool); doubled for more books
@@ -573,7 +543,7 @@ HELD_MB_PER_LEG = .015       # measured 2027-01-02: 6.8 MB per 1,000 legs with t
 
 def held_mb():
     """What this thread's reading keeps until its scan ends. It holds no board: only the legs, their prices and the kept rows."""
-    legs = [v[0] for k, v in (getattr(_PINNED, "by", None) or {}).items() if k[0] not in ("rows", "pool", "token", "stamp", "offers")]
+    legs = [v[0] for k, v in (getattr(_PINNED, "by", None) or {}).items() if k[0] not in ("rows", "pool")]
     return max(40, math.ceil(HELD_MB_PER_LEG * sum(map(len, legs))))
 
 
@@ -601,11 +571,6 @@ def _priced(srv, p, now, *, with_time=False):
             try:
                 if _PINNED.only is None:
                     hit = _priced(srv, p, now, with_time=True)
-                    if few_on():
-                        held = _LEGS.get("v")
-                        pin["token",] = held[0] if held and held[2] is hit[0] else None
-                        for k in [k for k in pin if k[0] in ("offers", "pool", "stamp")]:
-                            pin.pop(k)             # the scan's own pool was made for the offers of the earlier prices
                 else:
                     _, legs = _legs(srv, _PINNED.only)
                     now = time.time()
@@ -744,73 +709,6 @@ def prices_for_board(srv, sport, records, snapshot, params, now):
 
 # ------------------------------------------------------------------------------------------------------------- build
 
-def _cheap(fixed, priced, priced_at, limits):
-    """The numbers that decide about a leg of this reading, once for all entries: [(place, leg, chance, when it surely still counts)]."""
-    if "cheap" not in fixed:
-        out, seen, twice = [], set(), set()
-        for i, leg in enumerate(fixed["legs"], 1):
-            f = priced.get((leg["key"], leg["side"]), (None, None))[0]
-            if f is None or f["p"] is None:
-                continue
-            ends = [wb._ts(leg[k]) or 0 for k in ("start_utc", "offer_until") if leg.get(k)]
-            # 2 s short of the limit: the last moments are decided below by build()'s own rule, with its rounding
-            ends += [priced_at + limits[q["kind"]] - q["age_s"] - 2 for q in f["sources"]]
-            out.append((i, leg, f, min(ends, default=math.inf)))
-            k = leg["key"], leg["side"]
-            (twice if k in seen else seen).add(k)
-        fixed["cheap"], fixed["twice"] = out, twice
-    return fixed["cheap"], fixed["twice"]
-
-
-def _beating(fixed, priced, priced_at, limits, clock, late, be_of):
-    """(the legs that beat this entry, {scope: {"legs", "games"}} of every leg with a price that still counts)."""
-    from gradecore import fair
-    cheap, twice = _cheap(fixed, priced, priced_at, limits)
-    keep, legs, games = [], Counter(), {}
-    for i, leg, f, sure in cheap:
-        if clock >= sure and (any((wb._ts(leg[k]) or 0) <= clock for k in ("start_utc", "offer_until") if leg.get(k))
-                              or any(round(q["age_s"] + late) + 1 >= limits[q["kind"]] for q in f["sources"])):
-            continue
-        sport = leg["sport"]
-        legs[sport] += 1
-        games.setdefault(sport, set()).add(leg["event"])
-        be = None if leg.get("unpriced_pp") else be_of(leg["multiplier"])
-        # a line listed twice keeps both rows: the slip builder refuses it when they disagree
-        if be is not None and round(fair.leg_ev(f["p"], be), 4) > 0 or twice and (leg["key"], leg["side"]) in twice:
-            keep.append((i, leg))
-    count = {s: {"legs": n, "games": len(games[s])} for s, n in legs.items()}
-    return keep, {"all": {k: sum(c[k] for c in count.values()) for k in ("legs", "games")}, **count}
-
-
-def scan_offers():
-    """{sport: {(app, offer id)}} that beat at least one entry of their app by this scan's own prices: all a ready slip can hold."""
-    from gradecore import fair, payouts
-    pin = _PINNED.by
-    if ("offers",) not in pin:
-        cfg, lowest, out = payouts.pickem_config(), {}, {}
-        for legs, priced, *_ in [v for k, v in pin.items() if k[0] not in ("rows", "pool", "token", "stamp")]:
-            for leg in legs:
-                f = priced.get((leg["key"], leg["side"]), (None, None))[0]
-                if f is None or f["p"] is None or leg.get("_unavailable"):
-                    continue
-                k = leg["app"], leg["multiplier"]
-                if k not in lowest:
-                    lowest[k] = _lowest(*k, cfg)
-                if lowest[k] is not None and round(fair.leg_ev(f["p"], lowest[k]), 4) > 0:
-                    out.setdefault(leg["sport"], set()).add((leg["app"], leg["offer_id"]))
-        pin["offers",] = out
-    return pin["offers",]
-
-
-def _lowest(app, multiplier, cfg):
-    """The lowest chance any entry of this app needs at this multiplier, or None."""
-    from gradecore import ev_board
-    if multiplier is not None and type(multiplier) not in (float, int):
-        return None
-    return min((be for e in entries() if e["app"] == app
-                and (be := ev_board.pickem_break_even(app, e["entry"], e["n"], multiplier, config=cfg)) is not None), default=None)
-
-
 def _source(s, sources_label, elapsed=0):
     return {"book": s["book"], "label": sources_label.get(s["book"], s["book"].title()), "family": s["group"], "kind": s["kind"], "line": s["line"],
             "over": s.get("over"), "under": s.get("under"), "bid": s.get("bid"), "ask": s.get("ask"), "sit_out": s.get("sit_out") or None,
@@ -877,12 +775,7 @@ def build(srv, p, allowed, now=None):
     other_expiry = base_time + max(limits.values(), default=LAST_S)
     stale_newest = None
     refs = {}
-    walk = enumerate(legs if fixed is None else fixed["legs"], 1)
-    counted = None
-    if fixed is not None and few_on():
-        # a whole row is made only of a leg that beats this entry: the scan reads no other row, only how many there are
-        walk, counted = _beating(fixed, priced, priced_at, limits, clock, late, lambda m: pbe(app, entry, n, m))
-    for i, leg in walk:
+    for i, leg in enumerate(legs if fixed is None else fixed["legs"], 1):
         _yield(i)
         if solo and leg["app"] != app:
             continue
@@ -1016,7 +909,7 @@ def build(srv, p, allowed, now=None):
                         "max_width_choices": list(ev_board.MAX_WIDTH_CHOICES), "min_books_max": ev_board.MIN_BOOKS_MAX,
                         "min_books_default": ev_board.MIN_BOOKS_DEFAULT,
                         "freshness_s": price_limits(), "max_spread": fair.MAX_SPREAD},
-            "plays": plays, "rows": rows, "rows_total": len(rows) if counted is None else counted["all"]["legs"], "model_only": model_rows,
+            "plays": plays, "rows": rows, "rows_total": len(rows), "model_only": model_rows,
             "model_only_total": len(model_rows), "hidden": {"count": sum(hidden.values()), "by": hidden,
                                                              "text": ev_board.hidden_banner(hidden)},
             # C17 (2026-11-30): only the sports this board prices (book legs or model-only legs); a member's soccer / tennis
@@ -1026,10 +919,10 @@ def build(srv, p, allowed, now=None):
             # as_of - the empty states say "checked N min ago" from these; no age limit is read or changed here
             "freshness": {"newest_age_s": round(min(ages)) if ages else None,
                           "stale_newest_age_s": None if stale_newest is None else round(stale_newest)},
-            "eligibility": None if getattr(_PINNED, "only", None) else _eligibility(srv, app, n, rows, allowed, as_of, counted)}
+            "eligibility": None if getattr(_PINNED, "only", None) else _eligibility(srv, app, n, rows, allowed, as_of)}
 
 
-def _eligibility(srv, app, n, rows, allowed, as_of, counted=None):
+def _eligibility(srv, app, n, rows, allowed, as_of):
     """audit-ev-1210: the one EV eligibility breakdown for this board (workspace_api.ev_eligibility), per Sport filter scope, so the
     rows, the ready slips and Generate show the same counts before anything is generated. None when the slip pool cannot be read
     (the page then shows the rows only, as before)."""
@@ -1037,11 +930,7 @@ def _eligibility(srv, app, n, rows, allowed, as_of, counted=None):
         import workspace_api as wa
         sports = [s for s in MARKET_SPORTS if allowed.get(s)]
         sup = wa.ev_supported(srv, app, sports, {"as_of": as_of, "rows": rows})
-        out = wa.ev_eligibility(app, rows, sup, n, sports)
-        if counted is not None:                    # the rows are those that beat the entry; the legs with a price were counted apart
-            for s, scope in out.items():
-                scope["priced"] = counted.get(s) or {"legs": 0, "games": 0}
-        return out
+        return wa.ev_eligibility(app, rows, sup, n, sports)
     except Exception:                              # noqa: BLE001 - the count never breaks the board
         return None
 

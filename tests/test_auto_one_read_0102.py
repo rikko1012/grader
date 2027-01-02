@@ -42,7 +42,6 @@ def plain(part):
 
 def test_one_reading_gives_the_same_slips_for_a_fraction_of_the_work(board, monkeypatch):
     server, n = board
-    monkeypatch.setenv("SCOUT_EV_FEW_ROWS_0102", "0")          # its own pool asks for the (kept) parsed board once more
     new = auto.ev_part(server, NBA)
     once = dict(n)
     monkeypatch.setenv("SCOUT_AUTO_ONE_READ_0102", "0")
@@ -53,9 +52,8 @@ def test_one_reading_gives_the_same_slips_for_a_fraction_of_the_work(board, monk
     assert {k: v for k, v in new.items() if k != "entries"} == {k: v for k, v in old.items() if k != "entries"}
 
 
-def test_the_reading_is_this_scans_only_and_is_renewed_after_a_first_change(board, monkeypatch):
+def test_the_reading_is_this_scans_only_and_is_renewed_after_a_first_change(board):
     server, n = board
-    monkeypatch.setenv("SCOUT_EV_FEW_ROWS_0102", "0")          # switched on, only what changed is read again (test_ev_slips_0102)
     once = iter([True])
     auto.ev_part(server, NBA, first_changed=lambda: next(once))
     assert n["price"] == 2
@@ -253,7 +251,6 @@ def test_the_slot_is_handed_back_once_the_boards_are_read(board, monkeypatch):
 def test_one_scan_reads_the_pool_once_and_its_recheck_reads_a_new_one(board, monkeypatch):
     import workspace_api as wapi
     server, _ = board
-    monkeypatch.setenv("SCOUT_EV_FEW_ROWS_0102", "0")          # switched on, the scan makes its own legs (test_ev_slips_0102)
     reads, real = [], wapi._slip_pool
     monkeypatch.setattr(wapi, "_slip_pool", lambda *a, **k: reads.append(1) or real(*a, **k))
     made = []
