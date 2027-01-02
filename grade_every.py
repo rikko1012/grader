@@ -3758,6 +3758,7 @@ CARDS_KEEP, PAGES_KEEP, TAB_KEEP_S = 200, 24, 900
 _BUSY = set()
 STATS = {"built": 0, "ms": 0.0, "rows": 0, "graded": 0, "errors": 0}
 WORK = {}                            # sport -> {why a copy was graded (_cause), or "card lines index": [how often, processor seconds]}: admin page only
+WHO = {}                             # sport -> {thread family: [full grades, processor s, clock s, waits for a grade, seconds waited]}: admin page only
 SERVE_OLD_S = 90                     # while a new board is graded (about a second) members keep the last one, at most this much longer
 
 
@@ -4429,15 +4430,31 @@ def count_work(sport, why, cpu=0.0):
         kept[1] += cpu
 
 
+def count_who(sport, n=0, cpu=0.0, wall=0.0, waits=0, waited=0.0):
+    """Which thread graded this sport's whole board or waited for somebody who did. Nothing is decided by it."""
+    name = threading.current_thread().name
+    who = "member read" if "process_request" in name else re.sub(r"[-_ ]*\d+.*$", "", name)[:32] or "-"
+    with _LOCK:
+        kept = WHO.setdefault(sport, {})
+        if who not in kept and len(kept) >= 40:
+            who = "other"
+        row = kept.setdefault(who, [0, 0.0, 0.0, 0, 0.0])
+        for i, v in enumerate((n, cpu, wall, waits, waited)):
+            row[i] += v
+
+
 def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
     """_make_now, counted by its cause."""
     try:
         why = _cause(key, body)
     except Exception:                                        # noqa: BLE001 - a counter never costs a board
         why = "not known"
-    t = thread_time()
+    t, wall = thread_time(), time.perf_counter()
     out = _make_now(key, body, cut, hold_rev, checkpoint)
-    count_work(key[0], why if out is not None else "stopped halfway", thread_time() - t)
+    t = thread_time() - t
+    count_work(key[0], why if out is not None else "stopped halfway", t)
+    if key[1] is None:
+        count_who(key[0], 1, t, time.perf_counter() - wall)
     return out
 
 
@@ -4801,7 +4818,10 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
                     _BUSY.discard(key)
                     STATS["errors"] += 1
         return hit["body"]
+    asked = time.perf_counter()
     with lk:
+        if book is None and (asked := time.perf_counter() - asked) > .05:
+            count_who(sport, waits=1, waited=asked)
         hit = _OUT.get(key)
         if _made(hit, body, key):
             return hit["body"]
@@ -5556,7 +5576,8 @@ def state():
     """For the admin page: is it on, how many rows it graded and how long the last copy took."""
     with _LOCK:
         work = {s: {why: {"n": n, "cpu_s": round(cpu, 2)} for why, (n, cpu) in w.items()} for s, w in WORK.items()}
-    return {"version": VERSION, "on": enabled(), **STATS, "work": work,
+        who = {s: {k: dict(zip(("n", "cpu_s", "clock_s", "waits", "waited_s"), (round(v, 2) for v in row))) for k, row in w.items()} for s, w in WHO.items()}
+    return {"version": VERSION, "on": enabled(), **STATS, "work": work, "who": who,
             "boards": {f"{s}{'/' + b if b else ''}": {"graded": v["n"], "age_s": round(time.time() - v["at"]),
                         **({"consecutive_failures": v["failures"], "retry_in_s": max(0, math.ceil(v["retry_at"] - time.monotonic()))}
                            if v.get("failures") else {})}

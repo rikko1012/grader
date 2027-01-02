@@ -369,6 +369,8 @@ _LAST = membudget.BudgetLRU("cards_last", membudget.env_mb("SCOUT_CARD_LAST_MB",
 _FLIGHTS = {}               # card -> its read behind the readers
 _KEEPING = set()            # cards being kept now: 700 readers of one card compress it once
 _NOT_KEPT = {}              # why a finished card was not kept -> how often (admin page)
+_WAITED = {}                # "sport: kind of card" -> [waits for the whole board, seconds] (admin page)
+_NOT_READY = {}             # "sport: why an early copy was not sent" -> how often (admin page)
 _ROWS = {}                  # sport -> (listing, {player: the offers he has on it})
 _LINE_CUT = {}              # card -> until when its shared answer may be one made without its history or its saved forecast
 _FAULTS = {}                # (sport, fault) -> when it was last printed
@@ -922,6 +924,14 @@ def note(sport, name, ms):
     MEMBER_STEPS.append({"at": round(time.time(), 1), "sport": sport, "who": "member", name: round(ms, 1)})
 
 
+def waited(sport, kind, seconds):
+    """A card that waited for its whole board's grade: how often and how long, by kind (fixed words). Counted only."""
+    with _LOCK:
+        row = _WAITED.setdefault(f"{sport}: {kind}", [0, 0.0])
+        row[0] += 1
+        row[1] += seconds
+
+
 def _room(sport):
     """The readers a member's own card would need are free: the thread takes one only while another is left for a member."""
     import workspace_api as api
@@ -1416,6 +1426,19 @@ def parse(q):
     return out
 
 
+def _why_not_ready(key, now):
+    """The first thing that keeps this card's early copy from being sent, in the order of ready(). Counted only."""
+    e = _STORE.get(key)
+    if e is None:
+        return "never made" if key not in _WANT or not _WANT[key]["tries"] else "tried, not made"
+    if not 0 <= now - e["at"] < e["life"]:
+        return "too old"
+    if e["until"] is not None and now >= e["until"]:
+        return "its clock ended"
+    s = signature(*key, now=now)
+    return "no board to compare" if s is None else "row changed" if s[0] != e["sig"] else "just made"
+
+
 def answer(srv, items, sports, parts=PARTS, now=None):
     """The batch: (pieces, not ready, none, busy). sports: the ones this member sees. Copies only; nothing is read or built here."""
     import workspace_listings
@@ -1431,6 +1454,11 @@ def answer(srv, items, sports, parts=PARTS, now=None):
             got.append((item, key, e))
         elif extra_line(key[2]) or _current(key[0], key[2], now) is None or signature(*key, now=now) is not None:
             waiting.append(item)
+            try:
+                why = key[0] + ": " + _why_not_ready(key, now)
+                _NOT_READY[why] = _NOT_READY.get(why, 0) + 1
+            except Exception:                          # noqa: BLE001 - a counter never costs an answer
+                pass
         else:
             none.append(item)                          # not on the current board
             continue
@@ -1501,6 +1529,6 @@ def stats():
     with _LOCK:
         wanted = len(_WANT)
         asked = sum(w["asked"] is not None for w in _WANT.values())
-    return {"on": on(), **STATS, "wanted": wanted, "asked_for": asked, "store": _STORE.stats(),
+    return {"on": on(), **STATS, "not_ready_why": dict(_NOT_READY), "waited_for_board": {k: [n, round(v, 1)] for k, (n, v) in list(_WAITED.items())}, "wanted": wanted, "asked_for": asked, "store": _STORE.stats(),
             "last": {"on": last_on(), "reading": len(_FLIGHTS), "not_kept": dict(_NOT_KEPT), **_LAST.stats()}, "slow_reads": slow_reads(),
             "ms": {s: {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in d.items()} for s, d in steps.items()}}
