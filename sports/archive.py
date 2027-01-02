@@ -1030,6 +1030,92 @@ def _warm(con, rids):
         return False
 
 
+def warm2_on():
+    """SPORTS_ARCHIVE_WARM2_0102=0: the archive index's own pages are read inside the write transaction, as before."""
+    return os.environ.get("SPORTS_ARCHIVE_WARM2_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+WARM2_SQL = (                                       # where _write_index2_fast puts a row: a new segment has the highest id of its key
+    "SELECT 1 FROM arch_revs WHERE rid = ?",
+    "SELECT MAX(id) FROM arch_segs INDEXED BY arch_segs_ident WHERE source = ? AND source_key = ?",
+    "SELECT MAX(id) FROM arch_segs INDEXED BY arch_segs_event WHERE event_id = ?",
+    "SELECT MAX(id) FROM arch_segs INDEXED BY arch_segs_player WHERE player_id = ? AND stat = ?",
+    "SELECT MAX(id) FROM arch_segs INDEXED BY arch_segs_league WHERE kind = ? AND league = ?",
+)
+
+
+def _warm2_keys(plan2, dims):
+    """[(statement number, key)] of every place in the archive index that this part's rows go to. A name the index has not
+    seen yet (no dim id) has no place yet."""
+    get, seen = dims.get, set()
+    out = [(0, (r[0],)) for seg in plan2[0] for r in seg[4]]
+    for source_key, (kind, source, league, event, player, stat, _platform), *_ in plan2[0]:
+        seen.update(((1, (get(source), source_key)), (2, (get(event),)), (3, (get(player), get(stat))), (4, (get(kind), get(league)))))
+    out.extend(k for k in seen if None not in k[1])
+    return sorted(out)
+
+
+def _warm2_chunk(path, keys, until):
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        con.execute("PRAGMA cache_size = -2000")
+        for i, (n, key) in enumerate(keys):
+            if not i % 64 and time.monotonic() > until:
+                break
+            con.execute(WARM2_SQL[n], key).fetchone()
+    finally:
+        con.close()
+
+
+def _warm2(con, plan2, dims):
+    """arch-warm-0102: _warm reads ahead only the pages of `records`. The part then also writes its rows into the archive's own
+    index (28 million rows, another place for every row) and read those pages from the disk one by one while it held the write
+    lock: live on Jan 2 2027 17 s a part of 2,500 rows, at under 2 s of processor time. Now they are read before the lock too.
+    Advice only, as _warm: it changes nothing, and a failure leaves the reads to the part itself."""
+    if WARM_THREADS <= 0 or plan2 is None or not warm2_on():
+        return False
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        path = con.execute("PRAGMA database_list").fetchone()[2]
+        keys, until = _warm2_keys(plan2, dims), time.monotonic() + WARM_MAX_S
+        n = max(1, -(-len(keys) // WARM_THREADS))
+        with ThreadPoolExecutor(WARM_THREADS) as pool:
+            for job in [pool.submit(_warm2_chunk, path, keys[i:i + n], until) for i in range(0, len(keys), n)]:
+                job.result()
+        return True
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
+def _usage():
+    """(processor seconds, seconds spent waiting for a processor, MB read from the disk) of this process so far. Linux, else 0."""
+    wait = read = 0.0
+    try:
+        with open("/proc/self/schedstat", encoding="ascii") as f:
+            wait = int(f.read().split()[1]) / 1e9
+        with open("/proc/self/io", encoding="ascii") as f:
+            read = next(int(x.split()[1]) for x in f if x.startswith("read_bytes")) / 1e6
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass
+    return time.process_time(), wait, read
+
+
+class _LockClock:
+    """Where the seconds inside one write transaction go (admin ops, part_split_s: lock_<step>)."""
+    def __init__(self):
+        self.at, self.used, self.out = time.monotonic(), _usage(), {}
+
+    def __call__(self, name):
+        now = time.monotonic()
+        self.out["lock_" + name] = now - self.at
+        self.at = now
+
+    def done(self):
+        for k, a, b in zip(("lock_cpu", "lock_cpu_wait", "lock_read_mb"), self.used, _usage()):
+            self.out[k] = b - a
+        return self.out
+
+
 def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, label="offer", preset=6, warm=False):
     """Archive one part: exactly these rids (all of kind in `kinds`) into one verified file in adir (default: the
     NBA / NFL store's archive/records), manifest kind `label`, file name '<label>-<league>-<day>-<seq>.jsonl.xz'."""
@@ -1091,9 +1177,11 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     dims = {}
     fast_idx = disk_room_0101_on()
     plan2 = _prep_index2(con, rows, dims) if fast_idx else None
+    t_ahead = time.monotonic()
+    ahead = warm and _warm2(con, plan2, dims)
     t_move = time.monotonic()
     con.execute("BEGIN IMMEDIATE")
-    t_lock = time.monotonic()
+    t_lock, clock = time.monotonic(), _LockClock()
     try:
         again = con.execute(sql["stat"]).fetchone()
         if tuple(again) != tuple(stat):
@@ -1104,22 +1192,26 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
                            max(r["rid"] for r in rows), now_s, VERSION))
         fid = cur.lastrowid
         _step("manifest", final=final)
+        clock("recheck")
         if plan2 is not None:
             _write_index2_fast(con, plan2, fid, dims)
         else:
             _write_index2(con, rows, fid, dims)
+        clock("index")
         cur = con.execute(sql["delete"])
         if cur.rowcount != len(rows):
             raise RuntimeError(f"delete of {name} touched {cur.rowcount} rows, expected {len(rows)}")
         _step("deleted", final=final)
+        clock("delete")
         con.execute("COMMIT")
+        clock("commit")
     except BaseException:
         con.execute("ROLLBACK")
         raise
     end = time.monotonic()
     return {"file": name, "rows": len(rows), "bytes": size, "split_s": {
-        "read": t_write - t_read, "write": t_check - t_write, "check": t_move - t_check, "move": end - t_move,
-        **({"lock": end - t_lock} if warm else {})}}
+        "read": t_write - t_read, "write": t_check - t_write, "check": t_ahead - t_check, "move": end - t_move,
+        **({"lock": end - t_lock, **clock.done()} if warm else {}), **({"ahead": t_move - t_ahead} if ahead else {})}}
 
 
 _ORIG_ARCHIVE_PART = _archive_part
