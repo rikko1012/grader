@@ -40,6 +40,8 @@ MAX_BYTES = 60 * 1024 * 1024
 UNKNOWN_S = 2.0                     # rows whose end is not known here (their build ran beside this one): again after this long
 WAIT_NEW_S = 15.0
 FAIL_S = 2.0
+_YIELDED = set()             # at most one short wait before this league gets a full renewal turn
+_YIELD_LEAGUE = object()     # local contention, not a process-wide memory refusal
 _READY, _ASKED, _FAILED, _LATER, _DUE = {}, {}, {}, {}, set()      # _FAILED: when a reader's build failed; _LATER: the worker's pause
 WAITED = {}                         # why a reader had to wait for a board -> how often (admin page)
 _USED = [0.0]
@@ -88,7 +90,7 @@ def reset():
     except Exception:
         pass
     with _GUARD:
-        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE, WAITED):
+        for d in (_READY, _ASKED, _FAILED, _LATER, _DUE, _YIELDED, WAITED):
             d.clear()
         _USED[0] = 0.0
         _WAKE.clear()
@@ -1001,7 +1003,7 @@ def _assembly(sport, scheduled, claim):
             finally:
                 lock.release()
         else:
-            yield False  # keep the due date, let this reader finish
+            yield _YIELD_LEAGUE  # keep the due date, let this reader finish
 
 
 def _sources_unchanged(sport, e, now):
@@ -1015,7 +1017,7 @@ def _sources_unchanged(sport, e, now):
             and now - e.get("price_at", e["at"]) < WARM_S)
 
 
-def refresh(srv, sport, make, snapshot, *, scheduled=False):
+def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
     """One pass for one league: its board (a build that is due is waited for here, not by a member), then the finished answer. Nothing
     changed = only the time moves on. A failure keeps the last answer until its own limits end."""
     t0 = time.time()
@@ -1024,6 +1026,10 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
     # The scheduler owns this claim. A caller preparing a first page owns its
     # own outer turn. Never keep the scheduler's 350 MB while waiting for an
     # existing renewal, the grading lane, or a reader holding this league's lock.
+    rotate = scheduled and peers and os.getenv("SCOUT_LEAGUE_ROTATE_0102", "1") == "1"
+    # In a permanently busy queue even a newer publication can already
+    # need another renewal on our next visit. Never yield two waits in a row.
+    short_wait = rotate and sport not in _YIELDED
     claim = membudget.optional_turn if scheduled else lambda: nullcontext(True)
     try:
         if sport == "cs2" and _feeds_due(srv):
@@ -1047,9 +1053,16 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                     deferred = True
                     _LATER[sport] = retry
                     STATS["renewal_backoffs"] = STATS.get("renewal_backoffs", 0) + 1
-                    return None
+                    return _YIELD_LEAGUE if rotate else None
                 if flight is not None:
-                    flight.wait(max(0, stop - time.monotonic()))
+                    # An independent publisher is already working. Leave the
+                    # due date intact and recheck on the next pass rather
+                    # than parking everyone behind its 15 second timeout.
+                    left = max(0, stop - time.monotonic())
+                    if not flight.wait(min(.05, left) if short_wait else left) and short_wait:
+                        _YIELDED.add(sport)
+                        deferred = True
+                        return _YIELD_LEAGUE
                     flight = None
                 elif restart_boards_on() and scheduled and time.time() - seen >= BOARD_S:
                     # Sports service is restarting/down and no shared renewal is in flight;
@@ -1064,7 +1077,16 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
                     snap = snapshot(srv, sport) or snap
                 if background_turn.discovery_deferred():
                     return None
+                if short_wait and snap["at"] <= seen:
+                    # An absent or failed renewal used to re-read the same
+                    # stale snapshot every 50 ms while all peers waited.
+                    _YIELDED.add(sport)
+                    deferred = True
+                    return _YIELD_LEAGUE
         with _assembly(sport, scheduled, claim) as allowed:
+            if allowed is _YIELD_LEAGUE:
+                deferred = True
+                return _YIELD_LEAGUE if rotate else None
             if not allowed or not membudget.optional_room():
                 deferred = True                 # the snapshot or shared lock took time, keep the original due date
                 return None
@@ -1101,6 +1123,8 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False):
     finally:
         wr._BEHIND.on = False
         if not deferred and not background_turn.discovery_deferred():
+            if scheduled:
+                _YIELDED.discard(sport)
             _DUE.discard(sport)
 
 
@@ -1186,7 +1210,10 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
                     todo.remove("nhl")
                 todo.insert(0, "nhl")
         sport = todo.pop(0)
-        result = refresh(srv, sport, make, snapshot, scheduled=True)
+        result = refresh(srv, sport, make, snapshot, scheduled=True, peers=bool(todo))
+        if result is _YIELD_LEAGUE:
+            STATS["local_yields"] = STATS.get("local_yields", 0) + 1
+            continue
         if result is None:
             return done                             # next normal pass, no failure penalty
         done.append(sport)
