@@ -306,18 +306,40 @@ def _settled_ids():
     return ids
 
 
-def settle_all(leg_result):
+def settle_pending(log):
+    """Match only the open batches' legs. No member history or price changes.
+
+    Do not hold the batch writer lock during database reads. The resolver never
+    uses a row from a different match. Read *all* siblings of each exact slug,
+    including pending/held rows. The append rechecks settled IDs under lock.
+    A batch added during this read stays pending until the next snapshot.
+    """
+    if os.environ.get("SCOUT_PENDING_SETTLEMENT", "1").strip() == "0":
+        return settle_all(leg_result_from_picks(log.settlement_rows()))
+    with _LOCK:
+        done = _settled_ids()
+        pending = [b for b in read() if b["batch_id"] not in done]
+    if not pending:
+        return []
+    slugs = {leg["match_slug"] for b in pending for s in b["slips"]
+             for leg in s["legs"] if leg.get("match_slug")}
+    picks = log.rows_for_matches(slugs, cap=None, snapshot=True) if slugs else []
+    return settle_all(leg_result_from_picks(picks), batches=pending)
+
+
+def settle_all(leg_result, *, batches=None):
     """Append results for every newly settled batch (each batch once, durable). Returns the new results."""
     with _LOCK:
         done = _settled_ids()
         new = []
-        for b in read():
+        for b in (read() if batches is None else batches):
             if b["batch_id"] in done:
                 continue
             r = settle_batch(b, leg_result)
             if r is None:
                 continue
             r["settled_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            done.add(b["batch_id"])
             new.append(r)
         if new:
             with open(RESULTS, "a", encoding="utf-8") as f:

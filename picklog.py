@@ -2577,10 +2577,11 @@ def settlement_rows():
         con.close()
 
 
-def rows_for_matches(slugs, cap=200):
+def rows_for_matches(slugs, cap=200, *, snapshot=False):
     """The pick-log rows of these exact match slugs (settlement fields only) - for settling a member's slip legs
     (slip_batches.leg_result_from_picks) without exporting the whole log. Indexed (picks_match), lock-free;
-    cap=None reads every slug (in chunks of 200 bound parameters)."""
+    cap=None reads every slug (in chunks of 200 bound parameters). For batches, snapshot=True gives every chunk the
+    same committed view and the same tie order as settlement_rows()."""
     slugs = sorted({s for s in slugs if s})
     if cap is not None:
         slugs = slugs[:cap]
@@ -2588,11 +2589,15 @@ def rows_for_matches(slugs, cap=200):
         return []
     con = _read_db()
     try:
+        if snapshot:
+            con.execute("BEGIN")
         out = []
         for i in range(0, len(slugs), 200):
             part = slugs[i:i + 200]
             out += [dict(r) for r in con.execute(
                 f"SELECT {SETTLEMENT_COLS} FROM picks WHERE match_slug IN ({','.join('?' * len(part))})", part)]
+        if snapshot:
+            out.sort(key=lambda r: r["id"])
         return out
     finally:
         con.close()
