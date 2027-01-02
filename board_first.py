@@ -604,6 +604,11 @@ def _hits_at(sport):
 
 
 def _work():
+    # One short queue of finished boards shares a single courtesy wait.
+    # Otherwise 14 sports x 4s contention can consume most of a board's life
+    # before a single byte is read. Never widen the worker pool or a deadline.
+    import membudget
+    batch = set()
     while True:
         with _LOCK:
             sport = next(iter(_PENDING), None)
@@ -620,8 +625,25 @@ def _work():
         try:
             if cutting and time.time() >= job[-1]:
                 raise NoPack("its board has ended")
-            with background_turn.turn(TURN_S):         # not on top of a board pass or a card index that is being made (mem-1223)
-                _one(sport, *job, cutting=cutting)
+            # A second board for any sport always starts a new batch, so
+            # a continuously refilled queue cannot run without yielding.
+            if sport in batch:
+                batch.clear()
+            first = not batch
+            if first:
+                budget_end = time.monotonic() + TURN_S
+            batch.add(sport)
+            if not first and _on("SCOUT_PREVIEW_BURST_0102"):
+                # The scan is bounded (one decoded record at a time). Reserve
+                # headroom before shortening a wait. Under pressure keep the
+                # original pacing, never spin up a parallel scan.
+                with membudget.optional_turn(96) as room:
+                    patience = max(0., budget_end - time.monotonic()) if room else TURN_S
+                    with background_turn.turn(patience):
+                        _one(sport, *job, cutting=cutting)
+            else:
+                with background_turn.turn(TURN_S):
+                    _one(sport, *job, cutting=cutting)
         except NoPack as e:
             STATS["none"] += 1
             STATS["why"][sport] = str(e)
