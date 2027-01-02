@@ -1,0 +1,26 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_league_cut_1231_browser.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_ga_guards_1221.py tests/test_hint_queued_1226.py tests/test_hot_board_withdrawal_1230.py tests/test_keep_thin_1223.py tests/test_league_cut_1231.py tests/test_league_live_0101.py tests/test_league_ready_1223.py tests/test_listed_keep_1223.py tests/test_listing_proof_expiry_1226.py tests/test_live_board_wait_0102.py tests/test_major_portrait_clock_1229.py tests/test_member_retry_gate_1226.py tests/test_member_warm_recheck_1230.py tests/test_nfl_listing_prices_1229.py tests/test_nhl_comparison_grace_1230.py tests/test_nhl_cut_guard_0101.py tests/test_nhl_delivery_1230.py tests/test_nhl_first_snapshot_0101.py tests/test_nhl_follow_pub_0101.py tests/test_nhl_handoff_fresh_0101.py tests/test_nhl_native_handoff_0101.py tests/test_optional_background_1226.py tests/test_pp_nhl_renewal_expiry_1226.py tests/test_pp_promotion_1229.py tests/test_prices_keep_1223.py tests/test_primary_demand_turn_1230.py tests/test_renewal_order_1229.py tests/test_restart_boards_0101.py tests/test_start_1223.py tests/test_warm_listing_join_1229.py tests/test_warm_listing_publish_1229.py
