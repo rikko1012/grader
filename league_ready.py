@@ -10,8 +10,8 @@ When a kept answer may be served, else the reader waits for a new one:
 A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
 while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
 For NHL an expired comparison leaves at once. At most one compressed copy of the surviving rows shares the same memory budget.
-Readers of one league share one build and all wait for the whole answer. Source reads may overlap. The expensive final assembly
-stays serialized with the other leagues and NBA / NFL (workspace_ready.ONE).
+Readers of one league share one build. Scheduled league reads can use one spare assembly beside workspace_ready.ONE
+when measured headroom permits. A confirmed unchanged board needs only its own lock.
 
 Who counts as a reader: a league's own board read keeps that league ready. Opening the app (/me) or any board keeps the leagues of the
 sports service ready too, so the first tap on a league does not pay for its whole build. CS2 and LoL change every few seconds and stay
@@ -47,6 +47,8 @@ WAITED = {}                         # why a reader had to wait for a board -> ho
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
 _LOCKS = {s: threading.Lock() for s in SPORTS}
+_SPARE = threading.Lock()  # at most one extra league assembly alongside NBA/NFL, never a second of the same league
+_EXTRA_ROOM_MB = 350 + 650  # the normal reservation and headroom for the largest foreground read
 _RUNS = {}                          # first pass or a demanded replacement, one event per sport
 STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
 
@@ -1034,11 +1036,45 @@ def _renewal(srv, sport):
         return run, 0
 
 
+def _overlap(scheduled):
+    return (scheduled and _parallel_on() and os.getenv("SCOUT_LEAGUE_SPARE_0102", "1") == "1"
+            and getattr(wr.ONE, "locked", lambda: False)())
+
+
+def _spare_room():
+    if background_turn.slots_busy():
+        return False
+    measured = membudget.process_memory()
+    return bool(measured.get("container_limit_mb") and measured.get("container_mb") is not None
+                and membudget.held_mb(measured) is not None and membudget.optional_room(_EXTRA_ROOM_MB))
+
+
+@contextmanager
+def _lane(scheduled):
+    """No reservation while queued. The extra discovery reader can always rotate to another due poll."""
+    if _overlap(scheduled):
+        if _SPARE.acquire(blocking=False):
+            try:
+                if _spare_room():
+                    yield _SPARE
+                    return
+            finally:
+                _SPARE.release()
+        if background_turn.discovering():
+            yield None
+            return
+    with wr.ONE:
+        yield wr.ONE
+
+
 @contextmanager
 def _assembly(sport, scheduled, claim):
     """A first reader already building this league must not park every other warmer."""
     lock = _LOCKS[sport]
-    with wr.ONE:
+    with _lane(scheduled) as lane:
+        if lane is None:
+            yield _YIELD_LEAGUE
+            return
         acquire = getattr(lock, "acquire", None) if scheduled else None
         if acquire is None:
             with lock, claim() as allowed:
@@ -1046,6 +1082,12 @@ def _assembly(sport, scheduled, claim):
         elif acquire(blocking=False):
             try:
                 with claim() as allowed:
+                    if lane is _SPARE:
+                        # Another reader could have taken the free room before our reservation.
+                        if not allowed or not _spare_room():
+                            yield _YIELD_LEAGUE
+                            return
+                        STATS["spare"] = STATS.get("spare", 0) + 1
                     yield allowed
             finally:
                 lock.release()
@@ -1062,6 +1104,43 @@ def _sources_unchanged(sport, e, now):
     return (follow_pub_on(sport)
             and src[0] == e["same"] and src[1] == e["have"]
             and now - e.get("price_at", e["at"]) < WARM_S)
+
+
+def _reconfirm(srv, sport, snap, e, now):
+    """The league lock is held. Confirm identical bytes, holds, sources and all original cutoffs."""
+    if not (e and not e.get("nhl_retired") and now < e["until"] - wr.LEAD_S
+            and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
+            and (not follow_pub_on(sport) or not _pub_changed(e, snap))
+            and e["src"] == hash(snap["body"]) and _sources_unchanged(sport, e, now)):
+        return False
+    hard = min(_hard(sport, snap), e.get("comparisons_end", float("inf")))
+    if e.get("proof_until") is not None:
+        hard = min(hard, e["proof_until"])
+    e.update(at=now, snap_at=snap["at"], hard=hard)
+    _first_page(srv, sport, None, snap, (e["same"], e["have"]), hard)
+    STATS["unchanged"] += 1
+    return True
+
+
+def _fast_poll(srv, sport, snap, claim):
+    """A fresh conditional response can extend the read clock during a long grade elsewhere."""
+    lock = _LOCKS[sport]
+    if (sport not in LEAGUES or not snap.get("body") or not hasattr(lock, "acquire")
+            or not lock.acquire(blocking=False)):
+        return False
+    try:
+        now, e = time.time(), _READY.get(sport)
+        if (not e or snap["at"] <= e["snap_at"] or not 0 <= now - snap["at"] < WARM_S
+                or _slot(sport) is not snap or e.get("quote_only") or snap.get("quote_only")
+                or now + wr.LEAD_S >= min(e["hard"], _hard(sport, snap))):
+            return False
+        with claim() as allowed:
+            if allowed and membudget.optional_room() and _reconfirm(srv, sport, snap, e, now):
+                STATS["parallel_confirmed"] = STATS.get("parallel_confirmed", 0) + 1
+                return True
+        return False
+    finally:
+        lock.release()
 
 
 def _renewed_while_waiting(sport, snap, now):
@@ -1154,6 +1233,9 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
                     _YIELDED.add(sport)
                     deferred = True
                     return _YIELD_LEAGUE
+        if _overlap(scheduled) and _fast_poll(srv, sport, snap, claim):
+            STATS["last_s"] = round(time.time() - t0, 2)
+            return True
         with _assembly(sport, scheduled, claim) as allowed:
             if allowed is _YIELD_LEAGUE:
                 deferred = True
@@ -1169,17 +1251,8 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
             if covered is not None:
                 _first_page(srv, sport, None, covered, (e["same"], e["have"]), e["hard"])
                 STATS["unchanged"] += 1
-            elif (not older and e and not e.get("nhl_retired") and now < e["until"] - wr.LEAD_S
-                  and e.get("hold_rev", 0) == snap.get("hold_rev", 0)
-                  and (not follow_pub_on(sport) or not _pub_changed(e, snap))
-                  and e["src"] == hash(snap["body"]) and _sources_unchanged(sport, e, now)):
-                # An unchanged upstream body does not renew the price behind its grade.
-                hard = min(_hard(sport, snap), e.get("comparisons_end", float("inf")))
-                if e.get("proof_until") is not None:
-                    hard = min(hard, e["proof_until"])
-                e.update(at=now, snap_at=snap["at"], hard=hard)
-                _first_page(srv, sport, None, snap, (e["same"], e["have"]), e["hard"])
-                STATS["unchanged"] += 1
+            elif not older and _reconfirm(srv, sport, snap, e, now):
+                pass
             elif _make(srv, sport, make) is None:
                 if background_turn.discovery_deferred():
                     return None
@@ -1258,7 +1331,7 @@ def _parallel_on():
 class _WarmPool:
     """One regular reader and one spare, optional reader. No job queue.
     A slow read must not hold the recurring clock for every other league.
-    Refresh still claims memory and uses ONE for the expensive assembly.
+    Both reserve memory. Only one may take the extra assembly turn.
     """
     def __init__(self):
         self.lock = threading.Lock()
