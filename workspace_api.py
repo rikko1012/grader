@@ -5714,18 +5714,27 @@ def ev_supported(srv, app, sports, ev_doc, horizon=None):
     The pool is read through the cache the generator and the background scan keep warm (the table it was built with when it is
     current, so the read never rebuilds it). Counts only: the legs are not ranked, priced or changed here."""
     from workspace_price_slips import positive_pool
+    import workspace_ev
     now = datetime.now(timezone.utc)
     legs = []
+    # 2027-01-02: one ready-slip scan asks this 17 times. Each time it read the boards and waited up to a second per sport for a pool in the
+    # making: a scan of 16 s of work took 171 s. Inside one scan the pool is read once; its slips are looked up on a new one at the end.
+    pin = getattr(workspace_ev._PINNED, "by", None)
     for sport in sports:
-        snap = _sport_snap(srv, sport)
-        if snap is None:
-            continue
-        hit = _SLIP_POOL.get(sport)
-        table = hit[1] if _pool_matches(hit, snap, sport) else _slip_table(srv)
-        got = _slip_pool(srv, sport, table)
-        if got is None:
-            continue
-        for l in got[0]:
+        pool = None if pin is None else pin.get(("pool", sport))
+        if pool is None:
+            snap = _sport_snap(srv, sport)
+            if snap is None:
+                continue
+            hit = _SLIP_POOL.get(sport)
+            table = hit[1] if _pool_matches(hit, snap, sport) else _slip_table(srv)
+            got = _slip_pool(srv, sport, table)
+            if got is None:
+                continue
+            pool = got[0]
+            if pin is not None:
+                pin["pool", sport] = pool
+        for l in pool:
             st = sq._ts(l["start"])
             if l["book"] == app and st is not None and (st - now).total_seconds() >= sq.LEAD_S:
                 legs.append(l)

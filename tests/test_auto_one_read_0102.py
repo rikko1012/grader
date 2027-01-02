@@ -247,6 +247,19 @@ def test_the_slot_is_handed_back_once_the_boards_are_read(board, monkeypatch):
     assert auto._build_part(server, KEY)["part"]["state"] in ("ok", "unavailable") and log == ["slot", "free"]
 
 
+def test_one_scan_reads_the_pool_once_and_its_recheck_reads_a_new_one(board, monkeypatch):
+    import workspace_api as wapi
+    server, _ = board
+    reads, real = [], wapi._slip_pool
+    monkeypatch.setattr(wapi, "_slip_pool", lambda *a, **k: reads.append(1) or real(*a, **k))
+    made = []
+    monkeypatch.setattr(wapi, "_generate", lambda *a, **k: made.append(1) or (409, b"{}"))       # it reads the pool for itself
+    auto.ev_part(server, NBA)
+    assert reads == [1] and made
+    monkeypatch.undo()
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+
+
 def test_the_time_limit_also_counts_inside_one_long_reading(board, monkeypatch):
     """One reading took longer than a page waits, and the limit was only looked at after it."""
     server, _ = board
