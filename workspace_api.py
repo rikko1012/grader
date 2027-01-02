@@ -4960,7 +4960,8 @@ def _lag_pool(srv, sport, snap, table, books):
     snapshot), or None: the usual path, which finds the pool current or makes it."""
     if sport not in LAG_SPORTS or not lag_on():
         return None
-    _LAG_WANT[sport] = time.time()
+    if not getattr(_LAG_TL, "scan", False):               # a ready-slip scan is no member who builds: it keeps no pool in the making
+        _LAG_WANT[sport] = time.time()
     old, hit = _LAG.get(sport), _SLIP_POOL.get(sport)
     if not old or old["hit"] is not hit:
         return None                                       # nothing finished to read: this member makes the pool, as before
@@ -5852,6 +5853,72 @@ def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=No
         traceback.print_exc()
 
 
+def _scan_pool(srv, sport, offers):
+    """(the legs of an NBA / NFL pool a ready-slip scan can use, what they were made from) or None with no board.
+
+    A scan used to make the whole pool of both boards, 18,000 rows and the longest part of its first answer, for the 100 to 200 lines whose
+    prices beat an entry. While the kept pool is the board's own, or members build from this sport (it is then kept current anyway), that
+    one is read. Else only the scan's own offers are made, by the steps of _slip_pool_of on the same board with the same grades. Left out is
+    what workspace_price_slips.positive_pool drops: picks by the board's letter, and lines only the apps' newest lists have."""
+    import self_audit
+    import workspace_books as wb
+    snap = _sport_snap(srv, sport)
+    if snap is None:
+        return None
+    hit = _SLIP_POOL.get(sport)
+    if hit and (_pool_matches(hit, snap, sport) or (_LAG.get(sport) or {}).get("hit") is hit and time.time() - _LAG_WANT.get(sport, 0) <= LAG_WANT_S):
+        _LAG_TL.scan = True
+        try:
+            got = _slip_pool(srv, sport, hit[1] if _pool_matches(hit, snap, sport) else _slip_table(srv))
+        finally:
+            _LAG_TL.scan = False
+        return got and (got[0], None)
+    snap, table = dict(snap), _slip_table(srv)
+    index = snap.get("index") or {}
+    if gen_sports.board_on():
+        _board_mark(srv, sport, snap, gen_sports.laid_over(srv, sport, snap))        # the letters are those members read on this board
+    stamp = _gen_publication((sport,), {sport: snap})
+    parsed, now_ = wb.records(srv, sport) if not self_audit.holds_of(sport) else (None, None)
+    # the board's parsed rows are the index's own (one encoding); a board with a held line, or a newer one, is read from the index
+    have = {(r["offer"]["platform"], r["offer"]["offer_id"]): r for r in parsed} if parsed and now_["body"] is snap["body"] else {}
+    raws, rows = [], []
+    for k, x in list(index.items()):
+        if k[0] not in sq.PLATFORMS:
+            continue
+        try:
+            raws.append(have.get(k) or (x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])))
+            rows.append((k, x))
+        except (KeyError, TypeError, ValueError):
+            continue
+    want = offers.get(sport) or ()
+    places = [i for i, (k, _) in enumerate(rows) if k in want]
+
+    def prepare(i):
+        rec, x = raws[i], rows[i][1]
+        if why := sq.source_exclusion(rec, x, letters=True):
+            rec = dict(rec, gen_why=why)
+        return dict(rec, _ab_profile=x["ab_profile"]) if x.get("ab_profile") else rec
+    recs = grade_every.for_few(sport, raws, places, prepare)
+    if sq.priced(letters=True):
+        recs = [offer_sizing.for_selection(r, raws[i]) for r, i in zip(recs, places)]
+    legs = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table)[0]
+    if untrackable_out():
+        legs = _drop_untrackable(legs, {}, index)[0]
+    legs = _held_legs(sport, legs)
+    return (_aged_out(snap, sport, legs, {})[0] if aged_out_on() else legs), stamp
+
+
+def _scan_kept(sport):
+    """The pool this thread's ready-slip scan has read for this sport, or None: any other build reads its own."""
+    import workspace_ev
+    return workspace_ev._PINNED.by.get(("pool", sport)) if workspace_ev.few() else None
+
+
+def scan_pool_same(sport, stamp):
+    """The board, grades, lists and holds a scan's pool was made from are still the published ones."""
+    return stamp is not None and stamp == _gen_publication((sport,), {sport: _gen_slot(sport)})
+
+
 def ev_supported(srv, app, sports, ev_doc, horizon=None):
     """audit-ev-1210: the slip-pool legs of `app` in `sports` that an EV slip may use right now - the same steps _generate takes for
     an EV batch with no member filter (open: not starting within LEAD_S; then workspace_price_slips.positive_pool on this EV board).
@@ -5866,6 +5933,12 @@ def ev_supported(srv, app, sports, ev_doc, horizon=None):
     pin = getattr(workspace_ev._PINNED, "by", None)
     for sport in sports:
         pool = None if pin is None else pin.get(("pool", sport))
+        if pool is None and sport in AGED_SPORTS and workspace_ev.few():
+            got = _scan_pool(srv, sport, workspace_ev.scan_offers())
+            if got is None:
+                continue
+            pool, pin["stamp", sport] = got
+            pin["pool", sport] = pool
         if pool is None:
             snap = _sport_snap(srv, sport)
             if snap is None:
@@ -6201,7 +6274,10 @@ def _generate_now(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_c
         else:
             if mixed:
                 revisions[sport] = _gen_revision(_gen_slot(sport))
-            got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
+            # a ready-slip scan goes on with the pool it has read (each entry read the boards again and waited for a pool in the making);
+            # what an app has taken down since is left out here, and every made slip is looked up again before it is shown
+            kept = _scan_kept(sport) if ev_doc is not None else None
+            got = ((_held_legs(sport, kept), {}) if kept is not None else _slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
                    if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
         if got is None:
             missing.append(sport)
