@@ -7,7 +7,7 @@ new board in ONE background thread for the whole process, never on a request, an
 
   note(srv, sport, body, snap, same_have, until)   a finished board body: queue one make (O(1) for a body already seen)
   get(srv, sport) / get_all(srv, sports)           the kept answer, or None; never builds, waits or parses
-  ask(srv, sports, board)                          no pack in hand: one background thread brings the board the members' way
+  ask(srv, sports, board)                          no pack in hand: bring missing boards in the background with the same holds and prices
 
 Which lines: the order of upgrade-hub.js rows() (openLines, sortFast, mapsFirst, sortEdge) on the default view. Players are taken by
 their first row until 48, then every player tied with the 48th on the numeric part of the order (names and game ids sort by the phone's
@@ -17,6 +17,7 @@ A pack is served only while its board would be: until its earliest deadline (pri
 any open line, board age 20 s + the stale window) and while the self-audit holds, the switches and the price sources are the ones it was
 made under (workspace_ready._sources). Scanning keeps spans and sort fields, one record decoded at a time: 15-20 MB for a moment on NBA /
 NFL, about 8 MB kept for all sports."""
+from collections import deque
 import contextvars
 import functools
 import gzip
@@ -48,6 +49,7 @@ _LOCK = threading.Lock()
 _KEPT, _SEEN, _PENDING, _FETCHING, _FAILED, _ALL = {}, {}, {}, {}, {}, {}
 _CUTTING = {}    # sport -> identity of an active preview, with its original and monotonic deadlines
 _ALL_LOCK = threading.Lock()
+_EXTRA_READ = threading.BoundedSemaphore(1)  # across all All-sports batches; the heavy work still uses normal admission
 _WORKER = [None]
 STATS = {"made": 0, "same": 0, "none": 0, "errors": 0, "fetches": 0, "served": 0, "empty": 0, "last_ms": {}, "why": {}}
 
@@ -626,6 +628,7 @@ def _work():
                 _WORKER[0] = None
                 return
             job = _PENDING.pop(sport)
+            seen = _SEEN.get(sport)
             # The worker is already making the requested page even after it
             # pops the queue. Do not start another optional refresh meanwhile.
             cutting = None
@@ -660,6 +663,11 @@ def _work():
         except Exception as e:                          # noqa: BLE001 - the last pack stands until its own limits
             STATS["errors"] += 1
             STATS["why"][sport] = f"{type(e).__name__}: {str(e)[:120]}"
+            # Unexpected failure, unlike a deterministic NoPack. A later
+            # request for the same publication must be able to recover.
+            with _LOCK:
+                if sport not in _PENDING and _SEEN.get(sport) is seen:
+                    _SEEN.pop(sport, None)
         finally:
             if cutting:
                 with _LOCK:
@@ -773,36 +781,59 @@ def discovery(board):
     def read(srv, sport):
         with background_turn.discovery():
             return board(srv, sport)
+    read.optional_preview = True
     return read
 
 
 def ask(srv, sports, board):
-    """No pack in hand: ONE background thread per sport brings that board exactly as a member's own read would (board(srv, sport)), which
-    ends in note(). The reader never waits."""
-    now, mine = time.time(), []
+    """At most one active preview read per sport. A slow sport on All
+    must not hold the other sports behind its network wait."""
+    now, mine, ticket = time.time(), [], object()
     with _LOCK:
         for s in sports:
             cutting = _CUTTING.get(s)
             if cutting and now < cutting[0] and time.monotonic() < cutting[1]:
                 continue
             if s not in _FETCHING and s not in _PENDING and now >= _FAILED.get(s, 0):
-                _FETCHING[s] = True
+                _FETCHING[s] = ticket
                 mine.append(s)
     if not mine:
         return False
     try:
         ctx = contextvars.copy_context()
-        threading.Thread(target=ctx.run, args=(_fetch, srv, mine, board), name="board-first-read", daemon=True).start()
+        threading.Thread(target=ctx.run, args=(_fetch, srv, mine, board, ticket), name="board-first-read", daemon=True).start()
     except BaseException:
         with _LOCK:
             for s in mine:
-                _FETCHING.pop(s, None)
+                if _FETCHING.get(s) is ticket:
+                    _FETCHING.pop(s, None)
         return False
     return True
 
 
-def _fetch(srv, sports, board):
-    for s in sports:
+def _fetch(srv, sports, board, ticket):
+    # The old single reader marked an entire batch busy before starting
+    # its first network read. Share the remaining queue so either worker
+    # can keep it moving. No extra capacity for full reads or CPU builds.
+    pending = deque(sports)
+    def drain():
+        while True:
+            try:
+                s = pending.popleft()
+            except IndexError:
+                return
+            one(s)
+
+    def more():
+        try:
+            drain()
+        finally:
+            _EXTRA_READ.release()
+
+    def one(s):
+        with _LOCK:
+            if _FETCHING.get(s) is not ticket:
+                return
         try:
             STATS["fetches"] += 1
             board(srv, s)
@@ -810,8 +841,23 @@ def _fetch(srv, sports, board):
             STATS["errors"] += 1
         finally:
             with _LOCK:
-                _FAILED[s] = time.time() + FAIL_S       # a board with no pack (too large, not there) is not brought on every ask
-                _FETCHING.pop(s, None)
+                if _FETCHING.get(s) is ticket:
+                    _FAILED[s] = time.time() + FAIL_S
+                    _FETCHING.pop(s, None)
+
+    if len(pending) > 1 and getattr(board, "optional_preview", False) and _on("SCOUT_PREVIEW_PARALLEL_0102"):
+        try:
+            import membudget
+            room = membudget.optional_room()
+        except Exception:
+            room = False
+        if room and _EXTRA_READ.acquire(False):
+            try:
+                ctx = contextvars.copy_context()
+                threading.Thread(target=ctx.run, args=(more,), name="board-first-peer", daemon=True).start()
+            except Exception:
+                _EXTRA_READ.release()    # primary reader still owns the queue
+    drain()
 
 
 # ---------------------------------------------------------------------------------------------------------------- after a start
