@@ -68,19 +68,101 @@ def test_an_old_reading_is_not_used_any_more(board, monkeypatch):
     assert n["price"] == len(auto._ev_entries())
 
 
-@pytest.mark.parametrize("why", ["changed", "late"])
-def test_a_scan_ends_when_its_answer_is_of_no_use(board, monkeypatch, why):
+KEY = ("ev", ("nba",))
+
+
+def legs_of(part):
+    return {(l["book"], l["row_id"], l["side"]) for e in part["entries"] for s in e["slips"] for l in s["legs"]}
+
+
+def test_a_price_that_moves_during_the_scan_costs_only_its_own_slips(board, monkeypatch):
+    """Every look finds new inputs while the scan runs (a full NBA / NFL night): its slips that still hold are shown all the same."""
     server, _ = board
-    done = []
-    real = auto._entry_slips
+    done, real = [], auto._entry_slips
     monkeypatch.setattr(auto, "_entry_slips", lambda *a: done.append(1) or real(*a))
-    if why == "late":
-        monkeypatch.setattr(auto, "MEMBER_SCAN_S", -1)
-        monkeypatch.setattr(auto, "_revision", lambda *a: 1)
-    else:
-        monkeypatch.setattr(auto, "_revision", lambda *a: len(done))      # every entry finds new inputs
-    assert auto._build_part(server, ("ev", ("nba",))) is None
-    assert len(done) <= 3 and getattr(auto._SCAN, "go_on", None) is None and not auto._PARTS
+    monkeypatch.setattr(auto, "_revision", lambda *a: len(done))
+    made = auto._build_part(server, KEY)
+    assert len(done) >= len(auto._ev_entries()) and legs_of(made["part"]) and made["revision"] == len(done)
+
+
+def moved(monkeypatch, gone, how):
+    """The board as it is after one offer changed."""
+    import copy
+    import json
+    import workspace_api as wapi
+    recs, snap = wb.records(None, "nba")
+    recs, index = copy.deepcopy(recs), dict(snap["index"])
+    for r in recs:
+        k = r["offer"]["platform"], r["offer"]["offer_id"]
+        if k != gone:
+            continue
+        if how == "closed":
+            r["event"]["status"] = "closed"
+        elif how == "revision":
+            r["offer"]["revision"] = "another"
+        elif how == "price":
+            index[k] = dict(index[k], books=([dict(b, over=1.9, under=1.9) for b in index[k]["books"][0]], []))
+        elif how == "withdrawn":
+            index[k] = dict(index[k], books=([], []))
+        index[k] = dict(index[k], rec=json.dumps(r))
+    new = dict(snap, index=index, body=json.dumps({"records": recs}).encode())
+    monkeypatch.setattr(wb, "records", lambda srv, sport: (recs, new) if sport == "nba" else (None, None))
+    monkeypatch.setattr(wapi, "_sport_snap", lambda srv, sport: new if sport == "nba" else None)
+
+
+@pytest.mark.parametrize("how", ["closed", "revision", "price", "withdrawn", "nothing"])
+def test_the_recheck_drops_exactly_the_slips_with_a_pick_that_no_longer_holds(board, monkeypatch, how):
+    server, n = board
+    for r in wb.records(None, "nba")[0]:                    # as on the live index: each row names its game and player
+        x = wb.records(None, "nba")[1]["index"][r["offer"]["platform"], r["offer"]["offer_id"]]
+        r["player"].setdefault("key", r["player"]["name"])
+        x.update(e=r["event"]["id"], pkey=r["player"]["key"])
+    whole = auto.ev_part(server, NBA)
+    gone = sorted(legs_of(whole))[0][:2]
+    moved(monkeypatch, gone, how)
+    n["price"] = 0
+    got = auto._recheck(server, KEY, whole)
+    before = [s for e in whole["entries"] for s in e["slips"]]
+    hit = [s for s in before if how != "nothing" and any((l["book"], l["row_id"]) == gone for l in s["legs"])]
+    after = [s for e in got["entries"] for s in e["slips"]]
+    assert before and (hit or how == "nothing") and len(after) == len(before) - len(hit)
+    assert how == "nothing" or gone not in {k[:2] for k in legs_of(got)}
+    was = {tuple((l["row_id"], l["side"]) for l in s["legs"]) + (s["n"], s["entry_type"]): s for s in before}
+    for s in after:
+        old = was[tuple((l["row_id"], l["side"]) for l in s["legs"]) + (s["n"], s["entry_type"])]
+        assert auto._ts(s["expires_at"]) <= auto._ts(old["expires_at"]) and s["min_ev"] > 0
+    assert getattr(we._PINNED, "only", None) is None
+
+
+def test_a_member_whose_scan_runs_out_of_time_gets_it_from_the_worker(board, monkeypatch):
+    """The scan needs longer than a page waits: the first reader is told busy, the worker makes it, and the next read has the slips."""
+    import json
+    server, _ = board
+    monkeypatch.setattr(auto, "MEMBER_SCAN_S", -1)
+    monkeypatch.setattr(server, "FAIL_KEEP", 0.01)
+    turns = []
+    import background_turn
+    real = background_turn.allocation
+    monkeypatch.setattr(background_turn, "allocation", lambda mb, optional=False: turns.append(optional) or real(mb, optional=optional))
+    st, body = auto.serve(server, NBA)
+    assert (st, body) == (503, auto._BUSY) and auto.COUNTS["late_member"]
+    end = time.monotonic() + 15
+    while st != 200 and time.monotonic() < end:
+        time.sleep(.2)
+        st, body = auto.serve(server, NBA)
+    assert st == 200 and any(e["slips"] for e in json.loads(body)["ev"]["entries"])
+    assert turns == [False, False] and not auto._LATE           # one member scan, then the worker in a member's place; no more
+
+
+def test_a_scan_without_an_end_is_stopped_and_arbitrage_still_ends_on_a_change(board, monkeypatch):
+    server, _ = board
+    monkeypatch.setattr(auto, "_revision", lambda *a: 2)
+    with pytest.raises(auto._Deferred):
+        auto._stopper(server, ("arb", ("nba",)), None, lambda: 1)()
+    auto._stopper(server, KEY, None, lambda: 1)()
+    monkeypatch.setattr(auto, "MEMBER_SCAN_S", -1)
+    with pytest.raises(auto._Deferred):
+        auto._stopper(server, KEY, None, lambda: 1)()
 
 
 def test_the_page_and_the_scan_agree_on_the_wait():

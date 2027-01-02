@@ -3819,6 +3819,8 @@ def memprof(action):
         import membudget
         memory = _memory_report()
         memory["large_builds"] = background_turn.report()
+        if "workspace_auto" in sys.modules:
+            memory["ready_slips"] = sys.modules["workspace_auto"].status()
         return {"memory": memory, "history": list(membudget.HISTORY),
                 "pressure_history": membudget.pressure_history()}
     if action == "jobs":                          # helper jobs: who runs, who waits since when, the last durations
