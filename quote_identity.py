@@ -187,7 +187,7 @@ _READ = ("sport", "key", "event", "player", "market", "state", "exchange_only", 
 
 def slim_records(sport, snap, body):
     """record_iter with only the parts Fixtures, sleeper_links.watch, prop_lines_all.People and a comparison row read. Equal parts are one
-    object (a game and a player lie on dozens of lines): 9 MB at the most for an NFL board, 4 of them kept, where the whole records took 134."""
+    object (a game and a player lie on dozens of lines): about 15 MB with its games and players for a 12,000-line NFL board, up to 4 of them kept, where the whole records took 134."""
     same, text = {}.setdefault, marshal.dumps
     for r, raw in record_iter(sport, snap, body):
         yield {k: same(text(v, 2), v) if v.__class__ is dict else v for k in _READ if (v := r.get(k, _READ)) is not _READ}, raw
