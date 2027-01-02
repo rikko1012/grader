@@ -184,8 +184,8 @@ def _mirror_pg(dsn, games, players):
 def export(con, db=None):
     """Rewrite the history from the canonical tables (one transaction): the local SQLite file (read by the forecasts and
     the admin export) and, when LOL_DB_DSN is set, the same rewrite in PostgreSQL. Returns counts incl. read-backs."""
-    import os
     from .. import history
+    from . import pg_home
     t0 = time.time()
     games, players, counts = rows(con)
     own = db is None
@@ -206,10 +206,14 @@ def export(con, db=None):
     finally:
         if own:
             db.close()
-    dsn = os.environ.get("LOL_DB_DSN")
-    if dsn and own:
+    dsn = pg_home.dsn(con)
+    if dsn and own and not pg_home.mirror_due(con):
+        counts["postgres"] = {"ok": None, "note": "copied once a day", "last": store.get_meta(con, "pg_mirror_at")}
+    elif dsn and own:
         try:
             counts["postgres"] = _mirror_pg(dsn, games, players)
+            if counts["postgres"].get("ok"):
+                store.set_meta(con, "pg_mirror_at", store.now_iso())
         except Exception as e:                          # the local history stands; the mirror failure is reported
             counts["postgres"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:160]}"}
     else:

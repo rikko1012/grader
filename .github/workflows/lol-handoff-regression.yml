@@ -4,7 +4,10 @@ on:
     branches: [main]
     paths:
       - 'lol/center/handoff.py'
+      - 'lol/center/pg_home.py'
+      - 'lol/center/export.py'
       - 'lol/tests/test_history_handoff.py'
+      - 'lol/tests/test_pg_home_0102.py'
       - '.github/workflows/lol-handoff-regression.yml'
 permissions:
   contents: read
@@ -34,4 +37,4 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-test.txt
       - name: Bounded publish, interruption, replay and source correction checks
-        run: python -m pytest lol/tests/test_history_handoff.py -q -p no:cacheprovider
+        run: python -m pytest lol/tests/test_history_handoff.py lol/tests/test_pg_home_0102.py lol/tests/test_consolidation.py -q -p no:cacheprovider

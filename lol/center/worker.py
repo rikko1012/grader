@@ -569,7 +569,7 @@ def build_loop():
     """When any source changed: the canonical build, the coverage report and the export to the one LoL history (at
     most every BUILD_EVERY_S, the first after first_build_s). Every LINK_EVERY_S: offer -> series / player links, the pre-match
     forecasts, settlement of finished series, and the admin board."""
-    from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, slips
+    from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, pg_home, slips
     def prepare(con):
         delay = first_build_s(con)
         mark_rebuild_on_code_change(con)
@@ -585,6 +585,9 @@ def build_loop():
                 con.rollback()
                 # A remote inbox outage must not stop local builds or disclose a DSN.
                 STATE["handoff"] = {"error": type(exc).__name__, "at": store.now_iso()}
+            move = pg_home.step(con)                             # one database instead of two; nothing to do once it is done
+            if move:
+                STATE["pg_move"] = move
             flag = store.db_path().parent / "rebuild.flag"       # admin request (/admin/lol/rebuild): build now
             if flag.exists():
                 store.set_meta(con, "dirty", store.now_iso())

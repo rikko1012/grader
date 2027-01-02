@@ -176,7 +176,8 @@ def apply_records(con, records):
 
 
 def consume(con, dsn=None, limit=500):
-    dsn = dsn or os.environ.get("LOL_DB_DSN")
+    from . import pg_home
+    dsn = dsn or pg_home.dsn(con)
     if not dsn:
         return {"configured": False}
     pg = _connect(dsn)
