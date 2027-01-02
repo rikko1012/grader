@@ -10,6 +10,7 @@ Off: SCOUT_ALL_PROPS=0, or the book's own SCOUT_BOOK_<BOOK>=0."""
 import hashlib
 import json
 import math
+import os
 import threading
 
 import prop_lines_all
@@ -44,15 +45,23 @@ def _sha(*parts):
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 
-def _rows(srv, sport, snap, pid, now, retry=None):
+def _rows(srv, sport, snap, pid, now, retry=None, batch=None):
     """This book's matched rows from the board's last attach, brought up to date first (the board's own shared build). None = that
     build failed or its inputs changed: unknown now, never "no lines"."""
     import card_books
+    if batch is not None and pid in batch:
+        return batch[pid]
     tail = card_books.attached(srv, sport, snap, retry)
     # A tab and the other books' counts can reach a cold publication together.
     # Serialize only the shared parse, never the underlying board read.
     with _READERS.setdefault(sport, threading.Lock()):
-        return _book_rows(sport, pid, tail, now, card_books.STALE_S)
+        rows = _book_rows(sport, pid, tail, now, card_books.STALE_S)
+        if batch is not None and rows is not None:
+            # One publication for this invocation only. All books see the same
+            # immutable price lists, even if a tab publishes a new tail mid-read.
+            by = _TAIL[sport][1] if sport in _TAIL else {}
+            batch.update((key, by.get(key) or []) for key in BOOKS)
+        return rows
 
 
 def _book_rows(sport, pid, tail, now, stale_s):
@@ -278,25 +287,26 @@ def more_props(srv, sport, now=None):
     recs, snap = wb.records(srv, sport)
     if recs is None:
         return 503, {"error": "board_unavailable"}
-    props, people, by = {wb._prop_key(r): r for r in recs}, {}, {}
-    for r in recs:
-        people.setdefault((r["event"]["id"], r["player"]["key"]), r)
+    props = {wb._prop_key(r) for r in recs}
+    batch = {} if os.getenv("SCOUT_MORE_SINGLE_READ_0102", "1") == "1" else None
+    by = {}
     for pid in BOOKS:
         if bp_enabled(pid):
             retry = {}
-            held = _rows(srv, sport, snap, pid, now, retry)
+            held = _rows(srv, sport, snap, pid, now, retry, batch)
             if held is None:                   # changed input without a still-valid copy
                 return 503, {"error": "prices_unavailable", **retry}
             rows = [q for q in held if _open(q, now, wb) and wb._prop_key(q) not in props]
             for q in _once(sport, rows, props, wb._prop_key):
                 by.setdefault(wb._prop_key(q), {})[pid, q["offer"]["line"]] = q
-    past, out = History(sport, recs, snap), []
+    past, out = (History(sport, recs, snap) if by else None), []
     for pk, quotes in by.items():
         mains = card_books.rank(idx.get(pk) or [], "over", now)[0]
         q = next((quotes[x["book"], x["line"]] for x in mains if (x["book"], x["line"]) in quotes), None)
-        base = people.get((q["event"]["id"], q["player"]["key"])) if q else None
-        if base is None:
+        own = past.people.get((q["event"]["id"], q["player"]["key"])) if q else None
+        if not own:
             continue
+        base = own[0]
         o, p = q["offer"], providers()[q["offer"]["platform"]]
         sides = [{"offered": o[s].get("offered") is True, "payout": o[s].get("price"), "price": o[s].get("price")} for s in ("over", "under")]
         r = _line_only(q, base, p, o["platform"], sport, sides, past.games(q), True)
