@@ -323,7 +323,7 @@ def _listing_mark(view):
     return (id(view.get("cards")), view.get("full_at"), id(view.get("omit")), id(view.get("payouts")))
 
 
-def _legs(srv):
+def _legs(srv, only=None):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
@@ -362,6 +362,8 @@ def _legs(srv):
                 token.append((sport, display))
             boards.append((sport, recs, s, groups, view, display))
     token = tuple(token)
+    if only is not None:
+        return token, _build_legs(srv, list(_some(boards, only)), feeds, terms_on, time.time())
     with _scan("legs", token):
         return _materialize(srv, boards, token, feeds, terms_on, order)
 
@@ -521,13 +523,28 @@ PIN_S = 60
 
 
 @contextmanager
-def pinned():
-    """-> forget(): the next entry reads the boards again. Only this thread."""
+def pinned(only=None):
+    """-> forget(): the next entry reads the boards again. Only this thread.
+    only {sport: {(app, offer_id)}}: just these offers, read from the boards and prices published now (the recheck of made slips)."""
     was, _PINNED.by = getattr(_PINNED, "by", None), {}
+    had, _PINNED.only = getattr(_PINNED, "only", None), only
     try:
         yield lambda: _PINNED.by.clear()
     finally:
-        _PINNED.by = was
+        _PINNED.by, _PINNED.only = was, had
+
+
+def _some(boards, only):
+    """The same boards with the records of these players in these games only: the app's offers and every book's price on them."""
+    for sport, recs, s, *rest in boards:
+        index, want, offers = s.get("index") or {}, set(), only.get(sport) or ()
+        for k in offers:
+            x = index.get(k) or {}
+            if x.get("e") and x.get("pkey"):
+                want.add((x["e"], x["pkey"]))
+        if offers:
+            yield (sport, [r for r in recs if ((r.get("event") or {}).get("id"), (r.get("player") or {}).get("key")) in want
+                           or ((r.get("offer") or {}).get("platform"), (r.get("offer") or {}).get("offer_id")) in offers], s, *rest)
 
 
 def _priced(srv, p, now, *, with_time=False):
@@ -539,7 +556,13 @@ def _priced(srv, p, now, *, with_time=False):
         if hit is None or not 0 <= now - hit[2] < PIN_S:
             _PINNED.by = None                      # the one reading of this scan is made the ordinary way
             try:
-                hit = pin[p[3:]] = _priced(srv, p, now, with_time=True)
+                if _PINNED.only is None:
+                    hit = _priced(srv, p, now, with_time=True)
+                else:
+                    _, legs = _legs(srv, _PINNED.only)
+                    now = time.time()
+                    hit = legs, _price_legs(legs, p, now)[0], now
+                pin[p[3:]] = hit
             finally:
                 _PINNED.by = pin
         return hit if with_time else hit[:2]
@@ -726,8 +749,11 @@ def build(srv, p, allowed, now=None):
     other_expiry = base_time + max(limits.values(), default=LAST_S)
     stale_newest = None
     refs = {}
+    solo = getattr(_PINNED, "by", None) is not None      # the ready-slip scan: no other app's count, no research lines
     for i, leg in enumerate(legs, 1):
         _yield(i)
+        if solo and leg["app"] != app:
+            continue
         if not allowed.get(leg["sport"]) or leg.get("_unavailable"):
             continue
         if any(leg.get(k) and (wb._ts(leg[k]) or 0) <= now for k in ("start_utc", "offer_until")):
@@ -763,7 +789,7 @@ def build(srv, p, allowed, now=None):
         p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
         base = {k: leg.get(k) for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
                                        "period_label", "revision", "offer_until")}
-        if (leg["sport"] in MARKET_SPORTS and (not f or f["p"] is None) and leg["key"] not in refs):
+        if not solo and (leg["sport"] in MARKET_SPORTS and (not f or f["p"] is None) and leg["key"] not in refs):
             refs[leg["key"]] = research.reference(leg, f, labels, priced_at, limits, now=now)
         base.update(entry_ev=None, price_basis="base_reference" if be is not None else "payout_required",
                     app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
@@ -816,7 +842,7 @@ def build(srv, p, allowed, now=None):
     examples = []
     extra = {}
     for sport, granted in allowed.items():
-        if granted and sport not in app_status:
+        if not solo and granted and sport not in app_status:
             try:
                 extra[sport] = research.posted(sport, now, app, srv=srv)
             except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
@@ -831,7 +857,7 @@ def build(srv, p, allowed, now=None):
     also = [r for rows in extra.values() for r in rows]
     examples = [r for r in examples if r.get("posted_only")] + also + [r for r in examples if not r.get("posted_only")]
     for sport in MARKET_SPORTS:
-        if allowed.get(sport) and sport not in app_status:
+        if not solo and allowed.get(sport) and sport not in app_status:
             examples.extend(research.inventory(sport, now, app))
     return {"as_of": as_of, "app": app, "app_label": APP_LABEL[app], "entry": entry, "n": n,
             "research_lines": examples, "app_status": app_status,
@@ -858,7 +884,7 @@ def build(srv, p, allowed, now=None):
             # as_of - the empty states say "checked N min ago" from these; no age limit is read or changed here
             "freshness": {"newest_age_s": round(min(ages)) if ages else None,
                           "stale_newest_age_s": None if stale_newest is None else round(stale_newest)},
-            "eligibility": _eligibility(srv, app, n, rows, allowed, as_of)}
+            "eligibility": None if getattr(_PINNED, "only", None) else _eligibility(srv, app, n, rows, allowed, as_of)}
 
 
 def _eligibility(srv, app, n, rows, allowed, as_of):

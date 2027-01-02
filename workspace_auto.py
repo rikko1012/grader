@@ -47,6 +47,8 @@ MAX_DEFER_S = 15        # the scan waits for a quiet moment at most this long pe
 SLIPS_PER_ENTRY = 2
 MEMBER_SCAN_S = 25      # 2027-01-02: the page stops waiting after 30 s; a scan inside a request never holds a build slot longer
 SCAN_S = 120            # ... and the background scan has an end too
+EV_KEEP_S = 240         # the slips of one scan are kept this long while every recheck (_recheck) finds their picks still hold
+WANTED_S = 120          # a member read it this recently: its next scan may take a member's place in the line for a build slot
 MIN_PICKS, MAX_PICKS = 2, 6     # the generator's own limits (workspace_api._gen_opts)
 ARB_MAX = 25
 ARB_STAKE = 100
@@ -57,6 +59,7 @@ _LOCK = threading.Lock()
 _PARTS = {}             # (kind, sports) -> {"t0": build start, "tried": last attempt start, "next": due, "cpu": s, "part": dict}
 _STORE = {}             # sport set -> {"stamp", "body", "expires"}
 _DEMAND = {}            # sport set -> last request time
+_LATE = {}              # part key -> when a member's own scan ran out of time: the background thread makes it, members do not start another
 _USED = {}              # part key -> last request that read it (any sport set, also past MAX_SETS)
 _THREAD = {"t": None, "srv": None, "cycles": 0, "errors": 0, "last_error": None, "last_cycle_s": None, "last_cycle_cpu_s": None,
            "last_deferred_s": None, "scanning": False}
@@ -294,6 +297,7 @@ def part_keys(seen):
 
 
 _BUSY = b'{"error":"temporarily_busy"}'
+COUNTS = dict.fromkeys(("made", "changed", "late_member", "late_background", "no_room", "rechecked", "unsettled", "slips_kept", "slips_dropped"), 0)
 _RATE = {}                 # id(srv) -> {"c": count, "t": time, "busy": bool}
 _RATE_LOCK = threading.Lock()
 
@@ -356,14 +360,102 @@ def one_reading():
 
 
 def _stopper(srv, key, pace, revision):
-    """Called after each entry: ends a scan whose answer could not be used any more - its inputs changed (the same test that throws the
-    finished scan away) or its time is up. revision() = the inputs the scan stands on."""
-    end = monotonic() + (MEMBER_SCAN_S if pace is None else SCAN_S)
+    """Called after each entry: ends a scan whose time is up, or (arbitrage, which has no recheck) whose inputs changed."""
+    own = threading.current_thread() is not _THREAD["t"]
+    end = monotonic() + (MEMBER_SCAN_S if own else SCAN_S)
 
     def check():
-        if monotonic() > end or _revision(srv, key, time.time()) != revision():
+        if monotonic() > end:
+            COUNTS["late_member" if own else "late_background"] += 1
+            if own:
+                _LATE[key] = time.time()
+            raise _Deferred
+        if key[0] != "ev" and _revision(srv, key, time.time()) != revision():
             raise _Deferred
     return check
+
+
+def _recheck(srv, key, part):
+    """This part with only the slips whose every pick still holds on what is published NOW: the same offer (revision, line, side), still
+    in Auto-build's pool, still beating the entry at the books' current prices. A slip never gets a later deadline than it had.
+    None when a pick cannot be looked up. 2027-01-02: one moved price anywhere in NBA / NFL used to throw every made slip away, so on a
+    full night none was ever shown."""
+    import workspace_api as wa
+    import workspace_ev as we
+    from workspace_price_slips import ev_expiry, offer_matches
+    only = {}
+    for h in part.get("entries") or ():
+        for s in h["slips"]:
+            for l in s["legs"]:
+                if not (l.get("sport") in key[1] and l.get("book") and l.get("row_id") is not None):
+                    return None
+                only.setdefault(l["sport"], set()).add((l["book"], l["row_id"]))
+    heads, allowed = [], dict.fromkeys(key[1], True)
+    sports = [s for s in we.MARKET_SPORTS if s in key[1]]
+    with we.pinned(only or {"": ()}):
+        for h in part.get("entries") or ():
+            if not h["slips"]:
+                heads.append(h)
+                continue
+            d = we.build(srv, we.params({"app": h["app"], "entry": h["entry"], "n": str(h["n"])}, ()), allowed)
+            rows = {(r["key"], r["side"]): r for r in _fresh_positive(d)}
+            pool = {(l["sport"], l["book"], l["row_id"], l["side"]): l for l in wa.ev_supported(srv, h["app"], sports, d)}
+            keep = []
+            for s in h["slips"]:
+                legs, found = [], []
+                for l in s["legs"]:
+                    now_leg = pool.get((l["sport"], l["book"], l["row_id"], l["side"]))
+                    row = rows.get(("|".join((l["sport"], l["book"], str(l["row_id"]))), l["side"]))
+                    if (now_leg is None or not offer_matches(now_leg, row) or row["line"] != l["line"]
+                            or row.get("revision") != l.get("revision") or row.get("be") != l.get("be")):
+                        break
+                    legs.append(_leg_view(now_leg, row))
+                    found.append(now_leg)
+                end, was = (ev_expiry(found, d) if len(found) == len(s["legs"]) else None), _ts(s.get("expires_at"))
+                if end is None or was is None or min(end, was) <= time.time():
+                    continue
+                keep.append(dict(s, legs=legs, min_ev=min(x["ev"] for x in legs),
+                                 mean_ev=round(sum(x["ev"] for x in legs) / len(legs), 4), expires_at=_iso(min(end, was))))
+            COUNTS["slips_kept"] += len(keep)
+            COUNTS["slips_dropped"] += len(h["slips"]) - len(keep)
+            heads.append(dict(h, slips=keep))
+    return dict(part, entries=_by_best(heads))
+
+
+def _settle(srv, key, part):
+    """(part, revision) of slips that hold on inputs which did not change while they were looked at, or None."""
+    for _ in range(3):
+        at, revision = time.time(), _revision(srv, key, time.time())
+        try:
+            made = _recheck(srv, key, part)
+        except Exception as e:                           # noqa: BLE001 - never shown unchecked: a full scan decides
+            _THREAD["errors"] += 1
+            _THREAD["last_error"] = type(e).__name__
+            made = None
+        if made is None:
+            return None
+        if revision == _revision(srv, key, time.time()):
+            return dict(made, as_of=_iso(at)), revision, at
+    COUNTS["unsettled"] += 1
+    return None
+
+
+def _refresh(srv, key, entry):
+    """A scan younger than EV_KEEP_S whose inputs changed or whose look is old: only its slips are looked at again."""
+    now = time.time()
+    if (not one_reading() or key[0] != "ev" or entry is None or entry["part"].get("state") != "ok" or entry["part"].get("kept")
+            or not 0 <= now - entry["t0"] < EV_KEEP_S):
+        return None
+    got = _settle(srv, key, entry.get("whole") or entry["part"])          # all it made: a board that comes back brings its slips back
+    if got is None:
+        return None
+    COUNTS["rechecked"] += 1
+    made = dict(entry, part=got[0], revision=got[1], tried=got[2])
+    with _LOCK:
+        if _PARTS.get(key) is not entry:
+            return _PARTS.get(key)
+        _PARTS[key] = made
+    return made
 
 
 def _revision(srv, key, now):
@@ -411,6 +503,7 @@ def _build_part(srv, key, pace=None):
         pace.state["working"] = True
     with background_turn.allocation(440 if kind == "ev" else 650, optional=pace is not None) as admitted:
         if not admitted:
+            COUNTS["no_room"] += 1
             return None
         t0, c0 = time.time(), time.thread_time()
         revision = _revision(srv, key, t0)
@@ -437,8 +530,17 @@ def _build_part(srv, key, pace=None):
         pace()
     cpu = pace.state["used"] if pace is not None else time.thread_time() - c0
     t1 = time.time()
+    tried, whole = t0, part
     if revision != _revision(srv, key, t1):
-        return None                                      # do not publish a scan across a withdrawal
+        got = None                                       # do not publish a scan across a withdrawal
+        if kind == "ev" and one_reading() and part.get("state") == "ok":
+            got = _settle(srv, key, part)                # ... its slips that still hold are published
+        if got is None:
+            COUNTS["changed"] += 1
+            return None
+        part, revision, tried = got
+        part.pop("as_of")
+    COUNTS["made"] += 1
     nxt = t1 + CYCLE_S * max(1.0, cpu / CYCLE_CPU_S)
     with _LOCK:
         old = _PARTS.get(key)
@@ -446,14 +548,29 @@ def _build_part(srv, key, pace=None):
                 and old.get("revision") == revision):
             entry = dict(old, tried=t0, next=nxt, cpu=cpu, part=dict(old["part"], kept=True))
         else:
-            part["as_of"] = _iso(t0)
+            part["as_of"] = _iso(tried)
             part["max_age_s"] = keep_max_s()
-            entry = {"t0": t0, "tried": t0, "next": nxt, "cpu": cpu, "part": part, "revision": revision}
+            whole.setdefault("max_age_s", part["max_age_s"])
+            entry = {"whole": whole, "t0": t0, "tried": tried, "next": nxt, "cpu": cpu, "part": part, "revision": revision}
         _PARTS[key] = entry
+        _LATE.pop(key, None)
         _THREAD["last_cycle_s"] = round(t1 - t0, 3)
         _THREAD["last_cycle_cpu_s"] = round(cpu, 3)
         _THREAD["last_deferred_s"] = round(pace.state["deferred"], 2) if pace is not None else 0.0
     return entry
+
+
+def _with_worker(key):
+    """A member's scan of this part ran out of time a moment ago: the background thread is making it."""
+    t = _THREAD["t"]
+    return (0 <= time.time() - _LATE.get(key, -1e9) < SCAN_S and t is not None and t.is_alive() and t is not threading.current_thread())
+
+
+def _wanted(key, e, now):
+    """The background scan takes a member's place in the line: nobody else makes this part, and someone reads it."""
+    if not one_reading() or now - _USED.get(key, 0) > WANTED_S:
+        return False
+    return key in _LATE if e is None else now - e["t0"] > EV_KEEP_S / 2
 
 
 def _ensure(srv, key, force=False, pace=None):
@@ -472,7 +589,10 @@ def _ensure(srv, key, force=False, pace=None):
             current = _PARTS.get(key)
         if current is not old and _usable(srv, key, current, time.time()):
             return 200, current
-        made = _build_part(srv, key, pace)
+        made = (None if force else _refresh(srv, key, current))
+        if made is None and not force and _with_worker(key):
+            return 503, _BUSY
+        made = made or _build_part(srv, key, pace)
         return (200, made) if made is not None else (503, _BUSY)
 
     st, result = srv.shared(("ws_auto_part", key), scan, ttl=0)
@@ -572,6 +692,10 @@ def _rebuild(srv, seen, force=True):
         if _ensure(srv, k, force=force) is None:
             return 503, _BUSY
     body = _assemble(seen, srv=srv)
+    if body is None and one_reading():                   # a price moved in between: look once more
+        if any(_ensure(srv, k) is None for k in part_keys(seen)):
+            return 503, _BUSY
+        body = _assemble(seen, srv=srv)
     return (200, body) if body is not None else (503, _BUSY)
 
 
@@ -601,10 +725,11 @@ def _loop():
                     # A denied optional scan would cache a failure even when
                     # the member slot is free. Leave a missing part to that
                     # request and its retries, then let the worker recover it.
-                    if e is None and key in _USED and 0 <= time.time() - _USED[key] < MAX_DEFER_S:
+                    first = _wanted(key, e, time.time())
+                    if e is None and not first and key in _USED and 0 <= time.time() - _USED[key] < MAX_DEFER_S:
                         continue
                 until = e["tried"] + SERVE_MAX_S - 10 if e else 0.0      # stop waiting before members would need this build
-                _ensure(srv, key, force=True, pace=_pacer(srv, until))
+                _ensure(srv, key, force=True, pace=None if first else _pacer(srv, until))
                 _THREAD["cycles"] += 1
             except Exception as e:                       # noqa: BLE001 - the loop never dies on one bad build
                 _THREAD["errors"] += 1
@@ -681,7 +806,7 @@ def serve(srv, allowed, now=None):
 
 def status():
     with _LOCK:
-        return {"sets": len(_STORE), "parts": len(_PARTS), "demand": len(_DEMAND), "alive": bool(_THREAD["t"] and _THREAD["t"].is_alive()),
+        return {"counts": dict(COUNTS), "late": len(_LATE), "sets": len(_STORE), "parts": len(_PARTS), "demand": len(_DEMAND), "alive": bool(_THREAD["t"] and _THREAD["t"].is_alive()),
                 **{k: _THREAD[k] for k in ("cycles", "errors", "last_error", "last_cycle_s", "last_cycle_cpu_s", "last_deferred_s", "scanning")}}
 
 
@@ -691,3 +816,4 @@ def reset():
         _DEMAND.clear()
         _PARTS.clear()
         _USED.clear()
+        _LATE.clear()
