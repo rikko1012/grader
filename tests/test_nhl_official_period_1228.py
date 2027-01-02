@@ -58,6 +58,7 @@ def test_both_proofs(case):
 
 @pytest.mark.parametrize("units,proof", [("0","1"),("1","1"),("0","0")])
 def test_only_history_changes_and_both_views_expire(case, monkeypatch, units, proof):
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, "0")
     monkeypatch.setenv("SCOUT_NHL_1P_PROOF_1230", proof)
     build, snap, clock, *_ = case
     monkeypatch.setenv("SCOUT_UNITS_ALL", units)
@@ -136,6 +137,7 @@ def test_reject_ambiguous_athletes_and_new_terms(case,fault):
     "wrong_identity","fake_history","link","future","stale_feed","disabled","no_ladder","wrong_name"
 ])
 def test_no_fallback_to_another_market(case, monkeypatch, fault):
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, "0")
     build, snap, clock, *_ = case
     doc = build()
     row, = doc["rows"]
@@ -170,15 +172,17 @@ def test_no_fallback_to_another_market(case, monkeypatch, fault):
     assert not rows[(UD,row["row_id"])]["rec"]["history"]["l10"]
 
 
-def test_exact_renewal_never_extends_old_clock(case):
+@pytest.mark.parametrize("on, end", [("0", 180), ("1", 298)])       # 298 = five minutes from the first reading of the price
+def test_exact_renewal_never_extends_old_clock(case, monkeypatch, on, end):
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, on)
     build, snap, clock, *_ = case
     doc = build()
     row, = doc["rows"]
     tick = NOW.timestamp()+85
     renewed = current_quotes._reconcile("nhl",row["row_id"],dict(row["offer"],observed_at=at(80)),
                                        row,None,NOW.fromtimestamp(tick,NOW.tzinfo))
-    assert nhl_peer.read(renewed,tick)[-1] == NOW.timestamp()+180
-    assert not nhl_peer.read(renewed,NOW.timestamp()+180)
+    assert nhl_peer.read(renewed,tick)[-1] == NOW.timestamp()+end
+    assert not nhl_peer.read(renewed,NOW.timestamp()+end)
     changed = current_quotes._reconcile("nhl",row["row_id"],dict(row["offer"],observed_at=at(80),revision="b"*64),
                                        row,None,NOW.fromtimestamp(tick,NOW.tzinfo))
     assert "nhl_peer" not in changed
@@ -226,7 +230,9 @@ def test_peer_checks_duplicates_before_the_index_coalesces_them(case, app, kind)
     assert got["coverage"]["with_history"] == 1 + int(kind == "identical")
 
 
-def test_peer_retained_with_other_pp_stat_and_exact_renewed_underdog(case):
+@pytest.mark.parametrize("on", ["0", "1"])
+def test_peer_retained_with_other_pp_stat_and_exact_renewed_underdog(case, monkeypatch, on):
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, on)
     build, snap, clock, *_ = case
     doc = build()
     row, = doc["rows"]
@@ -244,7 +250,17 @@ def test_peer_retained_with_other_pp_stat_and_exact_renewed_underdog(case):
     got = snap(doc)
     item = got["index"][UD, row["row_id"]]
     assert item["rec"]["history"]["l10"]
-    assert item["row"]["period_until"] == NOW.timestamp() + 180
+    if on == "0":
+        assert item["row"]["period_until"] == NOW.timestamp() + 180
+        return
+    stop = item["row"]["period_until"]
+    assert NOW.timestamp() + 200 < stop <= NOW.timestamp() + 298
+    clock[0] = NOW.timestamp() + 200        # the next document is late: his games stay
+    status, card = ws.line_doc(None, "nhl", UD, row["row_id"], got)
+    assert status == 200 and card["record"]["history"]["l10"]
+    clock[0] = stop
+    status, card = ws.line_doc(None, "nhl", UD, row["row_id"], got)
+    assert status != 200 or not card["record"]["history"]["l10"]
 
 
 def test_two_ud_player_ids_must_not_share_a_peer(case):

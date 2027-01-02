@@ -4,13 +4,28 @@ Both sources must have independently resolved the same official NHL schedule
 and roster during this analysis. The only transferable data are game facts.
 A matching name, position, price, or ID from a single app is insufficient.
 """
+import os
 import re
 
 from . import new_sports_prices as wire, nhl_period, nhl_position
 
 TAG = "nhl.ud.sog.peer.1"
+# A full slate had 23 of these offers and 16 places, so the same seven never showed their games. The reader takes MAX_PEERS
+# whatever the sender's switch says; the website must run this before the worker sends more than 16.
+MAX_PEERS = 32
+ROOM_SWITCH = "SPORTS_NHL_PEER_ROOM_0102"         # "0" on the worker = 16 as before
+LIFE_SWITCH = "SCOUT_NHL_PEER_LIFE_0102"          # "0" on either service = 180 s there, as before
 BAD = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError, OSError)
 ID = re.compile(r"nhl:underdog:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+
+def room():
+    return MAX_PEERS if os.getenv(ROOM_SWITCH, "1") != "0" else 16
+
+
+def life():
+    """The same life as the PrizePicks first-period proof it is shown with (wire.PROOF_LIFE): one late pass may not blank it."""
+    return wire.PROOF_LIFE if wire.proof_on() and os.getenv(LIFE_SWITCH, "1") != "0" else wire.ANALYSIS_LIFE
 
 
 def authority(row, proof, at):
@@ -54,7 +69,7 @@ def verify_authority(row, facts, now):
         role, club, rival, start, game_seen, skater_seen = evidence
         o, q = row["offer"], row["quote"]
         checked, first = wire.ts(at), wire.ts(seen)
-        stop = min(checked + wire.ANALYSIS_LIFE, first + wire.LIFE, wire.ts(expiry), wire.ts(q["expires_at"]),
+        stop = min(checked + life(), first + wire.LIFE, wire.ts(expiry), wire.ts(q["expires_at"]),
                    wire.ts(start), wire.ts(game_seen) + 21600, wire.ts(skater_seen) + 21600)
         if (not first <= checked <= wire.ts(q["evaluated_at"]) <= now < stop
                 or not first <= wire.ts(o["observed_at"]) <= wire.ts(q["evaluated_at"])

@@ -1196,7 +1196,7 @@ def _nhl_references(checked, now, feed=None):
 
 
 def _nhl_peer_conflicts(doc, checked, pairs):
-    """Check pre-deduplication receipts. Keep references for at most 16 pairs."""
+    """Check pre-deduplication receipts. Keep references for at most nhl_peer.MAX_PEERS pairs."""
     wanted = set()
     for left, right, _ in pairs:
         for row in (left["row"], right):
@@ -1249,7 +1249,7 @@ def _match_nhl_forwards(index, now, doc, checked):
                 k = identity[0]
                 # Distinct IDs from one provider cannot share an official peer.
                 targets[k] = None if k in targets else item
-                if len(targets) > 16:
+                if len(targets) > nhl_peer.MAX_PEERS:
                     return
         elif book == prices.PP and "period_until" in row and o["stat"] == "shots_on_goal" and o["scope"] == "first_period":
             link = row.get("link") or {}

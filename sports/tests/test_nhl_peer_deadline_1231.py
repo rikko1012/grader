@@ -41,6 +41,7 @@ def pending():
 @pytest.mark.parametrize("early", [False, True])
 def test_forward_receipts_before_a_late_unrelated_read(board, monkeypatch, size, ordinary, peers, tail_n, deferred, stall, early):
     monkeypatch.setenv(SWITCH, str(int(early)))
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, "0")
     root, raw, players = board
     extras = [forward(i) for i in range(peers)]
     events = extras[0][2]

@@ -30,8 +30,9 @@ def issued(n, now=NOW, *, namesake=False):
     return task, dict(sport="nhl", rows=rows, counts={}, feeds={wire.UD:feed})
 
 
-@pytest.mark.parametrize("n", [1, 5, 16])
-def test_peer_charge_and_publication_are_exact(n):
+@pytest.mark.parametrize("n", [1, 5, 16, 23, 32])
+def test_peer_charge_and_publication_are_exact(n, monkeypatch):
+    monkeypatch.setenv(nhl_peer.LIFE_SWITCH, "0")
     pending, doc = issued(n)
     pending.done = [pending_row(i) for i in range(3)]
     pending.position_forms = [(pending.done[0], ["form", ["packet"]])]
@@ -91,3 +92,18 @@ def test_invalid_or_unissued_peer_keeps_original_veto(case, monkeypatch):
     tag = {}
     assert not prices._nhl_size_room(9_000_000, task, True, tag, doc, now)
     assert not tag
+
+
+@pytest.mark.parametrize("on, most", [("1", 32), ("0", 16)])
+def test_a_full_slate_sends_every_offer_it_has_room_for(monkeypatch, on, most):
+    monkeypatch.setenv(nhl_peer.ROOM_SWITCH, on)
+    task = nhl_pending.Pending(NOW)
+    task.position_links, task.remaining = {}, 60.       # the time limit has its own tests
+    inputs = [forward(i) for i in range(40)]
+    players, events = [p for _, _, _, p in inputs], inputs[0][2]
+    rows = [member._bare_row("nhl", r["row_id"], r["offer"], NOW) for r, *_ in inputs]
+    at = member._iso(NOW)
+    for row in rows:
+        task.forward_peer(rows, row, identity.resolve(row["offer"], events, players, now=at), events, players, at,
+                          time.monotonic() + 60)
+    assert [r for r, _ in task.peers] == rows[:most]

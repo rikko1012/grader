@@ -270,7 +270,7 @@ def _nhl_peer_bytes(pending, doc, now):
     from .nhl_pending import Pending
     if (type(pending) is not Pending or pending.now != now or pending.position_links is None
             or os.getenv("SPORTS_NHL_PP_PENDING_ROOM_1229", "1") != "1"
-            or not 1 <= len(pending.peers) == len(pending._peer_seals) <= 16):
+            or not 1 <= len(pending.peers) == len(pending._peer_seals) <= nhl_peer.room()):
         return
     feed = doc["feeds"][wire.UD]
     if feed["state"] != "ok":

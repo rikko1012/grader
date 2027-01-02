@@ -365,9 +365,9 @@ class Pending:
 
     def forward_peer(self, rows, row, proof, events, players, at, end):
         """UD sometimes posts only 1P. Save a bounded identity receipt, never another game log."""
-        if self.remaining <= 0 or self.position_links is None or len(self.peers) >= 16:
-            return
         from offer_contracts import nhl_peer
+        if self.remaining <= 0 or self.position_links is None or len(self.peers) >= nhl_peer.room():
+            return
         from .nhl_position import _revision, unique_roster
         start = time.monotonic()
         deadline = min(end, start + self.remaining)
