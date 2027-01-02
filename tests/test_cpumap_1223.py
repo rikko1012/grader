@@ -157,3 +157,27 @@ def test_the_admin_page_and_every_answer_use_it():
     assert set(server.memprof("cpu")) >= {"threads", "code", "routes", "slow", "container"}
     src = open(server.__file__, encoding="utf-8").read()
     assert "cpumap.answer(" in src and 'name="cpu-map"' in src
+
+
+def test_clock_times_are_the_same_numbers_without_a_file(monkeypatch):
+    if not sys.platform.startswith("linux"):
+        assert cpumap.clock_times() == {}                     # the files, and where there are none, nothing
+        return
+    me = threading.current_thread()
+    a, t = cpumap.clock_times(), time.thread_time()
+    assert abs(a[me.native_id] - t) < .02 and a[cpumap.PROCESS] >= a[me.native_id] - .02
+    end = time.thread_time() + .1
+    while time.thread_time() < end:
+        pass
+    b = cpumap.clock_times()
+    assert .09 < b[me.native_id] - a[me.native_id] < .2
+    assert abs(b[me.native_id] - cpumap.task_times()[me.native_id]) < .05
+    monkeypatch.setenv("SCOUT_CPU_CLOCKS_0102", "0")
+    assert cpumap.clock_times() == {}
+
+
+def test_what_no_living_thread_accounts_for_keeps_its_own_name():
+    me, P = threading.current_thread(), cpumap.PROCESS
+    cpumap.look(10.0, {me.native_id: 1.0, P: 5.0}, {})
+    cpumap.look(11.0, {me.native_id: 1.5, P: 5.9}, {})
+    assert cpumap.THREADS[cpumap.kind(me.name)] == pytest.approx(.5) and cpumap.THREADS["ended or outside Python"] == pytest.approx(.4)

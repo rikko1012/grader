@@ -96,7 +96,18 @@ def _snapshot_records(snap):
         recs = json.loads(body).get("records") or []
     except ValueError:
         recs = []
-    return body, recs, snap
+    return body, _once_each(recs), snap
+
+
+def _once_each(recs):
+    """A board names one player on dozens of lines: 12,168 lines of an NFL board are 656 different players, teams and matches. The
+    list below needs each of those once, in the order they stand last (the last line of a player decides his picture)."""
+    rows = [major_portraits.row(r) for r in recs if isinstance(r, dict) and r.get("sport") in ("nba", "nfl")]
+    if not rows or len(rows) != len(recs) or None in rows or len({r["sport"] for r in recs}) != 1:
+        return recs                                      # another sport, or a line this short form cannot say: every line, as before
+    distinct = list(dict.fromkeys(reversed(rows)))
+    distinct.reverse()
+    return major_portraits.records(distinct)
 
 
 def _duo(sport, pid, links):

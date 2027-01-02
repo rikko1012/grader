@@ -11,6 +11,12 @@ minute a 50 ms sleeper came back more than a second late):
 2. A thread that computes gives its turn away only after 5 ms, and an answer beside it asks for a turn hundreds of times. On the
    server's own system the same answer took 3.5 s beside a board build with 5 ms and .65 s with half a millisecond.
 
+3. (Jan 2, 2027) Between two minutes the collector still ran by itself after every 700 new objects: 105,000 passes in half an hour,
+   173.9 s in which nothing else ran (about 120 s of it processor time), and what it found was next to nothing. A board being read or
+   graded makes hundreds of thousands of objects that are all still in use. Now the minute's own pass looks for cycles, and by itself
+   the collector comes only after YOUNG new objects, so that a burst inside one minute is still looked through.
+   SCOUT_GC_MINUTE_0102=0 = after every 700, as before.
+
 No data, grade or answer changes. minute() is called by membudget's trim thread once a minute; stats() is on the cpu page."""
 import gc
 import os
@@ -21,12 +27,17 @@ INTERVAL_S = .0005
 FULL_EVERY_S = 3600.0
 FULL_APART_S = 300.0
 GROWN_MB = 250.0
-PASSES = {g: {"passes": 0, "s": 0.0, "longest_ms": 0.0} for g in range(3)}
+YOUNG = 200_000
+PASSES = {g: {"passes": 0, "s": 0.0, "longest_ms": 0.0, "found": 0} for g in range(3)}
 STATE = {"started": 0.0, "full_at": 0.0, "full_mb": None, "full_ms": None, "fulls": 0, "found": 0, "aside": 0, "began": 0.0}
 
 
 def on():
     return os.environ.get("SCOUT_TURNS", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def by_minute():
+    return os.environ.get("SCOUT_GC_MINUTE_0102", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _note(phase, info, clock=time.perf_counter):
@@ -38,6 +49,7 @@ def _note(phase, info, clock=time.perf_counter):
     x["passes"] += 1
     x["s"] += s
     x["longest_ms"] = max(x["longest_ms"], s * 1000)
+    x["found"] = x.get("found", 0) + info.get("collected", 0)
 
 
 def start():
@@ -49,6 +61,8 @@ def start():
         return False
     sys.setswitchinterval(INTERVAL_S)
     young, middle, _ = gc.get_threshold()
+    if by_minute():
+        young, middle = YOUNG, 1_000_000
     gc.set_threshold(young, middle, 1_000_000)          # the oldest objects are looked through by minute() only
     return True
 
@@ -85,5 +99,5 @@ def minute(mb=None, now=None):
 
 
 def stats():
-    return {"on": on(), "turn_ms": sys.getswitchinterval() * 1000, "passes": {str(g): {k: round(v, 2) for k, v in x.items()} for g, x in PASSES.items()},
+    return {"on": on(), "threshold": list(gc.get_threshold()), "turn_ms": sys.getswitchinterval() * 1000, "passes": {str(g): {k: round(v, 2) for k, v in x.items()} for g, x in PASSES.items()},
             "put_aside": STATE["aside"], "freed": STATE["found"], "full": {"times": STATE["fulls"], "last_ms": STATE["full_ms"], "at_mb": STATE["full_mb"]}}

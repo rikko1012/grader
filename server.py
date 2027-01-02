@@ -162,7 +162,8 @@ def warm_start():
     """After a restart/deploy, memory is empty and each player's first grade re-reads ~500 files
     (4-6 s). Reload the most recently used players in the background, newest first, so members
     don't pay that. Uses background priority: members' own look-ups always go first."""
-    keys = sorted(_WARM, key=_WARM.get, reverse=True)[:400]
+    # a player's HLTV id ("hltvp-7998") stands beside the name for the cards' own look-up; as a name it can never be found
+    keys = sorted((k for k in _WARM if not str(k).startswith("hltvp-")), key=_WARM.get, reverse=True)[:400]
     WARM_START["total"] = len(keys)
     seen = set()
     for k in keys:

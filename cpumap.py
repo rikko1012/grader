@@ -92,6 +92,33 @@ def task_times(root="/proc/self/task"):
     return out
 
 
+PROCESS = None                           # the key of the whole process's time beside the threads' own
+
+
+def _thread_clock(tid):
+    """The kernel's own clock of one thread of this process (Linux: pthread_getcpuclockid's number for it)."""
+    return (~tid << 3) | 6
+
+
+def clock_times(threads=None):
+    """task_times() from those clocks, one short call per thread. A file per thread gave the interpreter away three times each, and
+    with a hundred threads beside working ones a look took .96 s and 39 ms of processor time, every second (live, Jan 2 2027).
+    {} where there are no such clocks: then the files are read. The process's whole time is under PROCESS."""
+    if not sys.platform.startswith("linux") or os.environ.get("SCOUT_CPU_CLOCKS_0102", "1") == "0":
+        return {}
+    out, read = {}, time.clock_gettime
+    for t in threading.enumerate() if threads is None else threads:
+        tid = t.native_id
+        if tid:
+            try:
+                out[tid] = read(_thread_clock(tid))
+            except OSError:                              # it ended just now
+                continue
+    if out:
+        out[PROCESS] = time.process_time()
+    return out
+
+
 def innermost(frame):
     """The function a working thread was in, whoever wrote it: json's decoder and gzip hide behind the caller of ours."""
     if frame is None:
@@ -123,7 +150,7 @@ def answering(frame):
 
 def look(now=None, times=None, frames=None, threads=None):
     now = time.monotonic() if now is None else now
-    times = task_times() if times is None else times
+    times = (clock_times() or task_times()) if times is None else times
     before, was = _LAST.get("times"), _LAST.get("at")
     _LAST.update(times=times, at=now)
     if not times or before is None or now <= was:
@@ -132,6 +159,8 @@ def look(now=None, times=None, frames=None, threads=None):
     frames = sys._current_frames() if frames is None else frames
     spent = collections.Counter()
     for tid, s in times.items():
+        if tid is PROCESS:
+            continue
         used = s - before.get(tid, 0.0)
         if used <= 0:
             continue
@@ -144,6 +173,10 @@ def look(now=None, times=None, frames=None, threads=None):
             what = innermost(frames.get(t.ident))
             if what not in ("cpumap", "-"):
                 DOING[what if what in DOING or len(DOING) < KEYS else "other"] += used
+    if PROCESS in times and PROCESS in before:           # what no living thread of Python accounts for
+        rest = times[PROCESS] - before[PROCESS] - sum(spent.values())
+        if rest > 0.001:
+            spent["ended or outside Python"] += rest
     for t in who.values():
         f = frames.get(t.ident)
         if f is not None and "process_request_thread" in t.name and answering(f):

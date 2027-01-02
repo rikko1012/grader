@@ -67,8 +67,25 @@ def test_garbage_goes_and_a_ring_put_aside_alive_goes_with_the_next_full_look():
     assert st.STATE["fulls"] == 2
 
 
-def test_the_oldest_generation_is_never_passed_through_on_its_own():
+def test_between_two_minutes_the_collector_comes_only_after_a_burst():
     st.start()
+    assert gc.get_threshold() == (st.YOUNG, 1_000_000, 1_000_000) and st.stats()["threshold"][0] == st.YOUNG
+    gc.collect()
+    st.PASSES[0]["passes"] = 0
+    keep = [[i] for i in range(100_000)]                  # a board being read: 142 passes until now
+    assert st.PASSES[0]["passes"] == 0
+    keep += [[i] for i in range(150_000)]
+    assert st.PASSES[0]["passes"] == 1 and len(keep) == 250_000
+    Ring.alive = 0
+    Ring()
+    st.minute(1000, st.STATE["full_at"] + 60)             # and the minute's own pass still takes what is garbage
+    assert Ring.alive == 0 and st.PASSES[2]["found"] >= 1
+
+
+def test_the_oldest_generation_is_never_passed_through_on_its_own(monkeypatch):
+    monkeypatch.setenv("SCOUT_GC_MINUTE_0102", "0")
+    st.start()
+    assert gc.get_threshold()[0] < 10_000
     n = st.PASSES[2]["passes"]
     keep = [[i] for i in range(400_000)]
     assert st.PASSES[2]["passes"] == n and st.PASSES[1]["passes"] > 0 and len(keep) == 400_000
