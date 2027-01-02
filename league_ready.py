@@ -10,8 +10,8 @@ When a kept answer may be served, else the reader waits for a new one:
 A price that ended moments ago follows workspace_ready's own rule (SCOUT_BOARD_GRACE): that answer is still served for at most 45 s
 while the next one is made, never after a hold or a switch changed and never past the age of the sports service's document.
 For NHL an expired comparison leaves at once. At most one compressed copy of the surviving rows shares the same memory budget.
-Readers of one league share one build and all wait for the whole answer. Everything behind the readers is made by ONE thread, one league
-at a time, and never beside an NBA / NFL remake (workspace_ready.ONE).
+Readers of one league share one build and all wait for the whole answer. Source reads may overlap. The expensive final assembly
+stays serialized with the other leagues and NBA / NFL (workspace_ready.ONE).
 
 Who counts as a reader: a league's own board read keeps that league ready. Opening the app (/me) or any board keeps the leagues of the
 sports service ready too, so the first tap on a league does not pay for its whole build. CS2 and LoL change every few seconds and stay
@@ -1251,7 +1251,84 @@ def _next(sport, now):
     return max(due, _LATER.get(sport, 0)) if follow_pub_on(sport) else due
 
 
-def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
+def _parallel_on():
+    return os.getenv("SCOUT_PARALLEL_LEAGUES_0102", "1") == "1"
+
+
+class _WarmPool:
+    """One regular reader and one spare, optional reader. No job queue.
+    A slow read must not hold the recurring clock for every other league.
+    Refresh still claims memory and uses ONE for the expensive assembly.
+    """
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.active, self.retry, self.seen = {}, {}, set()
+
+    def _run(self, sport, srv, make, snapshot, peers, extra):
+        wait = 1.0
+        try:
+            if not warm_on() or not _open(sport):
+                return
+            with (background_turn.discovery() if extra else nullcontext()):
+                result = refresh(srv, sport, make, snapshot, scheduled=True, peers=peers)
+            if result is _YIELD_LEAGUE:
+                STATS["local_yields"] = STATS.get("local_yields", 0) + 1
+            elif result is False:
+                own = time.time() - _ASKED.get(sport, 0) < ASKED_S
+                wait = max(FAIL_S, wr.LEAST_S) if follow_pub_on(sport) and own else FAIL_S * (1 if own else 15)
+                _LATER[sport] = time.time() + wait
+            elif result is True:
+                wait = wr.LEAST_S
+            elif result is None:
+                wait = 2.0
+        except Exception:
+            STATS["errors"] += 1
+            wait = FAIL_S
+        finally:
+            with self.lock:
+                self.active.pop(sport, None)
+                self.retry[sport] = time.monotonic() + wait
+            _WAKE.set()
+
+    def submit(self, srv, make, snapshot, todo):
+        """Recompute the due list on every wake, choosing untouched peers before retries."""
+        launched = []
+        now = time.monotonic()
+        with self.lock:
+            todo = [s for s in todo if s not in self.active and now >= self.retry.get(s, 0)]
+            if not todo or len(self.active) >= 2:
+                return []
+            if all(s in self.seen for s in todo):
+                self.seen.clear()
+            todo.sort(key=lambda sport: sport in self.seen)
+            for sport in todo:
+                if len(self.active) >= 2 or not membudget.optional_room():
+                    break
+                extra = any(not v[1] for v in self.active.values())
+                peers = bool(self.active) or len(todo) > 1
+                self.active[sport] = (now, extra)
+                try:
+                    ctx = contextvars.copy_context()
+                    threading.Thread(target=ctx.run, name="league-warm-" + sport, daemon=True,
+                                     args=(self._run, sport, srv, make, snapshot, peers, extra)).start()
+                except Exception:
+                    self.active.pop(sport, None)
+                    self.retry[sport] = now + FAIL_S
+                    STATS["errors"] += 1
+                    continue
+                self.seen.add(sport)
+                launched.append(sport)
+        return launched
+
+    def status(self):
+        with self.lock:
+            return {s: round(time.monotonic() - r[0], 1) for s, r in self.active.items()}
+
+
+_POOL = _WarmPool()
+
+
+def warm_once(srv, make, snapshot, ready=lambda: True, now=None, *, parallel=False):
     """One round, one league after the other: the leagues with their own readers first. -> the leagues looked at."""
     _trim(now)
     now = time.time() if now is None else now
@@ -1266,6 +1343,8 @@ def warm_once(srv, make, snapshot, ready=lambda: True, now=None):
     if os.getenv("SCOUT_LEAGUE_DUE_0102", "1") == "1":
         todo.sort(key=_deadline)  # stable sort below preserves this order only on equal priority
     todo.sort(key=priority)
+    if parallel:
+        return _POOL.submit(srv, make, snapshot, todo)
     done = []
     while todo:
         # A card or independent price read can replace the hockey board
@@ -1303,7 +1382,10 @@ def warm_forever(srv, make, snapshot, ready=lambda: True):
         _WAKE.clear()
         try:
             if warm_on():
-                warm_once(srv, make, snapshot, ready)
+                if _parallel_on():
+                    warm_once(srv, make, snapshot, ready, parallel=True)
+                else:
+                    warm_once(srv, make, snapshot, ready)
             elif _READY and not on():
                 reset()
             now = time.time()
@@ -1316,6 +1398,6 @@ def warm_forever(srv, make, snapshot, ready=lambda: True):
 def state():
     """For the admin page: what is kept and how much memory it takes."""
     now = time.time()
-    return {"on": on(), "warm": warm_on(), **STATS, "cut": league_cut.state(), "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
+    return {"on": on(), "warm": warm_on(), **STATS, "warming_s": _POOL.status(), "cut": league_cut.state(), "waited": dict(WAITED), "mb": round(sum(_weight(e) for e in list(_READY.values())) / 2**20, 2),
             "leagues": {s: {"age_s": round(now - e["at"]), "board_age_s": round(now - e["snap_at"]), "kb": round(_weight(e) / 1024),
                             "text_kb": round(e["size"] / 1024), "servable": _why_not(s, e, now) or "yes"} for s, e in list(_READY.items())}}
