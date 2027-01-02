@@ -51,7 +51,7 @@ _CUTTING = {}    # sport -> identity of an active preview, with its original and
 _ALL_LOCK = threading.Lock()
 _EXTRA_READ = threading.BoundedSemaphore(1)  # across all All-sports batches; the heavy work still uses normal admission
 _WORKER = [None]
-STATS = {"made": 0, "same": 0, "none": 0, "errors": 0, "fetches": 0, "served": 0, "empty": 0, "last_ms": {}, "why": {}}
+STATS = {"made": 0, "same": 0, "rechecks": 0, "none": 0, "errors": 0, "fetches": 0, "served": 0, "empty": 0, "last_ms": {}, "why": {}}
 
 
 def _on(name):
@@ -75,7 +75,7 @@ def reset():
     with _LOCK:
         for d in (_KEPT, _SEEN, _PENDING, _FETCHING, _FAILED, _ALL, _CUTTING):
             d.clear()
-    STATS.update(made=0, same=0, none=0, errors=0, fetches=0, served=0, empty=0, last_ms={}, why={})
+    STATS.update(made=0, same=0, rechecks=0, none=0, errors=0, fetches=0, served=0, empty=0, last_ms={}, why={})
 
 
 class NoPack(Exception):
@@ -811,6 +811,18 @@ def ask(srv, sports, board):
     return True
 
 
+def _covered(srv, sport):
+    """A board published after this batch started can already have supplied its first page."""
+    if not _on("SCOUT_PREVIEW_RECHECK_0102"):
+        return False
+    with _LOCK:
+        pending, cutting = _PENDING.get(sport), _CUTTING.get(sport)
+        if (pending and pending[-1] > time.time()
+                or cutting and time.time() < cutting[0] and time.monotonic() < cutting[1]):
+            return True
+    return get(srv, sport) is not None and not wants(sport)
+
+
 def _fetch(srv, sports, board, ticket):
     # The old single reader marked an entire batch busy before starting
     # its first network read. Share the remaining queue so either worker
@@ -834,7 +846,12 @@ def _fetch(srv, sports, board, ticket):
         with _LOCK:
             if _FETCHING.get(s) is not ticket:
                 return
+        skipped = False
         try:
+            if _covered(srv, s):
+                skipped = True
+                STATS["rechecks"] = STATS.get("rechecks", 0) + 1
+                return
             STATS["fetches"] += 1
             board(srv, s)
         except Exception:                               # noqa: BLE001 - the page's own board read says what is wrong
@@ -842,7 +859,8 @@ def _fetch(srv, sports, board, ticket):
         finally:
             with _LOCK:
                 if _FETCHING.get(s) is ticket:
-                    _FAILED[s] = time.time() + FAIL_S
+                    if not skipped:
+                        _FAILED[s] = time.time() + FAIL_S
                     _FETCHING.pop(s, None)
 
     if len(pending) > 1 and getattr(board, "optional_preview", False) and _on("SCOUT_PREVIEW_PARALLEL_0102"):

@@ -1158,6 +1158,46 @@ def _renewed_while_waiting(sport, snap, now):
                 and now + wr.LEAD_S < min(old["until"], old["hard"], _hard(sport, snap)))
 
 
+def _supply_preview(srv, sport):
+    """Off the request thread. Feed a missing preview from the already graded, current league.
+    The pack uses the original observation and original cutoffs. Never move a due date here.
+    """
+    if sport not in LEAGUES or os.getenv("SCOUT_PREVIEW_RECHECK_0102", "1") != "1":
+        return False
+    snap, e = _slot(sport), _READY.get(sport)
+    if (not e or e.get("quote_only") or e.get("unknown_prices") or not snap
+            or snap.get("quote_only") or not snap.get("body")):
+        return False
+    at = e["snap_at"]
+
+    def valid(now):
+        if (_READY.get(sport) is not e or _slot(sport) is not snap or snap["at"] != at or e["snap_at"] != at
+                or not 0 <= now - at < FRESH_S or hash(snap["body"]) != e["src"]
+                or _why_not(sport, e, now) or not _sources_unchanged(sport, e, now)):
+            return False
+        until = min(e["until"], e["hard"], _hard(sport, snap), e.get("comparisons_end", float("inf")))
+        if e.get("proof_until") is not None:
+            until = min(until, e["proof_until"])
+        return until if until > now + wr.LEAD_S else False
+
+    if not valid(time.time()):
+        return False
+    import board_first
+    if board_first.get(srv, sport) is not None and not board_first.wants(sport):
+        STATS["unchanged"] += 1
+        return True
+    with membudget.optional_turn(max(64, 3 * (1 + e["size"] // 2**20))) as allowed:
+        if not allowed:
+            return False
+        body = _text(srv, e)
+        source = dict(snap, at=at)  # a parallel poll must not lend its clock to these bytes
+        until = valid(time.time())
+        if until and board_first.note(srv, sport, body, source, (e["same"], e["have"]), until):
+            STATS["preview_reuse"] = STATS.get("preview_reuse", 0) + 1
+            return True
+    return False
+
+
 def _deadline(sport):
     """Within a priority group the first board to run out gets first turn."""
     current = _READY.get(sport)
@@ -1183,6 +1223,13 @@ def refresh(srv, sport, make, snapshot, *, scheduled=False, peers=False):
     try:
         if sport == "cs2" and _feeds_due(srv):
             return False
+        if not scheduled:
+            try:
+                if _supply_preview(srv, sport):
+                    deferred = True  # a page is ready but the league may still need a poll
+                    return True
+            except Exception:
+                pass  # a preview miss uses the normal shared read below
         with claim() as allowed:
             if not allowed:
                 deferred = True
