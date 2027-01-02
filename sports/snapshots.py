@@ -1009,6 +1009,8 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
     if release is not None:
         release()                                        # the rest reads single stored rows, or files
     stage("offers read")
+    if watch is not None:
+        watch.check_tail(ev_ids, last_read)
     by_rid = {rid: (rid, o, m) for rid, o, m in offers}
     by_ident = {(o.platform, o.offer_id): (rid, o, m) for rid, o, m in offers}
     # current offer rid -> [(forecast, rid, for_revision)]: STREAMED and reduced on the fly to the newest forecast per
@@ -1090,6 +1092,8 @@ def build(con, league, now=None, base=None, history=True, results=True, began=No
     if stale_hold:                                          # -> no forecast attached: no chance, side or letter
         attached, fc_objs = defaultdict(list), {}
     stage("offers + forecasts read")
+    if watch is not None:
+        watch.check_tail(ev_ids, last_read)
     # players
     pids = sorted({o.player_id for _, o, _ in offers if o.player_id})
     players = {}

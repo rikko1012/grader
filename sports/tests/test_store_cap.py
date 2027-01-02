@@ -184,3 +184,32 @@ def test_games_vacuum_never_starts_without_twice_the_file_free(tmp_path, monkeyp
         assert backfill_job.compact(db).startswith("vacuumed")
     finally:
         db.close()
+
+@pytest.mark.parametrize("switch", ["0", "1"])
+def test_full_data_check_is_new_for_each_collection(tmp_path, monkeypatch, switch):
+    monkeypatch.setenv("SPORTS_DISK_SCAN_0102", switch)
+    folder = tmp_path / "model" / "data"
+    folder.mkdir(parents=True)
+    small = tmp_path / "canonical.db-wal"
+    small.write_bytes(b"abc")
+    big = folder / "z.db"
+    big.write_bytes(b"xxxxx")
+    (tmp_path / ".read").write_bytes(b"xx")
+    assert worker._scan_sizes(tmp_path) == worker._path_sizes(tmp_path) == (10, 5, "model/data/z.db")
+    assert worker.data_usage(tmp_path) == (10 / 1e6, 5 / 1e6, "model/data/z.db")
+    small.write_bytes(b"x" * 12)
+    assert worker.data_usage(tmp_path) == (19 / 1e6, 12 / 1e6, "canonical.db-wal")
+    assert worker.largest_file(tmp_path) == (12 / 1e6, "canonical.db-wal")
+    small.unlink()
+    assert worker.data_usage(tmp_path) == (7 / 1e6, 5 / 1e6, "model/data/z.db")
+
+
+def test_scan_error_retries_from_the_root_with_original_walk(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPORTS_DISK_SCAN_0102", "1")
+    (tmp_path / "canonical.db").write_bytes(b"x" * 111)
+
+    def failed(root):
+        raise OSError("read error")
+
+    monkeypatch.setattr(worker, "_scan_sizes", failed)
+    assert worker.data_usage(tmp_path) == (111 / 1e6, 111 / 1e6, "canonical.db")

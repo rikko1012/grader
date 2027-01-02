@@ -385,7 +385,21 @@ class Watch:
     def start(self, top):
         self.top = top
 
-    def check(self, event_ids, last_read):
+    def check_tail(self, event_ids, last_read):
+        """A cheap positive proof before expensive work. Never a freshness proof.
+
+        While the store was pinned, a replacement can have committed. Look
+        only at the last 256 row ids. A busy sportsbook can push a relevant
+        record out of that window, so check() still scans the full interval
+        before publication. Use the same one-restart limit and cutoff.
+        """
+        if self.top is None or not _on("SPORTS_BOARD_EARLY_NEWER_0102"):
+            return
+        high = self.con.execute("SELECT MAX(rid) FROM records").fetchone()[0]
+        if high is not None and high > self.top:
+            self.check(event_ids, last_read, tail=(max(self.top, high - 256), high))
+
+    def check(self, event_ids, last_read, *, tail=None):
         """Raise Newer when an app's lines on this board are old and a newer read of it is stored: started again, the board
         carries that read minutes (a turn) sooner than the next build would."""
         if self.top is None or time.time() - self.began > _num("SPORTS_BOARD_NEWER_MAX_S", 240):
@@ -395,9 +409,10 @@ class Watch:
         old = _num("SPORTS_BOARD_NEWER_S", 240)
         games = set(event_ids)
         newest = {}
+        bounds, args = ("rid > ?", (self.top,)) if tail is None else ("rid > ? AND rid <= ?", tail)
         for plat, eid, known in board_read._plain(self.con).execute(
-                "SELECT platform, event_id, known_at FROM records NOT INDEXED WHERE rid > ? AND kind = 'offer' AND league = ? "
-                f"AND platform IN ({board_read._marks(len(PICKEM))})", (self.top, self.league, *PICKEM)):
+                f"SELECT platform, event_id, known_at FROM records NOT INDEXED WHERE {bounds} AND kind = 'offer' AND league = ? "
+                f"AND platform IN ({board_read._marks(len(PICKEM))})", (*args, self.league, *PICKEM)):
             if eid in games and known > newest.get(plat, ""):
                 newest[plat] = known
         for plat, known in sorted(newest.items()):

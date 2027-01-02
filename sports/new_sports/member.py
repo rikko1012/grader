@@ -1663,6 +1663,10 @@ def _model_band(sport, row):
 
 
 _BOARD = {}
+# The quote reader serializes file reads only. Concurrent cache misses were
+# still re-gating and encoding several copies of a multi-MB board, and a
+# slower encoder could install its older answer after a newer one.
+_BOARD_LOCKS = {sport: threading.Lock() for sport in NEW_SPORTS}
 
 
 def board(root, sport, env=None, now=None):
@@ -1670,6 +1674,22 @@ def board(root, sport, env=None, now=None):
     env = os.environ if env is None else env
     if not member_on(sport, env):
         return 404, {"error": "not found"}
+    lock = _BOARD_LOCKS[sport]
+    if not lock.acquire(blocking=False):
+        from .. import web
+        if not lock.acquire(timeout=web.REQUEST_BUDGET_S):
+            raise web.Busy("member board is being prepared")
+    try:
+        # Check the source, expiry clock and eligibility *after* waiting.
+        # No cached bytes are handed to a waiter without these checks.
+        if not member_on(sport, env):
+            return 404, {"error": "not found"}
+        return _board_for_reader(root, sport, env, now)
+    finally:
+        lock.release()
+
+
+def _board_for_reader(root, sport, env, now):
     from .current_quotes import current
     from . import player_images
     doc = current(root, sport, env, now)

@@ -95,10 +95,34 @@ def _explicit_cap(env=None):
         return None
 
 
-def data_usage(base=None):
-    """ONE walk of the data directory -> (total MB, largest single file MB, its relative path). The largest file is the
-    one a SQLite rewrite (VACUUM) would have to copy; the walk refreshes largest_file's cache as it goes."""
-    root = Path(base or config.DATA_DIR)
+def _scan_sizes(root):
+    import stat
+    total, best, name = 0, 0, None
+    todo = [root]
+    while todo:
+        folder = todo.pop()
+        children = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        info = entry.stat()
+                    except FileNotFoundError:
+                        continue  # concurrent snapshot replacements and WAL rotation
+                    if stat.S_ISDIR(info.st_mode):
+                        if not entry.is_symlink():
+                            children.append(entry.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+                        if info.st_size > best:
+                            best, name = info.st_size, Path(entry.path).relative_to(root).as_posix()
+        except FileNotFoundError:
+            continue
+        todo.extend(reversed(children))
+    return total, best, name
+
+
+def _path_sizes(root):
     tot, best, name = 0, 0, None
     for p in root.rglob("*"):
         try:
@@ -109,6 +133,23 @@ def data_usage(base=None):
                     best, name = n, p.relative_to(root).as_posix()
         except OSError:
             continue
+    return tot, best, name
+
+
+def data_usage(base=None):
+    """ONE walk of the data directory -> (total MB, largest single file MB, its relative path). The largest file is the
+    one a SQLite rewrite (VACUUM) would have to copy; the walk refreshes largest_file's cache as it goes."""
+    root = Path(base or config.DATA_DIR)
+    # Each books pass checks the full disk reserve up to five times. Reuse
+    # directory metadata within one check only. Keep each later check live.
+    if os.getenv("SPORTS_DISK_SCAN_0102", "1") == "1":
+        try:
+            tot, best, name = _scan_sizes(root)
+        except OSError:
+            # Use the original walk if the filesystem cannot be enumerated.
+            tot, best, name = _path_sizes(root)
+    else:
+        tot, best, name = _path_sizes(root)
     _LARGEST[str(root)] = (time.monotonic(), best / 1e6, name)
     return tot / 1e6, best / 1e6, name
 
