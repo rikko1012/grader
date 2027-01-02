@@ -1405,6 +1405,7 @@ class Scheduler:
         self.aging_s = aging_s if aging_s is not None else _env_num("SPORTS_JOB_AGING_S", 120.0)
         # stall 2026-11-09 (sports/RUNBOOK.md "Bounded waits"): 0 disables either rule
         self.drain_s = _env_num("SPORTS_JOB_EXCL_DRAIN_S", 600.0)
+        self.publication_turn = _flag_on("SPORTS_SCHED_PUBLICATION_TURN_0102", True)
         self.catchup_1222 = _flag_on("SPORTS_SCHED_CATCHUP_1222", True)
         self.adaptive_forward = self.catchup_1222 and not os.getenv("SPORTS_JOB_EXCL_DRAIN_S")
         self.starve_s = _env_num("SPORTS_JOB_STARVE_S", 3600.0)
@@ -2778,7 +2779,75 @@ class Scheduler:
                 new -= 1
             if new < old:
                 out.insert(new, out.pop(old))
+        self._publication_turn(out, t)
         return out
+
+    def _daily_already_done(self, last, t):
+        """Short timings alone cannot distinguish a check from a new day's fit."""
+        from datetime import datetime, timezone
+        from sports.model import daily
+        if not self.runs_path:
+            return False
+        day = daily.game_day(datetime.fromtimestamp(t, timezone.utc))
+        key = (last, day)
+        if getattr(self, "_daily_proof", (None,))[0] != key:
+            state = daily._read_json(Path(self.runs_path).parent / "model" / "daily_state.json")
+            proven = (isinstance(state, dict) and state.get("last_day") == day and
+                      not state.get("last_error") and not state.get("publish_pending"))
+            self._daily_proof = (key, proven)
+        return self._daily_proof[1]
+
+    def _publication_turn(self, due, t):
+        """Let one overdue publication get in line before another round of builds.
+
+        Repeated board turns can outrank even hours of carried wait. Use the
+        last *success* on both sides, including across restarts. Only promote
+        a measured job if the queue has missed three intervals and the live
+        boards and their collectors have time for that job and their own
+        next run. Keep all admission, reserve, delivery and lock checks.
+        """
+        # Requires persistent due times. The optional board turn already
+        # reserves a different place in this queue. Never stack the two.
+        if not (self.table_path and not self.board_turn and self.publication_turn and self.launch
+                and self.starve_s and self.catchup_1222 and t < self._member_until):
+            return
+        order = ("settle", "settle-post", "results-public", "grades-daily")
+        if not any(n in due and JOBS[n].get("last_ok_at") and t - JOBS[n]["last_ok_at"] >= 3 * self.specs[n]["every_s"]
+                   for n in order):
+            return
+        for name in order:
+            if name not in due or (name == "settle-post" and "settle" in due):
+                continue
+            job = JOBS[name]
+            last = job.get("last_ok_at")
+            recent = job.get("recent_ran_s") or ()
+            dependent = name == "settle" and "settle-post" in due and JOBS["settle-post"].get("last_ok_at")
+            since = min(last, dependent) if last and dependent else last
+            if (not since or job.get("failures_in_a_row") or not recent
+                    or t - since < (1700 if name in ("settle", "settle-post") else 3600)):
+                continue
+            # The full daily fit is much longer than these checks. Never
+            # reserve earlier on the strength of a single short run.
+            daily = name == "grades-daily"
+            run = max(recent[-2:] if daily else recent)
+            if run > (30 if daily else 320) or (daily and (len(recent) < 2 or not self._daily_already_done(last, t))):
+                continue
+            for n, limit in REPORT_BOARDS.items():
+                state = JOBS.get(n) or {}
+                if n not in self.specs or not state.get("enabled") or n in self.running:
+                    continue
+                times = state.get("recent_ran_s")
+                if (not times or not state.get("last_ok_at") or state.get("failures_in_a_row")
+                        or t - state["last_ok_at"] + run + max(times) > limit):
+                    break
+            else:
+                member = "new-sports-member"
+                if (member in due and self._fits(member) and self.reserved() + self.specs[name]["cap_mb"]
+                        + self.specs[member]["cap_mb"] > self.budget):
+                    continue
+                due.insert(0, due.pop(due.index(name)))
+                self._due_urgent.add(name)
+                return
 
     def _archive_turn(self, waiting, t):
         """G5c: once archive has gone ARCHIVE_TURN_S (default 5 h) without a successful run and is due,
