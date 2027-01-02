@@ -9643,7 +9643,7 @@ if __name__ == "__main__":
     later = start_order.Queue()
     # speed-1222 (SCOUT_BOARD_READY): the NBA / NFL answers stay made in the background, from the first second after a start
     later.add("nba-nfl", threading.Thread(target=__import__("workspace_ready").warm_forever, args=(sys.modules[__name__], __import__("workspace_api")._league_board),
-                                          daemon=True, name="board-ready-warm"),
+                                          kwargs={"parallel": True}, daemon=True, name="board-ready-warm"),
               done=lambda: __import__("workspace_ready").first_made(sys.modules[__name__]), most=90)
     threading.Thread(target=board_forever, daemon=True, name="underdog-board").start()     # the last CS2 grades from disk, the first pass after 20 s
     # Dota PrizePicks: the grader's own partner-API read on its own timer (dota_pp_direct): board + line history stay current
@@ -9677,10 +9677,10 @@ if __name__ == "__main__":
                                               daemon=True, name="board-first-warm"), most=20)
     # boards-1223 (SCOUT_LEAGUES_READY): the other leagues' finished answers, one thread, one league at a time, only while the app is read
     # A proof can expire even before the normal 45 s refresh. Start after previews, before CS2 research and player search.
-    # Until CS2 startup finishes, warm_once only renews leagues members opened.
+    # Warm other leagues independently of optional CS2 player grading when memory allows.
     later.add("leagues-ready", threading.Thread(target=__import__("league_ready").warm_forever,
                                                 args=(sys.modules[__name__], workspace_api._ready_board, workspace_api._league_snapshot),
-                                                kwargs={"ready": lambda: WARM_START["finished"]}, daemon=True, name="leagues-ready"), most=1)
+                                                kwargs={"ready": lambda: WARM_START["finished"] or start_order.parallel_boards()}, daemon=True, name="leagues-ready"), most=1)
     # matchid tables, then the moneyline refreshers: their own thread, failures isolated
     later.add("research", threading.Thread(target=start_research, daemon=True, name="research"), most=45)
     later.add("player search", lambda: hltv.search_players("a"), most=5)      # loads the HLTV player-search index in the background

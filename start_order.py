@@ -1,8 +1,8 @@
 """start-1223: what the website does in its first minutes, and how it stops.
 
 The order (SCOUT_START_ORDER, default on; "0" = everything at once, as before). About twenty threads used to start in the same second
-and shared two processors with the first boards: the first NBA answer took up to 75 s. Now the port answers first, then the boards
-members open are made, then pictures, and whatever only the server itself wants starts one after another: a step begins when the one
+and shared two processors with the first boards: the first NBA answer took up to 75 s. Now the port answers first, then independent board
+reads overlap within the memory budget (SCOUT_PARALLEL_START_0102=0 restores serial start), then pictures, and whatever only the server itself wants starts one after another: a step begins when the one
 before it says it is done, or after that step's own limit, so nothing can hold the rest back for ever. state() shows on the admin page
 when each step began and how long it was waited for; memprof.json?action=cpu shows the processor time of every thread.
 
@@ -27,6 +27,16 @@ STATE = {"began": None, "steps": [], "over": False, "stopping": False}
 
 def on():
     return os.environ.get("SCOUT_START_ORDER", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def parallel_boards():
+    if not on() or os.getenv("SCOUT_PARALLEL_START_0102", "1") != "1":
+        return False
+    try:
+        import membudget
+        return membudget.optional_room()
+    except Exception:
+        return False
 
 
 class Queue:
@@ -60,23 +70,36 @@ class Queue:
 
     def run(self):
         STATE["began"] = time.time()
-        for name, what, done, most in self.steps:
-            t0 = self.clock()
-            row = {"step": name, "at_s": round(t0 - self.t0, 1), "held_s": None, "why": None}
-            STATE["steps"].append(row)
-            t = self._begin(name, what)
-            while t is not None and on():
-                try:
-                    if done() if done is not None else not t.is_alive():
-                        row["why"] = "done"
-                        break
-                except Exception:                        # noqa: BLE001 - a question that fails: the limit decides
-                    pass
-                if self.clock() - t0 >= most:
-                    row["why"] = "limit"
-                    break
-                self.nap(0.25)
-            row["held_s"] = round(self.clock() - t0, 1)
+        i = 0
+        while i < len(self.steps):
+            # Start the two board sources on the same tick. Keep their separate
+            # limits and leave unrelated CPU jobs behind both first passes.
+            pair = (self.steps[i][0] == "nba-nfl" and i + 1 < len(self.steps)
+                    and self.steps[i + 1][0] == "other boards" and parallel_boards())
+            group = self.steps[i:i + (2 if pair else 1)]
+            i += len(group)
+            running = []
+            for name, what, done, most in group:
+                t0 = self.clock()
+                row = {"step": name, "at_s": round(t0 - self.t0, 1), "held_s": None, "why": None}
+                STATE["steps"].append(row)
+                running.append((row, self._begin(name, what), done, t0, most))
+            while running:
+                remaining = []
+                for row, t, done, t0, most in running:
+                    if t is not None and on():
+                        try:
+                            complete = done() if done is not None else not t.is_alive()
+                        except Exception:
+                            complete = False  # a broken probe cannot delay another step past its own deadline
+                        if not complete and self.clock() - t0 < most:
+                            remaining.append((row, t, done, t0, most))
+                            continue
+                        row["why"] = "done" if complete else "limit"
+                    row["held_s"] = round(self.clock() - t0, 1)
+                running = remaining
+                if running:
+                    self.nap(0.25)
         STATE["over"] = True
         print("start order: " + ", ".join(f"{r['step']} {r['at_s']:.0f}s+{r['held_s']:.0f}" for r in STATE["steps"]), flush=True)
 
@@ -91,7 +114,7 @@ class Queue:
 
 
 def boards_with_games(srv):
-    """After NBA and NFL: the boards members were reading when the last process stopped, then every other sport that is switched on, one
+    """First the boards members were reading when the last process stopped, then every other sport that is switched on, one
     at a time, through the same shared read a member's request uses. A sport with no lines costs one short read."""
     import board_handoff
     import league_ready
@@ -103,7 +126,11 @@ def boards_with_games(srv):
     for sport in [s for s in board_handoff.FIRST if s in here] + [s for s in here if s not in board_handoff.FIRST]:
         try:
             if sport in league_ready.LEAGUES and league_ready.on():
-                league_ready.refresh(srv, sport, api._ready_board, api._league_snapshot)      # up to the finished, compressed answer
+                if on() and os.getenv("SCOUT_PARALLEL_START_0102", "1") == "1":
+                    # Same reservation, contention handling and proof checks as a regular pass.
+                    league_ready.refresh(srv, sport, api._ready_board, api._league_snapshot, scheduled=True, peers=True)
+                else:
+                    league_ready.refresh(srv, sport, api._ready_board, api._league_snapshot)
             else:
                 api._adapter(sport).snapshot(srv, sport)
         except Exception:                                # noqa: BLE001 - the member's own read says what is wrong
