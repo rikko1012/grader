@@ -23,7 +23,7 @@ const PAGE_SIZE = 50;
    the server's background scan (workspace_auto.py: every verified entry, built from legs that beat it on 2 independent books), and
    the page re-reads both the prices and the ready slips once a minute while it is on screen. Nothing needs pressing. */
 const AUTO_MS = 60000;
-const A = {doc: null, error: false, busy: '', msg: {}, seq: 0, loading: false};
+const A = {doc: null, error: false, busy: '', msg: {}, seq: 0, loading: false, asks: 0, again: 0};
 let autoTimer = 0;
 /* a card's message follows its slip (book rows + sides), not its position, so a re-read never shows it under another slip */
 const sigOf = s => s.platform + ':' + s.entry_type + ':' + s.legs.map(l => [l.sport,l.book,l.row_id,l.side,l.line,l.revision].join('|')).join(',');
@@ -31,10 +31,20 @@ async function fetchAuto() {
   if (!C.autoOn) return;
   const n = ++A.seq;                                   /* the newest read wins: an older answer landing last is dropped (fetchDoc's S.seq) */
   A.loading = true;  // Automatic reads share the current request. A failed slip check can still demand a newer one.
-  try { const d = await C.api('auto-slips'); if (n !== A.seq) return; A.doc = d; A.error = false; }
-  catch (e) { if (n !== A.seq) return; A.error = true; }
+  clearTimeout(A.again);
+  try { const d = await C.api('auto-slips'); if (n !== A.seq) return; A.doc = d; A.error = false; A.asks = 0; }
+  catch (e) { if (n !== A.seq) return; A.error = !stillMaking(e); }
   finally { if (n === A.seq) A.loading = false; }
   render();
+}
+/* 2027-01-02: the first visitor after a quiet spell starts the scan of every sport, which takes longer than this read and its two
+   retries. The page then said the slips "could not be read" and asked again after a minute. While the server answers that it is busy
+   making them, the page says so and asks again in about ten seconds, for about as long as one scan may take (workspace_auto.SCAN_S). */
+const MOST_ASKS = 12;
+function stillMaking(e) {
+  if (A.doc || !e || e.status !== 503 || !e.doc || e.doc.error !== 'busy' || ++A.asks > MOST_ASKS) { A.asks = 0; return false; }
+  A.again = setTimeout(() => { if (onScreen() && !A.loading) fetchAuto(); }, 9000 + Math.random() * 3000);
+  return true;
 }
 /* edgetrue-1224: an answer grows older while it stands on the page - a kept first answer, or a field in use that holds the minute read
    back. What tells its age is written again every 15 s, in place: no request, and nothing under the finger is redrawn. */

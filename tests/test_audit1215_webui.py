@@ -189,6 +189,39 @@ let renders = 0; const render = () => { renders++; };
     assert got["after_old"] == "new" and got["doc"] == "newest" and got["error"] is False, got
 
 
+def test_the_first_visit_waits_for_the_scan_it_started():
+    """Live Jan 2, 2027: after a quiet spell the page got "busy" three times in seven seconds, said the slips could not be read and
+    waited a minute. Busy = still being built: asked again in about ten seconds, with an end. Any other failure says so at once."""
+    ev = _src("upgrade-ev.js")
+    a = next(x for x in ev.splitlines() if x.startswith("const A = {"))
+    fn = _slice(ev, "async function fetchAuto() {", "const onScreen = ")
+    js = a + r"""
+let next = [], waits = [], shown = true, timer = 0;
+globalThis.setTimeout = (f, ms) => { waits.push({f, ms}); return ++timer; };
+const cleared = []; globalThis.clearTimeout = id => cleared.push(id);
+const C = {autoOn: true, api: async () => { const x = next.shift(); if (x.as_of) return x; throw x; }};
+const render = () => {}, onScreen = () => shown;
+const busy = {status: 503, doc: {error: 'busy'}}, broken = {status: 503, doc: {error: 'Prices are unavailable just now.'}};
+""" + fn + r"""
+(async () => {
+  const out = {};
+  next = [busy]; await fetchAuto();
+  out.first = [A.error, waits.length, waits[0].ms >= 9000 && waits[0].ms <= 12000];
+  shown = false; waits[0].f(); out.away = A.seq;                    // another page is open: nothing is asked
+  shown = true; next = [{as_of: 'made'}]; waits[0].f(); await null; await null; await null;
+  out.made = [A.doc.as_of, A.error, A.asks, waits.length];
+  next = [busy]; await fetchAuto(); out.kept = [A.doc.as_of, waits.length];      // slips on the page: the minute read goes on as before
+  A.doc = null; next = [broken]; await fetchAuto(); out.broken = [A.error, waits.length];
+  let n = 0; do { next = [busy]; await fetchAuto(); n++; } while (!A.error && n < 50);
+  out.end = [n, A.asks];
+  console.log(JSON.stringify(out));
+})();
+"""
+    got = _node(js)
+    assert got == {"first": [False, 1, True], "away": 1, "made": ["made", False, 0, 1], "kept": ["made", 1],
+                   "broken": [True, 1], "end": [13, 0]}, got
+
+
 # ---------------------------------------------------------------------------------------------------- #3 EV page Grader chance
 def _ev_fake(monkeypatch):
     """An NBA whole line (pb-2 excl_push record: the board prints scout.shown) and a half line (incl_push: the raw chance)."""
