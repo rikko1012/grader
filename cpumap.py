@@ -156,7 +156,11 @@ def look(now=None, times=None, frames=None, threads=None):
     if not times or before is None or now <= was:
         return
     who = {t.native_id: t for t in (threading.enumerate() if threads is None else threads)}
-    frames = sys._current_frames() if frames is None else frames
+    if frames is None:
+        frames = sys._current_frames()
+        # Our own frame points back to this dict. Keeping it would pin every
+        # sampled request and board until cyclic GC, even after all have ended.
+        frames.pop(threading.get_ident(), None)
     spent = collections.Counter()
     for tid, s in times.items():
         if tid is PROCESS:

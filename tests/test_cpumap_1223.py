@@ -1,9 +1,11 @@
 """The admin page that says what keeps the server busy (cpumap). No network, no member data."""
 import collections
+import gc
 import json
 import sys
 import threading
 import time
+import weakref
 
 import pytest
 
@@ -73,6 +75,40 @@ def test_an_answer_that_waits_shows_where_and_an_idle_connection_does_not():
         [t.join() for t in ts]
     places = cpumap.view()["answers_stand_at"]["places"]
     assert len(places) == 1 and places[0][1] == 2 and "threading.wait" in places[0][0] and "test_cpumap_1223.do_GET" in places[0][0]
+
+
+def test_sampler_releases_completed_request_without_waiting_for_cyclic_gc():
+    """A real stack sample must not keep the finished request's board alive until the next full collection."""
+    class Board:
+        pass
+
+    refs = []
+    ready, done = threading.Event(), threading.Event()
+
+    def do_GET():
+        board = Board()
+        refs.append(weakref.ref(board))
+        ready.set()
+        done.wait(5)
+
+    thread = threading.Thread(target=do_GET, name="process_request_thread")
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        thread.start()
+        try:
+            assert ready.wait(3)
+            for n in range(4):
+                cpumap.look(float(n), {thread.native_id: float(n)})
+        finally:
+            done.set()
+            thread.join(5)
+        assert not thread.is_alive()
+        assert sum(cpumap.WAITS.values()) == 3
+        assert refs[0]() is None
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_request_threads_are_one_kind():
