@@ -442,7 +442,7 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     assert chance.index("chanceTier(a)-chanceTier(b)") < chance.index("byValue(x,y)")
     assert "if((s.no_stake&&!soft)||s.uncalibrated||(s.ga&&!s.ap))return 4;" in hub
     assert "const chanceTier=r=>r.scout?.pays_less||noStakeTier(r)?1:0;" in hub
-    assert "no_stake:'at 0U on the board'" in hub
+    assert "no_stake:'without a model stake'" in hub
 
 
 # ------------------------------------------------------------------------------------------------ record (findings 5 / 8)
