@@ -676,7 +676,8 @@ def test_the_round_of_the_background_job(box, monkeypatch):
     def rows(srv, sports, optional=False, seen=None):
         reads.append(set(sports))
         seen.update(feeds=dict(FEEDS), held=[])
-        return [row("LeBron James", 24.5 + len(reads))]
+        # This round uses the wall clock. Its game must still be upcoming, too.
+        return [row("LeBron James", 24.5 + len(reads), start=t + 90000)]
     monkeypatch.setattr(wa, "live_rows", rows)
     t = time.time()
     assert wa._round(None, api, notify, "") == ("running", {"scanned": 0, "cursor": "", "queued": 0, "left": 0}) and not reads      # nobody: no board
