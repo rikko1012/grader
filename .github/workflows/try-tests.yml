@@ -1,0 +1,37 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_pay_1223.py tests/test_price_projection_web.py tests/test_research_routes_1220.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_potd.py tests/test_qa_books_1210_load700.py
+  part3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_one_chance_1224.py tests/test_one_chance_slips_1224.py tests/test_one_publication_0102.py tests/test_opponent_trials_1213.py tests/test_optional_background_1226.py tests/test_optional_capacity_1226.py tests/test_optional_pressure_1231.py tests/test_optional_retry_1226.py tests/test_outage_audit.py tests/test_own_form_1228.py tests/test_own_pick_hold_1231.py tests/test_page_restart_1223.py tests/test_page_strings.py tests/test_pair_games_view_1226.py tests/test_payout_modifiers_1220.py tests/test_pb2_surfaces_1203.py tests/test_perf.py tests/test_period_cards_1228.py tests/test_period_discovery_1226.py tests/test_period_forecast_1227.py tests/test_period_ladder_repin_1229.py tests/test_period_photo_view_1221.py tests/test_period_portraits_1228_web.py tests/test_period_source_1226.py tests/test_person_identity_1226.py tests/test_personal_side_1226.py tests/test_phase4_alerts_coverage_genie.py tests/test_phase4_books.py tests/test_phase4_load700.py tests/test_phase4_markets.py tests/test_pickem_ev.py tests/test_pickem_ev_load700.py tests/test_pickem_readers.py tests/test_pl2.py tests/test_platform_rules.py tests/test_player_research.py tests/test_player_research_details.py tests/test_player_research_split.py tests/test_point_integrity_1228.py tests/test_poll_grade_1227.py tests/test_portrait_continuity_1228.py tests/test_portrait_expansion_1221.py tests/test_portrait_identity_1216.py tests/test_posted_prices_1226.py tests/test_posts_lc1.py tests/test_pp_cfb_card_links_1228.py tests/test_pp_ev_sides_1217.py tests/test_pp_final_1226_web.py tests/test_pp_ladder_owner_1226.py tests/test_pp_nhl_renewal_expiry_1226.py tests/test_pp_promotion_1229.py tests/test_pplink.py tests/test_prepared_donor_1228.py tests/test_prepared_period_1228.py tests/test_preview_active_1229.py tests/test_preview_burst_0102.py tests/test_preview_slice_0102.py tests/test_price_age_hold_hub_1204.py tests/test_price_age_hub_load700.py tests/test_price_comparison_research_1226.py tests/test_price_curve_order_1229.py tests/test_price_neighbors_1229.py tests/test_price_only_room_1231.py tests/test_price_sheet_revisions_1228.py tests/test_price_slips.py tests/test_price_slips_api.py tests/test_prices_fix_1221.py tests/test_prices_keep_1223.py tests/test_prices_ready_1224.py tests/test_pricing_1220.py tests/test_primary_demand_turn_1230.py tests/test_primary_generation_1226.py tests/test_primary_offseason_1226.py tests/test_primary_withdrawal_1229.py tests/test_prizepicks_lines.py tests/test_props_books_1222.py tests/test_public_record.py tests/test_publication_watch_1226.py tests/test_qa_boards_1210.py tests/test_qa_boards_1210_load700.py tests/test_qa_books_1210.py tests/test_qa_health_1210.py tests/test_qa_health_1210_load700.py tests/test_qol_board.py tests/test_qol_compression.py tests/test_qol_lol_page.py tests/test_quality_watch_1213.py tests/test_quote_adapter_ids_1221.py tests/test_quote_facts_0102.py tests/test_quote_milliseconds_1228.py tests/test_r5_final_adversarial.py tests/test_recap.py tests/test_receipt_isolation_1221.py tests/test_receiver_card_1215.py tests/test_recommendation_offer_1226.py tests/test_refresh_turns_1224.py tests/test_renewal_order_1229.py tests/test_report_every_sport_1231.py tests/test_requested_leagues_start_1229.py tests/test_reschedule_rule.py tests/test_research_account.py tests/test_research_archive_consistency.py tests/test_research_consensus.py tests/test_research_cs2_1220.py tests/test_research_deadlines_1228.py tests/test_research_flow_release.py tests/test_research_focus.py tests/test_research_hits_identity.py tests/test_research_index.py tests/test_research_integration_guard_1220.py tests/test_research_participation_1220.py tests/test_research_pool.py tests/test_research_prices_1220.py tests/test_research_room.py tests/test_research_updates_1220.py tests/test_restart_boards_0101.py tests/test_role_display.py tests/test_role_esports.py tests/test_roles_combined.py tests/test_rule_lookup.py
