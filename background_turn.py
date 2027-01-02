@@ -167,12 +167,14 @@ def sheet_delivery(event):
 
 def report():
     """Private counters since this process started. No per-request storage."""
+    import build_mem
+    measured = build_mem.report()
     with _COUNTER_LOCK:
         detail = {mode: {kind: dict(row) for kind, row in rows.items()} for mode, rows in _BY_KIND.items()}
         failures = {route: {sport: {cause: dict(counts) for cause, counts in reasons.items()}
                             for sport, reasons in sports.items()} for route, sports in _COLD_FAILURES.items()}
         return dict(COUNTS, cap=MAX_LEADERS, enabled=pressure_on(), by_class=detail,
-                    cold_failures=failures, waiting_capacity=_WAITING, slot_yields=_YIELD_COUNT)
+                    cold_failures=failures, waiting_capacity=_WAITING, slot_yields=_YIELD_COUNT, measured=measured)
 
 
 def _yield_on():
@@ -498,9 +500,12 @@ def allocation(reserve_mb, *, optional=False, kind="other", failure_event=None, 
                             _add(row, "admitted")
                             if waited:
                                 _wait_peak(row, started)
+                        import build_mem
+                        measured = build_mem.start(kind, reserve_mb)
                         try:
                             yield True
                         finally:
+                            build_mem.end(measured)
                             LOCAL.building = LOCAL.optional = False
                         return
             finally:
