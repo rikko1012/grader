@@ -15,6 +15,7 @@ the limit only the least useful sportsbook / exchange rows are left out, counted
 from history_point import derived_forecast, period_forecast
 from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
+import quote_identity
 import research_trends
 import supplemental_books
 import payout_modifiers
@@ -1539,7 +1540,7 @@ def _retained_starters(s, notices):
                 chunks.extend((memoryview(raw)[offset:pos], changed[ident]["rec"]))
                 offset = pos + len(old["rec"])
         chunks.append(memoryview(raw)[offset:])
-        out.update(index={**s["index"], **changed}, body=b"".join(chunks))
+        out.update(index=quote_identity.published({**s["index"], **changed}), body=b"".join(chunks))
     if cut:
         out["starter_cut"] = {**s.get("starter_cut", {}), **cut}
     if changed or cut:
@@ -2360,7 +2361,7 @@ def _build(srv, lg):
     if lg == "nba":
         replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
-    _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, publication_watch=audit, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+    _SNAP[lg] = dict(s, at=time.time(), body=body, index=quote_identity.published(index), props=props, publication_watch=audit, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      images=head.get("images") if isinstance(head.get("images"), dict) else {},
                      exchange_on=exchanges, exchange_due=_exchange_due(exchange_rows), exchange_kept=exchange_kept,
                      exchange_mark=exchange_mark, exchange_shown=_exchange_shown(exchange_rows), exchange_at=time.time(), exchange_looked=time.time(),

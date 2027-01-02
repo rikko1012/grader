@@ -18,7 +18,7 @@ import book_providers
 import novig_quotes
 import prop_lines_all
 from price_contracts.player_prices import SPORTSBOOKS
-from quote_identity import Fixtures, SPORTS, numeric, record_iter
+from quote_identity import Fixtures, Index, SPORTS, _timestamp, numeric, record_iter, slim_records
 
 _LABELS = {"novig": "Novig", "kalshi": "Kalshi", "polymarket": "Polymarket"}
 _PRICE = {"novig": "ask", "kalshi": "ask", "polymarket": "ask",
@@ -35,6 +35,7 @@ _SWAP = threading.Lock()            # CACHE writes: graded() below never puts an
 _BUILDING = {}                      # sport -> Event of the one running attach build
 WAIT_S = 2.0                        # a reader with no usable copy waits at most this long for the running build
 BACK_S = 20.0                       # ... and a background pass, whose answer everybody gets next, this long
+FACTS = Counter()                   # (sport, "made" or "read again"): how often a board's own side of the matching was worked out (admin page)
 BARE = Counter()                    # why a board of a sport with prices went out without one of its price rows -> how often (admin page)
 NEGATIVE_S = 10.0                   # a fail-closed outcome (board returned as it is) is kept this long
 CHANGED_S = 2.0                     # ... except inputs that changed during the build: rebuilt after this long
@@ -526,6 +527,45 @@ def _body_rows(sport, rows, size):
     return old + (prop_lines_all.nearest(new, room, lambda r: len(json.dumps(r, separators=(",", ":"))) + 1) if new else [])
 
 
+def _facts(sport, snap, body, now, watched):
+    """(fixtures, people, meetings) of the whole board, or None: no place to keep them. watched: the meetings are wanted. They hang on the board's rows and on `now` alone, and on
+    `now` only through "this line is not locked yet" (quote_identity._anchor). So they stand until the first lock that is still ahead,
+    and a clock that went back starts anew. Every price, its age and its own end are checked at each attach, as before."""
+    index = snap.get("index")
+    if not isinstance(index, Index) or not index:
+        return None
+    named = sport in prop_lines_all.SPORTS and prop_lines_all.on()
+    kept = getattr(index, "facts", None)
+    if kept and kept[0] == (named, watched) and kept[1] <= now < kept[2]:
+        FACTS[sport, "read again"] += 1
+        return kept[3]
+    records, meetings = slim_records(sport, snap, body), None
+    if watched:
+        try:
+            import sleeper_links
+            records, meetings = sleeper_links.watch(sport, records)       # every meeting, locked/started included
+        except Exception:                                   # noqa: BLE001 - the caller goes on without them, as before
+            return None
+    records, until = list(records), float("inf")
+    for lock in {t for r, _ in records if isinstance(r.get("event"), dict) and isinstance(t := r["event"].get("lock_utc"), str)}:
+        try:
+            end = _timestamp(lock)
+        except (ValueError, OverflowError):                 # unreadable: that row is never matched, at any time
+            continue
+        if end > now:
+            until = min(until, end)
+    games = Fixtures(sport, records, now)
+    out = games, prop_lines_all.People(sport, games, records, now) if named and records else None, meetings
+    index.facts = (named, watched), now, until, out
+    FACTS[sport, "made"] += 1
+    return out
+
+
+def state():
+    """For the admin page: why boards went out without their price rows, and how often a board's own side of the matching was made."""
+    return {"without_price_rows": dict(BARE), "board_facts": {f"{s} {what}": n for (s, what), n in FACTS.copy().items()}}
+
+
 def _attach(sport, snap, body, clock, now, data, flags, previous):
     until = now + 45
     stamp, age = _limit(sport, snap)
@@ -546,7 +586,6 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
     more, less, taken = [], [], set()       # price only rows of the cards, those on the board, the lines the others hold
     sleeper = flags[-1]
     if quotes or sleeper or streamed:
-        records, meetings = record_iter(sport, snap, body), None
         # An already-indexed board can establish the meeting history before
         # Sleeper has a publication. Never read an extra board to warm it.
         observe = False
@@ -556,18 +595,23 @@ def _attach(sport, snap, body, clock, now, data, flags, previous):
                 observe = sport in sleeper_extra.leagues()
             except Exception:
                 pass
-        if sleeper or observe:
-            try:
-                import sleeper_links
-                records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
-            except Exception:
-                pass
-        everyone = None
-        if sport in prop_lines_all.SPORTS and prop_lines_all.on():
-            records = list(records)
-        games = Fixtures(sport, records, now)
-        if isinstance(records, list) and records and sport in prop_lines_all.SPORTS and prop_lines_all.on():
-            everyone = prop_lines_all.People(sport, games, records, now)
+        facts = _facts(sport, snap, body, now, bool(sleeper or observe))
+        if facts:
+            games, everyone, meetings = facts
+        else:
+            records, meetings = record_iter(sport, snap, body), None
+            if sleeper or observe:
+                try:
+                    import sleeper_links
+                    records, meetings = sleeper_links.watch(sport, records)   # every meeting, locked/started included
+                except Exception:
+                    pass
+            everyone = None
+            if sport in prop_lines_all.SPORTS and prop_lines_all.on():
+                records = list(records)
+            games = Fixtures(sport, records, now)
+            if isinstance(records, list) and records and sport in prop_lines_all.SPORTS and prop_lines_all.on():
+                everyone = prop_lines_all.People(sport, games, records, now)
         sleeper_listings = None
         if sleeper or observe:
             # Resolve against exactly the same fixture generation as

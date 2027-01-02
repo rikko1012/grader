@@ -361,7 +361,7 @@ def reset():
         _LAG_HAND.clear()
     _LAG.clear()
     _LAG_WANT.clear()
-    LAG_STATS.update(served=0, made=0, errors=0, waited=0, dropped=0, last={})
+    LAG_STATS.update(served=0, made=0, errors=0, waited=0, dropped=0, renewed=0, last={})
     _SLIP_POOL.clear()
     _SLIP_RESERVE.clear()
     _LAST_BANDS.clear()
@@ -3013,6 +3013,39 @@ def _league_snapshot(srv, sport):
     return snapshot(srv) if sport == "cs2" else _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
 
 
+class Replaced(Exception):
+    """A newer board of this sport was published while this one waited for its turn."""
+
+
+ONE_TRIES = 3                           # so often a caller takes up the newer board; then it goes on with the one it has, as before
+
+
+def _one_on():
+    """one-0102 (SCOUT_ONE_PUBLICATION_0102, default on; "0" = as before). A caller that had waited for its turn graded the board it had read
+    before over the grades of the newer one, and the next reader paid for the newer one again: 3 grades for 2 boards. Now it takes up the
+    newer board: its rows, its lists and its grades, all of one publication."""
+    return os.environ.get("SCOUT_ONE_PUBLICATION_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _replaced(sport, snap, *, rows=False, laid=False):
+    """Something newer than what this caller holds is published: another board, or (rows) other index rows under the same bytes, or (laid:
+    the lists laid over an NBA / NFL board, None = there were none) newer lists. No published board at all says nothing."""
+    live = _gen_slot(sport)
+    if not live or live.get("body") is None:
+        return False
+    if live["body"] is not snap.get("body") or rows and live.get("index") is not snap.get("index"):
+        return True
+    if laid is False or sport not in AGED_SPORTS:
+        return False
+    import workspace_listings as wl
+    if sport not in wl.LIVE or not wl.enabled():
+        return False
+    v = wl.LIVE[sport]
+    if laid is not None:
+        return v is None or v.get("body") is not laid.get("body")
+    return bool(v and v.get("body") is not None and v.get("gen") == live.get("gen") and (v.get("at") or 0) <= time.time() < (v.get("stop") or 0))
+
+
 def _ready_board(srv, sport):
     """(board body, its snapshot) of any league beside NBA / NFL as a v3 member reads it; (None, None) with no board. get_board's own
     steps in the same order, each waited for: nobody reads it before it is whole (league_ready)."""
@@ -3023,14 +3056,26 @@ def _ready_board(srv, sport):
         return None, None
     if sport in ("cs2", "lol"):
         snap = dict(snap)                               # their one snapshot slot is overwritten in place by the next build
+    for _ in range(ONE_TRIES - 1 if _one_on() else 0):
+        body = _assemble_ready_board(sport, snap, newest=True)
+        if body is not None:
+            return body, snap
+        newer = _league_snapshot(srv, sport)            # the same read as above: normally the board just published, already in memory
+        if newer is None or background_turn.discovery_deferred():
+            break
+        snap = dict(newer) if sport in ("cs2", "lol") else newer
     return _assemble_ready_board(sport, snap), snap
 
 
-def _assemble_ready_board(sport, snap):
-    """Apply the complete member pipeline to a published snapshot without fetching another one."""
+def _assemble_ready_board(sport, snap, newest=False):
+    """Apply the complete member pipeline to a published snapshot without fetching another one. newest (one-0102): None instead when a newer
+    board was published before this one's turn to be graded came."""
     import workspace_ready
     workspace_ready.phase("grades")
-    body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True)
+    body = grade_every.board_body(sport, _held_body(sport, snap["body"], snap), wait=True,
+                                  **({"still_current": lambda: not _replaced(sport, snap)} if newest else {}))
+    if body is None:
+        return None
     import member_coverage
     workspace_ready.phase("comparison")
     with member_coverage.preparing(sport, snap, None, body, grade_every):
@@ -4719,7 +4764,7 @@ _LAG = {}                               # sport: {"snap": the snapshot its pool 
 _LAG_FLIGHT, _LAG_DUE, _LAG_WANT = {}, deque(), {}
 _LAG_HAND = {}                          # sport: the board the member who started the next pool has just read (no second board read for it)
 _LAG_LOCK, _LAG_TL, _LAG_RUN = threading.Lock(), threading.local(), [None]
-LAG_STATS = {"served": 0, "made": 0, "errors": 0, "waited": 0, "dropped": 0, "last": {}}      # /admin/timings
+LAG_STATS = {"served": 0, "made": 0, "errors": 0, "waited": 0, "dropped": 0, "renewed": 0, "last": {}}      # /admin/timings
 
 
 def lag_on():
@@ -4821,6 +4866,9 @@ def _lag_run(srv):
             snap = _LAG_HAND.pop(sport, None)
         t = time.perf_counter()
         try:
+            if snap is not None and _one_on() and _replaced(sport, snap, rows=True):
+                snap = None                               # one-0102: handed over before the sports ahead of it were made; a newer board is there
+                LAG_STATS["renewed"] += 1
             if snap is None:
                 snap = _sport_snap(srv, sport)
             if snap is not None:
@@ -4959,7 +5007,7 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, vi
     staged = isinstance(sources, _MixedSources) and view_cuts is None and sport in AGED_SPORTS
     got = _lag_pool(srv, sport, snap, table, books) if view_cuts is None else None
     if got is None:
-        got = _slip_pool_of(snap, sport, table, books, srv, staged=staged)
+        got = _slip_pool_of(snap, sport, table, books, srv, staged=staged, **({} if view_cuts is None else {"pinned": True}))
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
     if sport in AGED_SPORTS and aged_out_on():
@@ -5127,13 +5175,15 @@ def _leg_record(sport, x):
         return None
 
 
-def _board_mark(srv, sport, snap, laid=None):
+def _board_mark(srv, sport, snap, laid=None, still_current=None):
     """gen-2: the number of the graded board a released sport's pool reads its letters from; None = its own live letters alone (the switch
     is off, or the board could not be graded: a blip never costs a member the sport's own picks)."""
     if not gen_sports.board_on():
         return None
     try:
-        return gen_sports.board_mark(srv, sport, snap, laid)
+        return gen_sports.board_mark(srv, sport, snap, laid, still_current)
+    except Replaced:
+        raise
     except Exception as e:                            # noqa: BLE001
         AUTOBUILD_WARM["errors"] += 1
         print("[gen-2]", sport, "board not graded for the pool:", type(e).__name__, str(e)[:120], flush=True)
@@ -5174,7 +5224,30 @@ def _staged_receipt(sport, snap, listing):
     return id(live), id(listing), at, read, stop, due, _gen_publication((sport,))
 
 
-def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False):
+def _newest_board(make):
+    """one-0102: a pool is made from the newest published board. Whoever waited (for the lists, for the pool lock, for the grader) while a
+    newer one came in reads that one, as a member who asks now does (every age and expiry rule of the board applies), into the caller's
+    own private snapshot, so the legs, the grades and the receipt name one board. pinned: this answer belongs to the very boards it was
+    asked for (a saved view). staged: a build over several sports joins a newer pool by its own stricter rule below, or is refused."""
+    @functools.wraps(make)
+    def pool(snap, sport, table, books_out=None, srv=None, *, staged=False, pinned=False):
+        for _ in range(ONE_TRIES - 1 if _one_on() and not pinned and not staged else 0):
+            try:
+                return make(snap, sport, table, books_out, srv, newest=True)
+            except Replaced:
+                LAG_STATS["renewed"] += 1
+                live = _gen_slot(sport) if srv is None else _sport_snap(srv, sport)
+                if not live or live.get("body") is None:
+                    break
+                live, keep = dict(live), {k: snap[k] for k in ("_selection",) if k in snap}
+                snap.clear()
+                snap.update(live, **keep)
+        return make(snap, sport, table, books_out, srv, staged=staged)
+    return pool
+
+
+@_newest_board
+def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False, newest=False):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     def receipt(source, listing, mark):
         grade = grade_every._OUT.get((sport, None))
@@ -5209,10 +5282,14 @@ def _slip_pool_of(snap, sport, table, books_out=None, srv=None, *, staged=False)
             if books_out is not None:
                 books_out.update(hit[4])
             return _pool_result(sport, snap, hit)
+        lists = laid if gen_sports.board_on() else False
+        if newest and _replaced(sport, snap, rows=True, laid=lists):
+            raise Replaced()
+        check = (lambda: not _replaced(sport, snap, laid=lists)) if newest else None
         recs, rows, books, laps = [], [], {}, [t_in, time.perf_counter()]
         index = snap.get("index") or {}
         canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
-        made = gen_sports.board_mark(srv, sport, snap) if sport in NEW_SPORTS else _board_mark(srv, sport, snap, laid)
+        made = gen_sports.board_mark(srv, sport, snap, None, check) if sport in NEW_SPORTS else _board_mark(srv, sport, snap, laid, check)
         stamp = receipt(snap, laid, made) if staged else None
         laps.append(time.perf_counter())
         empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731

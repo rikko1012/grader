@@ -7668,6 +7668,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/self_audit.json" and self.authed(q.get("token")):   # sa-1221: holds + last run, owner only
                 return self.send(200, dict(__import__("self_audit").status(), every_prop=__import__("grade_every").state(),
+                                           price_rows=__import__("supplemental_quotes").state(),
                                            app_lists=__import__("workspace_listings").state(),
                                            boards_ready=__import__("workspace_ready").state(sys.modules[__name__]),
                                            leagues_ready=__import__("league_ready").state(),

@@ -6,7 +6,9 @@ stat and period are already identified by the sport's own board.
 """
 from __future__ import annotations
 
+import marshal
 import math
+import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -164,6 +166,31 @@ def record_iter(sport, snap, body):
                 yield r, item if sport == "lol" else (item.get("offer") or {})
         except (ValueError, TypeError, AttributeError):
             continue
+
+
+class Index(dict):
+    """The rows of one published NBA / NFL board by (app, line id): an ordinary dict to everybody. facts-0102: what the price comparison
+    reads from all of them (supplemental_quotes._facts) is worked out once and lies on this very object, so it ends with the board: no
+    list of boards somewhere else that could keep an old one in memory."""
+    __slots__ = ("facts",)
+
+
+def published(index):
+    """The index of a board that is published now. Nobody writes into it from here on.
+    SCOUT_QUOTE_FACTS_0102=0: a plain dict, and every comparison reads the whole board again, as before."""
+    on = os.environ.get("SCOUT_QUOTE_FACTS_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+    return Index(index) if on else index
+
+
+_READ = ("sport", "key", "event", "player", "market", "state", "exchange_only", "inventory_only", "view_only")
+
+
+def slim_records(sport, snap, body):
+    """record_iter with only the parts Fixtures, sleeper_links.watch, prop_lines_all.People and a comparison row read. Equal parts are one
+    object (a game and a player lie on dozens of lines): 9 MB at the most for an NFL board, 4 of them kept, where the whole records took 134."""
+    same, text = {}.setdefault, marshal.dumps
+    for r, raw in record_iter(sport, snap, body):
+        yield {k: same(text(v, 2), v) if v.__class__ is dict else v for k in _READ if (v := r.get(k, _READ)) is not _READ}, raw
 
 
 def _timestamp(x):

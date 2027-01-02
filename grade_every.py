@@ -3743,6 +3743,7 @@ _SERIAL = itertools.count(1)
 CARDS_KEEP, PAGES_KEEP, TAB_KEEP_S = 200, 24, 900
 _BUSY = set()
 STATS = {"built": 0, "ms": 0.0, "rows": 0, "graded": 0, "errors": 0}
+WORK = {}                            # sport -> {why a copy was graded (_cause), or "card lines index": [how often, processor seconds]}: admin page only
 SERVE_OLD_S = 90                     # while a new board is graded (about a second) members keep the last one, at most this much longer
 
 
@@ -4358,7 +4359,57 @@ def _failure_count(key, body):
     return (last.get("failures", 0) if last.get("src") is body else 0) + 1
 
 
+def _cause(key, body):
+    """Why this copy is made, in the admin page's words. Nothing is decided by it. "older board": the published board was graded already and
+    somebody who still holds an earlier one has it graded again (with a held line on the sport this cannot be told: it counts as new bytes)."""
+    sport, book = key
+    if book is not None:
+        return "price rows only" if book == "+" else "app tab"
+    hit = _OUT.get(key)
+    if not hit:
+        return "first"
+    if hit["src"] is not body:
+        import spent
+        snap = spent._snap(sport) or {}
+        live = snap.get("body")
+        if sport in ("nba", "nfl"):
+            import workspace_listings
+            laid = workspace_listings.LIVE.get(sport)
+            if laid and laid.get("gen") == snap.get("gen") and laid.get("body") is not None:
+                live = laid["body"]
+        return "older board" if live is not None and hit["src"] is live else "new bytes"
+    if hit.get("failures"):
+        return "after an error"
+    if "listing_panel" in hit:
+        import nfl_listing_prices as lp
+        if lp.token(time.time(), sport) != hit["listing_panel"]:
+            return "price panel"
+    ends = hit.get("funding") or {}
+    if time.time() >= min(ends.get(k, math.inf) for k in ("exchange_until", "alternate_until", "donor_until", "poll_until", "until")):
+        return "clock ended"
+    return "source or switch"
+
+
+def count_work(sport, why, cpu=0.0):
+    with _LOCK:
+        kept = WORK.setdefault(sport, {}).setdefault(why, [0, 0.0])
+        kept[0] += 1
+        kept[1] += cpu
+
+
 def _make(key, body, cut=0, hold_rev=0, checkpoint=None):
+    """_make_now, counted by its cause."""
+    try:
+        why = _cause(key, body)
+    except Exception:                                        # noqa: BLE001 - a counter never costs a board
+        why = "not known"
+    t = time.thread_time()
+    out = _make_now(key, body, cut, hold_rev, checkpoint)
+    count_work(key[0], why if out is not None else "stopped halfway", time.thread_time() - t)
+    return out
+
+
+def _make_now(key, body, cut=0, hold_rev=0, checkpoint=None):
     """cut: only what comes after this byte can hold price-only rows (the board before it is graded already)."""
     sport, book = key
     period_switch = (sport, derived_forecast.state(sport)) if sport in period_forecast.STATS else None
@@ -4721,6 +4772,7 @@ def board_body(sport, body, book=None, wait=False, cut=0, hold_rev=0, *, still_c
         if still_current is not None and not still_current():
             # Another grading pass can publish a replacement while this card
             # waits. Never spend a full pass overwriting it with the old board.
+            count_work(sport, "replaced while waiting, not made")
             return None
         # Never poll a pinned player or a tab at every row checkpoint.
         if isinstance(still_current, CardCheck):
@@ -5395,7 +5447,9 @@ def receipt(sport, payload, rec=None):
 
 def state():
     """For the admin page: is it on, how many rows it graded and how long the last copy took."""
-    return {"version": VERSION, "on": enabled(), **STATS,
+    with _LOCK:
+        work = {s: {why: {"n": n, "cpu_s": round(cpu, 2)} for why, (n, cpu) in w.items()} for s, w in WORK.items()}
+    return {"version": VERSION, "on": enabled(), **STATS, "work": work,
             "boards": {f"{s}{'/' + b if b else ''}": {"graded": v["n"], "age_s": round(time.time() - v["at"]),
                         **({"consecutive_failures": v["failures"], "retry_in_s": max(0, math.ceil(v["retry_at"] - time.monotonic()))}
                            if v.get("failures") else {})}

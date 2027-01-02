@@ -55,13 +55,23 @@ def laid_over(srv, sport, snap):
     return workspace_listings.view(srv, sport, snap)
 
 
-def board_mark(srv, sport, snap, laid=None):
+def board_mark(srv, sport, snap, laid=None, still_current=None):
     """The board's grades, made from this very board (shared with its readers) -> the number they carry, None with the layer off. laid:
-    laid_over's answer when the caller has it already."""
+    laid_over's answer when the caller has it already. still_current (one-0102): asked when this board's turn to be graded comes; wa.Replaced
+    when a newer one was published meanwhile, or when the grades of this moment are not this board's: their number would name other rows."""
     import workspace_api as wa
     body = (laid or laid_over(srv, sport, snap) or snap)["body"]
-    grade_every.board_body(sport, wa._held_body(sport, body, snap), wait=True)
-    return grade_every.mark(sport)
+    held = wa._held_body(sport, body, snap)
+    if still_current is None:
+        grade_every.board_body(sport, held, wait=True)
+        return grade_every.mark(sport)
+    out = grade_every.board_body(sport, held, wait=True, still_current=still_current)
+    if out is None:
+        raise wa.Replaced()
+    kept, number = grade_every._OUT.get((sport, None)) or {}, grade_every.mark(sport)
+    if number is not None and (kept.get("id") != number or kept.get("src") is not held):
+        raise wa.Replaced()
+    return number
 
 
 def row_of(sport, x):

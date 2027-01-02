@@ -616,7 +616,7 @@ def _streamed(sport, s, now, out):
 def index(srv, sport):
     """The sport's index, one build every TTL s for every member (single flight, last copy served while the next is built)."""
     def compute():
-        now = time.time()
+        now, cpu = time.time(), time.thread_time()
         recs, s = wb.records(srv, sport)
         if recs is None:
             return 503, b""
@@ -627,6 +627,7 @@ def index(srv, sport):
         built = collect(srv, sport, recs, s, time.time() if sport in we.MARKET_SPORTS else now)
         with _LOCK:
             _IDX[sport] = (built, now)
+        grade_every.count_work(sport, "card lines index", time.thread_time() - cpu)
         return 200, str(now).encode()
     key = ("ws_card_books", sport)
     if getattr(_BACKGROUND, "preparing", False) and hasattr(srv, "shared_refresh"):
