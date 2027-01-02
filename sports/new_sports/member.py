@@ -117,6 +117,9 @@ VARIANTS = ("standard",)            # the only variants the new-sport collectors
 SETTLE_IDS_MAX = 40
 HISTORY_MAX = 20
 REPORT = "member-runs.jsonl"
+RUSHED_SWITCH = "SPORTS_NHL_KEEP_WHOLE_0102"     # "0" = every finished pass is written, as before
+RUSHED_ROWS = 100
+RUSHED_AGE_S = 90
 STATUS_NAME = "member-status.json"        # per sport, read like capture_health reads quote-status.json (checked_at = epoch s)
 REPORT_MAX_BYTES = 1024 * 1024
 OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
@@ -1344,6 +1347,27 @@ def write(path, doc):
     return len(data)
 
 
+def _rushed(root, sport, doc, now, env):
+    """A hockey pass which ran out of time may not replace a whole one which still holds.
+
+    Live 2027-01-02 00:34Z: a final had come in, every player was read again, and the pass left 950 of 1,362 quotes without
+    their games. It replaced a file of 68 s in which only 60 were missing. Keep that file, as if this pass were late: prices have
+    their own refresh, every clock in it goes on, and past RUSHED_AGE_S the next pass is written whatever it lacks."""
+    if sport != "nhl" or env.get(RUSHED_SWITCH, "1") == "0":
+        return False
+    short = doc["counts"].get("nhl_pp_time_deferred") or 0
+    if short < RUSHED_ROWS:
+        return False
+    last = _load_snapshot(root, sport, cache=False)
+    try:
+        return (0 < (now - _instant(last["built_at"])).total_seconds() <= RUSHED_AGE_S
+                and short >= (last["counts"].get("nhl_pp_time_deferred") or 0) + RUSHED_ROWS
+                and last["counts"]["nhl_pp_logs"] > doc["counts"]["nhl_pp_logs"]
+                and {k: v["state"] for k, v in last["feeds"].items()} == {k: v["state"] for k, v in doc["feeds"].items()})
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def run(root=None, *, now=None, env=None, sports=None, **kw):
     """One background pass over the sports. Switch off -> {"status": "disabled"}, nothing created or written."""
     env = os.environ if env is None else env
@@ -1409,6 +1433,11 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                             **({"college_proofs": college_proofs} if college_proofs is not None else {}),
                             **({"cbb_proofs": cbb_proofs} if cbb_proofs is not None else {}),
                             **({"nhl_proofs": proofs} if proofs is not None else {}))
+            if _rushed(root, sport, doc, now, env):
+                report["sports"][sport] = {"status": "ok", "rows": len(doc["rows"]), "built_at": doc["built_at"],
+                                           "counts": dict(doc["counts"], nhl_kept_last=1)}
+                del doc
+                continue
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
