@@ -26,6 +26,7 @@ import json
 import re
 
 import landing_1223
+import landing_craft
 import landing_multi2 as m2
 import landing_v3
 import plans
@@ -236,13 +237,14 @@ def build(srv, ak, off=frozenset()):
         raise ValueError("no sports to name")
     a, b = ANGLES.get(ak, DEFAULT)
     new = landing_1223.flag_on()
+    craft_css = landing_craft.start_css() if new else ""
     big, row, n = _quotes(esc, off)
     avg, reviews_n, read = seo.WHOP_RATING or ("", "", "")
     fill = {
         "TITLE": esc(f"Prop Grader · {a} {b}"), "URL": esc(seo.base() + seo.START_PATH), "BASE": esc(seo.base()), "ANGLE": ak,
         "DESC": esc("Prop Grader shows the projection, the model estimate, the grade and the reasons behind a player stat line. "
                     f"{count(len(strip))} sports, one membership."),
-        "CSS": _file("CSS"), "JS": _file("JS"), "H1_A": esc(a), "H1_B": esc(b), "SUB": esc(sub_line(strip) if new else SUB),
+        "CSS": _file("CSS") + ("\n" + craft_css if craft_css else ""), "JS": _file("JS"), "H1_A": esc(a), "H1_B": esc(b), "SUB": esc(sub_line(strip) if new else SUB),
         "AVG": esc(avg), "REVIEWS_N": esc(reviews_n), "READ": esc(read).replace(" ", "&nbsp;"),
         "PROOF_LABEL": "The rating on Whop" if seo.WHOP_RATING else "A review",
         "JOIN_HERO": _join(esc, p1, url1, "hero", "btn-w", ' id="hero-join"'), "TERMS": _terms(esc, p1),
@@ -260,6 +262,8 @@ def build(srv, ak, off=frozenset()):
     if marks - set(fill) or "{{" in _MARK.sub("", tpl) or "<!--if:" in tpl or "<!--/if:" in tpl:
         raise ValueError(f"start page template: unknown mark or unclosed block {sorted(marks - set(fill))[:5]}")
     out = _MARK.sub(lambda m: fill[m.group(1)], tpl)
+    if craft_css:
+        out = out.replace('<meta name="theme-color" content="#0c30bd">', '<meta name="theme-color" content="#060a12">', 1)
     return _ASSET.sub(lambda m: asset(m.group(1)), out).encode("utf-8")
 
 
@@ -268,5 +272,6 @@ def page(srv, raw=None):
     visitor's angle is never served to another; the body is built once per key (seo._cached, pixel added as on every public page)."""
     ak, off = angle_key(raw), gone(srv)
     key = ("start2", ak, seo.base(), tuple(u for _p, u in _offers(srv)), plans.cache_key(), tuple(m2.sports(landing_v3.sports_on())),
-           seo.WHOP_RATING, seo.DISCORD_MEMBERS, off, tuple(seo._mt(f) for f in FILES.values()), landing_v3.whop_pixel_on(), landing_1223.flag_on())
+           seo.WHOP_RATING, seo.DISCORD_MEMBERS, off, tuple(seo._mt(f) for f in FILES.values()), landing_v3.whop_pixel_on(), landing_1223.flag_on(),
+           landing_craft.flag_on(), landing_craft.start_mtime())
     return ("seo",) + key, seo._cached(key, lambda: landing_v3.pixel_page(build(srv, ak, off)))

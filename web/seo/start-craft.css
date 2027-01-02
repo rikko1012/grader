@@ -1,0 +1,141 @@
+/* Flagship stadium midnight-navy + sapphire/emerald craft layer for /start (SCOUT_LANDING_CRAFT). */
+:root{
+  --bg:#060a12;--s1:#0c1322;--s2:#131d31;--ln:rgba(148,184,255,.11);--ln2:rgba(148,184,255,.2);
+  --tx:#f8fafc;--mu:#9cb0c9;--dim:#6f839e;--ink:#050914;
+  --serif:Georgia,"Iowan Old Style","New York",ui-serif,serif;
+}
+html,body{background:var(--bg);color:var(--tx)}
+
+/* Top bar mark & wordmark */
+.brand{font-size:16.5px;font-weight:700;letter-spacing:-.025em;color:#ffffff}
+.mark{border-radius:8px;box-shadow:0 0 0 1px rgba(147,197,253,.28)}
+
+/* 1. Hero: rich midnight stadium lighting + sapphire studio aura behind the phone */
+.hero{
+  background:
+    radial-gradient(88% 36% at 50% -4%,rgba(37,99,235,.42),transparent 72%),
+    radial-gradient(86% 36% at 50% 80%,rgba(29,78,216,.3),transparent 74%),
+    linear-gradient(180deg,#081124 0%,#060a12 76%);
+}
+.hero::after{
+  background-image:linear-gradient(rgba(147,197,253,.038) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(147,197,253,.038) 1px,transparent 1px);
+  background-size:38px 38px;
+}
+.rate{
+  padding:0 15px;border-radius:999px;
+  background:rgba(15,25,46,.72);border:1px solid rgba(96,165,250,.28);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08);
+  font-size:13.5px;color:#e2ecff;
+}
+.stars{fill:#fbbf24}
+.h1{letter-spacing:-.038em;line-height:1.08;color:#ffffff}
+.h1 .l2{margin-top:.12em}
+/* Luminous sky-sapphire editorial italic serif replaces tilted neon cyan sticker */
+.h1 .blk{
+  rotate:0deg;background:none;box-shadow:none;padding:0;border-radius:0;
+  color:#93c5fd;font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.015em;
+}
+.sub{color:#b0c2d9;font-size:15.5px;line-height:1.5}
+.btn{border-radius:14px;font-weight:700;letter-spacing:-.015em;font-size:16.5px}
+.btn-w,.btn-k{
+  background:linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);color:#ffffff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 16px 38px -10px rgba(37,99,235,.75);
+}
+.btn-o{background:rgba(148,184,255,.07);box-shadow:inset 0 0 0 1px rgba(148,184,255,.24);color:#ffffff}
+.terms{color:#9cb0c9;font-size:13px}
+.try{
+  margin-top:8px;padding:0 17px;border-radius:999px;
+  background:rgba(37,99,235,.12);border:1px solid rgba(96,165,250,.28);
+  color:#dbeafe;font-size:14px;text-decoration:none;
+}
+.try svg{color:#60a5fa}
+.stage::before{
+  background:radial-gradient(closest-side,rgba(37,99,235,.34),rgba(37,99,235,.12) 54%,transparent);
+}
+.panel{box-shadow:0 0 0 1px rgba(147,197,253,.16),0 24px 52px -20px rgba(0,0,0,.9)}
+
+/* 2. Proof: rich warm-gold spotlight over midnight navy */
+.proof{
+  background:radial-gradient(72% 48% at 50% 14%,rgba(251,191,36,.12),transparent 72%),#0a101d;
+  color:#f8fafc;border-block:1px solid rgba(148,184,255,.11);
+}
+.stars-xl{fill:#fbbf24}
+.score{font-size:80px;color:#fbbf24;letter-spacing:-.05em;text-shadow:0 12px 32px rgba(251,191,36,.24)}
+.score-l{color:#ffffff;font-size:18px}
+.score-n{color:#9cb0c9}
+.bigq blockquote{
+  font-family:var(--serif);font-style:italic;font-weight:400;font-size:28px;line-height:1.25;
+  letter-spacing:-.01em;color:#f1f5f9;
+}
+.bigq figcaption,.q figcaption{color:#9cb0c9}
+
+/* 3. Includes, sleek sapphire-accent marquee, steps & plan cards */
+.incl{background:radial-gradient(78% 28% at 50% 0%,rgba(37,99,235,.2),transparent 74%),#060a12}
+h2{font-size:clamp(26px,7vw,34px);letter-spacing:-.035em;color:#ffffff}
+h2 .hi{color:#93c5fd;font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.01em}
+.tape{
+  background:linear-gradient(90deg,#0c1528,#11203d 50%,#0c1528);
+  color:#dbeafe;border-block:1px solid rgba(96,165,250,.22);
+  font-size:16px;font-weight:650;letter-spacing:.02em;padding:11px 0;
+}
+.run span::after{width:5px;height:5px;border-radius:50%;background:#60a5fa;opacity:.7;rotate:0deg}
+.sum li{font-size:17px;font-weight:700;color:#ffffff}
+.sum-n{color:#9cb0c9}
+.steps li::before{
+  background:rgba(37,99,235,.18);color:#93c5fd;border:1px solid rgba(96,165,250,.45);
+  font-size:14px;font-weight:700;
+}
+.steps b{color:#ffffff}
+.steps span{color:#9cb0c9}
+.blk-s{
+  background:rgba(37,99,235,.22);color:#93c5fd;
+  box-shadow:inset 0 0 0 1px rgba(96,165,250,.42);border-radius:999px;padding:6px 12px;font-size:11.5px;
+}
+.plan{border-radius:18px}
+.plan-a{
+  background:radial-gradient(94% 82% at 50% 0%,rgba(37,99,235,.32),transparent 72%),linear-gradient(168deg,#12203b,#0c1426);
+  box-shadow:inset 0 1px 0 rgba(191,219,254,.3),inset 0 0 0 1.5px rgba(96,165,250,.65),0 26px 56px -22px rgba(37,99,235,.48);
+}
+.plan-b{background:linear-gradient(168deg,#101828,#0b111e);box-shadow:inset 0 0 0 1px rgba(148,184,255,.14)}
+.price b{font-size:38px;color:#ffffff;font-variant-numeric:tabular-nums}
+.price{color:#9cb0c9}
+
+/* 4. Grades & 5. Check: midnight arena depth with vivid A+/B grade accents */
+.grades{background:radial-gradient(74% 38% at 50% 42%,rgba(37,99,235,.16),transparent 74%),#090f1c;border-top:1px solid rgba(148,184,255,.1)}
+.g-a .big{color:#4ade80;text-shadow:0 8px 26px rgba(74,222,128,.25)}
+.g-b .big{color:#60a5fa;text-shadow:0 8px 26px rgba(96,165,250,.25)}
+.g-l .big{color:#cbd5e1}
+.say{color:#a3b6ce}
+.check{background:#060a12;border-top:1px solid rgba(148,184,255,.1)}
+.lede{color:#a3b6ce}
+.bub{background:#10192b;box-shadow:inset 0 0 0 1px rgba(148,184,255,.18);color:#e2ecff}
+.bub-r{
+  background:linear-gradient(180deg,#3b82f6,#2563eb);color:#ffffff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 14px 30px -8px rgba(37,99,235,.65);
+}
+
+/* 6. Quotes & Closing CTA */
+.words{
+  background:radial-gradient(74% 48% at 50% 85%,rgba(37,99,235,.22),transparent 74%),#0a101d;
+  color:#f8fafc;border-top:1px solid rgba(148,184,255,.11);
+}
+.q+.q{border-top:1px solid rgba(148,184,255,.1)}
+.q blockquote{font-family:var(--serif);font-style:italic;font-weight:400;font-size:21px;line-height:1.38;color:#f1f5f9}
+.last .terms{color:#9cb0c9}
+.last .try{color:#dbeafe;background:rgba(37,99,235,.12);border:1px solid rgba(96,165,250,.28)}
+.close-a{color:#cbd5e1}
+.close-a b{color:#93c5fd;text-decoration-color:rgba(147,197,253,.45)}
+
+/* Footer & Sticky Dock */
+.foot{background:#04070d;box-shadow:inset 0 1px 0 rgba(148,184,255,.08);color:#9cb0c9}
+html.js .dock{
+  background:rgba(9,15,28,.94);
+  box-shadow:0 -1px 0 rgba(96,165,250,.26),0 -16px 36px -10px rgba(0,0,0,.9);
+}
+.dock-t svg{fill:#fbbf24}
+.btn-dock{min-height:46px;font-size:15px}
+@media (max-width:359px){
+  .score{font-size:66px}
+  .bigq blockquote{font-size:23px}
+}

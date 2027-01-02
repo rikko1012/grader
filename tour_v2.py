@@ -85,6 +85,11 @@ def more_boards() -> bool:
     return os.environ.get("SCOUT_TOUR_SPORTS", "1") != "0"
 
 
+def craft_on() -> bool:
+    """Matte editorial polish on /tour and the iPhone app tour/plans. SCOUT_TOUR_CRAFT=0 restores the prior sheets byte for byte."""
+    return scout_flags.unless_off("SCOUT_TOUR_CRAFT")
+
+
 @lru_cache(maxsize=1)
 def _has_pay() -> bool:
     return importlib.util.find_spec("pay") is not None
@@ -383,7 +388,7 @@ def _render(sports, apps, files, public: bytes, face: bytes, plans_json: str, ap
                 body = re.sub(r"(?m)^[ \t]*//[^\n]*$", "", body)
         return body
 
-    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css", "tour/genie-app.css", "tour/membership-app.css", "tour/flow-app.css"),
+    fill = {"/*TOUR_CSS*/": code("tour/tour.css", "tour/craft-tour.css", "tour/app.css", "tour/app-replay.css", "tour/compare-app.css", "tour/receipt-app.css", "tour/cover-app.css", "tour/study-app.css", "tour/studio-app.css", "tour/genie-app.css", "tour/membership-app.css", "tour/flow-app.css", "tour/craft-app.css"),
             "/*TOUR_JS*/": code("tour/plans.js", "tour/app.js", "tour/app-replay.js", "tour/compare-app.js", "tour/receipt-app.js", "tour/cover-app.js", "tour/ask-replay.js", "tour/genie-app.js", "tour/flow-app.js", "tour/tour.js"),
             "__HEAD__": APP_HEAD + early_nav if app else SITE_HEAD, "__BAR__": bar,
             "__SCREEN__": SCREEN[app] + (" data-cover" if poster else "") + (" data-full-slip" if full_slip else ""),
@@ -439,11 +444,13 @@ def _build(web_file, app: bool, account=False) -> bytes:
     sports = tuple(s for s in sports if s in landing_multi2.PROPS)     # the sports the home page names, so both say the same number
     apps = tuple(a for a in apps if a[0] not in landing_multi3.lm.DEAD_FEEDS)       # the landing pages' own list
     names = ["tour/tour.html", "tour/tour.css", "tour/tour.js", "tour/plans.js", "tour/day.json"]
+    if craft_on():
+        names.append("tour/craft-tour.css")
     names += ["tour/app.html", "tour/early-app.js", "tour/app.css", "tour/app.js", "tour/app-replay.css", "tour/app-replay.js",
               "tour/compare-app.css", "tour/compare-app.js", "tour/receipt-app.css", "tour/receipt-app.js",
               "tour/cover-app.css", "tour/study-app.css", "tour/cover-app.js", "tour/studio-app.css", "tour/door-face.webp", "tour/door-mark.webp",
               "tour/ask-replay.js", "tour/genie-app.js", "tour/genie-app.css", "tour/membership-app.css",
-              "tour/flow-app.css", "tour/flow-app.js"] if app else []
+              "tour/flow-app.css", "tour/flow-app.js", *(["tour/craft-app.css"] if craft_on() else [])] if app else []
     files = tuple((n, web_file(n)) for n in (*names, *(v[0] for v in INLINE.values())))
     face = web_file("iphone/" + iphone_welcome._PORTRAITS[("nfl", "LAC", "Ladd McConkey")])
     args = (sports, apps, files, web_file("v3/landing-multi3.json"), face, json.dumps(_plans_payload(), separators=(",", ":")),

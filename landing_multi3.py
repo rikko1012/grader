@@ -20,6 +20,7 @@ import landing_multi as lm
 import landing_multi2 as m2
 import home_hero
 import landing_1223
+import landing_craft
 import plans
 
 ROOT = Path(__file__).resolve().parent
@@ -184,7 +185,7 @@ def store_on():
 
 
 def mtimes():                                                           # also part of the key landing_v3.page() keeps its page under
-    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes() + (("store", *(lm._mt(f) for f in _STORE_ASSETS)) if store_on() else ())
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),) + home_hero.mtimes() + landing_1223.mtimes() + (landing_craft.flag_on(),) + landing_craft.mtimes() + (("store", *(lm._mt(f) for f in _STORE_ASSETS)) if store_on() else ())
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -381,8 +382,8 @@ def gap(esc, doc):
 
 
 def _template():
-    every, new = m2.every_line(), landing_1223.flag_on()
-    mt = (mtimes(), home_hero.flag_on(), every, new)
+    every, new, craft = m2.every_line(), landing_1223.flag_on(), landing_craft.flag_on()
+    mt = (mtimes(), home_hero.flag_on(), every, new, craft)
     hit = _CACHE.get("tpl")
     if hit and hit[0] == mt:
         return hit[1]
@@ -396,6 +397,8 @@ def _template():
         text = landing_1223.facts(text)
     if new:                                                             # landing-1223: tour links, order, plan buttons; "0" = the page without them
         text = landing_1223.apply(text, every)
+        if craft:                                                       # landing-craft: matte obsidian editorial layer; "0" = landing-1223 as before
+            text = landing_craft.apply(text)
     if store_on():
         for old, now in STORE:
             text = text.replace(old, now)

@@ -1,0 +1,390 @@
+/* Electric stadium midnight-navy craft upgrade for the iPhone app tour, study, sheets and plans (SCOUT_TOUR_CRAFT). */
+#tour[data-app]{--base:#060a12;--paper:#f8fafc;--mut:#9cb0c9;--dim:#6f839e;background:#060a12}
+#tour[data-app] .sky .grain{opacity:.015}
+#tour[data-app] .sky .up{
+  background:radial-gradient(60% 34% at 50% 100%,rgba(249,115,22,.28),transparent 74%),
+    linear-gradient(0deg,rgba(234,88,12,.14),transparent 44%);
+}
+#tour[data-app] .sky .down{
+  background:radial-gradient(60% 34% at 50% 0,rgba(37,99,235,.34),transparent 76%),
+    linear-gradient(180deg,rgba(37,99,235,.18),transparent 44%);
+}
+#tour[data-app] .sky::after{
+  background:linear-gradient(#060a12,rgba(6,10,18,0) 92px),
+    linear-gradient(rgba(6,10,18,0) calc(100% - 180px),#060a12 calc(100% - 14px));
+}
+
+/* Header: crisp, high-craft, zero clutter */
+#tour[data-cover][data-stage=door] #top{padding-inline:18px}
+#tour[data-cover][data-stage=door] #top .brand{font-size:15.5px;font-weight:700;letter-spacing:-.025em;gap:8px}
+#tour[data-scene=door] .brand img{width:24px;height:24px;border-radius:6px;box-shadow:0 0 0 1px rgba(147,197,253,.24)}
+#tour[data-app] #skip{color:#e2ecff;font-weight:600;font-size:13.5px}
+#tour[data-app] #skip::after{opacity:.65;color:#60a5fa;border-width:1.5px 1.5px 0 0;width:5px;height:5px;margin-left:5px}
+#top .tour-about{color:#9cb0c9}
+#top .ask-open>span{
+  height:32px;padding:0 10px;border-radius:999px;
+  background:rgba(37,99,235,.14);color:#e2ecff;
+  box-shadow:inset 0 0 0 1px rgba(96,165,250,.32);font:600 12.5px/1 var(--body);
+}
+#top .ask-open svg{width:15px;height:15px;color:#60a5fa}
+#top .ask-open:active>span{background:rgba(37,99,235,.28)}
+
+/* Cover opening screen: cinematic stadium spotlight behind athlete, vivid data footer, electric energy */
+#tour[data-cover][data-stage=door]{
+  background:radial-gradient(90% 42% at 50% 24%,rgba(37,99,235,.22),transparent 72%),#060a12;
+}
+#tour[data-cover][data-stage=door] #cover{
+  --trim:#60a5fa;--hue:#2563eb;--wash:#0d2248;--baseplate:#0c1322;--soft:37,99,235;--paper:#eff6ff;
+  --ticket:clamp(66px,16.5vw,72px);
+}
+#tour[data-cover][data-stage=door] #cover[data-sport=nfl]{
+  --trim:#34d399;--hue:#059669;--wash:#0a2a22;--baseplate:#0b171b;--soft:16,185,129;--paper:#ecfdf5;
+}
+#tour[data-cover][data-stage=door] #cover[data-sport=cs2]{
+  --trim:#fb923c;--hue:#ea580c;--wash:#31160d;--baseplate:#1a1012;--soft:249,115,22;--paper:#fff7ed;
+}
+#tour[data-cover]:not([data-expanded]) #cover .arena{
+  --bounds:clamp(18px,5.2vw,28px);
+  margin:clamp(8px,2dvh,16px) var(--bounds) 0;
+  min-height:clamp(206px,min(68vw,36dvh),280px);
+  max-height:min(86vw,42dvh,348px);
+  border-radius:20px;background:#0b1220;
+  box-shadow:0 24px 56px -12px rgba(0,0,0,.78),0 0 64px -18px rgba(var(--soft),.45);
+}
+#cover .arena:before,#cover .arena:after{display:none}
+#cover .arena .backlight{
+  background:
+    radial-gradient(66% 74% at 78% 34%,rgba(var(--soft),.52),transparent 68%),
+    radial-gradient(50% 60% at 14% 12%,rgba(var(--soft),.18),transparent 68%),
+    linear-gradient(155deg,#13213c 0%,#0b1221 56%,#080d18 100%);
+}
+#cover .arena .backlight:before,#cover .arena .backlight:after{display:none}
+#cover .backlight svg{opacity:.14;stroke:#93c5fd;stroke-width:1.35}
+#cover[data-sport=nfl] .backlight svg{stroke:#6ee7b7}
+#cover[data-sport=cs2] .backlight svg{stroke:#fdba74}
+#cover .arena .foil{
+  background:linear-gradient(132deg,rgba(255,255,255,.09) 0%,transparent 34%);
+  box-shadow:inset 0 0 0 1px rgba(var(--soft),.34),inset 0 1px 0 rgba(255,255,255,.22);
+}
+#cover .arena .shade{
+  background:linear-gradient(to top,#0c1322 0%,rgba(12,19,34,.58) calc(var(--ticket) + 12px),transparent calc(var(--ticket) + 54px));
+}
+#cover[data-sport] .arena .athlete:not([hidden]){
+  left:76%;height:calc(97% - var(--ticket));max-height:86cqw;
+  bottom:calc(var(--ticket) - 2px);filter:drop-shadow(0 12px 26px rgba(0,0,0,.62));
+}
+#cover[data-sport=nfl] .arena .athlete:not([hidden]){left:78%;height:calc(94% - var(--ticket));max-height:82cqw}
+#cover[data-sport=cs2] .arena .athlete:not([hidden]){left:75%}
+#cover .arena .film{
+  left:16px;top:14px;font:600 11px/1.2 var(--body);letter-spacing:.05em;text-transform:uppercase;
+  color:#bfd7f7;opacity:.92;gap:5px;
+}
+#cover .arena .film svg{width:12px;height:12px;color:var(--trim)}
+#tour[data-cover] #cover .arena .card-grade{left:calc(16px + 68px);top:0;height:44px}
+#cover .card-grade span{
+  height:27px;padding:0 9px 0 11px;border-radius:999px;font:650 12px/1 var(--body);
+  color:#ffffff;background:rgba(8,14,26,.76);
+  box-shadow:inset 0 0 0 1px rgba(var(--soft),.55),0 4px 14px rgba(0,0,0,.35);
+}
+#cover .card-grade svg{width:12px;height:12px;color:var(--trim)}
+#cover .card-grade:active span{background:rgba(var(--soft),.34)}
+#cover .arena .surname{
+  left:16px;top:calc((100% - var(--ticket)) * .57);
+  font-size:clamp(24px,min(11.6cqw,(100cqh - var(--ticket)) * .23),42px);
+  letter-spacing:-.035em;
+}
+#cover[data-sport=nfl] .arena .surname{font-size:clamp(21px,min(9.6cqw,(100cqh - var(--ticket)) * .205),35px)}
+#cover[data-sport=cs2] .arena .surname{font-size:clamp(26px,min(13.8cqw,(100cqh - var(--ticket)) * .28),45px)}
+#cover .arena .surname small{
+  color:var(--trim);font:700 11px/1.25 var(--body);letter-spacing:.07em;text-transform:uppercase;margin:0 0 5px;
+}
+#cover .arena .surname b{text-shadow:0 4px 18px rgba(0,0,0,.55)}
+#cover .arena .surname b:first-child:not(:only-child){font-weight:600;color:#dbeafe;letter-spacing:-.025em;margin-bottom:.14em}
+#cover .arena .surname span{color:#cbd8ea;font:550 12.5px/1.25 var(--body);margin-top:6px}
+#cover .arena .sample{
+  border-radius:0 0 20px 20px;padding:0 15px;column-gap:11px;row-gap:2px;
+  background:linear-gradient(95deg,rgba(var(--soft),.18),#0f1625 56%,#0d1422);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12);
+}
+#cover .arena .sample:active{background:#18243a}
+#cover .sample .stamp{
+  width:38px;height:38px;border-radius:10px;
+  background:linear-gradient(155deg,rgba(var(--soft),.34),rgba(var(--soft),.16));color:#ffffff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 0 0 1.25px var(--trim),0 6px 16px -6px rgba(var(--soft),.6);
+  font:800 19px/1 var(--athlete);letter-spacing:-.02em;
+}
+#cover .sample .stamp.compact{font:700 12.5px/1 var(--body);padding:0 7px;width:auto;min-width:42px}
+#cover .sample b{font:700 15px/1.2 var(--athlete);letter-spacing:-.02em;color:#ffffff}
+#cover .sample .rightnote b{color:var(--trim);font:800 16px/1.2 var(--athlete);font-variant-numeric:tabular-nums}
+#cover .sample .rightnote small{color:#a3b6ce;font-size:11.5px;font-weight:500}
+#cover .sample .market,#cover .sample .estimate{color:#a3b6ce;font:500 12.5px/1.25 var(--body);--lg:15px}
+#cover .sample .estimate{color:#e2ecff;font-variant-numeric:tabular-nums}
+
+/* Sport pills: elevated sapphire-tinted switcher */
+#tour[data-cover] #cover .editions{
+  isolation:isolate;margin:14px auto 0;padding:0 4px;gap:2px;border-radius:13px;
+  background:#0c1322;box-shadow:inset 0 0 0 1px rgba(148,184,255,.12);
+}
+#cover .editions button{z-index:0;height:44px;padding:0 11px;min-width:46px;font:600 13px/1 var(--body);color:#9cb0c9;gap:5px;letter-spacing:-.01em}
+#cover .editions button svg{width:14px;height:14px;stroke-width:1.7}
+#cover .editions button[aria-pressed=true]{color:#ffffff}
+#cover .editions button[aria-pressed=true]:before{
+  inset:5px 0;border-radius:9px;
+  background:linear-gradient(180deg,rgba(var(--soft),.34),rgba(var(--soft),.18));
+  box-shadow:inset 0 0 0 1px rgba(var(--soft),.62);
+}
+
+/* Editorial hook: vibrant crisp headline + luminous italic serif */
+#tour[data-cover] #cover[data-sport] .copy{margin:clamp(16px,2.8dvh,26px) 20px clamp(14px,2.6dvh,24px);gap:10px}
+#tour[data-cover] #cover .copy .hook{
+  font:800 clamp(25px,6.8vw,30px)/1.12 var(--athlete);letter-spacing:-.035em;color:#ffffff;
+}
+#tour[data-cover] #cover .copy .hook em{
+  display:block;margin-top:2px;font-family:var(--serif);font-style:italic;font-weight:400;
+  letter-spacing:-.01em;color:var(--trim);
+}
+
+/* Dock CTAs: magnetic cobalt-sapphire button on cover & plans; crisp #eff6ff preserved on #in.aback */
+#tour[data-cover][data-stage=door] #dock{
+  background:linear-gradient(180deg,rgba(6,10,18,0),#060a12 22%);box-shadow:none;
+  padding:10px clamp(18px,5.2vw,28px) 2px;
+}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta{
+  height:52px;border-radius:14px;font:700 16px/1.1 var(--body);letter-spacing:-.01em;
+  color:#ffffff;background:#2563eb linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 32px -8px rgba(37,99,235,.72);
+}
+#tour[data-cover][data-stage=door]:not([data-expanded]) #dock .acts .cta:after{width:7px;height:7px;border-width:2px 2px 0 0}
+#tour #dock .member-access{
+  border-top:1px solid rgba(148,184,255,.1);gap:14px;min-height:46px;margin:6px 0 4px;
+}
+#tour .member-reviews{color:#d3e0f2;font:500 13.5px/1.1 var(--body)}
+#tour .member-reviews>span{color:#fbbf24;font-size:14.5px;margin-right:4px}
+#tour #dock .member-reviews:after{border-right:1px solid rgba(148,184,255,.18)}
+#tour[data-app] #dock .member-access .have b{color:#93c5fd;font-weight:650}
+@media(max-height:685px){
+  #tour[data-cover] #cover[data-sport] .copy{margin-block:11px 11px}
+  #tour[data-cover]:not([data-expanded]) #cover .arena{margin-top:6px;min-height:192px}
+  #tour[data-cover] #cover .editions{margin-top:8px}
+}
+@media(max-width:359px){
+  #tour[data-cover] #cover .editions{padding:0 2px}
+  #cover .editions button{padding:0 7px;min-width:42px;font-size:12px}
+  #tour[data-cover] #cover .copy .hook{font-size:22px}
+}
+
+/* Breakdown / Inspect: vivid emerald/rose bars + luminous stadium card */
+#tour[data-cover][data-expanded] #cover .inspect{
+  background:radial-gradient(90% 240px at 20% 0,rgba(37,99,235,.16),transparent 75%),#060a12;
+  padding:0 18px 22px;
+}
+#tour[data-cover][data-expanded] .inspect:before{
+  margin:0 -18px -49px;background:rgba(6,10,18,.94);border-bottom:1px solid rgba(148,184,255,.1);
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .dossier:after{display:none}
+#tour[data-cover][data-expanded] #cover .dossier{--f:44px;padding:16px 0 14px;gap:12px}
+#tour[data-cover][data-expanded] #cover .dossier .face{box-shadow:0 0 0 1.5px rgba(96,165,250,.48)}
+#tour[data-cover][data-expanded] #cover .dossier b{font:700 clamp(19px,5vw,22px)/1.18 var(--athlete);letter-spacing:-.03em}
+#tour[data-cover][data-expanded] #cover .dossier small{font-size:13px;color:#9cb0c9}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines{
+  background:#0c1322;box-shadow:inset 0 0 0 1px rgba(148,184,255,.12);border-radius:12px;padding:3px;
+}
+#tour[data-cover][data-expanded] #cover .lines button{min-height:44px;font:600 13.5px/1 var(--body);color:#9cb0c9;border-radius:9px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .lines button[aria-pressed=true]{
+  color:#ffffff;background:linear-gradient(180deg,#2563eb,#1d4ed8);box-shadow:inset 0 1px 0 rgba(255,255,255,.25);
+}
+#tour[data-cover][data-expanded] #cover .form-head{margin:18px 0 10px}
+#tour[data-cover][data-expanded] #cover .form-head b{font:700 15.5px/1.25 var(--athlete);letter-spacing:-.02em;color:#f8fafc}
+#tour[data-cover][data-expanded] #cover .form-head .hint{color:#9cb0c9;font-size:12px}
+#tour[data-cover][data-expanded] #cover .form-head .hint svg{color:#60a5fa}
+#tour[data-cover][data-expanded] #cover .histogram{
+  height:clamp(146px,38vw,178px);
+  background:linear-gradient(0deg,rgba(148,184,255,.18) 1px,transparent 1px) 0 100%/calc(100% - 35px) 100% no-repeat;
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram:before{
+  background:repeating-linear-gradient(0deg,rgba(148,184,255,.07) 0 1px,transparent 1px 25%);
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i{
+  --tone:#4ade80;background:linear-gradient(180deg,#4ade80,#16a34a);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px -6px rgba(34,197,94,.45);border-radius:5px 5px 1px 1px;
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.above{
+  --tone:#fb7185;background:linear-gradient(180deg,#fb7185,#e11d48);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 6px 16px -6px rgba(244,63,94,.4);
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.tie{
+  --tone:#cbd5e1;background:#334155;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i.past{
+  --tone:#64748b;background:#1d283a;box-shadow:none;
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram i b{
+  background:#060a12;font-size:12px;font-weight:700;
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram .rule{
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.85) 0 5px,transparent 5px 9px);box-shadow:none;
+}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .histogram .rule b{
+  background:#ffffff;color:#050914;border-radius:5px;padding:3px 5px;
+}
+#tour[data-cover][data-expanded] #cover .research .counts{margin:10px 0 16px;font-size:13.5px;color:#dbeafe}
+#tour[data-cover][data-expanded] #cover .verdict{
+  padding:16px;border-radius:16px;
+  background:linear-gradient(155deg,#121c30,#0c1322 72%);
+  box-shadow:inset 0 1px 0 rgba(147,197,253,.18),inset 0 0 0 1px rgba(148,184,255,.12);
+}
+#tour[data-cover][data-expanded] #cover .model b{font:800 clamp(22px,5.6vw,25px)/1.15 var(--athlete);letter-spacing:-.03em;color:#ffffff}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model span:nth-child(2) b{color:#60a5fa}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .model .g{
+  min-width:44px;height:44px;font-size:21px;border-radius:11px;
+  color:#93c5fd;background:rgba(37,99,235,.22);box-shadow:inset 0 0 0 1.25px rgba(96,165,250,.55);
+}
+#tour[data-cover][data-expanded] #cover .grade-scale{margin:14px 0 12px}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale>div:before{height:4px;background:#223047}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale .current:before{background:linear-gradient(90deg,#3b82f6,#60a5fa)}
+[data-app][data-expanded] #cover:is([data-sport=nba],[data-sport=nfl]) .grade-scale:after{
+  top:-4px;height:12px;width:3px;box-shadow:0 0 0 2px #0f1728;background:#ffffff;
+}
+#tour[data-cover][data-expanded] #cover .whygrade{font-size:13.5px;line-height:1.48;color:#cbd8ea}
+#tour[data-cover][data-expanded][data-stage=door] #dock{
+  padding:10px 18px 12px;border-top:1px solid rgba(148,184,255,.1);background:#060a12;
+}
+#tour[data-cover][data-expanded][data-stage=door] #dock .continue-study{
+  min-height:48px;height:48px;border-radius:14px;font:700 15.5px/1.1 var(--body);letter-spacing:-.01em;
+  color:#ffffff;background:linear-gradient(180deg,#3b82f6,#2563eb);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 10px 26px -8px rgba(37,99,235,.6);
+}
+#tour[data-expanded] #cover[data-sport=cs2] .contest{
+  background:linear-gradient(105deg,#132744 0%,#0e1626 50%,#321917 100%);
+  box-shadow:inset 0 0 0 1px rgba(148,184,255,.14);margin:12px 0 18px;
+}
+
+/* Native sheets: crisp obsidian-navy surface, refined sapphire CTA */
+dialog.app-sheet,dialog.build-diff{
+  background:linear-gradient(180deg,#121a2a 0%,#0b101b 100%);color:#f8fafc;border-radius:24px 24px 0 0;
+  box-shadow:inset 0 1px 0 rgba(147,197,253,.2),0 -24px 64px rgba(0,0,0,.78);
+}
+dialog.app-sheet::backdrop,dialog.build-diff::backdrop{background:rgba(3,6,14,.74)}
+.app-sheet.tour-path>header{padding-block:18px 14px;box-shadow:none;border-bottom:1px solid rgba(148,184,255,.1)}
+#tour-path-title{font:700 clamp(19px,5.2vw,22px)/1.18 var(--athlete);letter-spacing:-.025em;max-width:none}
+.path-menu button{min-height:64px;padding:10px 0;gap:12px;border-bottom:1px solid rgba(148,184,255,.09)}
+.path-menu button:active{background:rgba(59,130,246,.08)}
+.path-menu b{font:650 15px/1.22 var(--body);letter-spacing:-.01em;color:#ffffff}
+.path-menu small{font:400 13px/1.38 var(--body);color:#9cb0c9}
+.path-menu span svg{width:22px;stroke:#60a5fa}
+.path-menu button>svg{color:#60a5fa;opacity:.75}
+.path-bottom{padding:12px var(--space) var(--lower);box-shadow:none;border-top:1px solid rgba(148,184,255,.1)}
+.path-bottom button{
+  background:linear-gradient(180deg,#3b82f6,#2563eb);color:#ffffff;
+  border-radius:13px;min-height:48px;font:700 15px/1.1 var(--body);letter-spacing:-.01em;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 10px 26px -8px rgba(37,99,235,.55);
+}
+
+/* Plans / Paywall promo: stadium sapphire spotlight + illuminated selected tier + magnetic CTA */
+#tour[data-neat][data-stage=last] .sky:after{display:none}
+#tour[data-neat][data-stage=last] .sky .down{
+  background:radial-gradient(76% 32% at 50% 0%,rgba(37,99,235,.38),transparent 80%),
+    linear-gradient(180deg,#0c1730 0%,#060a12 46%);
+}
+#tour[data-neat][data-stage=last] #top{
+  height:50px;background:rgba(6,10,18,.9);border-bottom:1px solid rgba(148,184,255,.1);
+}
+#tour[data-neat] #top:before{background:#060a12}
+#tour[data-neat][data-stage=last] .prohead{font:700 15px/1 var(--athlete);letter-spacing:-.02em}
+#tour[data-neat][data-stage=last] #head{padding:20px 18px 0}
+#tour[data-neat][data-stage=last] #head h1{font:800 clamp(24px,6.5vw,29px)/1.12 var(--athlete);letter-spacing:-.035em;color:#ffffff}
+#tour[data-neat][data-stage=last] #head p{margin-top:6px;font-size:14px;line-height:1.45;color:#a3b6ce}
+#tour[data-neat][data-stage=last] #more .gets{margin:14px 0 18px;padding-inline:18px}
+#tour[data-neat][data-stage=last] #more .gets li{
+  min-height:46px;font:500 clamp(13.5px,3.6vw,14.5px)/1.38 var(--body);
+  color:#eaf1fc;letter-spacing:-.008em;gap:10px;
+}
+#tour[data-neat] #more .gets li+li{border-top:1px solid rgba(148,184,255,.09)}
+#tour[data-neat][data-stage=last] .gets svg{color:#34d399;stroke-width:2.1;width:17px;height:17px}
+#tour[data-neat] .plan-try{min-height:44px;padding:11px 0;letter-spacing:-.01em}
+#tour[data-neat] .plan-try svg:last-child{color:#60a5fa;opacity:.75;width:15px}
+#tour[data-neat][data-stage=last] #rails>div{gap:10px;padding-inline:18px}
+#tour[data-app][data-neat][data-stage=last] .stop{
+  min-height:60px;padding:9px 14px 9px 44px;border-radius:15px;
+  background:#0c1322;box-shadow:inset 0 0 0 1px rgba(148,184,255,.14);
+}
+#tour[data-app][data-neat][data-stage=last] .stop[aria-checked=true]{
+  background:linear-gradient(155deg,rgba(37,99,235,.26),rgba(13,22,40,.96) 72%);
+  box-shadow:inset 0 1px 0 rgba(147,197,253,.35),inset 0 0 0 1.5px #3b82f6,0 16px 36px -14px rgba(37,99,235,.48);
+}
+#tour[data-neat][data-stage=last] .stop::after{
+  left:15px;width:18px;height:18px;margin:-9px 0 0;
+  box-shadow:inset 0 0 0 1.5px rgba(148,184,255,.4);
+}
+#tour[data-neat][data-stage=last] .stop[aria-checked=true]::after{
+  box-shadow:inset 0 0 0 5px #3b82f6;background:#ffffff;
+}
+#tour[data-neat][data-stage=last] .stop b{font:700 15.5px/1.25 var(--athlete);color:#ffffff}
+#tour[data-neat][data-stage=last] .stop span{font:800 16.5px/1.25 var(--body);color:#ffffff;font-variant-numeric:tabular-nums}
+#tour[data-neat][data-stage=last] .stop small{font-size:12.5px;color:#9cb0c9!important}
+#tour[data-neat][data-stage=last] .stop em{font-size:12.5px;color:#4ade80!important;font-weight:600}
+#tour[data-app][data-neat][data-stage=last] #dock{padding:16px 18px 4px}
+#tour[data-app][data-neat][data-stage=last] #dock .acts{gap:10px}
+#tour[data-app][data-neat][data-stage=last] #dock .cta{
+  min-height:52px;padding-block:13px;border-radius:14px;font:700 16px/1.15 var(--body);
+  color:#ffffff;background:#2563eb linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 14px 32px -8px rgba(37,99,235,.72);
+}
+#tour[data-neat][data-stage=last] #dock .cta b{font:700 16px/1.15 var(--body);letter-spacing:-.01em}
+#tour[data-app][data-neat][data-stage=last] #dock .plus{
+  min-height:60px;border-radius:14px;padding:10px 10px 11px;gap:4px;
+  background:#0d1424;box-shadow:inset 0 0 0 1px rgba(148,184,255,.16);
+}
+#tour[data-neat][data-stage=last] #dock .plus b{font:650 14px/1.25 var(--body);color:#f1f5f9}
+#tour[data-neat][data-stage=last] #dock .plus small{font-size:12.5px;color:#93c5fd}
+#tour[data-neat][data-stage=last] .fine{color:#8094b0;font-size:12px}
+#tour[data-neat][data-stage=last] .plan-proof{padding:28px 0 18px;margin-top:12px;border-top:1px solid rgba(148,184,255,.1)}
+#tour[data-neat][data-stage=last] .plan-proof:before{margin:0 18px 12px;font:700 17px/1.2 var(--athlete);letter-spacing:-.02em;color:#e2ecff}
+#tour[data-neat] .plan-footer{margin:8px 18px 0;padding-block:22px 18px;border-top:1px solid rgba(148,184,255,.1)}
+.plan-footer blockquote{font:400 18px/1.38 var(--serif);font-style:italic;letter-spacing:0;color:#e2ecff}
+.plan-footer figcaption{font-size:12.5px;color:#9cb0c9}
+
+/* Sign-in screen & intermediate tour scenes (keep #eff6ff computed backgroundColor on .go .cta for welcome-back guard) */
+#tour[data-app] #in{background:#060a12}
+#tour[data-app] #in .light{background:radial-gradient(ellipse 80% 38% at 50% var(--line),rgba(37,99,235,.32),transparent 84%),#060a12}
+#tour[data-app] #in .light:after{display:none}
+#tour[data-app] #in .wire svg{opacity:.38;stroke:#93c5fd}
+#tour[data-app] #in .wire img{box-shadow:0 16px 40px rgba(0,0,0,.7),0 0 0 1px rgba(147,197,253,.28)}
+#tour[data-app] #in .hello h2{font:700 26px/1.18 var(--athlete);letter-spacing:-.03em}
+#tour[data-app] #in .hello p{font-size:14.5px;color:#9cb0c9}
+#tour[data-app] .go .cta{
+  font:700 15.5px/1.15 var(--body);letter-spacing:-.01em;border-radius:14px;
+  background:#eff6ff linear-gradient(180deg,#ffffff,#eff6ff);color:#050914;
+  box-shadow:0 10px 28px -10px rgba(59,130,246,.42);
+}
+#tour[data-app] #dock .cta{
+  font:700 15.5px/1.15 var(--body);letter-spacing:-.01em;border-radius:14px;
+  color:#ffffff;background:#2563eb linear-gradient(180deg,#3b82f6 0%,#2563eb 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 12px 28px -8px rgba(37,99,235,.65);
+}
+:is([data-account=due],[data-account^=apple-]) #tour[data-app] .go #whop{
+  background:#121b2b;color:#f1f5f9;box-shadow:inset 0 0 0 1px rgba(148,184,255,.15);
+}
+#tour[data-app] :is(.panel,.peek){
+  background:linear-gradient(170deg,#11192a,#0b111d);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),inset 0 0 0 1px rgba(148,184,255,.11);
+}
+#tour[data-app]:is([data-builder],[data-stage=board]) #dock{background:#060a12;border-top:1px solid rgba(148,184,255,.1)}
+#tour[data-app]:is([data-builder],[data-stage=board]) #field:before{
+  background:radial-gradient(84% 84% at 50% 0,rgba(37,99,235,.28),transparent 78%);
+}
+#tour[data-app][data-builder] .chip{background:#0d1422;box-shadow:inset 0 0 0 1px rgba(148,184,255,.12)}
+#tour[data-app][data-builder] .chip[aria-pressed=true]{background:rgba(37,99,235,.24);color:#ffffff;box-shadow:inset 0 0 0 1.5px #3b82f6}
+#tour[data-stage=board] .sports{background:#060a12}
+#tour[data-app] .chip[aria-pressed=true]{background:linear-gradient(180deg,#3b82f6,#2563eb);color:#ffffff}
+#tour[data-app] .ask-switch{background:#080d17;border:1px solid rgba(148,184,255,.1)}
+#tour[data-app] .ask-switch button[aria-pressed=true]{background:linear-gradient(180deg,#2563eb,#1d4ed8);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+#tour[data-app] .ask-ideas button{background:#10192a;border-color:rgba(96,165,250,.28);color:#dbeafe}
+#tour[data-app] .ask-replay form{background:#111a2b;box-shadow:inset 0 0 0 1px rgba(96,165,250,.24)}
+#tour[data-app] .ask-replay form button{background:linear-gradient(180deg,#3b82f6,#2563eb);color:#ffffff}
+@media(max-height:640px){
+  #tour[data-neat][data-stage=last] #head{padding-top:10px}
+  #tour[data-neat][data-stage=last] #head h1{font-size:22px}
+  #tour[data-neat][data-stage=last] #more .gets{margin:8px 0 12px}
+  #tour[data-app][data-neat][data-stage=last] .stop{min-height:50px;padding-block:6px}
+}
