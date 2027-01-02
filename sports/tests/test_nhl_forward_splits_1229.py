@@ -107,6 +107,7 @@ def target(doc):
 
 @pytest.mark.parametrize("linked", [False, True])
 def test_worker_reuses_only_current_source_pairs(tmp_path, monkeypatch, linked):
+    monkeypatch.setenv("SCOUT_NHL_PEER_LIFE_0102", "0")
     reads = slate(tmp_path, monkeypatch, linked)
     off = build(tmp_path, on="0")
     original = list(reads)
@@ -234,6 +235,7 @@ def board(tmp_path, monkeypatch):
 @pytest.mark.parametrize("linked", [False, True])
 @pytest.mark.parametrize("units", ["0", "1"])
 def test_real_board_and_open_card_show_only_fresh_period_facts(board, tmp_path, monkeypatch, linked, units):
+    monkeypatch.setenv("SCOUT_NHL_PEER_LIFE_0102", "0")
     clock, snap = board
     monkeypatch.setenv("SCOUT_UNITS_ALL", units)
     slate(tmp_path, monkeypatch, linked)
@@ -317,8 +319,10 @@ def test_reader_rechecks_the_entire_native_group_before_deduplication(board, tmp
     assert not active["index"][UD, row["row_id"]]["rec"]["history"]["l10"]
 
 
+@pytest.mark.parametrize("on, end", [("0", 180), ("1", 298)])
 @pytest.mark.parametrize("linked", [False, True])
-def test_exact_quote_renewal_cannot_extend_original_evidence(tmp_path, monkeypatch, linked):
+def test_exact_quote_renewal_cannot_extend_original_evidence(tmp_path, monkeypatch, linked, on, end):
+    monkeypatch.setenv("SCOUT_NHL_PEER_LIFE_0102", on)
     slate(tmp_path, monkeypatch, linked)
     doc = build(tmp_path)
     tick = NOW.timestamp() + 80
@@ -327,8 +331,8 @@ def test_exact_quote_renewal_cannot_extend_original_evidence(tmp_path, monkeypat
     changed = dict(doc, rows=renewed)
     feed = dict(doc["feeds"][UD], at=at(76))
     get = lambda when: nhl_position.checked_split(target(changed), renewed, feed, when)
-    assert get(tick)[1] == NOW.timestamp() + 180
-    assert not get(NOW.timestamp() + 180)
+    assert get(tick)[1] == NOW.timestamp() + end
+    assert not get(NOW.timestamp() + end)
     side = next(r for r in renewed if r["offer"]["stat"] == "assists")
     side["quote"]["expires_at"] = at(90)
     assert get(tick)[1] == NOW.timestamp() + 90
