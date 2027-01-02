@@ -192,8 +192,11 @@ class Graded:
 
     def again(self, rec, new):
         """The grade wrote this row a second time: that one counts."""
-        o = rec["offer"]
-        had = self.rows.get((o["platform"], o["offer_id"]))
+        try:
+            o = rec["offer"]
+            had = self.rows.get((o["platform"], o["offer_id"]))
+        except Exception:                        # noqa: BLE001 - a row without a name was never noted, and a note never stops a grade
+            return
         if had:
             self.add(rec, new, had[0], had[1])
 
