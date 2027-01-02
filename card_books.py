@@ -47,6 +47,7 @@ _LOCK = threading.Lock()
 _IDX = {}                                        # sport -> (index, built at)
 _EXTRA = {}                                      # (sport, book) -> (body bytes, [line])
 _BOARD = {}                                      # sport -> (records list, snapshot, [(prop key, line)])
+_LISTED = {}                                     # sport -> (grade_every.reads_token, feed states, {(book, line id): (number of its text, prop key, line, until, td)})
 _TAIL = {}                                       # sport -> (tail bytes, [line], read time, extra listing publication)
 TURN_S = 30.0                                     # a background index lets a board pass finish first for at most this long
 _MAKING = set()                                  # sports whose next index is being made behind a kept one
@@ -157,7 +158,114 @@ def _price_kind(book, o):
     return "decimal"
 
 
-def _board(sport, recs, s):
+def graded_on():
+    """SCOUT_CARD_GRADED_0102=0: every line of the board is read again for its card after each grade, as before."""
+    return os.environ.get("SCOUT_CARD_GRADED_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def listed_on():
+    """SCOUT_CARD_LISTED_0102=0: the period rows only the listing view has are unpacked and read again for every index, as before."""
+    return os.environ.get("SCOUT_CARD_LISTED_0102", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+class Graded:
+    """cards-0102: what the board's grade wrote on each row, as far as a card's line prints it: its chances, side, letter and line type. The
+    grade had just worked all of it out, and the index read every row a second time. Kept with that grade (grade_every._OUT) and gone
+    with it. at: the clock the rows were read with. rows: {(book, line id): (where the row stands in the graded body, held_here, line
+    type if the grade named another one, chances, side, letter)}; None = not to be used."""
+    __slots__ = ("at", "rows")
+
+    def __init__(self):
+        self.at, self.rows = 0.0, {}
+
+    def add(self, rec, new, a, b):
+        try:
+            o = rec["offer"]
+            k = o["platform"], o["offer_id"]
+            had = self.rows.get(k, k)
+            self.rows[k] = None                  # two rows under one name, or one that cannot be noted: read again, as before
+            if had is k or had and had[0] == a:
+                self.rows[k] = self._note(rec, new, a, b)
+        except Exception:                        # noqa: BLE001 - the same
+            pass
+
+    def again(self, rec, new):
+        """The grade wrote this row a second time: that one counts."""
+        o = rec["offer"]
+        had = self.rows.get((o["platform"], o["offer_id"]))
+        if had:
+            self.add(rec, new, had[0], had[1])
+
+    @staticmethod
+    def _note(rec, new, a, b):
+        if new["offer"] is not rec["offer"] or new["event"] is not rec["event"] or new["player"] is not rec["player"]:
+            return None
+        s, m, had = new.get("scout") or {}, new["market"], rec["market"]
+        if m is not had and (m.get("stat"), m.get("period")) != (had.get("stat"), had.get("period")):
+            return None
+        side, grade = (s.get("side"), s["grade"]) if s.get("grade") and not s.get("hold") else (None, None)
+        return (a, b, grade_every.held_here(rec), None if m is had else m.get("line_type") or "standard", *_chances(new), side, grade)
+
+
+def _seen_cut(raw):
+    """(the record's bytes before its offer's read time, that time, the bytes after it), or None."""
+    i = raw.find(b'"seen_at":"', max(0, raw.find(b'"offer":{')))
+    j = raw.find(b'"', i + 11) if i >= 0 else -1
+    return None if j < 0 else (raw[:i], raw[i + 11:j].decode("ascii", "replace"), raw[j:])
+
+
+def _noted(sport, r, raw, base):
+    """(this row with what its grade printed on it, until when that stands), or None: then it is read as before. raw: the row's own bytes,
+    which have to be the graded ones, all but the time the app last listed it; None: the graded body is this very board's."""
+    try:
+        return _noted_row(sport, r, raw, base)
+    except Exception:                            # noqa: BLE001 - an odd row is read as before
+        return None
+
+
+def _noted_row(sport, r, raw, base):
+    o = r.get("offer") or {}
+    got = base["cards"].rows.get((o.get("platform"), o.get("offer_id")))
+    if not got or raw == b"":
+        return None
+    a, b, held, kind, po, pu, side, grade = got
+    seen = o.get("seen_at")
+    if raw is not None:
+        src = base["src"]
+        if b - a != len(raw) or not src.startswith(raw, a):
+            mine, theirs = _seen_cut(raw), _seen_cut(bytes(memoryview(src)[a:b]))
+            if not mine or not theirs or mine[::2] != theirs[::2]:
+                return None                      # another number, price, chance or forecast than the one graded
+            seen = theirs[1]
+    until = grade_every.stands_until(sport, r, base, seen, held)
+    if not until:
+        return None
+    return dict(r, scout={"p_over": po, "p_under": pu, "side": side, "grade": grade},
+                **({"market": dict(r["market"], line_type=kind)} if kind is not None else {})), until
+
+
+def _bytes_of(sport, recs, s, base):
+    """How a row of this board is compared with the graded one: a function row -> its bytes (None: no need to), or None where the two
+    cannot be compared (a board read for another hold of the self-audit, or graded from another publication)."""
+    import self_audit
+    c, index, held = wb._PARSED.get(sport), (s or {}).get("index"), self_audit.holds_of(sport)
+    if not c or c[1] is not recs or c[0] is not s.get("body") or c[2] != self_audit.gen():
+        return None
+
+    def at(r):
+        o = r.get("offer") or {}
+        k = o.get("platform"), o.get("offer_id")
+        if held and (str(k[0]), str(k[1])) in held:
+            return b""                           # its parsed copy hides what these bytes say
+        raw = (index.get(k) or {}).get("rec")
+        return raw if isinstance(raw, bytes) else b""
+    if sport in ("nba", "nfl"):
+        return at if isinstance(index, dict) else None
+    return (lambda r: None) if base["src"] is s["body"] and not held else None
+
+
+def _board(sport, recs, s, note_of=None):
+    """note_of: a function row -> _noted() of it, where the grade's own words may stand for a second reading."""
     feeds = (s or {}).get("feeds") or {}
     for r in recs:                               # `recs` is the whole board, so every prop of it has its read (std-1)
         o = r.get("offer") or {}
@@ -166,7 +274,9 @@ def _board(sport, recs, s):
             continue
         if (feeds.get(book) or {}).get("state", "ok") != "ok":
             continue                             # the board hides a feed that is not current; so does the card
-        x = line_of(grade_every.member_row(sport, r), _price_kind(book, o), sport=sport, open_id=f"{sport}|{book}|{o.get('offer_id')}")
+        note = note_of(r) if note_of else None
+        x = line_of(note[0] if note and time.time() < note[1] else grade_every.member_row(sport, r), _price_kind(book, o), sport=sport,
+                    open_id=f"{sport}|{book}|{o.get('offer_id')}")
         if x:
             yield _key(r), x
 
@@ -175,7 +285,10 @@ def _board_lines(sport, recs, s):
     """The board's own lines, worked out once per board build (the records list is replaced only by a new build)."""
     hit, made = _BOARD.get(sport), grade_every.mark(sport)
     if not hit or hit[0] is not recs or hit[1] is not s or hit[3] != made:
-        hit = _BOARD[sport] = (recs, s, _thin(list(_board(sport, recs, s))), made)
+        base = grade_every.graded_board(sport, made) if graded_on() else None
+        raw_of = _bytes_of(sport, recs, s, base) if base else None
+        note_of = (lambda r: _noted(sport, r, raw_of(r), base)) if raw_of else None
+        hit = _BOARD[sport] = (recs, s, _thin(list(_board(sport, recs, s, note_of) if note_of else _board(sport, recs, s))), made)
     return hit[2]
 
 
@@ -477,6 +590,50 @@ def _listing_records(sport, now):
     return out
 
 
+def _listed(sport, s):
+    """cards-0102: (the lines of those period rows, the props of theirs no scorer line belongs to), or None: then they are read as before. A
+    row is unpacked, graded and worded once, and again when its text, the grade, a feed's state or the board changed, or one of its own
+    clocks ran out. They were all made anew for every index: 4,400 NFL rows every 30 seconds."""
+    import workspace_listings as wl
+    v = wl.LIVE.get(sport)
+    base = grade_every.graded_board(sport, grade_every.mark(sport)) if v and listed_on() and graded_on() else None
+    if not base or not time.time() < v.get("stop", 0):
+        _LISTED.pop(sport, None)
+        return None
+    try:
+        return _listed_lines(sport, s, v, base)
+    except Exception as e:                       # noqa: BLE001 - read as before
+        print("[card-books]", sport, "period rows", type(e).__name__, str(e)[:120], flush=True)
+        return None
+
+
+def _listed_lines(sport, s, v, base):
+    by = grade_every.reads_token(sport, base), {k: (f or {}).get("state", "ok") for k, f in ((s or {}).get("feeds") or {}).items()}
+    hit = _LISTED.get(sport)
+    had, kept, new = hit[1] if hit and hit[0] == by else {}, {}, []
+    for k, entry in (v.get("cards") or {}).items():
+        if not str(k[1]).startswith("i-"):
+            continue
+        try:
+            number = hash(entry[0])
+        except (TypeError, IndexError):
+            continue
+        got = had.get(k)
+        if not got or got[0] != number or not time.time() < got[3]:
+            try:
+                r = json.loads(entry[0])
+            except (ValueError, TypeError):
+                continue
+            note = _noted(sport, r, entry[0], base)
+            line = next(iter(_board(sport, [r], s, lambda _r, note=note: note)), None)
+            got = number, _key(r), line and line[1], note[1] if note else 0.0, bool(_touchdowns(sport, [r]))
+            new.append(got)
+        kept[k] = got
+    _thin([(g[1], g[2]) for g in new if g[2]])
+    _LISTED[sport] = by, kept
+    return [(g[1], g[2]) for g in kept.values() if g[2]], {g[1] for g in kept.values() if g[4]}
+
+
 def _skew(x):
     """How far a rung is from even: the book's main line is its most balanced one."""
     a, b = (x[k] and x[k]["price"] for k in ("over", "under"))
@@ -495,37 +652,42 @@ def _even(x):
     return 0.5 if p is None or x["price_kind"] not in ("decimal", "ask") else abs((1 / p if x["price_kind"] == "decimal" else p) - 0.5)
 
 
-def _ordinary(x):
+def _ordinary(x, skew):
     """This is that book's own two-sided line, or an app's standard line."""
-    return x["main"] and (_skew(x) <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")
+    return x["main"] and (skew <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")
 
 
 def _mains(lines):
     """Mark one main line per book in place: its own standard line, else its most balanced two-sided rung, else (a one-sided ladder:
     goals, longest gains, "N or more") the rung at the line the other books use. _at = the line is that common one."""
+    if len(lines) == 1:                          # two of three props: nothing to compare
+        lines[0]["main"] = lines[0]["_at"] = True
+        return lines
     by, own = {}, []
-    for x in lines:
-        by.setdefault(x["book"], []).append(x)
+    for x in lines:                              # a line's skew is worked out once, not for every question about it
+        skew = _skew(x)
+        by.setdefault(x["book"], []).append((x, _ordinary(x, skew), round(skew, 4)))
     for xs in by.values():
-        c = [x for x in xs if _ordinary(x)]
+        c = [(skew, x["line"]) for x, ordinary, skew in xs if ordinary]
         if c:
-            own.append(min(c, key=lambda x: (round(_skew(x), 4), x["line"]))["line"])
+            own.append(min(c)[1])
     if not own:
-        own = [min(xs, key=lambda x: (not x["main"], _even(x), x["line"]))["line"] for xs in by.values()]
+        own = [min((not x["main"], _even(x), x["line"]) for x, _, _ in xs)[2] for xs in by.values()]
     own.sort()
     mid = own[(len(own) - 1) // 2]
     for xs in by.values():
-        best = min(xs, key=lambda x: (not x["main"], not _ordinary(x), round(_skew(x), 4) if _ordinary(x) else 0.0,
-                                      abs(x["line"] - mid), _even(x), x["line"]))
-        for x in xs:
+        best = xs[0][0] if len(xs) == 1 else min(xs, key=lambda v: (not v[0]["main"], not v[1], v[2] if v[1] else 0.0,
+                                                                    abs(v[0]["line"] - mid), _even(v[0]), v[0]["line"]))[0]
+        for x, _, _ in xs:
             x["main"], x["_at"] = x is best, x["line"] == mid
     return lines
 
 
 def collect(srv, sport, recs, s, now):
     """{prop key: [line]} over every source. A later source never repeats a book and line an earlier one already has."""
-    out, seen, listing = {}, {}, _listing_records(sport, now)
-    other_td = _touchdowns(sport, list(recs) + listing)
+    out, seen, listed = {}, {}, _listed(sport, s)
+    listing = _listing_records(sport, now) if listed is None else ()
+    other_td = _touchdowns(sport, list(recs) + listing) if listed is None else _touchdowns(sport, recs) | listed[1]
     try:
         fresh, done = _live(srv, sport, recs, s, now), set()
     except Exception as e:                       # noqa: BLE001 - the last full board's prices stay
@@ -552,7 +714,7 @@ def collect(srv, sport, recs, s, now):
                     continue
             seen[k] = y = dict(x)
             out.setdefault(pk, []).append(y)
-    for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s),
+    for source in (lambda: _newer(_board_lines(sport, recs, s), fresh, done), lambda: _board(sport, listing, s) if listed is None else listed[0],
                    lambda: _newer(_snapshot_rows(sport, recs, s), fresh, done), lambda: _live_rows(fresh, done), lambda: _exchange_lines(sport, s, now),
                    lambda: _extra_lines(srv, sport), lambda: _comparison_lines(srv, sport, s, now)):
         try:

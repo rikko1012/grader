@@ -143,7 +143,7 @@ def reset():
     _BY_ID.clear()
     _BY_PROP.clear()
     cards = sys.modules.get("card_books")                    # what the cards keep is made from the same boards and tabs
-    for d in (cards._IDX, cards._EXTRA, cards._BOARD, cards._TAIL) if cards else ():
+    for d in (cards._IDX, cards._EXTRA, cards._BOARD, cards._TAIL, cards._LISTED) if cards else ():
         d.clear()
 
 

@@ -39,10 +39,10 @@ def ln(name, line, over=None, under=None, kind="sportsbook", pk="decimal", end=N
 
 @pytest.fixture(autouse=True)
 def clean():
-    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL):
+    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL, cb._LISTED):
         d.clear()
     yield
-    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL):
+    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL, cb._LISTED):
         d.clear()
 
 

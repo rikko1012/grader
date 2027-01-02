@@ -46,6 +46,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -1037,9 +1038,12 @@ def _two_sided_price(rec, plat):
 
 
 # ---------------------------------------------------------------------------------------------------------------- one prop's read
+MOVED = {}                           # sport -> how often a read was added to (Read.moved_on): what a card kept is looked at again then
+
+
 class Read:
     """What is known about one prop over every app: prices and model chances per line."""
-    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board", "std_said")
+    __slots__ = ("sport", "stat", "label", "books", "own", "model", "form", "_form_key", "both", "mid", "lines", "given", "one", "said", "_quotes", "_payouts", "_singles", "modifiers", "from_full", "previous_only", "unproven", "sure", "period", "period_inputs", "exchange_until", "_paired", "donor_until", "inputs", "exact", "asks", "board", "std_said", "moved")
 
     def __init__(self, sport, stat, label=""):
         self.sport, self.stat, self.label = sport, stat, label
@@ -1048,6 +1052,7 @@ class Read:
         self.exchange_until, self._paired = math.inf, None
         self.donor_until, self.inputs = math.inf, 0
         self.exact = self.std_said = None
+        self.moved = None                                    # cards-0102: what joined after the board was graded (moved_on); None: not such a read
         self.from_full = False
         self.previous_only = self.unproven = False
         self.sure = False                                    # a new number printed a chance no unproven projection may (UNPROVEN_LIMIT)
@@ -1347,8 +1352,16 @@ class Read:
         proof = _alternate_native(rec, now) if now is not None and self.sport in _ALT_STATS else None
         fields = _CS2_ONE if self.sport == "cs2" and rec.get("sport") == "cs2" else ONE
         self.one[line] = at, tuple(_shared(sc[k]) if k in sc else _NONE for k in fields), proof, until
+        self.moved_on()
         self.donor_until = min(self.donor_until, until)
         return True
+
+    def moved_on(self, apps=True):
+        """cards-0102: a tab or a price list added something to this read. True: every line of the prop may read differently now; apps:
+        only a line of one of them may (it had no standard number before)."""
+        if self.moved is not None:
+            self.moved = True if apps is True or self.moved is True else (*self.moved, *apps)
+            MOVED[self.sport] = MOVED.get(self.sport, 0) + 1
 
     def once(self, line, made):
         """one-1: a chance worked out for a line stays that line's chance for every app. made: () -> (chance of Over, how, numbers)."""
@@ -3884,21 +3897,22 @@ def _above(seen):
     return list({id(r): r for r in bad}.values())
 
 
-def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=True, checkpoint=None):
+def build(sport, body, base=None, now=None, drop=True, funding=None, *, report=True, checkpoint=None, cards=None):
     """(answer body, {prop: Read}, {(app, offer id): member scout block}) from one board body. Two passes over the rows: first
     what every app says about each prop, then each row's own grade. base: the board's reads, for an extra app's tab (a prop the
-    board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now."""
+    board knows keeps the board's read, so the tab never disagrees with it). drop: leave out lines nobody can take now. cards: told what
+    each row says in the end (card_books.Graded)."""
     now = time.time() if now is None else now
     bindings = {}
     prev_flags = getattr(_ENV_CACHE, "flags", None)
     if prev_flags is None and cold_fast_on():
         _ENV_CACHE.flags = {}
     try:
-        result = _build(sport, body, base, now, drop, bindings, False, funding, report, checkpoint)
+        result = _build(sport, body, base, now, drop, bindings, False, funding, report, checkpoint, cards)
         # A namesake found late must not let an earlier provider-only row inherit
         # either athlete. Only ambiguous boards repeat the read pass, after its
         # first allocations have been released. No snapshot is kept for retries.
-        return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint)
+        return result if result is not None else _build(sport, body, base, now, drop, bindings, True, funding, report, checkpoint, cards)
     finally:
         _ENV_CACHE.flags = prev_flags
 
@@ -3919,7 +3933,7 @@ def _complete_reference(row, given):
     return row
 
 
-def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True, checkpoint=None):
+def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=True, checkpoint=None, cards=None):
     text = body.decode("utf-8")
     start = _rows(text)
     if start is None:
@@ -4072,6 +4086,8 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 later.append((len(parts) + 1, new if pending else rec, read, pending))
         except Exception:                                    # noqa: BLE001 - one odd row stays as it was, the board goes out
             STATS["errors"] += 1
+        if cards is not None:
+            cards.add(rec, new, a, b)
         m = rec.get("market") or {}
         if shares and read is not None and (read.period or m.get("stat") in derived_forecast.ORDERED[sport]):
             who, x = person(rec, bindings), (new.get("scout") or {}).get("projection")
@@ -4113,16 +4129,21 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
                 rec, _ = dec(text, a)
                 row = view(rec, read, finish)
                 parts[offset] = dump(row).encode()
+                if cards is not None:
+                    cards.again(rec, row)
                 o, s = rec["offer"], row["scout"]
                 rows[str(o["platform"]), str(o["offer_id"])] = s.get("grade"), s.get("p_side"), s.get("side")
     for at, rec, read, pending in later:
         if pending:
             parts[at] = dump(_complete_reference(rec, read.given)).encode()
         elif read.given is not None or _heard(rec, read):
-            parts[at] = dump(view(rec, read, now)).encode()
+            new = view(rec, read, now)
+            parts[at] = dump(new).encode()
+            if cards is not None:
+                cards.again(rec, new)
     try:
         while seen and (bad := [r for r in _above(seen) if not any(r is k for k in known.values())]):
-            _withdraw(bad, seen, parts, rows, lambda a: dec(text, a)[0], dump, now)
+            _withdraw(bad, seen, parts, rows, lambda a: dec(text, a)[0], dump, now, cards)
     except Exception:                                        # noqa: BLE001 - the board goes out
         STATS["errors"] += 1
     if funding and sport in ("nba", "nfl"):
@@ -4149,6 +4170,10 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
         funding["listing_panel"] = selected[2] if selected else None
     if report:
         STATS["rows"], STATS["graded"] = len(spans), changed
+    if cards is not None and raw is not None:                # a place in the text is a place in the kept body
+        cards.at = now
+        for read in reads.values():
+            read.moved = ()
     if not (changed or gone):
         return body, reads, rows
     first, last = (text[:start].encode("utf-8"), text[i:].encode("utf-8")) if raw is None else (raw[:start], raw[i:])
@@ -4156,7 +4181,7 @@ def _build(sport, body, base, now, drop, bindings, retry, funding=None, report=T
     return b"".join((first, *parts[1:], last)), reads, rows
 
 
-def _withdraw(bad, seen, parts, rows, row, dump, now):
+def _withdraw(bad, seen, parts, rows, row, dump, now, cards=None):
     """sm-1p: these props go back to the reading of before; their rows are written again."""
     for read in bad:
         read.period, read.mid, read.said, read.given = False, (), {}, None
@@ -4172,6 +4197,8 @@ def _withdraw(bad, seen, parts, rows, row, dump, now):
                 continue
             s, o = new.get("scout") or {}, rec.get("offer") or {}
             parts[at] = dump(new).encode()
+            if cards is not None:
+                cards.again(rec, new)
             rows[str(o.get("platform")), str(o.get("offer_id"))] = s.get("grade"), s.get("p_side"), s.get("side")
             seen[who][i] = period, s.get("projection") if _num(s.get("projection")) else None, read, at, a
 
@@ -4180,7 +4207,11 @@ def _standard(found):
     """std-1: settle every prop's standard numbers from all its rows. A tab's or a price list's apps join the board's own."""
     for read, rows in (found or {}).values():
         try:
+            main, at = (read.lines.main, read.lines.at) if read.lines and read.moved is not None else (None, None)
             read.lines = read.lines.more(rows) if read.lines else standard_line.Lines(rows)
+            if main is not None and read.lines.main != main:
+                same = read.lines.at == at and read.lines.numbers() == {n for v in main.values() for n in v}
+                read.moved_on(tuple(a for a in read.lines.main if a not in main) if same else True)
         except Exception:                                    # noqa: BLE001 - an odd prop keeps its rows' own letters
             STATS["errors"] += 1
 
@@ -4463,6 +4494,8 @@ def _make_now(key, body, cut=0, hold_rev=0, checkpoint=None):
         del snap, listing
     funding = {}
     failures = 0
+    index = sys.modules.get("card_books") if book is None else None
+    cards = index.Graded() if index and index.graded_on() else None
     t = time.perf_counter()
     base, of = (_OUT.get((sport, None)) or {}).get("reads") if book is not None else None, _std_of(key)
     try:
@@ -4475,20 +4508,22 @@ def _make_now(key, body, cut=0, hold_rev=0, checkpoint=None):
             if not checkpoint and _swap(sport, body, out):
                 body = out
         else:
-            out, reads, rows = build(sport, body, base, drop=book is None, funding=funding, checkpoint=checkpoint)
+            out, reads, rows = build(sport, body, base, drop=book is None, funding=funding, checkpoint=checkpoint, **({"cards": cards} if cards else {}))
             if out is None:
                 return None  # release the lock without publishing a partial grade or starting failure backoff
     except _TailChanged:
         return None
     except Exception:                                        # noqa: BLE001 - never a broken board: the body goes out as it was
         failures = _failure_count(key, body)
-        out, reads, rows = body, {}, {}
+        out, reads, rows, cards = body, {}, {}, None
     # std-2: a tab's own ladders (props the board does not list, more than one number) stay readable for the cards opened from it
     own = reads if book is None else {k: r for k, r in reads.items() if k not in (base or ()) and len({*r.model, *r.own, *r.books, *r.both}) > 1}
     result = {"id": next(_SERIAL), "hold_rev": hold_rev, "src": body, "body": out, "reads": own, "rows": rows if book is None else {}, "price_guard": offer_sizing.enabled(), "lean_guard": offer_sizing.selection_enabled(),
               "value_guard": offer_sizing.value_enabled(), "curve_order": _on("SCOUT_CURVE_ORDER"),
               "zero_unsupported": zero_unsupported, "funding": funding, "period_switch": period_switch, "period_source": period_source,
               "n": len(rows), "at": time.time(), "tail": book == "+", "std": _numbers(reads) if book is None else of}
+    if cards and cards.at:
+        result["cards"] = cards
     if key in (("nfl", None), ("nba", None)):
         result["listing_sport"] = sport
         result["listing_panel"] = funding.pop("listing_panel", listing_panel)
@@ -4870,10 +4905,10 @@ def _period_input(rec):
     return o.get("revision"), o.get("line"), derived_forecast.read(sc.get("period_forecast"))
 
 
-def _member_read(sport, rec, base):
+def _member_read(sport, rec, base, key=None):
     """A listed card may arrive before its next board. Neither the player key nor
     the quote revision changes when the full-game estimate changes or vanishes."""
-    key = prop_key(rec)
+    key = key or prop_key(rec)
     read = (base.get("reads") or {}).get(key) or _read_of(sport, key)
     covered = derived_forecast.covers(sport, key[2], key[3])
     if sport not in period_forecast.STATS or not (covered or key[3] in period_forecast.PERIODS or read and read.period_inputs
@@ -4916,6 +4951,76 @@ def member_row(sport, rec):
     except Exception:                                        # noqa: BLE001 - the line shows as it was
         STATS["errors"] += 1
         return rec
+
+
+def graded_board(sport, number):
+    """cards-0102: the kept grade of that number when it noted what its rows say (card_books.Graded), else None."""
+    base = _OUT.get((sport, None))
+    return base if base and number is not None and base["id"] == number and base.get("cards") else None
+
+
+_OWN_VIEW = ("nfl_period_form", "soccer_form", "form_projection", "cs2_research_only", "price_only", "sleeper_listing_only")
+
+
+def held_here(rec):
+    """cards-0102: is this number withheld by the sport model? For NBA and NFL that also depends on the board of this moment."""
+    return protected(rec.get("scout")) and _requires_source_hold(rec)
+
+
+def reads_token(sport, base):
+    """cards-0102: what a kept answer of stands_until goes by besides the clock. Another one: every row is looked at again."""
+    return (base["id"], MOVED.get(sport, 0), _stake_snapshot(sport).get("gen"), derived_forecast.state(sport),
+            base.get("period_source") == _period_source(sport, base) if sport in period_forecast.STATS else None)
+
+
+def stands_until(sport, rec, base, seen, held):
+    """cards-0102: until when member_row(sport, rec) says what this grade wrote on the same row, or 0 where that is not certain: every
+    clock view() looks at, the row's own and its read's. A row with a display of its own, a price panel, another word about its hold or
+    a read something joined since is read again as before. seen, held: the graded row's read time and held_here()."""
+    sc, o, at, both = rec.get("scout") or {}, rec.get("offer") or {}, base["cards"].at, "price_ladder_only" in rec or "offered_proof" in rec
+    mine, exchange = o.get("seen_at"), _price_source(rec) in EXCHANGES
+    if (mine != seen and (both or exchange) or both and alt_same_on() or sc.get("offered_estimate") or "age_s" in o
+            or any(k in rec for k in _OWN_VIEW) or held_here(rec) != held):
+        return 0.
+    key = prop_key(rec)
+    read = base["reads"].get(key)
+    if read is None and _read_of(sport, key) is not None:    # only a tab knows this prop, and may have read it since
+        return 0.
+    if sport in period_forecast.STATS and _member_read(sport, rec, base, key)[0] is not read:
+        return 0.
+    end = (at // 86400 + 1) * 86400                          # a history that ends "yesterday" is another one after midnight UTC
+    if read is not None:
+        if read.exact is not None or read.moved is None or read.moved and (read.moved is True or standard_line.app_of(rec) in read.moved):
+            return 0.
+        end = min(end, read.donor_until, read.exchange_until)
+    ev, mc, proof = rec.get("event") or {}, rec.get("market_chance"), rec.get("offered_proof")
+    clocks = [ev.get("start_utc"), ev.get("lock_utc"), o.get("expires_at"), rec.get("expires_at"), rec.get("inventory_until"),
+              rec.get("history_until"), sc.get("donor_until"), sc.get("exchange_until"), sc.get("alternate_until"), sc.get("stake_until"),
+              sc.get("forecast_at")]
+    if mine is not None:
+        t = _epoch(mine)
+        if t is None:
+            return 0.
+        stop = t + offer_sizing.quote_window(rec.get("sport"), exchange)
+        if mine != seen and not t <= at < stop:              # the app listed it again since this copy: both reads were good when graded
+            return 0.
+        clocks += (t, stop, t + 300, t + 1800) if both else (t, stop)
+    if isinstance(mc, dict):
+        if "age_s" in mc:
+            return 0.
+        if mc.get("seen_at") is not None and (t := _epoch(mc["seen_at"])):
+            clocks += t, t + offer_sizing.quote_window(rec.get("sport"))
+        clocks.append(mc.get("expires_at"))
+    if proof is not None:
+        clocks += proof[1:3]
+    for v in clocks:
+        if v is not None:
+            t = v if _num(v) else _epoch(v)
+            if t is None:
+                return 0.
+            if at < t < end:
+                end = t
+    return end
 
 
 def one_and_own(sport, rec, side):

@@ -159,6 +159,9 @@ def _refused(srv, now):
         for key, c in _items(cb._EXTRA):
             if grade is not None and c[2] != grade.mark(key[0]):
                 yield "card books", cb._EXTRA, key, c
+        for sport, c in _items(cb._LISTED):      # made with one grade, as those
+            if grade is not None and c[0][0][0] != grade.mark(sport):
+                yield "period lines", cb._LISTED, sport, c
         for name, store in (("card prices", cb._TAIL), ("tab prices", getattr(_mod("book_tabs"), "_TAIL", None))):
             for sport, c in _items(store):
                 q = getattr(sq, "CACHE", {}).get(sport)

@@ -17,7 +17,7 @@ EVENT = "nba:espn:42"
 
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
-    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL):
+    for d in (cb._IDX, cb._EXTRA, cb._BOARD, cb._TAIL, cb._LISTED):
         d.clear()
     monkeypatch.setattr(lists, "LIVE", {})
     monkeypatch.delenv("SCOUT_CARD_LIVE_PRICES", raising=False)
