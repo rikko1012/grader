@@ -452,6 +452,37 @@ def _why_not(srv, sport, e, now):
     return "newer prices" if now - e["at"] >= PRICES_S and prices != e["prices"] else None
 
 
+def _renewed_clock(sport, e, now):
+    """Use a recent, unchanged primary *and* view publication during renewal.
+
+    Both ETags returned 304. The already published index is still exactly
+    the one we graded. This can cover a slow assembly of that same board,
+    never a failed poll, a replacement or a new generation. Leave every
+    price, proof, list, audit and per-row clock alone. The original time
+    still governs when the warmer starts, including after a successful poll.
+    """
+    at = e["snap_at"]
+    if (now - at < BOARD_S or now - at >= BOARD_S + 60 or sport not in SPORTS
+            or os.environ.get("SCOUT_CONFIRMED_MAJOR_0102", "1") != "1"):
+        return at
+    import workspace_sports as ws
+    snap = ws._SNAP.get(sport) or {}
+    chain = snap.get("_poll_chain")
+    b = e.get("nowait")
+    if not chain or not isinstance(b, board_nowait.Major):
+        return at
+    seen = snap.get("at")
+    if (not snap.get("body") or b.index != id(snap.get("index"))
+            or b.gen != e["gen"] or snap.get("gen") != e["gen"]
+            or not isinstance(chain, tuple) or len(chain) != 4
+            or chain[1:] != (seen, e["gen"], None) or not isinstance(chain[0], tuple)
+            or len(chain[0]) != 2 or chain[0][1] is not None
+            or type(chain[0][0]) not in (int, float) or type(seen) not in (int, float)
+            or not 0 < chain[0][0] <= at < seen <= now or now - seen >= ws.BOARD_TTL + 60):
+        return at
+    return seen
+
+
 def _against(srv, sport, e, now):
     """nowait-1231: what stands against the WHOLE kept answer. Everything that concerns single lines is noted in e["nowait"] and taken out
     of the bytes by board_nowait.deliver, without which no such answer goes out."""
@@ -459,7 +490,7 @@ def _against(srv, sport, e, now):
     same, have, _ = _sources(sport, now)
     if board_nowait.standing(same) != board_nowait.standing(e["same"]):
         return "switch or hold changed"
-    if b.dead or now - e["snap_at"] >= BOARD_S:              # nothing is compared for a board that cannot go out
+    if b.dead or now - _renewed_clock(sport, e, now) >= BOARD_S:              # nothing is compared for a board that cannot go out
         return b.dead or "board too old"
     if not e["have"] <= have:
         board_nowait.drop_tail(b)
@@ -470,7 +501,14 @@ def _deliver(srv, sport, e, first=True):
     """The answer as it may be sent now. Anything but a board_nowait answer was already decided by the rules of before."""
     if not isinstance(e, dict) or "same" not in e or not e.get("nowait"):
         return e
-    got = board_nowait.deliver(srv, e, lambda at: _why_not(srv, sport, e, at), time.time())
+    now = time.time()
+    seen = _renewed_clock(sport, e, now)
+    # Always validate the original against live state after a cut. The local
+    # copy only supplies the limit, never an updated source timestamp.
+    local = e if seen == e["snap_at"] else dict(e, snap_at=seen)
+    got = board_nowait.deliver(srv, local, lambda at: _why_not(srv, sport, e, at), now)
+    if got is local:
+        got = e
     if first and got is not None and got is not e and not got.get("noted") and got["made"] - _CUT_AT.get(sport, 0) >= CUT_FIRST_S:
         got["noted"], _CUT_AT[sport] = True, got["made"]    # the first page is cut from what members are sent. Between two: when asked (preview)
         _note_cut(srv, sport, e, got)
