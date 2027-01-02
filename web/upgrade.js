@@ -157,6 +157,7 @@
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
+      if (teamClock && body === undefined) headers.Prefer = "respond-async";
       const hitsMember = path === "hits" && body === undefined && window.scoutFast === true && R.me?.member;
       const priorHits = hitsMember && hitCopies.get(R.hits);
       if (priorHits && priorHits.member === hitsMember) headers["If-None-Match"] = priorHits.tag;
@@ -208,6 +209,12 @@
       }
       if (path === "me") askPrefs(doc?.member);
       if ((receipt || genie) && (SESSION.ended || owner !== R.me?.member)) throw sessionError();
+      if (receipt && r.status === 202 && doc?.warming === true) {
+        const wait = Number(r.headers.get("Retry-After"));
+        const err = new ApiError(202, doc);
+        err.retryAt = receipt.at + (Number.isFinite(wait) && wait > 0 ? wait : 2) * 1000;
+        throw err;
+      }
       if (receipt) return { ...receipt, doc };
       if (market && doc && typeof doc === "object") marketReceipts.set(doc, market);
       return doc;

@@ -609,12 +609,18 @@
       var d = answer.doc;
       if (!d || d.sport !== sport || !d.events || typeof d.events !== 'object' || Array.isArray(d.events)) throw new Error('Invalid team prices');
       e.doc = d; e.at = answer.at; e.served = answer.served;
-      e.error = null; e.misses = 0; e.due = Date.now() + 60000;
+      e.error = null; e.misses = e.pendingReads = 0; e.due = Date.now() + 60000;
     }).catch(function (err) {
       if (TO[sport] !== e) return;
       e.error = err; e.due = Date.now() + 60000;
       if (err.status === 401 || err.status === 403 || err.status === 404) {
         e.doc = null; e.due = err.status === 404 ? Date.now() + 300000 : Infinity;
+      } else if (err.status === 202 && err.doc && err.doc.sport === sport && err.doc.warming === true) {
+        // Give the next league its turn immediately. Only a visible card or
+        // board still using this sport can ask again. No failed-price penalty.
+        e.pendingReads = (e.pendingReads || 0) + 1;
+        e.due = Math.max(err.retryAt || 0, Date.now() + Math.min(15000, 2000 * Math.pow(2, e.pendingReads - 1))) + Math.random() * 400;
+        toRetry(sport, e);
       } else if (err.status === 503 || err.status === 429 || err.name === 'AbortError') {
         if (++e.misses <= 3) {
           e.due = Math.max(err.retryAt || 0, Date.now() + 4000 * Math.pow(2, e.misses - 1) + Math.random() * 500);

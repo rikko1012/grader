@@ -619,6 +619,67 @@ def _hard_until(body, now):
     return first if first > now else None
 
 
+# A team price is secondary to the player card. One cold read belongs to the
+# sport, never to a particular viewer or connection. All board/price checks,
+# freshness clocks, admission and provider backoff stay with shared().
+_CARD_LOCK = threading.Lock()
+_CARD_RUNS = {}
+_CARD_WAIT_S = 0.45
+
+
+def _finish_card(key, run, srv, sport, snapshot, record):
+    try:
+        run.answer = shared(srv, sport, snapshot, record)
+    except Exception:
+        pass                                # the original 503, never an empty price list
+    finally:
+        with _CARD_LOCK:
+            _CARD_RUNS.pop(key, None)
+            run.set()
+
+
+def for_card(srv, sport, snapshot, record, prefer):
+    """A capable card can release the connection and check back while a real read finishes.
+    Old clients and controlled test sessions keep the synchronous contract.
+    A completed run is never itself a cache. A new caller rechecks the shared clocks.
+    """
+    import smoke_ns
+    if (prefer != "respond-async" or sport not in SPORTS or smoke_ns.active()
+            or not hasattr(srv, "_RG") or os.getenv("SCOUT_CARD_PRICES_0102", "1") != "1"):
+        return shared(srv, sport, snapshot, record)
+    cache_key = ("ws_team_odds", sport)
+    with srv._RG:
+        hit = srv._RESULTS.get(cache_key)
+    if hit and hit[1] == 200 and 0 <= time.time() - hit[0] < TTL:
+        return 200, hit[2]                  # exactly the hot path of server.shared
+    key = (id(srv), sport)
+    with _CARD_LOCK:
+        run = _CARD_RUNS.get(key)
+        start = run is None
+        if start:
+            run = _CARD_RUNS[key] = threading.Event()
+            run.answer = (503, b'{"error":"team_odds_unavailable"}')
+            try:
+                threading.Thread(target=_finish_card, args=(key, run, srv, sport, snapshot, record),
+                                 name="card-odds-" + sport, daemon=True).start()
+            except RuntimeError:
+                _CARD_RUNS.pop(key, None)
+                return run.answer
+    if run.wait(_CARD_WAIT_S if start else 0):
+        return run.answer
+    # A member may still have a valid price while the replacement is pending.
+    # Use only the current cache entry, with its original expiry and withdrawals.
+    if hasattr(srv, "_fallback_body"):
+        with srv._RG:
+            entry = srv._RESULTS.get(cache_key)
+        good = srv._fallback_body(entry, time.time())
+        if good is not None:
+            return 200, good
+    if run.is_set():
+        return run.answer
+    return 202, encode({"sport": sport, "warming": True})
+
+
 def shared(srv, sport, snapshot, record):
     """(status, body): one build per sport per TTL however many cards are open. A failed read is a 503 the card ignores."""
     import team_turn
