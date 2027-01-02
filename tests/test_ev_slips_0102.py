@@ -15,7 +15,8 @@ from tests.test_auto_slips_cost import _nba_board, clean  # noqa: F401
 
 
 def switch(monkeypatch, on):
-    monkeypatch.setenv("SCOUT_EV_FEW_ROWS_0102", "1" if on else "0")
+    for name in ("FEW_ROWS", "OWN_POOL", "KEEP_READING"):
+        monkeypatch.setenv(f"SCOUT_EV_{name}_0102", "1" if on else "0")
 
 
 def frozen(monkeypatch):
@@ -111,11 +112,27 @@ def test_a_change_during_the_first_entry_reads_only_what_changed(board, monkeypa
     pools, real = [], wapi._scan_pool
     monkeypatch.setattr(wapi, "_scan_pool", lambda *a: pools.append(1) or real(*a))
     monkeypatch.setattr(wapi, "scan_pool_same", lambda sport, stamp: True)
-    auto.ev_part(server, NBA, first_changed=lambda: True)
+    auto.ev_part(server, NBA, first_changed=lambda: "grades")
     assert n["price"] == 1 and len(pools) == 1                       # the scan's own first grading moved the number: nothing to read again
     monkeypatch.setattr(wapi, "scan_pool_same", lambda sport, stamp: False)
+    auto.ev_part(server, NBA, first_changed=lambda: "grades")
+    assert n["price"] == 2 and len(pools) == 3                       # graded again since: its legs are made again, the prices stay
+    monkeypatch.setattr(wapi, "scan_pool_same", lambda sport, stamp: True)
     auto.ev_part(server, NBA, first_changed=lambda: True)
-    assert n["price"] == 2 and len(pools) == 3                       # the grades moved: its legs are made again, the prices stay
+    assert n["price"] == 4 and len(pools) == 5                       # anything else: all of it
+    monkeypatch.setenv("SCOUT_EV_KEEP_READING_0102", "0")
+    auto.ev_part(server, NBA, first_changed=lambda: "grades")
+    assert n["price"] == 6
+
+
+def test_only_the_number_of_the_grades_keeps_a_reading():
+    was = (None, (), (("nba", None),), (), (True, (("nba", 11, False, 1), ("nfl", 12, False, 1))))
+    by = lambda *b: was[:-1] + ((True, b),)                           # noqa: E731
+    assert auto._only_grades(was, by(("nba", 11, False, 2), ("nfl", 12, False, None)))
+    for other in (by(("nba", 13, False, 1), ("nfl", 12, False, 1)),                   # another index of the same board: a starter withdrawn
+                  by(("nba", 11, True, 2), ("nfl", 12, False, 1)), by(("nba", 11, False, 2)),
+                  was[:-1] + ((False, was[-1][1]),), (1,) + was[1:], was[:2] + ((("nba", 5),),) + was[3:], was[:3] + (("x",),) + was[4:], 7):
+        assert not auto._only_grades(was, other)
 
 
 @pytest.mark.parametrize("how", ["closed", "revision", "price", "withdrawn"])
