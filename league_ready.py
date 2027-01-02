@@ -47,7 +47,7 @@ WAITED = {}                         # why a reader had to wait for a board -> ho
 _USED = [0.0]
 _GUARD, _WAKE = threading.Lock(), threading.Event()
 _LOCKS = {s: threading.Lock() for s in SPORTS}
-_RUNS = {}                          # first pass or a demanded NHL replacement, one event per sport
+_RUNS = {}                          # first pass or a demanded replacement, one event per sport
 STATS = {"served": 0, "late": 0, "inline": 0, "refreshed": 0, "unchanged": 0, "dropped": 0, "errors": 0, "last_s": None}
 
 
@@ -366,7 +366,12 @@ def _answer(srv, sport, make):
     _ASKED[sport] = now
     e = _READY.get(sport)
     empty = e is None
-    if empty:                                                       # start-1223: the first minute after a start
+    # CS2 and LoL can only use this process's own live publication. A slow
+    # first provider read must not hold the request (or the next N readers).
+    # Leave optional inventory work in its original, lower-priority lane.
+    live_read = (sport in LIVE and os.getenv("SCOUT_LIVE_WAIT_0102", "1") == "1"
+                 and not background_turn.discovering())
+    if empty and not live_read:                                     # start-1223: the first minute after a start
         import board_handoff
         import board_nowait
         # Charge a saved read and a fresh build to the same browser request.
@@ -401,6 +406,19 @@ def _answer(srv, sport, make):
         _DUE.add(sport)
         _WAKE.set()
         return e
+    if why and live_read:
+        import board_handoff
+        if now <= _FAILED.get(sport, -float("inf")) + FAIL_S:
+            raise board_handoff.NotYet(why)
+        # Repair mode joins one in-process build, never a handoff or boot
+        # copy. It rechecks the live age, price sources and holds on return.
+        try:
+            result = _first(srv, sport, make, now, repair=True)
+        except board_handoff.NotYet:
+            raise board_handoff.NotYet(why) from None
+        if result is None:
+            raise board_handoff.NotYet(why)
+        return result
     if why and e is not None and (sport == "nhl" or league_cut.on(sport)):
         # A changed NHL research publication can retire even a two-second-old
         # board. Bound that repair before the browser's own 15-second abort.
