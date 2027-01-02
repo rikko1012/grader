@@ -1,0 +1,37 @@
+name: Picked tests
+on: {push: {branches: ["try/**"]}}
+permissions: {contents: read}
+defaults: {run: {shell: bash}}
+jobs:
+  part1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_expansion_auto_hold_1229.py tests/test_expansion_evidence_units_1228.py tests/test_expansion_px2_1223.py tests/test_fix_labels_1220.py tests/test_genie_dialog.py tests/test_known_empty_1231.py tests/test_line_advantage_live.py
+  part2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_expansion_elig_1204_web.py tests/test_expansion_main_board.py tests/test_expansion_reliability.py tests/test_genie_ai.py tests/test_grade_all_1221.py tests/test_legal_1210.py tests/test_line_usual_cards_exp_lol.py
+  part3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -q -r requirements-test.txt
+      - run: |
+          python -m pytest -q -rfEs -p no:cacheprovider -o faulthandler_timeout=90 tests/test_exchange_form_1229.py tests/test_exchange_one_way_1228.py tests/test_exchange_publication_1226.py tests/test_exchange_ready_until_1228.py tests/test_exchange_side_1229.py tests/test_expansion_context_view_1226.py tests/test_expansion_exact_view_1226.py tests/test_expansion_guard_1226.py tests/test_expansion_ladder_1226.py tests/test_expansion_ready_recovery_1229.py tests/test_expansion_recovery_1228.py tests/test_expansion_selection_time_1227.py tests/test_explicit_allocation_1227.py tests/test_exposure_holds.py tests/test_fantasy_listed_view_1226.py tests/test_fantasy_parts_view_1226.py tests/test_fc_confirmed_1204_hub.py tests/test_feed_labels.py tests/test_feed_source_age_1210.py tests/test_feedgate_1221.py tests/test_feeds_noblock_1221.py tests/test_feeds_speed_autonomy_1221.py tests/test_fh1_shadow.py tests/test_first_slot_0102.py tests/test_fresh_lines_1223.py tests/test_full_audit_20261018.py tests/test_ga_automation_client_1221.py tests/test_ga_guards_1221.py tests/test_gen_board_letters_1224.py tests/test_gen_board_letters_load700.py tests/test_gen_board_letters_page_1224.py tests/test_gen_native_holds_1226.py tests/test_gen_reserve_proof_1227.py tests/test_gen_sports_1223.py tests/test_gen_stale_stakes_1227.py tests/test_generate_carry_1217.py tests/test_generate_during_update_1226.py tests/test_generate_overlap_1226.py tests/test_generate_publication_1226.py tests/test_generate_waiter_1231.py tests/test_generated_offer_deadline_1227.py tests/test_genie_ai_load700.py tests/test_genie_ask_route.py tests/test_genie_board_1225.py tests/test_genie_board_follow_1226.py tests/test_genie_language_1226.py tests/test_genie_offers_1226.py tests/test_grade_donor_clock_1228.py tests/test_grade_every_1223.py tests/test_grade_every_ap3_1223.py tests/test_grade_inverse_1229.py tests/test_grade_offer_reuse_1231.py tests/test_grade_price_sources_1226.py tests/test_grade_recovery_1226.py tests/test_grade_references_1230.py tests/test_grade_value_1228.py tests/test_grader_market.py tests/test_grading_markets_1226.py tests/test_held_empty_stake_1226.py tests/test_hint_capacity_retry_1226.py tests/test_hint_coalesced_1226.py tests/test_hint_queued_1226.py tests/test_hint_resume_1226.py tests/test_hints_consecutive_busy_0101.py tests/test_history_projection_1213.py tests/test_history_window_coverage.py tests/test_home_hero_1222.py tests/test_hot_board_withdrawal_1230.py tests/test_hotstreak_1209.py tests/test_img_esports_1221.py tests/test_inventory_allocation_1226.py tests/test_iphone_welcome_server.py tests/test_kalshi_default_off_1231.py tests/test_kalshi_states_1230.py tests/test_kalshi_std_1230.py tests/test_kalshi_stream_web_1230.py tests/test_keep_place_0102.py tests/test_keep_thin_1223.py tests/test_keeper_card_1213.py tests/test_ladder_withheld_1209.py tests/test_lag_evidence_1226.py tests/test_landing_1223.py tests/test_landing_multi.py tests/test_landing_multi2.py tests/test_landing_v3.py tests/test_large_build_report_1226.py tests/test_last_leg_lock_1229.py tests/test_league_cut_1231.py tests/test_league_live_0101.py tests/test_league_narrow_1231.py tests/test_league_ready_1223.py tests/test_league_rotation_0102.py tests/test_leagues_fast_1223.py tests/test_learning.py tests/test_learning_light_1223.py tests/test_letter_containment.py tests/test_line_history.py tests/test_line_history_load700.py tests/test_line_target_1226.py tests/test_line_usual_lc6_cs2.py tests/test_line_usual_sports_card.py tests/test_listed_keep_1223.py tests/test_listed_ud_renewal_1229.py tests/test_listing_deadline_1229.py tests/test_listing_names_1220.py tests/test_listing_proof_expiry_1226.py
