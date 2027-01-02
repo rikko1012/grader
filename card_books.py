@@ -164,7 +164,8 @@ def graded_on():
 
 
 def listed_on():
-    """SCOUT_CARD_LISTED_0102=0: the period rows only the listing view has are unpacked and read again for every index, as before."""
+    """SCOUT_CARD_LISTED_0102=0 (or SCOUT_CARD_GRADED_0102=0): the period rows only the listing view has are unpacked and read again for
+    every index, as before."""
     return os.environ.get("SCOUT_CARD_LISTED_0102", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
@@ -652,21 +653,48 @@ def _even(x):
     return 0.5 if p is None or x["price_kind"] not in ("decimal", "ask") else abs((1 / p if x["price_kind"] == "decimal" else p) - 0.5)
 
 
-def _ordinary(x, skew):
+def _ordinary(x):
     """This is that book's own two-sided line, or an app's standard line."""
-    return x["main"] and (skew <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")
+    return x["main"] and (_skew(x) <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")
+
+
+def _mains_before(lines):
+    """Mark one main line per book in place: its own standard line, else its most balanced two-sided rung, else (a one-sided ladder:
+    goals, longest gains, "N or more") the rung at the line the other books use. _at = the line is that common one."""
+    by, own = {}, []
+    for x in lines:
+        by.setdefault(x["book"], []).append(x)
+    for xs in by.values():
+        c = [x for x in xs if _ordinary(x)]
+        if c:
+            own.append(min(c, key=lambda x: (round(_skew(x), 4), x["line"]))["line"])
+    if not own:
+        own = [min(xs, key=lambda x: (not x["main"], _even(x), x["line"]))["line"] for xs in by.values()]
+    own.sort()
+    mid = own[(len(own) - 1) // 2]
+    for xs in by.values():
+        best = min(xs, key=lambda x: (not x["main"], not _ordinary(x), round(_skew(x), 4) if _ordinary(x) else 0.0,
+                                      abs(x["line"] - mid), _even(x), x["line"]))
+        for x in xs:
+            x["main"], x["_at"] = x is best, x["line"] == mid
+    return lines
+
+
+def _marks():
+    """SCOUT_CARD_MAINS_0102=0: a line's skew is worked out for every question about it, as before (_mains_before). The same marks."""
+    return _mains if os.environ.get("SCOUT_CARD_MAINS_0102", "1").strip().lower() not in ("0", "false", "off", "no") else _mains_before
 
 
 def _mains(lines):
-    """Mark one main line per book in place: its own standard line, else its most balanced two-sided rung, else (a one-sided ladder:
-    goals, longest gains, "N or more") the rung at the line the other books use. _at = the line is that common one."""
-    if len(lines) == 1:                          # two of three props: nothing to compare
+    """_mains_before with each line's skew worked out once, and nothing compared for a prop with one line (two of three)."""
+    if len(lines) == 1:
         lines[0]["main"] = lines[0]["_at"] = True
         return lines
     by, own = {}, []
-    for x in lines:                              # a line's skew is worked out once, not for every question about it
+    for x in lines:
         skew = _skew(x)
-        by.setdefault(x["book"], []).append((x, _ordinary(x, skew), round(skew, 4)))
+        own_line = x["main"] and (skew <= LEVEL or x["kind"] == "app" and x["line_type"] == "standard")      # = _ordinary(x)
+        by.setdefault(x["book"], []).append((x, own_line, round(skew, 4)))
     for xs in by.values():
         c = [(skew, x["line"]) for x, ordinary, skew in xs if ordinary]
         if c:
@@ -721,6 +749,7 @@ def collect(srv, sport, recs, s, now):
             add(source())
         except Exception as e:                   # noqa: BLE001 - one source failing never hides the others
             print("[card-books]", sport, type(e).__name__, str(e)[:120], flush=True)
+    mark = _marks()
     for lines in out.values():
         reads = {}
         for x in sorted(lines, key=lambda x: x["book"] not in we.APPS):   # a line without its own read: the read at that number
@@ -732,7 +761,7 @@ def collect(srv, sport, recs, s, now):
                 x["p_over"], x["p_under"] = got.get("p_over"), got.get("p_under")
                 if sport in we.MARKET_SPORTS and got["book"] in we.APPS and got["_end"] < x["_end"]:
                     x["_read_until"] = got["_end"]
-        _mains(lines)
+        mark(lines)
     try:
         _streamed(sport, s, now, out)
     except Exception as e:                       # noqa: BLE001 - the live stream is optional, the card is not
@@ -767,7 +796,7 @@ def _streamed(sport, s, now, out):
     for pk, rows in new.items():
         lines = out.setdefault(pk, [])
         had = any(x["book"] == "kalshi" for x in lines)
-        for x in _mains(rows):
+        for x in _marks()(rows):
             x["main"], x["_at"] = x["main"] and not had, False
             got = next((y for y in lines if y["id"] and y["book"] in we.APPS and y["line"] == x["line"] and y.get("p_over") is not None), None)
             if got:                              # as every line without its own read: the app's chance at this number, for as long as it stands

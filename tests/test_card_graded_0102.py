@@ -1,5 +1,6 @@
-"""cards-0102: the card index takes what the board's grade just wrote on a row (SCOUT_CARD_GRADED_0102) and keeps the lines of the period rows
-only the listing view has (SCOUT_CARD_LISTED_0102). Each row was read a second time after every grade, and those period rows for every index.
+"""cards-0102: the card index takes what the board's grade just wrote on a row (SCOUT_CARD_GRADED_0102) and keeps the lines of the period
+rows only the listing view has (SCOUT_CARD_LISTED_0102, which needs the first). Each row was read a second time after every grade, and those
+period rows for every index. SCOUT_CARD_MAINS_0102: a line's skew worked out once.
 What a card prints is the same with the switches off, and no row's answer is used past the moment it would read differently. Made-up names."""
 import copy
 import json
@@ -17,7 +18,7 @@ import workspace_listings as wl
 from tests.test_grade_every_1223 import NOW, body, on, row  # noqa: F401
 from tests.test_standard_line_1223 import at, defaults, own  # noqa: F401
 
-SWITCHES = ("SCOUT_CARD_GRADED_0102", "SCOUT_CARD_LISTED_0102")
+SWITCHES = ("SCOUT_CARD_GRADED_0102", "SCOUT_CARD_LISTED_0102", "SCOUT_CARD_MAINS_0102")
 
 
 def dump(x):
@@ -231,29 +232,7 @@ def test_what_is_kept_goes_with_its_grade(live, monkeypatch):
 
 
 # -------------------------------------------------------------------------------------------------------- one main line for each book
-def mains_before(lines):
-    """card_books._mains of Jan 1, 2027, word for word."""
-    ordinary = lambda x: x["main"] and (cb._skew(x) <= cb.LEVEL or x["kind"] == "app" and x["line_type"] == "standard")  # noqa: E731
-    by, own_ = {}, []
-    for x in lines:
-        by.setdefault(x["book"], []).append(x)
-    for xs in by.values():
-        c = [x for x in xs if ordinary(x)]
-        if c:
-            own_.append(min(c, key=lambda x: (round(cb._skew(x), 4), x["line"]))["line"])
-    if not own_:
-        own_ = [min(xs, key=lambda x: (not x["main"], cb._even(x), x["line"]))["line"] for xs in by.values()]
-    own_.sort()
-    mid = own_[(len(own_) - 1) // 2]
-    for xs in by.values():
-        best = min(xs, key=lambda x: (not x["main"], not ordinary(x), round(cb._skew(x), 4) if ordinary(x) else 0.0,
-                                      abs(x["line"] - mid), cb._even(x), x["line"]))
-        for x in xs:
-            x["main"], x["_at"] = x is best, x["line"] == mid
-    return lines
-
-
-def test_the_main_lines_are_the_same_ones():
+def test_the_main_lines_are_the_same_ones(monkeypatch):
     rnd = random.Random(1)
     side = lambda kind: rnd.choice([None, {"offered": True, "price": None}, {"offered": True, "price": rnd.choice([1.5, 1.83, 1.91, 2.0, 2.6]) if kind == "decimal" else rnd.choice([.3, .48, .5, .52, .7])}])  # noqa: E731
     for _ in range(4000):
@@ -262,4 +241,7 @@ def test_the_main_lines_are_the_same_ones():
             kind = rnd.choice(["decimal", "ask", "multiplier"])
             rows.append({"book": rnd.choice("abcd"), "kind": rnd.choice(["app", "sportsbook"]), "line": rnd.choice([.5, 1.5, 2.5, 3.5, 4.5]), "price_kind": kind,
                          "line_type": rnd.choice(["standard", "goblin", "alternate"]), "main": rnd.random() < .6, "over": side(kind), "under": side(kind)})
-        assert cb._mains([dict(x) for x in rows]) == mains_before([dict(x) for x in rows])
+        assert cb._mains([dict(x) for x in rows]) == cb._mains_before([dict(x) for x in rows])
+    assert cb._marks() is cb._mains
+    monkeypatch.setenv("SCOUT_CARD_MAINS_0102", "0")
+    assert cb._marks() is cb._mains_before
