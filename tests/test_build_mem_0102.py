@@ -10,6 +10,8 @@ def clean(monkeypatch):
     monkeypatch.delenv("SCOUT_BUILD_MEM_0102", raising=False)
     monkeypatch.setattr(build_mem, "_ROWS", {})
     monkeypatch.setattr(build_mem, "_RUNNING", {})
+    monkeypatch.setattr(build_mem, "_GROUP", None)
+    monkeypatch.setattr(build_mem, "_GROUPS", {})
     monkeypatch.setattr(build_mem, "_THREAD", object())          # no sampler: the tests look by hand
 
 
@@ -25,11 +27,29 @@ def test_a_build_alone_is_measured_at_its_peak(monkeypatch):
 
 
 def test_builds_that_overlap_are_counted_but_not_measured(monkeypatch):
-    monkeypatch.setattr(build_mem, "rss_mb", lambda: 1000.0)
+    now = [1000.0]
+    monkeypatch.setattr(build_mem, "rss_mb", lambda: now[0])
     a, b = build_mem.start("edge", 650), build_mem.start("boards", 440)
+    now[0] = 1480.0
+    build_mem._look()
+    now[0] = 1200.0
     build_mem.end(a)
     build_mem.end(b)
-    assert build_mem.report() == {"boards 440": {"builds": 1, "shared": 1, "measured": 0}, "edge 650": {"builds": 1, "shared": 1, "measured": 0}}
+    got = build_mem.report()
+    assert got.pop("together") == {"2": {"groups": 1, "median_mb": 480, "p95_mb": 480, "max_mb": 480, "set_aside_at_max_mb": 1090}}
+    assert got == {"boards 440": {"builds": 1, "shared": 1, "measured": 0}, "edge 650": {"builds": 1, "shared": 1, "measured": 0}}
+    assert build_mem._GROUP is None
+
+
+def test_a_later_build_starts_a_new_group(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(build_mem, "rss_mb", lambda: now[0])
+    for rise in (100, 300):
+        a, b = build_mem.start("boards", 440), build_mem.start("boards", 440)
+        now[0] += rise
+        build_mem.end(b)
+        build_mem.end(a)
+    assert build_mem.report()["together"] == {"2": {"groups": 2, "median_mb": 300, "p95_mb": 300, "max_mb": 300, "set_aside_at_max_mb": 880}}
 
 
 def test_off_or_unknown_measures_nothing(monkeypatch):
