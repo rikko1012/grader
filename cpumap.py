@@ -258,17 +258,21 @@ def faults(path="/proc/self/stat"):
 
 def view(top=60):
     up = max(1.0, time.time() - STATE["since"])
-    total = sum(THREADS.values())
-    routes = sorted(ROUTES.items(), key=lambda x: -x[1][1])[:top]
+    # Writers publish a new route/minute before its first increment. Skip
+    # incomplete rows, and sort snapshots rather than iterating live counters.
+    threads = THREADS.copy()
+    total = sum(threads.values())
+    counts = [(key, tuple(r)) for key, r in ROUTES.copy().items() if r[0]]
+    routes = sorted(counts, key=lambda x: -x[1][1])[:top]
     return {"on": on(), "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(STATE["since"])), "up_s": round(up), "looks": STATE["looks"],
             "errors": STATE["errors"], "processors_used": round(total / up, 2), "container": container(),
-            "threads": [[k, round(v, 1), round(100 * v / total, 1)] for k, v in THREADS.most_common(40)] if total else [],
-            "code": [[k, round(v, 1)] for k, v in CODE.most_common(2 * top)],
-            "doing": [[k, round(v, 1)] for k, v in DOING.most_common(top)],
-            "answers_stand_at": {"seen": STATE.get("answering", 0), "places": [[k, n] for k, n in WAITS.most_common(top)]},
+            "threads": [[k, round(v, 1), round(100 * v / total, 1)] for k, v in threads.most_common(40)] if total else [],
+            "code": [[k, round(v, 1)] for k, v in CODE.copy().most_common(2 * top)],
+            "doing": [[k, round(v, 1)] for k, v in DOING.copy().most_common(top)],
+            "answers_stand_at": {"seen": STATE.get("answering", 0), "places": [[k, n] for k, n in WAITS.copy().most_common(top)]},
             "late": {"under_ms": LATE_STEPS, "minutes": [{"at": m["at"], "turns": m["n"], "mean_ms": round(m["ms"] / m["n"], 1),
-                                                          "worst_ms": round(m["worst"]), "steps": m["steps"]} for m in list(LATE)[-60:]]},
-            "minutes": [{"at": m["at"], "s": round(m["s"], 1), "by": [[k, round(v, 1)] for k, v in m["by"].most_common(6)]}
+                                                          "worst_ms": round(m["worst"]), "steps": list(m["steps"])} for m in list(LATE)[-60:] if m["n"]]},
+            "minutes": [{"at": m["at"], "s": round(m["s"], 1), "by": [[k, round(v, 1)] for k, v in m["by"].copy().most_common(6)]}
                         for m in list(MINUTES)[-40:]],
             "routes": [{"route": k, "answers": n, "mean_ms": round(ms / n), "worst_ms": round(worst), "over_1500_ms": slow, "cpu_ms": round(c / n, 1)}
                        for k, (n, ms, worst, slow, c) in routes],
