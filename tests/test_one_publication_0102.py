@@ -194,3 +194,20 @@ def test_causes_are_named(clean, monkeypatch):
     assert ge.state()["work"]["cfb"]["first"]["n"] == 1
     monkeypatch.setattr(ge, "_cause", lambda *a: 1 / 0)
     assert ge.board_body("cfb", college(2)["body"], wait=True) and ge.WORK["cfb"]["not known"][0] == 1
+
+
+def test_the_background_thread_makes_the_newest_board_and_leaves_the_published_one_alone(clean, monkeypatch):
+    old, new = snap("nba", 1), snap("nba", 2)
+    publish(old)()
+    whole = dict(old), dict(new)
+    monkeypatch.setattr(api, "_slip_table", lambda srv: None)
+    monkeypatch.setattr(api, "_sport_snap", lambda srv, s: sports._SNAP[s])
+    monkeypatch.setitem(api._SLIP_LOCKS, "nba", Turn(publish(new)))
+    with api._LAG_LOCK:
+        api._LAG_FLIGHT["nba"] = threading.Event()
+        api._LAG_DUE.append("nba")
+    api._lag_run(None)
+    assert clean == [new["body"]] and api._SLIP_POOL["nba"][5] is new["index"] and api.LAG_STATS["made"] == api.LAG_STATS["renewed"] == 1
+    assert (old, new) == whole, "the published boards themselves are never written into"
+    pool()
+    assert len(clean) == 1 and api.LAG_STATS["renewed"] == 1, "nothing was replaced: nothing is taken up again"
