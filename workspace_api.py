@@ -3652,6 +3652,7 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, pla
                 return 200, card
         if player_only:
             return None  # failed subset checks: restart through the ordinary snapshot and hold gates
+        asked = time.perf_counter()
         if published:
             ready = std_ready(srv, sport, card=(book, rid), published=published)
         elif after_read and fallback == "unverified" and sport == "nba" and book == "prizepicks" and rid.startswith("s-"):
@@ -3663,6 +3664,11 @@ def _finish_line(srv, sport, book, rid, got, published=None, *, focus=False, pla
         else:
             ready = std_ready(srv, sport)
         _line_stage(sport, "standard_slow", fallback)
+        if (asked := time.perf_counter() - asked) >= .25:
+            head = str(rid)[:2]                       # fixed names only, never the offer itself
+            __import__("card_ready").waited(sport, " ".join((
+                "early copy" if threading.current_thread().name == "cards-ready" else "member", head if head in ("s-", "i-", "x-") else "other id",
+                "pinned" if published else "not pinned", fallback or ("no longer needed" if focus else "one-player way not tried"))), asked)
         if ready is False:
             return None
         got = _held_card(sport, book, rid, got)
